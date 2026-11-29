@@ -76,13 +76,14 @@ export const useAuthStore = defineStore('auth', () => {
       clearQueryCache()
       setToken(null)
       setUser(null)
-      // 🔒 นักเรียน → ล้าง session ฝั่ง PIRIvoice ด้วย (กันบัญชีคนเดิมแอบล็อกอินกลับอัตโนมัติ
-      //    บนมือถือที่ยืมเพื่อนมาใช้) · admin/designer/staff → กลับ /login ฝั่ง local ตามเดิม
-      if (wasStudent) {
-        // ถ้าอยู่ใน iframe → บอก parent (PIRIvoice) จัดการ logout แทน (กัน iframe inception)
-        if (sendToParent({ type: 'PIXEL_LOGOUT' })) return
-        window.location.replace(`${PIRIVOICE_ORIGIN}/app/sso/logout`)
-      }
+    }
+
+    // 🔒 นักเรียน → ล้าง session ฝั่ง PIRIvoice ด้วย (กันบัญชีคนเดิมแอบล็อกอินกลับอัตโนมัติ
+    //    บนมือถือที่ยืมเพื่อนมาใช้) · admin/designer/staff → กลับ /login ฝั่ง local ตามเดิม
+    if (wasStudent) {
+      // ถ้าอยู่ใน iframe → บอก parent (PIRIvoice) จัดการ logout แทน (กัน iframe inception)
+      if (sendToParent({ type: 'PIXEL_LOGOUT' })) return
+      window.location.replace(`${PIRIVOICE_ORIGIN}/app/sso/logout`)
     }
   }
 
