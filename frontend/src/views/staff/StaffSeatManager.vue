@@ -31,6 +31,7 @@ const selectedRow = ref(0)
 const rowSeats = ref<RowSeat[]>([])
 const loading = ref(false)
 const error = ref('')
+const message = ref('')
 
 // assign modal
 const assignTarget = ref<{ row: number; col: number } | null>(null)
@@ -167,10 +168,11 @@ async function onImport(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   if (!file || !selectedEventId.value || !selectedStandId.value) return
+  message.value = ''
   try {
     const res = await importRoster(selectedEventId.value, selectedStandId.value, file)
     await reloadAll()
-    alert(`นำเข้า ${res.inserted} รายการ${res.errors.length ? ` · มีข้อผิดพลาด ${res.errors.length} รายการ` : ''}`)
+    message.value = `นำเข้า ${res.inserted} รายการ${res.errors.length ? ` · มีข้อผิดพลาด ${res.errors.length} รายการ` : ''}`
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'นำเข้าไม่สำเร็จ'
   }
@@ -179,9 +181,10 @@ async function onImport(event: Event): Promise<void> {
 
 async function onExport(format: 'pdf' | 'csv'): Promise<void> {
   if (!selectedEventId.value) return
+  message.value = ''
   try {
     await createExport(selectedEventId.value, { format, stand_id: selectedStandId.value, scope: selectedStandId.value ? 'stand' : 'event' })
-    alert('สร้างงานส่งออกแล้ว — ดูสถานะที่แท็บ "รายชื่อ & Export"')
+    message.value = 'สร้างงานส่งออกแล้ว — ดูสถานะที่แท็บ "รายชื่อ & Export"'
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'ส่งออกไม่สำเร็จ'
   }
@@ -209,6 +212,7 @@ watch(selectedStandId, () => {
     </header>
 
     <p v-if="error" class="mb-3 rounded-control bg-danger-soft px-3 py-2 text-sm text-danger">{{ error }}</p>
+    <p v-if="message" class="mb-3 rounded-control border border-ok-line bg-ok-soft px-3 py-2 text-sm font-semibold text-ok-strong">{{ message }}</p>
 
     <!-- เลือกงาน + แสตน -->
     <div class="mb-4 grid gap-3 sm:grid-cols-2">
@@ -234,12 +238,12 @@ watch(selectedStandId, () => {
           <div class="h-full rounded-full bg-brand transition-all" :style="{ width: `${totalSeats ? (assignedSeats / totalSeats) * 100 : 0}%` }" />
         </div>
       </div>
-      <label class="cursor-pointer rounded-control border border-line px-3 py-2 text-sm font-semibold text-ink-2 hover:border-brand">
+      <label class="inline-flex h-11 cursor-pointer items-center rounded-control border border-line px-3 text-sm font-semibold text-ink-2 hover:border-brand">
         นำเข้า Excel
         <input type="file" accept=".csv,.xlsx" class="hidden" @change="onImport" />
       </label>
-      <button type="button" class="rounded-control border border-line px-3 py-2 text-sm font-semibold text-ink-2 hover:border-brand" @click="onExport('pdf')">ส่งออก PDF</button>
-      <button type="button" class="rounded-control border border-line px-3 py-2 text-sm font-semibold text-ink-2 hover:border-brand" @click="onExport('csv')">ส่งออก CSV</button>
+      <button type="button" class="inline-flex h-11 items-center rounded-control border border-line px-3 text-sm font-semibold text-ink-2 hover:border-brand" @click="onExport('pdf')">ส่งออก PDF</button>
+      <button type="button" class="inline-flex h-11 items-center rounded-control border border-line px-3 text-sm font-semibold text-ink-2 hover:border-brand" @click="onExport('csv')">ส่งออก CSV</button>
     </div>
 
     <!-- แถบเลือกแถว -->
@@ -248,7 +252,7 @@ watch(selectedStandId, () => {
         v-for="r in rowsSummary"
         :key="r.row_index"
         type="button"
-        class="shrink-0 rounded-control px-3 py-2 text-sm font-semibold transition-colors"
+        class="flex min-h-11 shrink-0 items-center gap-1 rounded-control px-3 text-sm font-semibold transition-colors"
         :class="selectedRow === r.row_index ? 'bg-brand text-white' : 'bg-surface text-ink-2 hover:bg-brand-tint'"
         @click="selectRow(r.row_index)"
       >
@@ -262,25 +266,30 @@ watch(selectedStandId, () => {
     <!-- การ์ดตำแหน่งในแถว -->
     <div v-if="loading" class="py-10 text-center text-ink-3">กำลังโหลด…</div>
     <div v-else class="grid grid-cols-4 gap-2 sm:grid-cols-6 md:grid-cols-8">
-      <div
-        v-for="seat in rowSeats"
-        :key="seat.col_index"
-        class="rounded-control border p-2 text-center transition-colors"
-        :class="seat.is_blocked ? 'border-line bg-line/40 opacity-50' : seat.roster ? 'border-brand bg-brand-tint' : 'border-line bg-surface hover:border-brand'"
-      >
-        <div class="text-caption font-semibold text-ink-2">{{ seat.seat_label }}</div>
-        <template v-if="seat.is_blocked">
+      <template v-for="seat in rowSeats" :key="seat.col_index">
+        <div v-if="seat.is_blocked" class="rounded-control border border-line bg-line/40 p-2 text-center opacity-50">
+          <div class="text-caption font-semibold text-ink-2">{{ seat.seat_label }}</div>
           <i class="bi bi-x-circle text-ink-3" aria-hidden="true" />
-        </template>
-        <template v-else-if="seat.roster">
-          <div class="mt-0.5 truncate text-[11px] font-semibold text-ink-1">{{ seat.roster.student_name }}</div>
-          <div v-if="seat.roster.student_code" class="truncate text-[10px] text-ink-3">{{ seat.roster.student_code }}</div>
-          <button type="button" class="mt-1 text-[10px] font-semibold text-danger hover:underline" @click="removeSeat(seat.col_index)">ถอด</button>
-        </template>
-        <template v-else>
-          <button type="button" class="mt-1 text-[11px] font-semibold text-brand hover:underline" @click="openAssign(selectedRow, seat.col_index)">ลงชื่อ</button>
-        </template>
-      </div>
+        </div>
+        <div
+          v-else-if="seat.roster"
+          class="flex flex-col items-center rounded-control border border-brand bg-brand-tint p-2 text-center"
+        >
+          <div class="text-caption font-semibold text-ink-2">{{ seat.seat_label }}</div>
+          <div class="mt-0.5 w-full truncate text-[11px] font-semibold text-ink-1">{{ seat.roster.student_name }}</div>
+          <div v-if="seat.roster.student_code" class="w-full truncate text-[10px] text-ink-3">{{ seat.roster.student_code }}</div>
+          <button type="button" class="mt-1.5 h-8 w-full rounded-md text-[11px] font-semibold text-danger hover:bg-danger/5" @click="removeSeat(seat.col_index)">ถอด</button>
+        </div>
+        <button
+          v-else
+          type="button"
+          class="flex min-h-[72px] flex-col items-center justify-center gap-0.5 rounded-control border border-line bg-surface p-2 transition-colors hover:border-brand"
+          @click="openAssign(selectedRow, seat.col_index)"
+        >
+          <span class="text-caption font-semibold text-ink-2">{{ seat.seat_label }}</span>
+          <span class="text-[11px] font-semibold text-brand">ลงชื่อ</span>
+        </button>
+      </template>
     </div>
 
     <!-- Assign Modal -->

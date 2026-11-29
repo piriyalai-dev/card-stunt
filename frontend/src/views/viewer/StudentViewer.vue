@@ -325,16 +325,17 @@ onUnmounted(() => {
       </div>
 
       <!-- สวิตช์ปิด Live Sync ชั่วคราว -->
-      <div class="mx-auto flex max-w-2xl items-center justify-end gap-2 px-4 pt-3">
-        <span class="text-caption text-ink-3">ติดตามคิวสด</span>
+      <div class="mx-auto flex max-w-2xl items-center justify-end px-4 pt-3">
         <button
           type="button"
-          class="relative h-6 w-11 rounded-full transition-colors"
-          :class="followLive ? 'bg-brand' : 'bg-line'"
+          class="flex min-h-11 items-center gap-2"
           :aria-pressed="followLive"
           @click="toggleFollowLive"
         >
-          <span class="absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all" :class="followLive ? 'left-[22px]' : 'left-0.5'" />
+          <span class="text-caption text-ink-3">ติดตามคิวสด</span>
+          <span class="relative h-6 w-11 rounded-full transition-colors" :class="followLive ? 'bg-brand' : 'bg-line'">
+            <span class="absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all" :class="followLive ? 'left-[22px]' : 'left-0.5'" />
+          </span>
         </button>
       </div>
 

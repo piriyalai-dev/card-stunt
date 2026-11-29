@@ -139,7 +139,7 @@ onUnmounted(() => {
     <header class="flex shrink-0 items-center gap-2 border-b border-line bg-surface px-3 py-2">
       <button
         type="button"
-        class="grid h-10 w-10 place-items-center rounded-control text-ink-2 hover:bg-canvas"
+        class="grid h-11 w-11 place-items-center rounded-control text-ink-2 hover:bg-canvas"
         aria-label="ปิดโหมดโฟกัส"
         @click="emit('close')"
       >
@@ -164,7 +164,7 @@ onUnmounted(() => {
       <button
         v-if="wake.supported"
         type="button"
-        class="inline-flex h-10 items-center gap-1.5 rounded-control px-2 text-[12px] font-semibold"
+        class="inline-flex h-11 items-center gap-1.5 rounded-control px-2 text-[12px] font-semibold"
         :class="wake.wanted.value ? 'bg-ok-soft text-ok-strong' : 'text-ink-3 hover:bg-canvas'"
         :aria-pressed="wake.wanted.value"
         @click="wake.toggle()"
