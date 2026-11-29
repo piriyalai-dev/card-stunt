@@ -11,7 +11,8 @@ services:
       # ⚠️ .env ใช้ localhost สำหรับรันบน host — ใน container ต้องชี้ service ของ infra stack
       - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${ENV_NAME}_infra_db:5432/${POSTGRES_DB}
       - REDIS_URL=redis://${ENV_NAME}_infra_redis:6379/1
-      # 🔗 SSO — แลก identity กับ PIRIvoice (IdP) · secret ผ่าน Docker secret (fallback .env)
+      # 🔗 SSO — แลก identity กับ PIRIvoice (IdP) · secret ผ่าน env .env (SSO_INTERNAL_SECRET)
+      # ⚠️ ไม่ใช้ Docker secret: ชื่อ secret เป็น cluster-wide แต่ staging/prod คนละค่าใน swarm เดียวกัน
       - PIRIVOICE_INTERNAL_BASE_URL=${PIRIVOICE_INTERNAL_BASE_URL:-}
       - PIRIVOICE_SSO_EXCHANGE_URL=${PIRIVOICE_SSO_EXCHANGE_URL:-}
       - PIRIVOICE_WEB_ORIGIN=${PIRIVOICE_WEB_ORIGIN:-https://www.pirivoice.com}
@@ -20,8 +21,6 @@ services:
       - ENV=${ENV:-development}
       - REFRESH_COOKIE_SECURE=${REFRESH_COOKIE_SECURE:-false}
       - TRUSTED_PROXY_CIDRS=${TRUSTED_PROXY_CIDRS:-}
-    secrets:
-      - pixelstand_sso_internal_secret
     volumes:
       # reference image/thumbnail — persist ข้าม redeploy (served ผ่าน signed URL)
       - media_data:/data/media
@@ -119,10 +118,6 @@ volumes:
     name: ${ENV_NAME}_media_data
   export_data:
     name: ${ENV_NAME}_export_data
-
-secrets:
-  pixelstand_sso_internal_secret:
-    external: true
 
 networks:
   traefik-public:
