@@ -81,7 +81,7 @@ async def test_csv_export_contains_seat_and_cue(client, admin, db_pool, event_ro
     _, content = await _run(client, admin, db_pool, event_row, "csv")
     rows = list(csv.reader(io.StringIO(content.decode("utf-8-sig"))))
     assert rows[0][:4] == ["stand", "row", "seat", "row_index"]
-    seat = next(r for r in rows[1:] if r[0] == "โซนกลาง" and r[1] == "A" and r[2] == "1")
+    seat = next(r for r in rows[1:] if r[0] == "โซนกลาง" and r[1] == "1" and r[2] == "A")
     assert seat[5] == "10001"          # student_code
     assert seat[6] == "นาย ตัวอย่าง"   # student_name
     assert seat[7] == "S1"             # stunt_code
