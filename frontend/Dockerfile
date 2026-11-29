@@ -10,6 +10,9 @@ ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
 # ⚠️ แถบเตือน Staging — staging build ผ่าน --build-arg VITE_APP_ENV=staging
 ARG VITE_APP_ENV=production
 ENV VITE_APP_ENV=$VITE_APP_ENV
+# 🔗 ต้นทาง PIRIvoice (IdP) — production: www.pirivoice.com · staging: prsc-test.pirivoice.com
+ARG VITE_PIRIVOICE_ORIGIN
+ENV VITE_PIRIVOICE_ORIGIN=$VITE_PIRIVOICE_ORIGIN
 COPY . .
 RUN npm run build
 
