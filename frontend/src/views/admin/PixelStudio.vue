@@ -1398,10 +1398,20 @@ function onDocPointerDown(event: PointerEvent): void {
 
           <!-- ป๊อปอัป: ขนาด -->
           <div v-if="dockPopover === 'size'" class="absolute bottom-full left-2 z-50 mb-2 w-60 rounded-control border border-line bg-surface p-2 shadow-sheet">
-            <div class="mb-1.5 px-1 text-[11px] font-semibold text-ink-2">ขนาดพู่กัน</div>
-            <div class="grid grid-cols-4 gap-1">
-              <button v-for="n in 8" :key="n" type="button" class="h-11 rounded-[10px] text-sm font-semibold transition-colors" :class="brushSize === n ? 'bg-brand text-white' : 'bg-canvas text-ink-2 hover:bg-line'" @click="brushSize = n; dockPopover = null">{{ n }}</button>
+            <div class="mb-1 flex items-center justify-between px-1 text-[11px] font-semibold text-ink-2">
+              <span>ขนาดพู่กัน</span>
+              <span class="tabular-nums text-ink-1">{{ brushSize }}</span>
             </div>
+            <input
+              v-model.number="brushSize"
+              type="range"
+              min="1"
+              max="8"
+              step="1"
+              class="w-full accent-brand"
+              aria-label="ขนาดพู่กัน"
+            />
+            <div class="flex justify-between px-1 text-[10px] text-ink-3"><span>1</span><span>8</span></div>
           </div>
 
           <!-- ป๊อปอัป: รูปทรง/ข้อความ -->
@@ -1443,10 +1453,17 @@ function onDocPointerDown(event: PointerEvent): void {
         <AppCard :padded="true">
           <div class="mb-2 flex items-center justify-between">
             <h3 class="text-caption font-bold text-ink-2">ขนาดพู่กัน</h3>
-            <select v-model.number="brushSize" class="field !w-16 !py-1.5">
-              <option v-for="n in 8" :key="n" :value="n">{{ n }}</option>
-            </select>
+            <span class="text-caption font-semibold tabular-nums text-ink-1">{{ brushSize }}</span>
           </div>
+          <input
+            v-model.number="brushSize"
+            type="range"
+            min="1"
+            max="8"
+            step="1"
+            class="w-full accent-brand"
+            aria-label="ขนาดพู่กัน"
+          />
         </AppCard>
 
         <AppCard :padded="true">
@@ -1562,10 +1579,17 @@ function onDocPointerDown(event: PointerEvent): void {
         <AppCard :padded="true">
           <div class="mb-2 flex items-center justify-between">
             <h3 class="text-caption font-bold text-ink-2">ขนาดพู่กัน</h3>
-            <select v-model.number="brushSize" class="field !w-16 !py-1.5">
-              <option v-for="n in 8" :key="n" :value="n">{{ n }}</option>
-            </select>
+            <span class="text-caption font-semibold tabular-nums text-ink-1">{{ brushSize }}</span>
           </div>
+          <input
+            v-model.number="brushSize"
+            type="range"
+            min="1"
+            max="8"
+            step="1"
+            class="w-full accent-brand"
+            aria-label="ขนาดพู่กัน"
+          />
         </AppCard>
 
         <AppCard :padded="true">
