@@ -98,7 +98,7 @@ if [ "$NO_BUILD" = "1" ]; then
     yellow "   ⏭️ (--no-build) ใช้ image ${BACKEND_IMG}:${IMAGE_TAG} / ${FRONTEND_IMG}:${IMAGE_TAG}"
 else
     docker build $BUILD_NETWORK --build-arg GIT_SHA="${IMAGE_TAG}" -t "${BACKEND_IMG}:${IMAGE_TAG}" ./backend
-    docker build $BUILD_NETWORK --build-arg VITE_API_BASE_URL="${VITE_API_BASE_URL}" --build-arg VITE_APP_ENV="${VITE_APP_ENV:-production}" --build-arg VITE_PIRIVOICE_ORIGIN="${VITE_PIRIVOICE_ORIGIN:-https://www.pirivoice.com}" -t "${FRONTEND_IMG}:${IMAGE_TAG}" ./frontend
+    docker build $BUILD_NETWORK --build-arg VITE_API_BASE_URL="${VITE_API_BASE_URL}" --build-arg VITE_APP_ENV="${VITE_APP_ENV:-production}" --build-arg VITE_PIRIVOICE_ORIGIN="${VITE_PIRIVOICE_ORIGIN:-https://www.pirivoice.com}" --build-arg VITE_PIRIVOICE_WEB_ORIGIN="${VITE_PIRIVOICE_WEB_ORIGIN:-${VITE_PIRIVOICE_ORIGIN:-https://www.pirivoice.com}}" -t "${FRONTEND_IMG}:${IMAGE_TAG}" ./frontend
     green "   ✔ Build เสร็จทั้ง 2 image"
 fi
 
