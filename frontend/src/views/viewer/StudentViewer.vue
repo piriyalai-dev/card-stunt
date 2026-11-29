@@ -12,6 +12,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import CueList from '@/components/viewer/CueList.vue'
 import FocusMode from '@/components/viewer/FocusMode.vue'
+import StagingBanner from '@/components/StagingBanner.vue'
 import { errorMessage } from '@/lib/format'
 import { getLastSlug, setLastSlug } from '@/services/publicCache'
 import { checkVersion, loadMeta, loadMySeat, subscribeLive } from '@/services/publicApi'
@@ -213,6 +214,9 @@ onUnmounted(() => {
 
 <template>
   <div class="min-h-[100dvh] bg-canvas">
+    <!-- ⚠️ แถบเตือน Staging — เฉพาะหน้าแรก (ไม่มี slug) ไม่ทับโหมดดูโพย -->
+    <StagingBanner v-if="!hasEvent" />
+
     <!-- ไม่มี slug: เปิดจาก home screen หลังติดตั้ง หรือลิงก์ไม่มีรหัสงาน -->
     <div v-if="!hasEvent" class="mx-auto flex min-h-[100dvh] max-w-md flex-col items-center justify-center px-5 text-center">
       <div class="grid h-16 w-16 place-items-center rounded-2xl bg-brand font-display text-3xl font-extrabold text-white">P</div>
