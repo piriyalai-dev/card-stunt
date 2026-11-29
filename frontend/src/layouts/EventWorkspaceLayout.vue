@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { RouterLink, RouterView, useRoute } from 'vue-router'
+import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { provideEventContext } from '@/composables/eventContext'
 import { EVENT_STATUS } from '@/constants/status'
 import { errorMessage } from '@/lib/format'
@@ -21,6 +21,7 @@ import type { EventOut } from '@/types/domain'
  * และคง `provideEventContext` ให้หน้าลูกใช้ต่อ
  */
 const route = useRoute()
+const router = useRouter()
 const authStore = useAuthStore()
 
 const event = ref<EventOut | null>(null)
@@ -71,6 +72,14 @@ function goBackToPirivoice() {
 
 const menuItems = computed<DropdownItem[]>(() => {
   const items: DropdownItem[] = []
+  // 👥 ทางลัดไปหน้าจัดนักเรียน/ที่นั่ง (หน้านี้อยู่นอก event workspace — เลือกงานข้างในเอง)
+  if (authStore.hasPermission('VIEW_ROSTERS')) {
+    items.push({
+      label: 'จัดการนักเรียน / ที่นั่ง',
+      icon: 'bi-person-check',
+      onClick: () => void router.push({ name: 'staff-seats' }),
+    })
+  }
   if (publicPath.value) {
     items.push({
       label: 'เปิดหน้าผู้ชม',
@@ -122,8 +131,8 @@ const menuItems = computed<DropdownItem[]>(() => {
       </header>
 
       <!-- overscroll-contain: กัน scroll ทะลุไปทั้งหน้า (mobile) -->
-      <main class="flex-1 overflow-y-auto overscroll-contain">
-        <div class="mx-auto w-full max-w-5xl px-4 py-5 pb-24 sm:px-6 lg:px-8 lg:pb-8">
+      <main class="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div class="mx-auto w-full max-w-5xl px-4 py-5 pb-6 sm:px-6 lg:px-8 lg:pb-8">
           <div v-if="loading && !event" class="space-y-3">
             <div class="h-8 w-56 rounded-control bg-canvas skeleton-shimmer" />
             <div class="h-40 rounded-card border border-line bg-surface skeleton-shimmer" />
@@ -140,8 +149,9 @@ const menuItems = computed<DropdownItem[]>(() => {
           <RouterView v-else-if="event" />
         </div>
       </main>
-    </div>
 
-    <EventBottomNav v-if="event" :event-id="event.id" />
+      <!-- 📱 Bottom nav อยู่ใน flex flow (ไม่ fixed) — จองพื้นที่ด้านล่าง ไม่ทับเนื้อหา -->
+      <EventBottomNav v-if="event" :event-id="event.id" />
+    </div>
   </div>
 </template>
