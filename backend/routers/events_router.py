@@ -244,6 +244,26 @@ async def row_seats(event_id: int, stand_id: int, row_index: int, user_ctx: dict
         raise map_err(e)
 
 
+# ── Staff Column Seat Manager (จัดที่นั่งรายหลัก) ─────────────────────
+
+@router.get("/{event_id}/stands/{stand_id}/cols-summary")
+async def cols_summary(event_id: int, stand_id: int, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
+    uid = ensure_user(user_ctx)
+    try:
+        return await rosters_service.cols_summary(pool, uid, event_id, stand_id)
+    except Exception as e:
+        raise map_err(e)
+
+
+@router.get("/{event_id}/stands/{stand_id}/cols/{col_index}")
+async def col_seats(event_id: int, stand_id: int, col_index: int, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
+    uid = ensure_user(user_ctx)
+    try:
+        return await rosters_service.col_seats(pool, uid, event_id, stand_id, col_index)
+    except Exception as e:
+        raise map_err(e)
+
+
 @router.put("/{event_id}/stands/{stand_id}/seats/{row_index}/{col_index}")
 async def assign_seat(event_id: int, stand_id: int, row_index: int, col_index: int, req: SeatAssignRequest,
                       user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):

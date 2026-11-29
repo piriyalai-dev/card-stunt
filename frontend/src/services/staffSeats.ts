@@ -33,12 +33,35 @@ export interface AssignSeatResult {
   roster: RowSeatRoster | null
 }
 
+export interface ColSummary {
+  col_index: number
+  col_label: string
+  total_seats: number
+  blocked_count: number
+  assigned_count: number
+}
+
+export interface ColSeat {
+  row_index: number
+  seat_label: string
+  is_blocked: boolean
+  roster: RowSeatRoster | null
+}
+
 export async function fetchRowsSummary(eventId: number, standId: number): Promise<RowSummary[]> {
   return (await api.get(`${BASE}/${eventId}/stands/${standId}/rows-summary`)) as unknown as RowSummary[]
 }
 
 export async function fetchRowSeats(eventId: number, standId: number, rowIndex: number): Promise<RowSeat[]> {
   return (await api.get(`${BASE}/${eventId}/stands/${standId}/rows/${rowIndex}`)) as unknown as RowSeat[]
+}
+
+export async function fetchColsSummary(eventId: number, standId: number): Promise<ColSummary[]> {
+  return (await api.get(`${BASE}/${eventId}/stands/${standId}/cols-summary`)) as unknown as ColSummary[]
+}
+
+export async function fetchColSeats(eventId: number, standId: number, colIndex: number): Promise<ColSeat[]> {
+  return (await api.get(`${BASE}/${eventId}/stands/${standId}/cols/${colIndex}`)) as unknown as ColSeat[]
 }
 
 export async function assignSeat(

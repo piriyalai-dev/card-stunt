@@ -260,14 +260,16 @@ export async function mockAdminApi(page: Page): Promise<AdminMock> {
   }
 }
 
-/** Staff Seat Manager — mock list/rows-summary/rows/seats + PIRIvoice search */
+/** Staff Seat Manager — mock list/cols-summary/cols/seats + PIRIvoice search */
 export async function mockStaffSeatsApi(
   page: Page,
   opts: { conflictOnFirstAssign?: boolean } = {},
 ): Promise<void> {
-  const rowsSummary = [
-    { row_index: 0, row_label: 'A', total_seats: 3, blocked_count: 1, assigned_count: 0 },
-    { row_index: 1, row_label: 'B', total_seats: 3, blocked_count: 0, assigned_count: 0 },
+  // แสตน mock = 2 แถว (A ล่าง, B บน) × 3 หลัก ⇒ หลักละ 2 ที่ (บน→ล่าง = B, A)
+  const colsSummary = [
+    { col_index: 0, col_label: '1', total_seats: 2, blocked_count: 0, assigned_count: 0 },
+    { col_index: 1, col_label: '2', total_seats: 2, blocked_count: 0, assigned_count: 0 },
+    { col_index: 2, col_label: '3', total_seats: 2, blocked_count: 1, assigned_count: 0 },
   ]
   const searchItem = {
     pirivoice_user_id: 3001,
@@ -285,8 +287,14 @@ export async function mockStaffSeatsApi(
       assignedSeat && assignedSeat.row === row && assignedSeat.col === col
         ? { id: 1, pirivoice_user_id: 3001, student_code: '3001', student_name: 'เด็ก หนึ่ง', classroom: 'ม.6/1', note: null }
         : null
-    return { col_index: col, seat_label: String(col + 1), is_blocked: col === 2, roster }
+    return {
+      row_index: row,
+      seat_label: `${row === 0 ? 'A' : 'B'}${col + 1}`,
+      is_blocked: row === 0 && col === 2,
+      roster,
+    }
   }
+  const colSeats = (col: number) => [seatAt(1, col), seatAt(0, col)] // bottom_to_top: บน → ล่าง
 
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request()
@@ -298,9 +306,10 @@ export async function mockStaffSeatsApi(
     if (method === 'GET' && path === '/api/v1/auth/me') return fulfillJson(route, authUser)
     if (method === 'GET' && path === '/api/v1/events') return fulfillJson(route, [eventAdmin])
     if (method === 'GET' && path === '/api/v1/events/1/stands') return fulfillJson(route, [standAdmin])
-    if (path.endsWith('/rows-summary')) return fulfillJson(route, rowsSummary)
-    if (path.endsWith('/rows/0')) return fulfillJson(route, [seatAt(0, 0), seatAt(0, 1), seatAt(0, 2)])
-    if (path.endsWith('/rows/1')) return fulfillJson(route, [seatAt(1, 0), seatAt(1, 1), seatAt(1, 2)])
+    if (path.endsWith('/cols-summary')) return fulfillJson(route, colsSummary)
+    if (path.endsWith('/cols/0')) return fulfillJson(route, colSeats(0))
+    if (path.endsWith('/cols/1')) return fulfillJson(route, colSeats(1))
+    if (path.endsWith('/cols/2')) return fulfillJson(route, colSeats(2))
     if (method === 'GET' && path === '/api/v1/pirivoice-users/search') return fulfillJson(route, { items: [searchItem] })
     if (method === 'PUT' && path.includes('/seats/')) {
       const seg = path.split('/')

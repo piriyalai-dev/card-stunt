@@ -1,8 +1,9 @@
 <script setup lang="ts">
 /**
- * 👥 จัดการที่นั่งแสตนรายแถว (admin + staff)
+ * 👥 จัดการที่นั่งแสตนรายหลัก (admin + staff)
  *
- * Flow: เลือกงาน → เลือกแสตน → แถบเลือกแถว (progress) → การ์ดตำแหน่ง → วางคนลงที่นั่ง
+ * Flow: เลือกงาน → เลือกแสตน → แถบเลือกหลัก (progress) → รายชื่อที่นั่งในหลัก (บน→ล่าง) → วางคนลงที่นั่ง
+ * - หลักมีสมาชิกเท่าแถว (default 9) ดูแลง่ายกว่าไล่เป็นแถวทีละ 33 ที่
  * - ค้นชื่อจาก PIRIvoice (scope=students) → PUT seat · ชนที่นั่งเดิม → conflict modal (move/swap)
  */
 import { computed, onMounted, ref, watch } from 'vue'
@@ -13,11 +14,11 @@ import { createExport } from '@/services/exports'
 import PirivoiceUserSearchInput from '@/components/PirivoiceUserSearchInput.vue'
 import {
   assignSeat,
-  fetchRowsSummary,
-  fetchRowSeats,
+  fetchColsSummary,
+  fetchColSeats,
   unassignSeat,
-  type RowSeat,
-  type RowSummary,
+  type ColSeat,
+  type ColSummary,
 } from '@/services/staffSeats'
 import type { EventOut, StandOut, PirivoiceUserSearchItem } from '@/types/domain'
 import type { ApiError } from '@/services/api'
@@ -26,15 +27,15 @@ const events = ref<EventOut[]>([])
 const stands = ref<StandOut[]>([])
 const selectedEventId = ref<number | null>(null)
 const selectedStandId = ref<number | null>(null)
-const rowsSummary = ref<RowSummary[]>([])
-const selectedRow = ref(0)
-const rowSeats = ref<RowSeat[]>([])
+const colsSummary = ref<ColSummary[]>([])
+const selectedCol = ref(0)
+const colSeats = ref<ColSeat[]>([])
 const loading = ref(false)
 const error = ref('')
 const message = ref('')
 
 // assign modal
-const assignTarget = ref<{ row: number; col: number } | null>(null)
+const assignTarget = ref<{ row: number; col: number; seatLabel: string } | null>(null)
 const assigning = ref(false)
 
 // conflict modal (409)
@@ -44,8 +45,8 @@ const conflict = ref<{
   conflict_seat: { row_index: number; col_index: number; row_label: string | null; seat_label: string | null }
 } | null>(null)
 
-const totalSeats = computed(() => rowsSummary.value.reduce((n, r) => n + r.total_seats, 0))
-const assignedSeats = computed(() => rowsSummary.value.reduce((n, r) => n + r.assigned_count, 0))
+const totalSeats = computed(() => colsSummary.value.reduce((n, c) => n + c.total_seats, 0))
+const assignedSeats = computed(() => colsSummary.value.reduce((n, c) => n + c.assigned_count, 0))
 
 async function loadEvents(): Promise<void> {
   try {
@@ -61,23 +62,26 @@ async function loadStands(): Promise<void> {
   selectedStandId.value = stands.value[0]?.id ?? null
 }
 
-async function loadRowsSummary(): Promise<void> {
+async function loadColsSummary(): Promise<void> {
   if (!selectedEventId.value || !selectedStandId.value) return
-  rowsSummary.value = await fetchRowsSummary(selectedEventId.value, selectedStandId.value)
-  selectedRow.value = rowsSummary.value[0]?.row_index ?? 0
+  colsSummary.value = await fetchColsSummary(selectedEventId.value, selectedStandId.value)
+  // คงหลักที่กำลังดูอยู่หลัง assign/ถอด — ไม่ดีดกลับไปหลัก 1 ทุกครั้ง
+  if (!colsSummary.value.some((c) => c.col_index === selectedCol.value)) {
+    selectedCol.value = colsSummary.value[0]?.col_index ?? 0
+  }
 }
 
-async function loadRow(): Promise<void> {
+async function loadCol(): Promise<void> {
   if (!selectedEventId.value || !selectedStandId.value) return
-  rowSeats.value = await fetchRowSeats(selectedEventId.value, selectedStandId.value, selectedRow.value)
+  colSeats.value = await fetchColSeats(selectedEventId.value, selectedStandId.value, selectedCol.value)
 }
 
 async function reloadAll(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    await loadRowsSummary()
-    await loadRow()
+    await loadColsSummary()
+    await loadCol()
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'โหลดข้อมูลไม่สำเร็จ'
   } finally {
@@ -95,13 +99,13 @@ function selectStand(id: number): void {
   void reloadAll()
 }
 
-function selectRow(index: number): void {
-  selectedRow.value = index
-  void loadRow()
+function selectCol(index: number): void {
+  selectedCol.value = index
+  void loadCol()
 }
 
-function openAssign(row: number, col: number): void {
-  assignTarget.value = { row, col }
+function openAssign(row: number, col: number, seatLabel: string): void {
+  assignTarget.value = { row, col, seatLabel }
 }
 
 function closeAssign(): void {
@@ -158,9 +162,9 @@ function cancelConflict(): void {
   conflict.value = null
 }
 
-async function removeSeat(col: number): Promise<void> {
+async function removeSeat(row: number, col: number): Promise<void> {
   if (!selectedEventId.value || !selectedStandId.value) return
-  await unassignSeat(selectedEventId.value, selectedStandId.value, selectedRow.value, col)
+  await unassignSeat(selectedEventId.value, selectedStandId.value, row, col)
   await reloadAll()
 }
 
@@ -208,7 +212,7 @@ watch(selectedStandId, () => {
   <div class="mx-auto w-full max-w-5xl">
     <header class="mb-4">
       <h1 class="font-display text-title-l font-bold text-ink-1">จัดการที่นั่งแสตน</h1>
-      <p class="mt-0.5 text-caption text-ink-2">ค้นชื่อจาก PIRIvoice แล้ววางลงตำแหน่ง · สลับ/ย้ายได้เมื่อชนที่นั่งเดิม</p>
+      <p class="mt-0.5 text-caption text-ink-2">เลือกหลัก แล้วไล่วางคนทีละแถว (บน→ล่าง) · สลับ/ย้ายได้เมื่อชนที่นั่งเดิม</p>
     </header>
 
     <p v-if="error" class="mb-3 rounded-control bg-danger-soft px-3 py-2 text-sm text-danger">{{ error }}</p>
@@ -246,48 +250,51 @@ watch(selectedStandId, () => {
       <button type="button" class="inline-flex h-11 items-center rounded-control border border-line px-3 text-sm font-semibold text-ink-2 hover:border-brand" @click="onExport('csv')">ส่งออก CSV</button>
     </div>
 
-    <!-- แถบเลือกแถว -->
+    <!-- แถบเลือกหลัก -->
     <div class="mb-4 flex gap-2 overflow-x-auto pb-1">
       <button
-        v-for="r in rowsSummary"
-        :key="r.row_index"
+        v-for="c in colsSummary"
+        :key="c.col_index"
         type="button"
         class="flex min-h-11 shrink-0 items-center gap-1 rounded-control px-3 text-sm font-semibold transition-colors"
-        :class="selectedRow === r.row_index ? 'bg-brand text-white' : 'bg-surface text-ink-2 hover:bg-brand-tint'"
-        @click="selectRow(r.row_index)"
+        :class="selectedCol === c.col_index ? 'bg-brand text-white' : 'bg-surface text-ink-2 hover:bg-brand-tint'"
+        @click="selectCol(c.col_index)"
       >
-        แถว {{ r.row_label }}
-        <span class="ml-1 text-[11px]" :class="selectedRow === r.row_index ? 'text-white/80' : 'text-ink-3'">
-          {{ r.assigned_count }}/{{ r.total_seats - r.blocked_count }}
+        หลัก {{ c.col_label }}
+        <span class="ml-1 text-[11px]" :class="selectedCol === c.col_index ? 'text-white/80' : 'text-ink-3'">
+          {{ c.assigned_count }}/{{ c.total_seats - c.blocked_count }}
         </span>
       </button>
     </div>
 
-    <!-- การ์ดตำแหน่งในแถว -->
+    <!-- รายชื่อที่นั่งในหลักนี้ (บน → ล่าง) -->
     <div v-if="loading" class="py-10 text-center text-ink-3">กำลังโหลด…</div>
-    <div v-else class="grid grid-cols-4 gap-2 sm:grid-cols-6 md:grid-cols-8">
-      <template v-for="seat in rowSeats" :key="seat.col_index">
-        <div v-if="seat.is_blocked" class="rounded-control border border-line bg-line/40 p-2 text-center opacity-50">
-          <div class="text-caption font-semibold text-ink-2">{{ seat.seat_label }}</div>
+    <div v-else class="flex flex-col gap-2">
+      <template v-for="seat in colSeats" :key="seat.row_index">
+        <div v-if="seat.is_blocked" class="flex items-center gap-3 rounded-control border border-line bg-line/40 px-3 py-2 opacity-60">
+          <span class="w-14 shrink-0 text-caption font-semibold text-ink-2">{{ seat.seat_label }}</span>
+          <span class="flex-1 text-sm text-ink-3">ช่องปิด</span>
           <i class="bi bi-x-circle text-ink-3" aria-hidden="true" />
         </div>
         <div
           v-else-if="seat.roster"
-          class="flex flex-col items-center rounded-control border border-brand bg-brand-tint p-2 text-center"
+          class="flex items-center gap-3 rounded-control border border-brand bg-brand-tint px-3 py-2"
         >
-          <div class="text-caption font-semibold text-ink-2">{{ seat.seat_label }}</div>
-          <div class="mt-0.5 w-full truncate text-[11px] font-semibold text-ink-1">{{ seat.roster.student_name }}</div>
-          <div v-if="seat.roster.student_code" class="w-full truncate text-[10px] text-ink-3">{{ seat.roster.student_code }}</div>
-          <button type="button" class="mt-1.5 h-8 w-full rounded-md text-[11px] font-semibold text-danger hover:bg-danger/5" @click="removeSeat(seat.col_index)">ถอด</button>
+          <span class="w-14 shrink-0 text-caption font-semibold text-ink-2">{{ seat.seat_label }}</span>
+          <div class="min-w-0 flex-1">
+            <div class="truncate text-sm font-semibold text-ink-1">{{ seat.roster.student_name }}</div>
+            <div v-if="seat.roster.student_code" class="text-[11px] text-ink-3">{{ seat.roster.student_code }}</div>
+          </div>
+          <button type="button" class="h-8 shrink-0 rounded-md px-3 text-[11px] font-semibold text-danger hover:bg-danger/5" @click="removeSeat(seat.row_index, selectedCol)">ถอด</button>
         </div>
         <button
           v-else
           type="button"
-          class="flex min-h-[72px] flex-col items-center justify-center gap-0.5 rounded-control border border-line bg-surface p-2 transition-colors hover:border-brand"
-          @click="openAssign(selectedRow, seat.col_index)"
+          class="flex items-center gap-3 rounded-control border border-line bg-surface px-3 py-2 text-left transition-colors hover:border-brand"
+          @click="openAssign(seat.row_index, selectedCol, seat.seat_label)"
         >
-          <span class="text-caption font-semibold text-ink-2">{{ seat.seat_label }}</span>
-          <span class="text-[11px] font-semibold text-brand">ลงชื่อ</span>
+          <span class="w-14 shrink-0 text-caption font-semibold text-ink-2">{{ seat.seat_label }}</span>
+          <span class="flex-1 text-sm font-semibold text-brand">ลงชื่อ</span>
         </button>
       </template>
     </div>
@@ -296,7 +303,7 @@ watch(selectedStandId, () => {
     <div v-if="assignTarget" class="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-4" @click.self="closeAssign">
       <div class="w-full max-w-md rounded-sheet bg-surface p-4">
         <h2 class="font-display text-title-m font-bold text-ink-1">
-          ลงชื่อที่นั่ง {{ assignTarget.row + 1 }} · ตำแหน่ง {{ assignTarget.col + 1 }}
+          ลงชื่อที่นั่ง {{ assignTarget.seatLabel }}
         </h2>
         <p class="mt-1 text-caption text-ink-2">ค้นชื่อนักเรียนจาก PIRIvoice</p>
         <div class="mt-3">

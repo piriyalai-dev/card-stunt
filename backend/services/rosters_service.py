@@ -321,6 +321,71 @@ async def rows_summary(pool: asyncpg.Pool, actor_id: int, event_id: int, stand_i
     return out
 
 
+async def cols_summary(pool: asyncpg.Pool, actor_id: int, event_id: int, stand_id: int) -> list:
+    """รายการทุกหลัก (คอลัมน์) ของแสตน — total_seats / blocked_count / assigned_count.
+
+    แสตนจริงมีหลักมากกว่าแถว (default 33×9) ⇒ หน้างานดูแลกันเป็น "หลัก" (1 คน/หลัก)
+    """
+    async with pool.acquire() as conn:
+        await require_event_permission(conn, actor_id, event_id, "VIEW_ROSTERS")
+        stand = await _get_stand(conn, event_id, stand_id)
+        g = _geom(stand)
+        blocked = set(tuple(b) for b in normalize_blocked(_blocked(stand)))
+        assigned = {}
+        for r in await conn.fetch(
+            "SELECT col_index, COUNT(*)::int AS n FROM seat_rosters"
+            " WHERE stand_id = $1 AND event_id = $2 AND deleted_at IS NULL GROUP BY col_index",
+            stand_id, event_id,
+        ):
+            assigned[r["col_index"]] = r["n"]
+        out = []
+        for col_index in range(g.cols):
+            _, cl = seat_labels(0, col_index, g, stand["row_label_style"], stand["col_label_style"],
+                                stand["row_label_prefix"], stand["col_label_prefix"])
+            out.append({
+                "col_index": col_index,
+                "col_label": cl,
+                "total_seats": g.rows,
+                "blocked_count": sum(1 for r in range(g.rows) if (r, col_index) in blocked),
+                "assigned_count": assigned.get(col_index, 0),
+            })
+    return out
+
+
+async def col_seats(pool: asyncpg.Pool, actor_id: int, event_id: int, stand_id: int, col_index: int) -> list:
+    """ทุกตำแหน่งในหลักนั้น เรียงจากแถวบนสุดลงมา (ตาม row_direction) —
+    row_index / seat_label / is_blocked / roster|null.
+    """
+    async with pool.acquire() as conn:
+        await require_event_permission(conn, actor_id, event_id, "VIEW_ROSTERS")
+        stand = await _get_stand(conn, event_id, stand_id)
+        g = _geom(stand)
+        if not (0 <= col_index < g.cols):
+            raise ValidationError("หลักอยู่นอกแสตน")
+        blocked = _blocked(stand)
+        rosters = {}
+        for r in await conn.fetch(
+            f"SELECT {_ROSTER_VIEW_COLS} FROM seat_rosters"
+            " WHERE stand_id = $1 AND event_id = $2 AND deleted_at IS NULL AND col_index = $3",
+            stand_id, event_id, col_index,
+        ):
+            rosters[r["row_index"]] = r
+        # bottom_to_top: row 0 = แถวล่างสุด ⇒ ไล่ลงมาคือ row_index มาก → น้อย
+        row_order = range(g.rows - 1, -1, -1) if g.row_direction == "bottom_to_top" else range(g.rows)
+        out = []
+        for row_index in row_order:
+            _, sl = seat_labels(row_index, col_index, g, stand["row_label_style"], stand["col_label_style"],
+                                stand["row_label_prefix"], stand["col_label_prefix"])
+            r = rosters.get(row_index)
+            out.append({
+                "row_index": row_index,
+                "seat_label": sl,
+                "is_blocked": is_blocked(row_index, col_index, blocked),
+                "roster": None if r is None else _roster_view(r),
+            })
+    return out
+
+
 async def row_seats(pool: asyncpg.Pool, actor_id: int, event_id: int, stand_id: int, row_index: int) -> list:
     """ทุกตำแหน่งในแถวนั้นเรียงตาม col_index — col_index / seat_label / is_blocked / roster|null."""
     async with pool.acquire() as conn:
