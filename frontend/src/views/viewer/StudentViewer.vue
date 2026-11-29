@@ -13,16 +13,19 @@ import { useRoute, useRouter } from 'vue-router'
 import CueList from '@/components/viewer/CueList.vue'
 import FocusMode from '@/components/viewer/FocusMode.vue'
 import StagingBanner from '@/components/StagingBanner.vue'
+import { roleLabel } from '@/constants/roles'
 import { errorMessage } from '@/lib/format'
-import { getLastSlug, setLastSlug, cacheKeys } from '@/services/publicCache'
+import { setLastSlug, cacheKeys } from '@/services/publicCache'
 import { checkVersion, loadMySeat, subscribeLive, fetchMyEvents } from '@/services/publicApi'
+import { useAuthStore } from '@/stores/auth'
 import type { MyEvent, PublicSeat, ViewerMeta } from '@/types/public'
 
 const route = useRoute()
 const router = useRouter()
+const authStore = useAuthStore()
 
-const slug = ref(String(route.params.slug ?? '').trim() || getLastSlug() || '')
-const slugInput = ref(slug.value)
+// `/e` = หน้าเลือกงาน (แสดงทุกงานที่เรามีชื่อ) · `/e/:slug` = เปิดโพยเลย (ลิงก์/QR ตรง)
+const slug = ref(String(route.params.slug ?? '').trim())
 const seat = ref<PublicSeat | null>(null)
 const loading = ref(true)
 const error = ref('')
@@ -46,6 +49,8 @@ let noticeTimer: number | null = null
 let onlineHandler: (() => void) | null = null
 
 const hasEvent = computed(() => !!slug.value)
+const accountName = computed(() => authStore.user?.username || '—')
+const accountRole = computed(() => (authStore.role ? roleLabel(authStore.role) : ''))
 const showOfflineBanner = computed(() => offline.value && !!seat.value)
 const viewerMeta = computed<ViewerMeta | null>(() =>
   seat.value ? { name: seat.value.name, published_version: seat.value.published_version } : null,
@@ -172,22 +177,9 @@ async function refreshData(reason?: string): Promise<void> {
 }
 
 async function init(): Promise<void> {
-  // 🏠 Smart Landing — ไม่มี slug → เรียก my-events (student เห็นงานตัวเอง · admin อยู่ /admin อยู่แล้ว)
+  // 🏠 ไม่มี slug → แสดง "ทุกงานที่มีชื่อของเรา" ให้กดเข้าไปดูเอง (ไม่ถามรหัสงาน)
   if (!slug.value) {
-    loading.value = true
-    try {
-      const events = await fetchMyEvents()
-      myEvents.value = events
-      const [first] = events
-      if (events.length === 1 && first) {
-        router.replace('/e/' + first.slug)
-        return
-      }
-    } catch {
-      myEvents.value = []
-    } finally {
-      loading.value = false
-    }
+    await loadLanding()
     return
   }
   setLastSlug(slug.value)
@@ -203,6 +195,22 @@ async function init(): Promise<void> {
   }
 }
 
+async function loadLanding(): Promise<void> {
+  loading.value = true
+  try {
+    myEvents.value = await fetchMyEvents()
+  } catch {
+    myEvents.value = []
+  } finally {
+    loading.value = false
+  }
+}
+
+function openMyEvent(ev: MyEvent): void {
+  if (!ev.is_open) return
+  void router.replace(`/e/${ev.slug}`)
+}
+
 async function tickVersion(): Promise<void> {
   if (!slug.value || !seat.value) return
   const version = await checkVersion(slug.value)
@@ -211,14 +219,19 @@ async function tickVersion(): Promise<void> {
   }
 }
 
-function openSlug(): void {
-  const value = slugInput.value.trim().toLowerCase()
-  if (!value) return
-  slug.value = value
-}
+// URL เปลี่ยน (เช่นกดงานจากหน้าเลือก หรือ back ของเบราว์เซอร์) → sync slug
+watch(
+  () => route.params.slug,
+  (value) => {
+    const next = String(value ?? '').trim()
+    if (next !== slug.value) slug.value = next
+  },
+)
 
 watch(slug, () => {
   seat.value = null
+  seatError.value = ''
+  myEvents.value = null
   view.value = 'list'
   void init()
 })
@@ -249,49 +262,67 @@ onUnmounted(() => {
     <!-- ⚠️ แถบเตือน Staging — เฉพาะหน้าแรก (ไม่มี slug) ไม่ทับโหมดดูโพย -->
     <StagingBanner v-if="!hasEvent" />
 
-    <!-- ไม่มี slug: Smart Landing — เลือกงานจาก my-events / แจ้งไม่มีรายชื่อ -->
-    <div v-if="!hasEvent" class="mx-auto flex min-h-[100dvh] max-w-md flex-col items-center justify-center px-5 py-8">
-      <div class="grid h-16 w-16 place-items-center rounded-2xl bg-brand font-display text-3xl font-extrabold text-white">P</div>
-      <h1 class="mt-4 font-display text-title-l font-bold text-ink-1">Pixel Stand</h1>
+    <!-- ไม่มี slug: แสดงทุกงานที่มีชื่อของเรา — กดงานเดียวเข้าไปดูโพยของตัวเอง -->
+    <div v-if="!hasEvent" class="mx-auto flex min-h-[100dvh] w-full max-w-md flex-col px-5 py-8">
+      <div class="flex items-center gap-3">
+        <div class="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-brand font-display text-2xl font-extrabold text-white">P</div>
+        <div class="min-w-0">
+          <h1 class="font-display text-title-l font-bold text-ink-1">Pixel Stand</h1>
+          <p class="truncate text-caption text-ink-2">แปรอักษร · โพยของฉัน</p>
+        </div>
+      </div>
 
-      <p v-if="loading" class="mt-4 text-body text-ink-2">กำลังโหลดงานของคุณ…</p>
+      <p v-if="loading" class="mt-6 text-body text-ink-2">กำลังโหลดงานของคุณ…</p>
 
-      <div v-else-if="myEvents && myEvents.length > 1" class="mt-5 w-full space-y-3 text-left">
-        <p class="text-caption font-semibold text-ink-2">เลือกงานของคุณ</p>
+      <div v-else-if="myEvents && myEvents.length > 0" class="mt-5 w-full space-y-3">
+        <p class="text-caption font-semibold text-ink-2">งานที่คุณมีชื่ออยู่ ({{ myEvents.length }})</p>
         <button
           v-for="ev in myEvents"
           :key="ev.slug"
           type="button"
-          class="w-full rounded-card border border-line bg-surface p-4 text-left transition-colors hover:border-brand"
-          @click="router.replace('/e/' + ev.slug)"
+          class="flex w-full items-center gap-3 rounded-card border border-line bg-surface p-4 text-left transition-colors"
+          :class="ev.is_open ? 'hover:border-brand active:bg-brand-tint/40' : 'opacity-80'"
+          :disabled="!ev.is_open"
+          @click="openMyEvent(ev)"
         >
-          <div class="font-semibold text-ink-1">{{ ev.name }}</div>
-          <div class="mt-0.5 text-caption text-ink-2">
-            <span v-if="ev.row_label">แถว {{ ev.row_label }} · ที่นั่ง {{ ev.seat_label }}</span>
-            <span v-if="ev.event_date"> · {{ ev.event_date }}</span>
-          </div>
+          <span class="min-w-0 flex-1">
+            <span class="block truncate font-semibold text-ink-1">{{ ev.name }}</span>
+            <span class="mt-0.5 block text-caption text-ink-2">
+              <span v-if="ev.row_label">แถว {{ ev.row_label }} · ที่นั่ง {{ ev.seat_label }}</span>
+              <span v-if="ev.event_date"> · {{ ev.event_date }}</span>
+            </span>
+            <span
+              v-if="!ev.is_open"
+              class="mt-1.5 inline-flex rounded-full border border-warn/30 bg-warn-soft px-2 py-0.5 text-[11px] font-semibold text-warn"
+            >
+              รอผู้ดูแลเผยแพร่
+            </span>
+          </span>
+          <i
+            :class="ev.is_open ? 'bi bi-chevron-right text-ink-3' : 'bi bi-lock text-ink-3'"
+            class="shrink-0 text-lg"
+            aria-hidden="true"
+          />
         </button>
       </div>
 
-      <template v-else-if="myEvents && myEvents.length === 0">
-        <p class="mt-4 max-w-xs text-body text-ink-2">
-          ยังไม่มีรายชื่อที่นั่งแปรอักษรของคุณในระบบ
+      <div v-else class="mt-6 w-full rounded-card border border-line bg-surface p-4">
+        <p class="font-semibold text-ink-1">ยังไม่พบงานที่มีชื่อของคุณ</p>
+        <p class="mt-1 text-caption leading-relaxed text-ink-2">
+          ระบบจับคู่บัญชีด้วย <b>รหัส PIRIvoice</b> หรือ <b>รหัสนักเรียน</b> ที่ผู้ดูแลนำเข้าในรายชื่อของงาน
+          — ตรวจว่ารหัสในไฟล์รายชื่อตรงกับบัญชีนี้ และงานถูกเผยแพร่แล้ว
         </p>
-        <p class="mt-1 text-caption text-ink-3">
-          ถ้าคิดว่าน่าจะมีชื่อ กรุณาติดต่อผู้ดูแลงานแปรอักษร
+        <p class="mt-2 text-caption text-ink-3">
+          บัญชีที่ลงชื่ออยู่: <b>@{{ accountName }}</b><span v-if="accountRole"> · {{ accountRole }}</span>
         </p>
-      </template>
-
-      <form class="mt-6 flex w-full gap-2" @submit.prevent="openSlug">
-        <input
-          v-model="slugInput"
-          placeholder="รหัสงาน เช่น sport69"
-          class="h-11 min-w-0 flex-1 rounded-control border border-line bg-surface px-3 text-body"
-        />
-        <button class="h-11 shrink-0 rounded-control bg-brand px-4 text-sm font-semibold text-white" type="submit">
-          เปิด
+        <button
+          type="button"
+          class="mt-3 h-11 w-full rounded-control border border-line text-sm font-semibold text-ink-2 hover:border-brand"
+          @click="loadLanding"
+        >
+          ตรวจอีกครั้ง
         </button>
-      </form>
+      </div>
     </div>
 
     <!-- กำลังโหลด -->
@@ -311,7 +342,7 @@ onUnmounted(() => {
       <button class="mt-4 h-11 rounded-control bg-brand px-5 text-sm font-bold text-white" @click="loadSeat">
         ลองใหม่
       </button>
-      <button class="mt-2 text-sm text-ink-2 hover:text-brand" @click="slug = ''">กลับหน้าแรก</button>
+      <button class="mt-2 h-11 text-sm text-ink-2 hover:text-brand" @click="router.replace('/e')">กลับหน้าแรก</button>
     </div>
 
     <template v-else-if="viewerMeta">

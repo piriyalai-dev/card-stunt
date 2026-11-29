@@ -24,6 +24,12 @@ export const meta = {
   live: { stunt_id: 101, stunt_index: 0, total: 2, is_active: false, published_version: 3 },
 }
 
+/** หน้าเลือกงาน `/e` — ทุกงานที่บัญชีนี้มีชื่อ (is_open=false = ยังไม่เผยแพร่) */
+export const myEvents = [
+  { slug: 'sport69', name: 'กีฬาสี 69 — โซนกลาง', event_date: '2026-11-27', row_label: 'A', seat_label: '1', is_open: true },
+  { slug: 'sport70', name: 'กีฬาสี 70 — โซนเหนือ', event_date: '2026-12-10', row_label: 'C', seat_label: '4', is_open: false },
+]
+
 export const seat = {
   slug: 'sport69',
   name: 'กีฬาสี 69 — โซนกลาง',
@@ -181,6 +187,8 @@ export async function mockPublicApi(page: Page): Promise<void> {
     if (method === 'GET' && path === '/api/v1/auth/me') return fulfillJson(route, authUser)
     // โพยที่นั่งตัวเอง (auth'd) — แทน claim เดิม
     if (method === 'GET' && path.endsWith('/my-seat')) return fulfillJson(route, seat)
+    // /e (ไม่มี slug) — รายการงานทั้งหมดที่บัญชีนี้มีชื่อ
+    if (method === 'GET' && path === '/api/v1/viewer/my-events') return fulfillJson(route, myEvents)
     if (path.endsWith('/meta')) return fulfillJson(route, meta)
     if (path.endsWith('/version')) {
       return fulfillJson(route, { published_version: 3, updated_at: now })
