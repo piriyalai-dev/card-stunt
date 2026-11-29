@@ -22,3 +22,4 @@ class UserOut(BaseModel):
     is_admin: bool = False
     permissions: List[str] = []
     must_change_password: bool = False
+    pirivoice_user_id: Optional[int] = None

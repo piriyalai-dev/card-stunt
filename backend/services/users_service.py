@@ -17,6 +17,7 @@ def _row_to_out(row) -> dict:
         "is_admin": get_role_is_admin(row["role"]),
         "permissions": get_role_permissions(row["role"]),
         "must_change_password": bool(row["must_change_password"]),
+        "pirivoice_user_id": row["pirivoice_user_id"],
     }
 
 
@@ -24,7 +25,7 @@ async def list_users(pool: asyncpg.Pool, user_id: int) -> list:
     async with pool.acquire() as conn:
         await require_permission(conn, user_id, "MANAGE_USERS")
         rows = await conn.fetch(
-            "SELECT id, username, display_name, role, must_change_password"
+            "SELECT id, username, display_name, role, must_change_password, pirivoice_user_id"
             " FROM users WHERE deleted_at IS NULL ORDER BY id"
         )
     return [_row_to_out(r) for r in rows]
@@ -89,7 +90,7 @@ async def update_user(pool: asyncpg.Pool, actor_id: int, user_id: int, data: dic
                 old_values={"role": row["role"]}, new_values=data,
             )
             updated = await conn.fetchrow(
-                "SELECT id, username, display_name, role, must_change_password"
+                "SELECT id, username, display_name, role, must_change_password, pirivoice_user_id"
                 " FROM users WHERE id = $1", user_id,
             )
     return _row_to_out(updated)

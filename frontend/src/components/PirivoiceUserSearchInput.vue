@@ -77,7 +77,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="relative">
+  <div>
     <input
       v-model="query"
       type="text"
@@ -90,8 +90,8 @@ onUnmounted(() => {
       พิมพ์ชื่อ ชื่อเล่น หรือรหัสอย่างน้อย 2 ตัวอักษร
     </p>
 
-    <!-- dropdown ผลลัพธ์ -->
-    <div v-if="open" class="absolute left-0 right-0 top-full z-30 mt-1 max-h-72 overflow-y-auto rounded-control border border-line bg-surface shadow-sheet">
+    <!-- ผลลัพธ์ inline — อยู่ใน flow ไม่ลอยทะลุกล่อง · overflow-y-auto ภายใน -->
+    <div v-if="open" class="mt-1 max-h-72 overflow-y-auto divide-y divide-line rounded-control border border-line bg-surface">
       <div v-if="loading" class="px-3 py-3 text-center text-caption text-ink-3">กำลังค้นหา…</div>
       <div v-else-if="error" class="px-3 py-3 text-center text-caption text-danger">{{ error }}</div>
       <div v-else-if="items.length === 0" class="px-3 py-3 text-center text-caption text-ink-3">ไม่พบผู้ใช้</div>

@@ -284,6 +284,7 @@ export interface UserOut {
   is_admin: boolean
   permissions: string[]
   must_change_password: boolean
+  pirivoice_user_id: number | null
 }
 
 export interface UserCreate {

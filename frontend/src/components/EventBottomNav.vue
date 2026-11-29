@@ -17,13 +17,13 @@ const props = defineProps<{ eventId: number }>()
 const route = useRoute()
 const authStore = useAuthStore()
 
+// 5 แท็บหลัก — "รายชื่อ & ส่งออก" ย้ายไปเมนู ⋮ (top bar) แล้ว
 const ITEMS = [
   { name: 'event-overview', label: 'ภาพรวม', icon: 'bi-house-door', permission: null },
   { name: 'event-stands', label: 'แสตน', icon: 'bi-grid-3x3-gap', permission: 'MANAGE_STANDS' },
   { name: 'event-palettes', label: 'ชุดสี', icon: 'bi-palette', permission: 'MANAGE_PALETTES' },
   { name: 'event-stunts', label: 'ฉาก', icon: 'bi-easel2', permission: 'MANAGE_STUNTS' },
   { name: 'event-live', label: 'คิวสด', icon: 'bi-broadcast', permission: 'CONTROL_LIVE' },
-  { name: 'event-exports', label: 'ส่งออก', icon: 'bi-file-earmark-arrow-down', permission: 'EXPORT' },
 ] as const
 
 const items = computed(() =>
