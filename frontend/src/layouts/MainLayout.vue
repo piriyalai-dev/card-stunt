@@ -37,7 +37,7 @@ function goBackToPirivoice() {
 </script>
 
 <template>
-  <div class="flex h-[100dvh] overflow-hidden bg-canvas font-sans text-ink-1">
+  <div class="flex h-[100dvh] overflow-hidden overscroll-none bg-canvas font-sans text-ink-1">
     <!-- sidebar (desktop) -->
     <aside class="hidden lg:flex lg:w-64 shrink-0 flex-col border-r border-line bg-surface">
       <div class="flex items-center gap-2.5 h-16 px-5 border-b border-line">
@@ -78,7 +78,8 @@ function goBackToPirivoice() {
         <button class="ml-auto text-sm text-ink-2 hover:text-brand" @click="handleLogout">ออกจากระบบ</button>
       </header>
 
-      <main class="flex-1 overflow-y-auto">
+      <!-- overscroll-contain: กัน scroll ทะลุไปทั้งหน้า (mobile) — layout/browser bar ไม่ขยับ -->
+      <main class="flex-1 overflow-y-auto overscroll-contain">
         <div class="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 lg:px-8">
           <RouterView />
         </div>

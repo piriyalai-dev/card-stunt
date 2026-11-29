@@ -23,9 +23,18 @@ h5 {
   font-family: 'Anuphan', 'Noto Sans Thai', Tahoma, Arial, system-ui, -apple-system, sans-serif;
 }
 
+html,
+body {
+  /* 📱 กัน overscroll/rubber-band ทะลุทั้งหน้า — layout ไม่ถูกดันขึ้น และ browser bar ไม่ค้าง */
+  overscroll-behavior-y: none;
+}
+
 body {
   margin: 0;
+  /* ใช้ 100dvh ไม่ใช่ 100vh: 100vh บนมือถือสูงกว่า viewport จริง (รวม toolbar)
+     ⇒ เกิดพื้นที่เลื่อนเกินนิดเดียว = ต้นเหตุ overscroll ตอนเลื่อนสุดจอ */
   min-height: 100vh;
+  min-height: 100dvh;
   /* ใช้ font-sans จาก Tailwind config (Noto Sans Thai) + anti-aliasing ตัวหนังสือเรียบ */
   @apply font-sans antialiased;
 }
