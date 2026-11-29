@@ -23,6 +23,27 @@ test('ผู้ชม: โพย → โฟกัส → ฉากถัดไ�
   await expect(page.getByTestId('next-cue')).toContainText('01 (แดงสด)')
 })
 
+test('ผู้ชม: ไม่มีชื่อใน roster (403) → แสดงข้อความ ไม่จอขาว', async ({ page }) => {
+  // route ที่ลงทะเบียนทีหลังจะชนะ mockPublicApi ของ beforeEach
+  await page.route('**/my-seat', (route) =>
+    route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ detail: 'NOT_IN_ROSTER' }) }),
+  )
+  await page.goto('/e/sport69')
+
+  await expect(page.getByRole('heading', { name: 'ยังเห็นโพยไม่ได้' })).toBeVisible()
+  await expect(page.getByText(/ยังไม่มีชื่อในรายชื่อที่นั่ง/)).toBeVisible()
+})
+
+test('ผู้ชม: งานยังไม่เผยแพร่ (404) → บอกให้ผู้ดูแลเผยแพร่ก่อน', async ({ page }) => {
+  await page.route('**/my-seat', (route) =>
+    route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ detail: 'event ยังไม่เผยแพร่' }) }),
+  )
+  await page.goto('/e/sport69')
+
+  await expect(page.getByRole('heading', { name: 'ยังเห็นโพยไม่ได้' })).toBeVisible()
+  await expect(page.getByText(/ยังไม่เปิดให้ผู้ชม/)).toBeVisible()
+})
+
 test('ผู้ชม: ออฟไลน์แล้วยังเปิดโพยจาก cache ได้', async ({ page }) => {
   await page.goto('/e/sport69')
   await expect(page.getByRole('heading', { name: 'แถว A · ที่นั่ง 1' })).toBeVisible()

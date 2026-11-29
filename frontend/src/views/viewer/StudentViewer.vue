@@ -51,6 +51,22 @@ const viewerMeta = computed<ViewerMeta | null>(() =>
   seat.value ? { name: seat.value.name, published_version: seat.value.published_version } : null,
 )
 
+// แปลง error ของ my-seat เป็นข้อความที่นักเรียนเข้าใจ (raw จาก API เป็นรหัส/อังกฤษ)
+const seatErrorText = computed(() => {
+  const raw = seatError.value
+  if (!raw) return ''
+  if (raw.includes('NOT_IN_ROSTER')) {
+    return 'บัญชีนี้ยังไม่มีชื่อในรายชื่อที่นั่งของงานนี้ — หรือผู้ดูแลยังไม่เพิ่มชื่อ / ยังไม่เผยแพร่งาน'
+  }
+  if (raw.includes('ยังไม่เผยแพร่') || raw.toLowerCase().includes('not published')) {
+    return 'งานนี้ยังไม่เปิดให้ผู้ชม — ผู้ดูแลต้องกด “เผยแพร่” และเปิดให้ผู้ชมเข้าดูก่อน'
+  }
+  if (raw.includes('ไม่พบ event') || raw.toLowerCase().includes('not found')) {
+    return 'ไม่พบงานนี้ — ตรวจรหัสงานอีกครั้ง'
+  }
+  return raw
+})
+
 function showNotice(text: string): void {
   notice.value = text
   if (noticeTimer) window.clearTimeout(noticeTimer)
@@ -285,18 +301,20 @@ onUnmounted(() => {
       <p class="mt-3 text-center text-caption text-ink-3">กำลังโหลดโพย…</p>
     </div>
 
-    <!-- error ระดับงาน -->
-    <div v-else-if="error && !seat" class="mx-auto flex min-h-[100dvh] max-w-md flex-col items-center justify-center px-5 text-center">
-      <i class="bi bi-wifi-off text-4xl text-ink-3" aria-hidden="true" />
-      <h1 class="mt-3 font-display text-title-m font-bold text-ink-1">เปิดงานไม่ได้</h1>
-      <p class="mt-1 text-body text-ink-2">{{ error }}</p>
-      <button class="mt-4 h-11 rounded-control bg-brand px-5 text-sm font-bold text-white" @click="refreshData('ลองโหลดใหม่แล้ว')">
+    <!-- ⚠️ ไม่มี seat (403 NOT_IN_ROSTER / 404 ยังไม่เผยแพร่ / network) — ต้องมี branch นี้ ไม่งั้นจอขาว -->
+    <div v-else-if="!seat" class="mx-auto flex min-h-[100dvh] max-w-md flex-col items-center justify-center px-5 text-center">
+      <i :class="seatError ? 'bi bi-person-x' : 'bi bi-wifi-off'" class="text-4xl text-ink-3" aria-hidden="true" />
+      <h1 class="mt-3 font-display text-title-m font-bold text-ink-1">
+        {{ seatError ? 'ยังเห็นโพยไม่ได้' : 'เปิดงานไม่ได้' }}
+      </h1>
+      <p class="mt-1 text-body text-ink-2">{{ seatErrorText || error || 'ไม่พบข้อมูลที่นั่ง' }}</p>
+      <button class="mt-4 h-11 rounded-control bg-brand px-5 text-sm font-bold text-white" @click="loadSeat">
         ลองใหม่
       </button>
-      <button class="mt-2 text-sm text-ink-2 hover:text-brand" @click="slug = ''">เปลี่ยนรหัสงาน</button>
+      <button class="mt-2 text-sm text-ink-2 hover:text-brand" @click="slug = ''">กลับหน้าแรก</button>
     </div>
 
-    <template v-else-if="seat && viewerMeta">
+    <template v-else-if="viewerMeta">
       <!-- แบนเนอร์สถานะ -->
       <div v-if="showOfflineBanner" class="sticky top-0 z-30 bg-warn-soft px-4 py-2 text-center text-caption font-semibold text-warn">
         กำลังใช้ข้อมูลออฟไลน์{{ savedAt ? ` (บันทึก ${savedAtText(savedAt)})` : '' }} —
@@ -306,18 +324,8 @@ onUnmounted(() => {
         {{ notice }}
       </div>
 
-      <!-- ไม่มีที่นั่งของตัวเองในงานนี้ -->
-      <div v-if="seatError && !seat" class="mx-auto flex max-w-md flex-col items-center justify-center px-5 py-16 text-center">
-        <i class="bi bi-person-x text-4xl text-ink-3" aria-hidden="true" />
-        <h1 class="mt-3 font-display text-title-m font-bold text-ink-1">ไม่พบที่นั่งของคุณ</h1>
-        <p class="mt-1 text-body text-ink-2">{{ seatError }}</p>
-        <button class="mt-4 h-11 rounded-control bg-brand px-5 text-sm font-bold text-white" @click="loadSeat">
-          ลองใหม่
-        </button>
-      </div>
-
       <!-- สวิตช์ปิด Live Sync ชั่วคราว -->
-      <div v-else class="mx-auto flex max-w-2xl items-center justify-end gap-2 px-4 pt-3">
+      <div class="mx-auto flex max-w-2xl items-center justify-end gap-2 px-4 pt-3">
         <span class="text-caption text-ink-3">ติดตามคิวสด</span>
         <button
           type="button"
