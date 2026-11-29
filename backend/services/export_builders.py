@@ -121,7 +121,7 @@ def seat_records(event: dict, stands: list[dict], palettes: list[dict],
                     continue
                 row_label, seat_label = seat_labels(
                     r, c, g,
-                    stand.get("row_label_style", "numeric"), stand.get("col_label_style", "alpha"),
+                    stand.get("row_label_style", "alpha"), stand.get("col_label_style", "numeric"),
                     stand.get("row_label_prefix", ""), stand.get("col_label_prefix", ""),
                 )
                 student = roster_index.get((int(stand["id"]), r, c))
