@@ -151,6 +151,16 @@ select:focus {
   .chip-row::-webkit-scrollbar {
     display: none;
   }
+
+  /* ↔️ ซ่อน scrollbar แบบทั่วไป — ใช้กับแถบเลื่อนแนวนอนอื่น ๆ (filter pills, tool dock)
+     ที่อยากให้เลื่อนได้แต่ไม่โชว์แถบ (พฤติกรรมเดียวกับ `.chip-row` แต่ไม่บังคับ `-mx-4 px-4`) */
+  .no-scrollbar {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 /* 📱 iOS Safari: ป้องกัน auto-zoom ตอนแตะช่องกรอก (ต้อง font-size ≥ 16px บนมือถือ)

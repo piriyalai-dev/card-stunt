@@ -3,10 +3,13 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import { useRoute, useRouter } from 'vue-router'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
+import AppDropdown from '@/components/ui/AppDropdown.vue'
 import AppEmptyState from '@/components/ui/AppEmptyState.vue'
+import AppSheet from '@/components/ui/AppSheet.vue'
 import IconButton from '@/components/ui/IconButton.vue'
 import StudioCanvas from '@/components/studio/StudioCanvas.vue'
 import type { CanvasCellEvent } from '@/components/studio/types'
+import type { DropdownItem } from '@/components/ui/types'
 import { cellToSeat, geometryOf, labelStyleOf, seatLabels } from '@/lib/geometry'
 import { errorMessage, formatDateTime, formatNumber } from '@/lib/format'
 import {
@@ -96,6 +99,14 @@ const brushSize = ref(1)
 const selectedColorId = ref<number | null>(null)
 const showGrid = ref(true)
 const distanceMode = ref(false)
+/** โหมดเลื่อนผัง (✋) — สลับกับโหมดวาด (🖌) บนมือถือ · ส่งเป็น `pan-mode` ให้ StudioCanvas */
+const panMode = ref(false)
+/** แผ่น inspector บนมือถือ (ภาพอ้างอิง / จำนวนช่อง / ข้อความ / ประวัติ) */
+const inspectorOpen = ref(false)
+/** ป๊อปอัปที่เปิดอยู่ในแถบเครื่องมือล่าง (mobile) */
+type DockPopover = 'size' | 'shapes' | 'move' | null
+const dockPopover = ref<DockPopover>(null)
+const dockRef = ref<HTMLElement | null>(null)
 
 const hoverCell = ref<{ x: number; y: number; inside: boolean } | null>(null)
 
@@ -278,12 +289,14 @@ onMounted(() => {
   void load()
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('beforeunload', onBeforeUnload)
+  document.addEventListener('pointerdown', onDocPointerDown)
 })
 
 onBeforeUnmount(() => {
   if (dirty.value) persistDraft()
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('beforeunload', onBeforeUnload)
+  document.removeEventListener('pointerdown', onDocPointerDown)
   if (draftTimer) window.clearTimeout(draftTimer)
   if (referenceUrl.value) URL.revokeObjectURL(referenceUrl.value)
 })
@@ -1070,6 +1083,10 @@ function onKeyDown(event: KeyboardEvent) {
     return
   }
   if (event.key === 'Escape') {
+    if (dockPopover.value) {
+      dockPopover.value = null
+      return
+    }
     clearSelection()
     return
   }
@@ -1093,7 +1110,7 @@ function onKeyDown(event: KeyboardEvent) {
     return
   }
   if (key === 't') {
-    showTextPanel.value = true
+    openTextPanel()
     return
   }
   if (key === '0') {
@@ -1126,7 +1143,11 @@ function onBeforeUnload(event: BeforeUnloadEvent) {
 
 function backToStunts() {
   if (dirty.value) persistDraft()
-  if (!stunt.value) return
+  if (!stunt.value) {
+    // โหลดไม่สำเร็จ (ไม่มี event_id) → ถอยกลับ home แทนการติดค้างในหน้าล็อก
+    void router.push({ name: 'admin-home' })
+    return
+  }
   void router.push({ name: 'event-stunts', params: { eventId: stunt.value.event_id } })
 }
 
@@ -1142,344 +1163,491 @@ function setTool(next: Tool) {
     preview.value = null
   }
 }
+
+/** เลือกเครื่องมือจากแถบเครื่องมือล่าง (mobile) — ปิดป๊อปอัปที่ค้างอยู่ด้วย */
+function pickTool(next: Tool) {
+  setTool(next)
+  dockPopover.value = null
+}
+
+/** เมนู `⋮` ของหัวแถบ — action รองที่ไม่ควรเป็นปุ่มถาวรในแถบสูง 52px */
+const studioMenu = computed<DropdownItem[]>(() => [
+  { label: 'แปลงรูป', icon: 'bi-image', onClick: openConverter },
+  { label: 'ส่งออก PNG', icon: 'bi-download', onClick: downloadPng },
+  { label: 'ข้อมูลกริด', icon: 'bi-info-circle', onClick: showGridInfo },
+  { label: 'ล้างทั้งผัง', icon: 'bi-trash3', danger: true, onClick: clearGrid },
+])
+
+/** แสดงข้อมูลกริด (ขนาด + จำนวนช่องว่าง) ในแบนเนอร์ข้อความ — dims โชว์ในหัวแถบอยู่แล้ว */
+function showGridInfo(): void {
+  message.value = `กริด ${gridW.value} × ${gridH.value} = ${formatNumber(totalCells.value)} ช่อง · ว่าง ${formatNumber(emptyCells.value)}`
+}
+
+/** เปิดแผงข้อความ — บนมือถือเปิด inspector sheet ไปด้วย (บน desktop AppSheet ไม่ render) */
+function openTextPanel(): void {
+  showTextPanel.value = true
+  inspectorOpen.value = true
+}
+
+/** ปิดป๊อปอัปของแถบเครื่องมือล่างเมื่อคลิก/แตะข้างนอก */
+function onDocPointerDown(event: PointerEvent): void {
+  if (dockPopover.value && dockRef.value && !dockRef.value.contains(event.target as Node)) {
+    dockPopover.value = null
+  }
+}
 </script>
 
 <template>
-  <div class="space-y-3">
-    <!-- แถบหัว -->
-    <div class="flex flex-wrap items-center gap-2">
-      <AppButton variant="secondary" size="sm" @click="backToStunts">
-        <template #icon><i class="bi bi-arrow-left" aria-hidden="true" /></template>
-        กลับไปฉาก
-      </AppButton>
-      <div class="min-w-0">
-        <h2 class="font-display text-title-m font-bold truncate">
-          Pixel Studio
-          <span v-if="stunt" class="text-ink-2">· {{ stunt.code }} {{ stunt.title }}</span>
-        </h2>
-        <p class="text-caption text-ink-2">
+  <!-- 🎨 เต็มจอแบบล็อก — ไม่มี scrollbar ของหน้า · top bar + stage + dock เรียงใน 100dvh -->
+  <div class="flex h-[100dvh] flex-col overflow-hidden bg-canvas">
+    <!-- แถบหัว slim 52px -->
+    <header class="flex h-[52px] shrink-0 items-center gap-1.5 border-b border-line bg-surface px-2 sm:px-3">
+      <IconButton icon="bi-arrow-left" label="กลับไปฉาก" @click="backToStunts" />
+
+      <div class="min-w-0 flex-1">
+        <div class="flex items-center gap-2">
+          <span class="truncate text-sm font-bold text-ink-1">
+            {{ stunt ? `${stunt.code} ${stunt.title}` : 'Pixel Studio' }}
+          </span>
+          <span
+            v-if="stunt"
+            class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold"
+            :class="stunt.side === 'A' ? 'bg-brand-tint text-brand' : 'bg-canvas text-ink-2'"
+          >
+            ด้าน {{ stunt.side }}
+          </span>
+        </div>
+        <div class="hidden truncate text-[11px] text-ink-2 sm:block">
           {{ gridW }} × {{ gridH }} = {{ formatNumber(totalCells) }} ช่อง
           <span v-if="dirty" class="text-warn">· ยังไม่บันทึก</span>
           <span v-else-if="savedAt" class="text-ok-strong">· บันทึกแล้ว {{ formatDateTime(savedAt) }}</span>
-        </p>
+        </div>
       </div>
 
-      <span
-        v-if="stunt"
-        class="ml-auto inline-flex h-9 items-center rounded-full px-3 text-[12px] font-bold uppercase"
-        :class="stunt.side === 'A' ? 'bg-brand-tint text-brand' : 'bg-canvas text-ink-2'"
-      >
-        ด้าน {{ stunt.side }}
-      </span>
+      <IconButton icon="bi-arrow-counterclockwise" label="Undo (Ctrl+Z)" :disabled="!canUndo" @click="undo" />
+      <IconButton icon="bi-arrow-clockwise" label="Redo (Ctrl+Shift+Z)" :disabled="!canRedo" @click="redo" />
 
       <AppButton size="sm" :loading="saving" :disabled="!canEdit || !dirty" @click="save">
         <template #icon><i class="bi bi-cloud-arrow-up" aria-hidden="true" /></template>
         บันทึก
+        <span v-if="dirty" class="absolute right-1 top-1 h-2 w-2 rounded-full bg-brand ring-2 ring-surface" aria-hidden="true" />
       </AppButton>
-      <AppButton size="sm" variant="secondary" :disabled="!canEdit" @click="downloadPng">
-        <template #icon><i class="bi bi-download" aria-hidden="true" /></template>
-        PNG
-      </AppButton>
+
+      <IconButton icon="bi-sliders" label="ตัวเลือก (ภาพอ้างอิง/จำนวนช่อง/ประวัติ)" class="lg:hidden" @click="inspectorOpen = true" />
+      <AppDropdown :items="studioMenu" label="เมนูเพิ่มเติม" />
+    </header>
+
+    <!-- แบนเนอร์สถานะ (ชั่วคราว — ปรากฏเฉพาะเมื่อมีข้อความ) -->
+    <div v-if="error || message || draftBanner" class="shrink-0 space-y-2 px-3 py-2">
+      <p v-if="error" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">
+        {{ error }}
+      </p>
+      <p v-if="message" class="rounded-control border border-ok-line bg-ok-soft px-3 py-2 text-caption text-ok-strong">
+        {{ message }}
+      </p>
+      <div v-if="draftBanner" class="flex flex-wrap items-center gap-2 rounded-control border border-warn/30 bg-warn-soft px-3 py-2 text-caption text-warn">
+        <i class="bi bi-clock-history" aria-hidden="true" />
+        พบแบบร่างที่ยังไม่บันทึก ({{ formatDateTime(new Date(draftBanner.at).toISOString()) }})
+        <AppButton size="sm" variant="secondary" class="ml-auto" @click="restoreDraft">กู้คืน</AppButton>
+        <AppButton size="sm" variant="text" @click="discardDraft">ทิ้ง</AppButton>
+      </div>
     </div>
 
-    <p v-if="error" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">
-      {{ error }}
-    </p>
-    <p v-if="message" class="rounded-control border border-ok-line bg-ok-soft px-3 py-2 text-caption text-ok-strong">
-      {{ message }}
-    </p>
-
-    <!-- draft ที่ยังไม่บันทึก -->
-    <div
-      v-if="draftBanner"
-      class="flex flex-wrap items-center gap-2 rounded-control border border-warn/30 bg-warn-soft px-3 py-2 text-caption text-warn"
-    >
-      <i class="bi bi-clock-history" aria-hidden="true" />
-      พบแบบร่างที่ยังไม่บันทึก ({{ formatDateTime(new Date(draftBanner.at).toISOString()) }})
-      <AppButton size="sm" variant="secondary" class="ml-auto" @click="restoreDraft">กู้คืน</AppButton>
-      <AppButton size="sm" variant="text" @click="discardDraft">ทิ้ง</AppButton>
+    <!-- กำลังโหลด -->
+    <div v-if="loading" class="flex min-h-0 flex-1 items-center justify-center px-4">
+      <div class="h-72 w-full max-w-2xl rounded-card border border-line bg-surface skeleton-shimmer" />
     </div>
 
-    <div v-if="loading" class="h-72 rounded-card border border-line bg-surface skeleton-shimmer" />
+    <!-- ไม่มีชุดสี -->
+    <div v-else-if="!canEdit" class="flex min-h-0 flex-1 items-center justify-center overflow-y-auto">
+      <AppEmptyState
+        icon="bi-palette"
+        title="ฉากนี้ยังไม่มีชุดสีที่ใช้ได้"
+        description="ไปที่หน้า ภาพรวม → ตั้งค่างาน เพื่อกำหนดชุดสี ด้าน A / ด้าน B ก่อนเปิด Studio"
+      >
+        <AppButton size="sm" @click="backToStunts">กลับไปแก้ไขฉาก</AppButton>
+      </AppEmptyState>
+    </div>
 
-    <AppEmptyState
-      v-else-if="!canEdit"
-      icon="bi-palette"
-      title="ฉากนี้ยังไม่มีชุดสีที่ใช้ได้"
-      description="ไปที่หน้า ภาพรวม → ตั้งค่างาน เพื่อกำหนดชุดสี ด้าน A / ด้าน B ก่อนเปิด Studio"
-    >
-      <AppButton size="sm" @click="backToStunts">กลับไปแก้ไขฉาก</AppButton>
-    </AppEmptyState>
+    <!-- ตัวแก้ไข -->
+    <div v-else class="flex min-h-0 flex-1">
+      <!-- rail เครื่องมือ (desktop) -->
+      <aside class="hidden w-14 shrink-0 flex-col items-center gap-0.5 overflow-y-auto border-r border-line bg-surface py-2 lg:flex">
+        <IconButton
+          v-for="item in TOOLS"
+          :key="item.key"
+          :icon="item.icon"
+          :label="`${item.label} (${item.shortcut})`"
+          :active="tool === item.key"
+          @click="setTool(item.key)"
+        />
+        <span class="my-1 h-px w-6 shrink-0 bg-line" aria-hidden="true" />
+        <IconButton icon="bi-zoom-out" label="ย่อ ( - )" @click="canvasRef?.zoomBy(1 / 1.2)" />
+        <IconButton icon="bi-zoom-in" label="ขยาย ( + )" @click="canvasRef?.zoomBy(1.2)" />
+        <IconButton icon="bi-arrows-fullscreen" label="พอดีจอ (0)" @click="canvasRef?.fit()" />
+        <IconButton icon="bi-grid-3x3" label="แสดง/ซ่อนกริด" :active="showGrid" @click="showGrid = !showGrid" />
+        <IconButton icon="bi-binoculars" label="ทดสอบมองไกล (P)" :active="distanceMode" @click="distanceMode = !distanceMode" />
+      </aside>
 
-    <template v-else>
-      <!-- แถบเครื่องมือ -->
-      <AppCard :padded="true">
-        <div class="flex flex-wrap items-center gap-1.5">
-          <IconButton
-            v-for="item in TOOLS"
-            :key="item.key"
-            :icon="item.icon"
-            :label="`${item.label} (${item.shortcut})`"
-            :active="tool === item.key"
-            @click="setTool(item.key)"
+      <!-- เวทีกลาง + dock (mobile) -->
+      <div class="flex min-w-0 flex-1 flex-col">
+        <div class="relative min-h-0 flex-1 overflow-hidden bg-canvas">
+          <StudioCanvas
+            ref="canvasRef"
+            :grid="currentGrid()"
+            :revision="revision"
+            :width="gridW"
+            :height="gridH"
+            :lookup="lookup"
+            :geometry="displayGeometry"
+            :labels="labelsSpec"
+            :blocked="blocked"
+            :show-grid="showGrid"
+            :distance-mode="distanceMode"
+            :pan-mode="panMode"
+            :reference="referenceImage"
+            :show-reference="showReference"
+            :reference-opacity="referenceOpacity"
+            :preview="preview"
+            :preview-hex="previewHex"
+            :selection="tool === 'select' ? selection : null"
+            @cell-down="onCellDown"
+            @cell-move="onCellMove"
+            @cell-up="onCellUp"
+            @hover="hoverCell = $event"
           />
-          <span class="mx-1 h-6 w-px bg-line" aria-hidden="true" />
-          <label class="flex items-center gap-1.5 text-caption text-ink-2">
-            ขนาด
-            <select v-model.number="brushSize" class="field !w-16 !py-1.5">
-              <option v-for="n in 8" :key="n" :value="n">{{ n }}</option>
-            </select>
-          </label>
-          <span class="mx-1 h-6 w-px bg-line" aria-hidden="true" />
-          <IconButton icon="bi-arrow-counterclockwise" label="Undo (Ctrl+Z)" :disabled="!canUndo" @click="undo" />
-          <IconButton icon="bi-arrow-clockwise" label="Redo (Ctrl+Shift+Z)" :disabled="!canRedo" @click="redo" />
-          <span class="mx-1 h-6 w-px bg-line" aria-hidden="true" />
-          <IconButton icon="bi-arrow-up" label="เลื่อนทั้งแผ่นขึ้น (ลูกศร)" @click="shift(0, -1)" />
-          <IconButton icon="bi-arrow-down" label="เลื่อนทั้งแผ่นลง" @click="shift(0, 1)" />
-          <IconButton icon="bi-arrow-left" label="เลื่อนทั้งแผ่นซ้าย" @click="shift(-1, 0)" />
-          <IconButton icon="bi-arrow-right" label="เลื่อนทั้งแผ่นขวา" @click="shift(1, 0)" />
-          <span class="mx-1 h-6 w-px bg-line" aria-hidden="true" />
-          <IconButton icon="bi-zoom-out" label="ย่อ (ลูกศร -)" @click="canvasRef?.zoomBy(1 / 1.2)" />
-          <IconButton icon="bi-zoom-in" label="ขยาย (ลูกศร +)" @click="canvasRef?.zoomBy(1.2)" />
-          <IconButton icon="bi-arrows-fullscreen" label="พอดีจอ (0)" @click="canvasRef?.fit()" />
-          <IconButton
-            icon="bi-grid-3x3"
-            label="แสดง/ซ่อนกริด"
-            :active="showGrid"
-            @click="showGrid = !showGrid"
-          />
-          <IconButton
-            icon="bi-binoculars"
-            label="ทดสอบมองไกล (P)"
-            :active="distanceMode"
-            @click="distanceMode = !distanceMode"
-          />
-          <IconButton icon="bi-fonts" label="เพิ่มข้อความ (T)" @click="showTextPanel = !showTextPanel" />
-          <span class="mx-1 h-6 w-px bg-line" aria-hidden="true" />
-          <IconButton
-            icon="bi-clipboard"
-            label="คัดลอกที่เลือก (Ctrl+C)"
-            :disabled="!selection"
-            @click="copySelection"
-          />
-          <IconButton
-            icon="bi-scissors"
-            label="ตัดที่เลือก (Ctrl+X)"
-            :disabled="!selection"
-            @click="cutSelection"
-          />
-          <IconButton
-            icon="bi-clipboard-plus"
-            label="วาง (Ctrl+V)"
-            :disabled="!clipboard"
-            @click="pasteClipboard"
-          />
-          <IconButton
-            icon="bi-x-square"
-            label="ลบที่เลือก (Delete)"
-            :disabled="!selection"
-            @click="deleteSelection"
-          />
-          <span class="mx-1 h-6 w-px bg-line" aria-hidden="true" />
-          <IconButton icon="bi-magic" label="ลบจุดเดี่ยว" @click="runDespeckle" />
-          <IconButton icon="bi-trash3" label="ล้างทั้งแผ่น" danger @click="clearGrid" />
-          <AppButton size="sm" variant="secondary" class="ml-auto" @click="openConverter">
-            <template #icon><i class="bi bi-image" aria-hidden="true" /></template>
-            แปลงรูป
-          </AppButton>
-        </div>
-      </AppCard>
 
-      <div class="grid gap-3 lg:grid-cols-[minmax(0,1fr)_300px]">
-        <!-- canvas -->
-        <AppCard :padded="false" class="overflow-hidden">
-          <div class="h-[58vh] min-h-[340px]">
-            <StudioCanvas
-              ref="canvasRef"
-              :grid="currentGrid()"
-              :revision="revision"
-              :width="gridW"
-              :height="gridH"
-              :lookup="lookup"
-              :geometry="displayGeometry"
-              :labels="labelsSpec"
-              :blocked="blocked"
-              :show-grid="showGrid"
-              :distance-mode="distanceMode"
-              :reference="referenceImage"
-              :show-reference="showReference"
-              :reference-opacity="referenceOpacity"
-              :preview="preview"
-              :preview-hex="previewHex"
-              :selection="tool === 'select' ? selection : null"
-              @cell-down="onCellDown"
-              @cell-move="onCellMove"
-              @cell-up="onCellUp"
-              @hover="hoverCell = $event"
-            />
-          </div>
-        </AppCard>
-
-        <!-- side panel -->
-        <div class="space-y-3">
-          <AppCard :padded="true">
-            <h3 class="mb-1 text-caption font-bold text-ink-2">พิกัด</h3>
+          <!-- HUD พิกัด (ซ้ายบน) -->
+          <div class="pointer-events-none absolute left-2 top-2 rounded-control bg-surface/90 px-2.5 py-1 text-[11px] text-ink-2 shadow-sm">
             <template v-if="hoverDetail">
-              <p class="font-semibold">
-                {{ hoverDetail.labels.row }} · {{ hoverDetail.labels.col }}
-              </p>
-              <p class="text-caption text-ink-2">
-                ช่องย่อย {{ hoverDetail.ref.subRow + 1 }},{{ hoverDetail.ref.subCol + 1 }}
-                · {{ hoverDetail.color ? `${hoverDetail.color.code} ${hoverDetail.color.name_th}` : 'ว่าง' }}
-              </p>
+              <span class="font-semibold text-ink-1">{{ hoverDetail.labels.row }} · {{ hoverDetail.labels.col }}</span>
+              <span v-if="hoverDetail.color" class="text-ink-3"> · {{ hoverDetail.color.code }}</span>
             </template>
-            <p v-else class="text-caption text-ink-3">ชี้เมาส์/นิ้วบนผังเพื่อดูพิกัด</p>
-          </AppCard>
+            <span v-else>ชี้บนผังเพื่อดูพิกัด</span>
+          </div>
 
-          <AppCard :padded="true">
-            <div class="mb-2 flex items-center justify-between">
-              <h3 class="text-caption font-bold text-ink-2">
-                ชุดสี ด้าน {{ stunt?.side }}
-              </h3>
-              <span class="text-[11px] text-ink-3">{{ palette?.name }}</span>
-            </div>
-            <div class="grid grid-cols-3 gap-1.5">
-              <button
-                v-for="color in colors"
-                :key="color.id"
-                type="button"
-                class="flex h-10 items-center justify-center rounded-control border text-[12px] font-bold transition"
-                :class="selectedColorId === color.id ? 'ring-2 ring-brand ring-offset-1' : 'border-line'"
-                :style="{ backgroundColor: color.hex, color: color.text_color }"
-                :title="`${color.code} · ${color.name_th}`"
-                @click="selectedColorId = color.id"
-              >
-                {{ color.code }}
-              </button>
-            </div>
-            <div class="mt-2 text-caption text-ink-2">
-              เลือกอยู่:
-              <span class="font-semibold text-ink-1">
-                {{ selectedColor ? `${selectedColor.code} · ${selectedColor.name_th}` : '—' }}
-              </span>
-            </div>
-          </AppCard>
+          <!-- HUD ซูม/กริด/ทดสอบ (ขวาบน) -->
+          <div class="absolute right-2 top-2 flex items-center gap-0.5 rounded-control bg-surface/90 p-0.5 shadow-sm">
+            <button type="button" class="flex h-9 w-9 items-center justify-center rounded-[10px] text-ink-2 hover:bg-canvas" aria-label="ย่อ ( - )" @click="canvasRef?.zoomBy(1 / 1.2)"><i class="bi bi-zoom-out" aria-hidden="true" /></button>
+            <button type="button" class="flex h-9 w-9 items-center justify-center rounded-[10px] text-ink-2 hover:bg-canvas" aria-label="ขยาย ( + )" @click="canvasRef?.zoomBy(1.2)"><i class="bi bi-zoom-in" aria-hidden="true" /></button>
+            <button type="button" class="flex h-9 w-9 items-center justify-center rounded-[10px] text-ink-2 hover:bg-canvas" aria-label="พอดีจอ (0)" @click="canvasRef?.fit()"><i class="bi bi-arrows-fullscreen" aria-hidden="true" /></button>
+            <button type="button" class="flex h-9 w-9 items-center justify-center rounded-[10px]" :class="showGrid ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas'" aria-label="แสดง/ซ่อนกริด" @click="showGrid = !showGrid"><i class="bi bi-grid-3x3" aria-hidden="true" /></button>
+            <button type="button" class="flex h-9 w-9 items-center justify-center rounded-[10px]" :class="distanceMode ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas'" aria-label="ทดสอบมองไกล (P)" @click="distanceMode = !distanceMode"><i class="bi bi-binoculars" aria-hidden="true" /></button>
+          </div>
 
-          <AppCard :padded="true">
-            <div class="mb-2 flex items-center justify-between">
-              <h3 class="text-caption font-bold text-ink-2">จำนวนช่อง</h3>
-              <span class="text-[11px]" :class="emptyCells > 0 ? 'text-warn' : 'text-ok-strong'">
-                ว่าง {{ formatNumber(emptyCells) }}
-              </span>
-            </div>
-            <div class="space-y-1">
-              <div
-                v-for="row in colorUsage"
-                :key="row.color.id"
-                class="flex items-center gap-2 text-caption"
-              >
-                <span class="h-3.5 w-3.5 rounded border border-line" :style="{ backgroundColor: row.color.hex }" aria-hidden="true" />
-                <span class="font-mono text-[11px]">{{ row.color.code }}</span>
-                <span class="min-w-0 flex-1 truncate text-ink-3">{{ row.color.name_th }}</span>
-                <span class="tabular-nums text-ink-2">{{ formatNumber(row.count) }}</span>
-              </div>
-            </div>
-          </AppCard>
+          <!-- HUD สลับวาด/เลื่อน (ขวาล่าง) -->
+          <div class="absolute bottom-2 right-2 flex items-center gap-0.5 rounded-control bg-surface/90 p-0.5 shadow-sm">
+            <button type="button" class="flex h-9 w-9 items-center justify-center rounded-[10px]" :class="!panMode ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas'" aria-label="โหมดวาด" @click="panMode = false"><i class="bi bi-brush" aria-hidden="true" /></button>
+            <button type="button" class="flex h-9 w-9 items-center justify-center rounded-[10px]" :class="panMode ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas'" aria-label="โหมดเลื่อน" @click="panMode = true"><i class="bi bi-hand-index" aria-hidden="true" /></button>
+          </div>
 
-          <AppCard v-if="showTextPanel" :padded="true">
-            <h3 class="mb-2 text-caption font-bold text-ink-2">เพิ่มข้อความ</h3>
-            <div class="space-y-2">
-              <input v-model="textValue" class="field" placeholder="ข้อความ" />
-              <label class="flex items-center gap-2 text-caption text-ink-2">
-                ขนาด
-                <input v-model.number="textSize" type="range" min="8" :max="gridH" class="w-full accent-brand" />
-                <span class="w-8 text-right tabular-nums">{{ textSize }}</span>
-              </label>
-              <label class="flex items-center gap-2 text-sm">
-                <input v-model="textBold" type="checkbox" class="h-4 w-4" /> ตัวหนา
-              </label>
-              <div class="flex gap-2">
-                <AppButton size="sm" @click="applyText">วาดข้อความ</AppButton>
-                <AppButton size="sm" variant="secondary" @click="showTextPanel = false">ปิด</AppButton>
-              </div>
-              <p class="text-[11px] text-ink-3">ใช้สีที่เลือกอยู่ · ผลลัพธ์เป็น 1 ขั้น undo</p>
-            </div>
-          </AppCard>
+          <!-- ป้ายโหมดทดสอบมองไกล -->
+          <div v-if="distanceMode" class="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 rounded-control bg-surface/90 px-3 py-1 text-[11px] text-ink-2 shadow-sm">
+            ทดสอบมองไกล — กด P อีกครั้งเพื่อกลับ
+          </div>
+        </div>
 
-          <AppCard :padded="true">
-            <h3 class="mb-2 text-caption font-bold text-ink-2">ภาพอ้างอิง</h3>
-            <label class="flex items-center gap-2 text-sm">
-              <input v-model="showReference" type="checkbox" class="h-4 w-4" :disabled="!referenceImage" />
-              แสดงภาพอ้างอิง
-            </label>
-            <label class="mt-1 flex items-center gap-2 text-caption text-ink-2">
-              <span class="shrink-0 whitespace-nowrap">ความทึบ</span>
-              <input v-model.number="referenceOpacity" type="range" min="0.05" max="1" step="0.05" class="w-full accent-brand" :disabled="!referenceImage" />
-            </label>
-            <div class="mt-2 flex flex-wrap gap-1.5">
-              <label class="inline-flex h-9 cursor-pointer items-center gap-1 rounded-control border border-line bg-surface px-2 text-[12px] font-semibold hover:bg-canvas">
-                <i class="bi bi-image" aria-hidden="true" />
-                เลือกภาพ
-                <input type="file" accept="image/*" class="hidden" @change="onReferenceFile" />
-              </label>
-              <AppButton
-                size="sm"
-                variant="secondary"
-                :disabled="!referenceFile"
-                :loading="saving"
-                @click="saveReference"
-              >
-                บันทึกเป็นภาพอ้างอิง
-              </AppButton>
-            </div>
-            <p v-if="referenceName" class="mt-1 truncate text-[11px] text-ink-3">{{ referenceName }}</p>
-          </AppCard>
+        <!-- dock ล่าง (mobile) -->
+        <div ref="dockRef" class="relative z-40 shrink-0 border-t border-line bg-surface pb-safe lg:hidden">
+          <!-- แถบชุดสี -->
+          <div class="no-scrollbar flex h-12 items-center gap-1.5 overflow-x-auto border-b border-line px-2">
+            <button
+              v-for="color in colors"
+              :key="color.id"
+              type="button"
+              class="flex h-9 shrink-0 items-center rounded-control border px-2.5 text-[11px] font-bold transition"
+              :class="selectedColorId === color.id ? 'border-brand ring-2 ring-brand/30' : 'border-line'"
+              :style="{ backgroundColor: color.hex, color: color.text_color }"
+              :title="`${color.code} · ${color.name_th}`"
+              @click="selectedColorId = color.id"
+            >
+              {{ color.code }}
+            </button>
+          </div>
 
-          <AppCard :padded="true">
-            <h3 class="mb-2 text-caption font-bold text-ink-2">ประวัติ</h3>
-            <div class="flex flex-wrap gap-1.5">
-              <AppButton size="sm" variant="secondary" @click="openRevisions">ดู revisions</AppButton>
-              <AppButton
-                size="sm"
-                variant="secondary"
-                :disabled="!dirty"
-                :loading="saving"
-                @click="revertUnsaved"
-              >
-                ทิ้งการแก้ไขที่ยังไม่บันทึก
-              </AppButton>
+          <!-- แถบเครื่องมือ -->
+          <div class="flex h-14 items-center gap-0.5 overflow-x-auto no-scrollbar px-2">
+            <button type="button" class="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-control transition-colors" :class="tool === 'brush' ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas hover:text-ink-1'" aria-label="พู่กัน (B)" @click="pickTool('brush')">
+              <i class="bi bi-brush text-xl" aria-hidden="true" />
+              <span class="absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-brand px-1 text-[10px] font-bold leading-none text-white">{{ brushSize }}</span>
+            </button>
+            <button type="button" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-control transition-colors" :class="tool === 'eraser' ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas hover:text-ink-1'" aria-label="ยางลบ (E)" @click="pickTool('eraser')"><i class="bi bi-eraser text-xl" aria-hidden="true" /></button>
+            <button type="button" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-control transition-colors" :class="tool === 'bucket' ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas hover:text-ink-1'" aria-label="เทสี (G)" @click="pickTool('bucket')"><i class="bi bi-paint-bucket text-xl" aria-hidden="true" /></button>
+            <button type="button" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-control transition-colors" :class="tool === 'eyedropper' ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas hover:text-ink-1'" aria-label="ดูดสี (I)" @click="pickTool('eyedropper')"><i class="bi bi-eyedropper text-xl" aria-hidden="true" /></button>
+            <button type="button" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-control transition-colors" :class="tool === 'select' ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas hover:text-ink-1'" aria-label="เลือก (M)" @click="pickTool('select')"><i class="bi bi-bounding-box text-xl" aria-hidden="true" /></button>
+
+            <span class="mx-1 h-8 w-px shrink-0 bg-line" aria-hidden="true" />
+
+            <button type="button" class="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1" aria-label="ขนาดพู่กัน" @click="dockPopover = dockPopover === 'size' ? null : 'size'">
+              <i class="bi bi-sliders text-xl" aria-hidden="true" />
+              <span class="absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-ink-2 px-1 text-[10px] font-bold leading-none text-white">{{ brushSize }}</span>
+            </button>
+            <button type="button" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1" aria-label="รูปทรงและข้อความ" @click="dockPopover = dockPopover === 'shapes' ? null : 'shapes'"><i class="bi bi-shapes text-xl" aria-hidden="true" /></button>
+            <button type="button" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1" aria-label="ย้ายและเครื่องมือพิเศษ" @click="dockPopover = dockPopover === 'move' ? null : 'move'"><i class="bi bi-arrows-move text-xl" aria-hidden="true" /></button>
+
+            <!-- แถบเลือก: คัดลอก/ตัด/วาง/ยกเลิกเลือก/ลบ -->
+            <template v-if="selection || clipboard">
+              <span class="mx-1 h-8 w-px shrink-0 bg-line" aria-hidden="true" />
+              <button type="button" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1 disabled:pointer-events-none disabled:opacity-40" aria-label="คัดลอก (Ctrl+C)" :disabled="!selection" @click="copySelection"><i class="bi bi-clipboard text-xl" aria-hidden="true" /></button>
+              <button type="button" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1 disabled:pointer-events-none disabled:opacity-40" aria-label="ตัด (Ctrl+X)" :disabled="!selection" @click="cutSelection"><i class="bi bi-scissors text-xl" aria-hidden="true" /></button>
+              <button type="button" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1 disabled:pointer-events-none disabled:opacity-40" aria-label="วาง (Ctrl+V)" :disabled="!clipboard" @click="pasteClipboard"><i class="bi bi-clipboard-plus text-xl" aria-hidden="true" /></button>
+              <button type="button" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1 disabled:pointer-events-none disabled:opacity-40" aria-label="ยกเลิกการเลือก (Esc)" :disabled="!selection" @click="clearSelection"><i class="bi bi-x-circle text-xl" aria-hidden="true" /></button>
+              <button type="button" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1 disabled:pointer-events-none disabled:opacity-40" aria-label="ลบที่เลือก (Delete)" :disabled="!selection" @click="deleteSelection"><i class="bi bi-x-square text-xl" aria-hidden="true" /></button>
+            </template>
+          </div>
+
+          <!-- ป๊อปอัป: ขนาด -->
+          <div v-if="dockPopover === 'size'" class="absolute bottom-full left-2 z-50 mb-2 w-60 rounded-control border border-line bg-surface p-2 shadow-sheet">
+            <div class="mb-1.5 px-1 text-[11px] font-semibold text-ink-2">ขนาดพู่กัน</div>
+            <div class="grid grid-cols-4 gap-1">
+              <button v-for="n in 8" :key="n" type="button" class="h-11 rounded-[10px] text-sm font-semibold transition-colors" :class="brushSize === n ? 'bg-brand text-white' : 'bg-canvas text-ink-2 hover:bg-line'" @click="brushSize = n; dockPopover = null">{{ n }}</button>
             </div>
-            <p class="mt-1 text-[11px] text-ink-3">
-              แบบร่างสำรองอัตโนมัติ:
-              {{ draftSavedAt ? formatDateTime(draftSavedAt) : 'ยังไม่มี' }}
-            </p>
-          </AppCard>
+          </div>
+
+          <!-- ป๊อปอัป: รูปทรง/ข้อความ -->
+          <div v-if="dockPopover === 'shapes'" class="absolute bottom-full left-2 z-50 mb-2 w-60 rounded-control border border-line bg-surface p-1 shadow-sheet">
+            <button type="button" class="flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-left text-sm text-ink-1 hover:bg-canvas" @click="pickTool('line')"><i class="bi bi-slash-lg" aria-hidden="true" />เส้นตรง</button>
+            <button type="button" class="flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-left text-sm text-ink-1 hover:bg-canvas" @click="pickTool('rect')"><i class="bi bi-square" aria-hidden="true" />สี่เหลี่ยม</button>
+            <button type="button" class="flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-left text-sm text-ink-1 hover:bg-canvas" @click="pickTool('ellipse')"><i class="bi bi-circle" aria-hidden="true" />วงรี</button>
+            <button type="button" class="flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-left text-sm text-ink-1 hover:bg-canvas" @click="openTextPanel(); dockPopover = null"><i class="bi bi-fonts" aria-hidden="true" />ข้อความ</button>
+          </div>
+
+          <!-- ป๊อปอัป: ย้าย/พิเศษ -->
+          <div v-if="dockPopover === 'move'" class="absolute bottom-full left-2 z-50 mb-2 w-60 rounded-control border border-line bg-surface p-2 shadow-sheet">
+            <div class="mb-1.5 px-1 text-[11px] font-semibold text-ink-2">เลื่อนทั้งแผ่น</div>
+            <div class="grid grid-cols-4 gap-1">
+              <button type="button" class="flex h-11 items-center justify-center rounded-[10px] bg-canvas text-ink-2 hover:bg-line" aria-label="เลื่อนขึ้น" @click="shift(0, -1)"><i class="bi bi-arrow-up" aria-hidden="true" /></button>
+              <button type="button" class="flex h-11 items-center justify-center rounded-[10px] bg-canvas text-ink-2 hover:bg-line" aria-label="เลื่อนลง" @click="shift(0, 1)"><i class="bi bi-arrow-down" aria-hidden="true" /></button>
+              <button type="button" class="flex h-11 items-center justify-center rounded-[10px] bg-canvas text-ink-2 hover:bg-line" aria-label="เลื่อนซ้าย" @click="shift(-1, 0)"><i class="bi bi-arrow-left" aria-hidden="true" /></button>
+              <button type="button" class="flex h-11 items-center justify-center rounded-[10px] bg-canvas text-ink-2 hover:bg-line" aria-label="เลื่อนขวา" @click="shift(1, 0)"><i class="bi bi-arrow-right" aria-hidden="true" /></button>
+            </div>
+            <button type="button" class="mt-1.5 flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-left text-sm text-ink-1 hover:bg-canvas" @click="runDespeckle(); dockPopover = null"><i class="bi bi-magic" aria-hidden="true" />ลบจุดเดี่ยว</button>
+          </div>
         </div>
       </div>
 
-      <!-- revisions -->
-      <AppCard v-if="showRevisions" :padded="true">
-        <div class="mb-2 flex items-center justify-between">
-          <h3 class="font-display text-title-m font-bold">Revisions</h3>
-          <AppButton size="sm" variant="secondary" @click="showRevisions = false">ปิด</AppButton>
-        </div>
-        <p v-if="revisions.length === 0" class="text-caption text-ink-2">ยังไม่มี revision</p>
-        <ul v-else class="divide-y divide-line">
-          <li v-for="rev in revisions" :key="rev.id" class="flex flex-wrap items-center gap-2 py-2">
-            <span class="font-semibold">#{{ rev.revision_no }}</span>
-            <span class="text-caption text-ink-2">{{ formatDateTime(rev.created_at) }}</span>
-            <span class="text-caption text-ink-3">{{ rev.grid_width }}×{{ rev.grid_height }}</span>
-            <span v-if="rev.note" class="min-w-0 flex-1 truncate text-caption text-ink-3">{{ rev.note }}</span>
-            <AppButton size="sm" variant="secondary" class="ml-auto" :loading="saving" @click="restoreRevision(rev)">
-              ย้อนกลับ
-            </AppButton>
-          </li>
-        </ul>
-      </AppCard>
+      <!-- inspector ขวา (desktop) -->
+      <aside class="hidden w-64 shrink-0 flex-col gap-3 overflow-y-auto border-l border-line bg-surface p-3 lg:flex">
+        <AppCard :padded="true">
+          <h3 class="mb-1 text-caption font-bold text-ink-2">พิกัด</h3>
+          <template v-if="hoverDetail">
+            <p class="font-semibold">{{ hoverDetail.labels.row }} · {{ hoverDetail.labels.col }}</p>
+            <p class="text-caption text-ink-2">
+              ช่องย่อย {{ hoverDetail.ref.subRow + 1 }},{{ hoverDetail.ref.subCol + 1 }}
+              · {{ hoverDetail.color ? `${hoverDetail.color.code} ${hoverDetail.color.name_th}` : 'ว่าง' }}
+            </p>
+          </template>
+          <p v-else class="text-caption text-ink-3">ชี้เมาส์/นิ้วบนผังเพื่อดูพิกัด</p>
+        </AppCard>
 
-      <p v-if="distanceMode" class="text-caption text-ink-2">
-        โหมดทดสอบมองไกล: ซ่อนกริด + เบลอเล็กน้อย — กด P อีกครั้งเพื่อกลับ
-      </p>
-    </template>
+        <AppCard :padded="true">
+          <div class="mb-2 flex items-center justify-between">
+            <h3 class="text-caption font-bold text-ink-2">ขนาดพู่กัน</h3>
+            <select v-model.number="brushSize" class="field !w-16 !py-1.5">
+              <option v-for="n in 8" :key="n" :value="n">{{ n }}</option>
+            </select>
+          </div>
+        </AppCard>
+
+        <AppCard :padded="true">
+          <div class="mb-2 flex items-center justify-between">
+            <h3 class="text-caption font-bold text-ink-2">ชุดสี ด้าน {{ stunt?.side }}</h3>
+            <span class="text-[11px] text-ink-3">{{ palette?.name }}</span>
+          </div>
+          <div class="grid grid-cols-3 gap-1.5">
+            <button
+              v-for="color in colors"
+              :key="color.id"
+              type="button"
+              class="flex h-10 items-center justify-center rounded-control border text-[12px] font-bold transition"
+              :class="selectedColorId === color.id ? 'ring-2 ring-brand ring-offset-1' : 'border-line'"
+              :style="{ backgroundColor: color.hex, color: color.text_color }"
+              :title="`${color.code} · ${color.name_th}`"
+              @click="selectedColorId = color.id"
+            >
+              {{ color.code }}
+            </button>
+          </div>
+          <div class="mt-2 text-caption text-ink-2">
+            เลือกอยู่:
+            <span class="font-semibold text-ink-1">{{ selectedColor ? `${selectedColor.code} · ${selectedColor.name_th}` : '—' }}</span>
+          </div>
+        </AppCard>
+
+        <AppCard :padded="true">
+          <div class="mb-2 flex items-center justify-between">
+            <h3 class="text-caption font-bold text-ink-2">จำนวนช่อง</h3>
+            <span class="text-[11px]" :class="emptyCells > 0 ? 'text-warn' : 'text-ok-strong'">ว่าง {{ formatNumber(emptyCells) }}</span>
+          </div>
+          <div class="space-y-1">
+            <div v-for="row in colorUsage" :key="row.color.id" class="flex items-center gap-2 text-caption">
+              <span class="h-3.5 w-3.5 rounded border border-line" :style="{ backgroundColor: row.color.hex }" aria-hidden="true" />
+              <span class="font-mono text-[11px]">{{ row.color.code }}</span>
+              <span class="min-w-0 flex-1 truncate text-ink-3">{{ row.color.name_th }}</span>
+              <span class="tabular-nums text-ink-2">{{ formatNumber(row.count) }}</span>
+            </div>
+          </div>
+        </AppCard>
+
+        <AppCard v-if="showTextPanel" :padded="true">
+          <h3 class="mb-2 text-caption font-bold text-ink-2">เพิ่มข้อความ</h3>
+          <div class="space-y-2">
+            <input v-model="textValue" class="field" placeholder="ข้อความ" />
+            <label class="flex items-center gap-2 text-caption text-ink-2">
+              ขนาด
+              <input v-model.number="textSize" type="range" min="8" :max="gridH" class="w-full accent-brand" />
+              <span class="w-8 text-right tabular-nums">{{ textSize }}</span>
+            </label>
+            <label class="flex items-center gap-2 text-sm">
+              <input v-model="textBold" type="checkbox" class="h-4 w-4" /> ตัวหนา
+            </label>
+            <div class="flex gap-2">
+              <AppButton size="sm" @click="applyText">วาดข้อความ</AppButton>
+              <AppButton size="sm" variant="secondary" @click="showTextPanel = false">ปิด</AppButton>
+            </div>
+            <p class="text-[11px] text-ink-3">ใช้สีที่เลือกอยู่ · ผลลัพธ์เป็น 1 ขั้น undo</p>
+          </div>
+        </AppCard>
+
+        <AppCard :padded="true">
+          <h3 class="mb-2 text-caption font-bold text-ink-2">ภาพอ้างอิง</h3>
+          <label class="flex items-center gap-2 text-sm">
+            <input v-model="showReference" type="checkbox" class="h-4 w-4" :disabled="!referenceImage" />
+            แสดงภาพอ้างอิง
+          </label>
+          <label class="mt-1 flex items-center gap-2 text-caption text-ink-2">
+            <span class="shrink-0 whitespace-nowrap">ความทึบ</span>
+            <input v-model.number="referenceOpacity" type="range" min="0.05" max="1" step="0.05" class="w-full accent-brand" :disabled="!referenceImage" />
+          </label>
+          <div class="mt-2 flex flex-wrap gap-1.5">
+            <label class="inline-flex h-9 cursor-pointer items-center gap-1 rounded-control border border-line bg-surface px-2 text-[12px] font-semibold hover:bg-canvas">
+              <i class="bi bi-image" aria-hidden="true" />
+              เลือกภาพ
+              <input type="file" accept="image/*" class="hidden" @change="onReferenceFile" />
+            </label>
+            <AppButton size="sm" variant="secondary" :disabled="!referenceFile" :loading="saving" @click="saveReference">บันทึกเป็นภาพอ้างอิง</AppButton>
+          </div>
+          <p v-if="referenceName" class="mt-1 truncate text-[11px] text-ink-3">{{ referenceName }}</p>
+        </AppCard>
+
+        <AppCard :padded="true">
+          <h3 class="mb-2 text-caption font-bold text-ink-2">ประวัติ</h3>
+          <div class="flex flex-wrap gap-1.5">
+            <AppButton size="sm" variant="secondary" @click="openRevisions">ดู revisions</AppButton>
+            <AppButton size="sm" variant="secondary" :disabled="!dirty" :loading="saving" @click="revertUnsaved">ทิ้งการแก้ไขที่ยังไม่บันทึก</AppButton>
+          </div>
+          <p class="mt-1 text-[11px] text-ink-3">แบบร่างสำรองอัตโนมัติ: {{ draftSavedAt ? formatDateTime(draftSavedAt) : 'ยังไม่มี' }}</p>
+          <div v-if="showRevisions" class="mt-3 border-t border-line pt-2">
+            <div class="mb-1 flex items-center justify-between">
+              <span class="text-caption font-semibold text-ink-2">Revisions</span>
+              <AppButton size="sm" variant="text" @click="showRevisions = false">ปิด</AppButton>
+            </div>
+            <p v-if="revisions.length === 0" class="text-caption text-ink-3">ยังไม่มี revision</p>
+            <ul v-else class="divide-y divide-line">
+              <li v-for="rev in revisions" :key="rev.id" class="flex flex-wrap items-center gap-2 py-2">
+                <span class="text-sm font-semibold">#{{ rev.revision_no }}</span>
+                <span class="text-caption text-ink-2">{{ formatDateTime(rev.created_at) }}</span>
+                <span class="text-caption text-ink-3">{{ rev.grid_width }}×{{ rev.grid_height }}</span>
+                <AppButton size="sm" variant="secondary" class="ml-auto" :loading="saving" @click="restoreRevision(rev)">ย้อนกลับ</AppButton>
+              </li>
+            </ul>
+          </div>
+        </AppCard>
+      </aside>
+    </div>
+
+    <!-- inspector sheet (mobile) -->
+    <AppSheet v-model="inspectorOpen" title="ตัวเลือก" description="ภาพอ้างอิง · จำนวนช่อง · ข้อความ · ประวัติ">
+      <div class="space-y-3">
+        <AppCard :padded="true">
+          <div class="mb-2 flex items-center justify-between">
+            <h3 class="text-caption font-bold text-ink-2">ขนาดพู่กัน</h3>
+            <select v-model.number="brushSize" class="field !w-16 !py-1.5">
+              <option v-for="n in 8" :key="n" :value="n">{{ n }}</option>
+            </select>
+          </div>
+        </AppCard>
+
+        <AppCard :padded="true">
+          <h3 class="mb-2 text-caption font-bold text-ink-2">ภาพอ้างอิง</h3>
+          <label class="flex items-center gap-2 text-sm">
+            <input v-model="showReference" type="checkbox" class="h-4 w-4" :disabled="!referenceImage" />
+            แสดงภาพอ้างอิง
+          </label>
+          <label class="mt-1 flex items-center gap-2 text-caption text-ink-2">
+            <span class="shrink-0 whitespace-nowrap">ความทึบ</span>
+            <input v-model.number="referenceOpacity" type="range" min="0.05" max="1" step="0.05" class="w-full accent-brand" :disabled="!referenceImage" />
+          </label>
+          <div class="mt-2 flex flex-wrap gap-1.5">
+            <label class="inline-flex h-9 cursor-pointer items-center gap-1 rounded-control border border-line bg-surface px-2 text-[12px] font-semibold hover:bg-canvas">
+              <i class="bi bi-image" aria-hidden="true" />
+              เลือกภาพ
+              <input type="file" accept="image/*" class="hidden" @change="onReferenceFile" />
+            </label>
+            <AppButton size="sm" variant="secondary" :disabled="!referenceFile" :loading="saving" @click="saveReference">บันทึกเป็นภาพอ้างอิง</AppButton>
+          </div>
+          <p v-if="referenceName" class="mt-1 truncate text-[11px] text-ink-3">{{ referenceName }}</p>
+        </AppCard>
+
+        <AppCard :padded="true">
+          <div class="mb-2 flex items-center justify-between">
+            <h3 class="text-caption font-bold text-ink-2">จำนวนช่อง</h3>
+            <span class="text-[11px]" :class="emptyCells > 0 ? 'text-warn' : 'text-ok-strong'">ว่าง {{ formatNumber(emptyCells) }}</span>
+          </div>
+          <div class="space-y-1">
+            <div v-for="row in colorUsage" :key="row.color.id" class="flex items-center gap-2 text-caption">
+              <span class="h-3.5 w-3.5 rounded border border-line" :style="{ backgroundColor: row.color.hex }" aria-hidden="true" />
+              <span class="font-mono text-[11px]">{{ row.color.code }}</span>
+              <span class="min-w-0 flex-1 truncate text-ink-3">{{ row.color.name_th }}</span>
+              <span class="tabular-nums text-ink-2">{{ formatNumber(row.count) }}</span>
+            </div>
+          </div>
+        </AppCard>
+
+        <AppCard v-if="showTextPanel" :padded="true">
+          <h3 class="mb-2 text-caption font-bold text-ink-2">เพิ่มข้อความ</h3>
+          <div class="space-y-2">
+            <input v-model="textValue" class="field" placeholder="ข้อความ" />
+            <label class="flex items-center gap-2 text-caption text-ink-2">
+              ขนาด
+              <input v-model.number="textSize" type="range" min="8" :max="gridH" class="w-full accent-brand" />
+              <span class="w-8 text-right tabular-nums">{{ textSize }}</span>
+            </label>
+            <label class="flex items-center gap-2 text-sm">
+              <input v-model="textBold" type="checkbox" class="h-4 w-4" /> ตัวหนา
+            </label>
+            <div class="flex gap-2">
+              <AppButton size="sm" @click="applyText">วาดข้อความ</AppButton>
+              <AppButton size="sm" variant="secondary" @click="showTextPanel = false">ปิด</AppButton>
+            </div>
+            <p class="text-[11px] text-ink-3">ใช้สีที่เลือกอยู่ · ผลลัพธ์เป็น 1 ขั้น undo</p>
+          </div>
+        </AppCard>
+
+        <AppCard :padded="true">
+          <h3 class="mb-2 text-caption font-bold text-ink-2">ประวัติ</h3>
+          <div class="flex flex-wrap gap-1.5">
+            <AppButton size="sm" variant="secondary" @click="openRevisions">ดู revisions</AppButton>
+            <AppButton size="sm" variant="secondary" :disabled="!dirty" :loading="saving" @click="revertUnsaved">ทิ้งการแก้ไขที่ยังไม่บันทึก</AppButton>
+          </div>
+          <p class="mt-1 text-[11px] text-ink-3">แบบร่างสำรองอัตโนมัติ: {{ draftSavedAt ? formatDateTime(draftSavedAt) : 'ยังไม่มี' }}</p>
+          <div v-if="showRevisions" class="mt-3 border-t border-line pt-2">
+            <div class="mb-1 flex items-center justify-between">
+              <span class="text-caption font-semibold text-ink-2">Revisions</span>
+              <AppButton size="sm" variant="text" @click="showRevisions = false">ปิด</AppButton>
+            </div>
+            <p v-if="revisions.length === 0" class="text-caption text-ink-3">ยังไม่มี revision</p>
+            <ul v-else class="divide-y divide-line">
+              <li v-for="rev in revisions" :key="rev.id" class="flex flex-wrap items-center gap-2 py-2">
+                <span class="text-sm font-semibold">#{{ rev.revision_no }}</span>
+                <span class="text-caption text-ink-2">{{ formatDateTime(rev.created_at) }}</span>
+                <span class="text-caption text-ink-3">{{ rev.grid_width }}×{{ rev.grid_height }}</span>
+                <AppButton size="sm" variant="secondary" class="ml-auto" :loading="saving" @click="restoreRevision(rev)">ย้อนกลับ</AppButton>
+              </li>
+            </ul>
+          </div>
+        </AppCard>
+      </div>
+    </AppSheet>
   </div>
 </template>

@@ -2,11 +2,13 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
+import AppDropdown from '@/components/ui/AppDropdown.vue'
 import AppEmptyState from '@/components/ui/AppEmptyState.vue'
 import { useEventContext } from '@/composables/eventContext'
 import { autoTextColor, normalizeHex } from '@/lib/color'
 import { errorMessage } from '@/lib/format'
 import * as palettesService from '@/services/palettes'
+import type { DropdownItem } from '@/components/ui/types'
 import type { ColorCreate, ColorOut, PaletteOut } from '@/types/domain'
 
 const ctx = useEventContext()
@@ -72,6 +74,7 @@ onMounted(load)
 watch(selectedId, () => {
   syncPaletteForm()
   editingId.value = null
+  editingMeta.value = false
   clearMessages()
 })
 
@@ -142,6 +145,7 @@ async function savePalette() {
       is_default: paletteForm.is_default,
     })
     replacePalette(updated)
+    editingMeta.value = false
     message.value = 'บันทึกชุดสีแล้ว'
   } catch (e) {
     error.value = errorMessage(e)
@@ -427,6 +431,19 @@ const textColorPreviewStyle = (hex: string, text: string) => ({
   backgroundColor: hex,
   color: text,
 })
+
+// ── เมตาดาตาแบบพับ + เมนู JSON ───────────────────────────────────
+const editingMeta = ref(false)
+const addFormRef = ref<HTMLElement | null>(null)
+
+function scrollToAdd() {
+  addFormRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+const jsonMenu = computed<DropdownItem[]>(() => [
+  { label: 'นำเข้า JSON', icon: 'bi-upload', onClick: () => fileInput.value?.click() },
+  { label: 'ส่งออก JSON', icon: 'bi-download', onClick: exportJson },
+])
 </script>
 
 <template>
@@ -461,7 +478,9 @@ const textColorPreviewStyle = (hex: string, text: string) => ({
           <template #icon><i class="bi bi-plus-lg" aria-hidden="true" /></template>
           ชุดสีใหม่
         </AppButton>
-        <AppButton variant="secondary" size="sm" @click="fileInput?.click()">นำเข้า JSON</AppButton>
+        <div class="ml-auto">
+          <AppDropdown :items="jsonMenu" label="ตัวเลือกชุดสี" />
+        </div>
         <input ref="fileInput" type="file" accept="application/json,.json" class="hidden" @change="onImportFile" />
       </div>
 
@@ -494,34 +513,61 @@ const textColorPreviewStyle = (hex: string, text: string) => ({
 
       <template v-else>
         <AppCard :padded="true">
-          <div class="flex flex-wrap items-end gap-3">
-            <div class="min-w-[180px] flex-1">
-              <label class="block text-caption font-semibold text-ink-2 mb-1">ชื่อชุดสี</label>
-              <input v-model="paletteForm.name" class="field" />
+          <!-- พับชื่อ/คำอธิบายไว้ — เห็นรายการสีทันที -->
+          <div v-if="!editingMeta" class="flex items-center gap-2">
+            <h3 class="min-w-0 flex-1 truncate font-display text-title-m font-bold">{{ selected.name }}</h3>
+            <span
+              v-if="selected.is_default"
+              class="shrink-0 whitespace-nowrap rounded-full border border-warn/30 bg-warn-soft px-2 py-0.5 text-[11px] font-semibold text-warn"
+            >
+              ★ ชุดหลัก
+            </span>
+            <AppButton size="sm" variant="secondary" @click="editingMeta = true">แก้ไข</AppButton>
+          </div>
+          <p v-if="!editingMeta" class="mt-1 text-caption text-ink-2">
+            กดแก้ไขเพื่อเปลี่ยนชื่อ/คำอธิบาย/ลบชุดสี
+          </p>
+
+          <template v-else>
+            <h3 class="mb-3 font-display text-title-m font-bold">แก้ไขชุดสี</h3>
+            <div class="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label class="block text-caption font-semibold text-ink-2 mb-1">ชื่อชุดสี</label>
+                <input v-model="paletteForm.name" class="field" />
+              </div>
+              <div>
+                <label class="block text-caption font-semibold text-ink-2 mb-1">คำอธิบาย</label>
+                <input v-model="paletteForm.description" class="field" />
+              </div>
             </div>
-            <div class="min-w-[180px] flex-[2]">
-              <label class="block text-caption font-semibold text-ink-2 mb-1">คำอธิบาย</label>
-              <input v-model="paletteForm.description" class="field" />
-            </div>
-            <label class="flex h-11 items-center gap-2 text-sm">
-              <input v-model="paletteForm.is_default" type="checkbox" class="h-4 w-4" />
+            <label class="mt-3 flex items-center gap-2 text-sm">
+              <input v-model="paletteForm.is_default" type="checkbox" class="h-4 w-4 accent-brand" />
               ใช้เป็นชุดหลัก
             </label>
-            <div class="flex gap-2">
+            <div class="mt-3 flex flex-wrap gap-2">
               <AppButton :loading="saving" @click="savePalette">บันทึก</AppButton>
+              <AppButton variant="secondary" @click="editingMeta = false">ยกเลิก</AppButton>
               <AppButton variant="danger" @click="removePalette">ลบชุดสี</AppButton>
             </div>
-          </div>
-          <div class="mt-3 flex flex-wrap gap-2">
+          </template>
+        </AppCard>
+
+        <!-- รายการสี (header) -->
+        <div class="flex flex-wrap items-center gap-2">
+          <h3 class="font-display text-title-m font-bold">รายการสี ({{ selected.colors.length }} สี)</h3>
+          <div class="ml-auto flex gap-2">
             <AppButton variant="secondary" size="sm" :loading="saving" @click="addPresetColors">
               เพิ่มสีจาก preset
             </AppButton>
-            <AppButton variant="secondary" size="sm" @click="exportJson">ส่งออก JSON</AppButton>
+            <AppButton size="sm" @click="scrollToAdd">
+              <template #icon><i class="bi bi-plus-lg" aria-hidden="true" /></template>
+              เพิ่มสี
+            </AppButton>
           </div>
-        </AppCard>
+        </div>
 
-        <!-- ตารางสี -->
-        <AppCard :padded="false">
+        <!-- ตารางสี (desktop) -->
+        <AppCard :padded="false" class="hidden md:block">
           <div class="overflow-x-auto">
             <table class="w-full min-w-[720px] text-sm">
               <thead class="border-b border-line bg-canvas text-left text-caption text-ink-2">
@@ -626,6 +672,80 @@ const textColorPreviewStyle = (hex: string, text: string) => ({
           </div>
         </AppCard>
 
+        <!-- รายการสี (มือถือ — card list) -->
+        <AppCard :padded="false" class="md:hidden">
+          <p v-if="selected.colors.length === 0" class="px-3 py-6 text-center text-caption text-ink-2">
+            ยังไม่มีสีในชุดนี้ — เพิ่มสีด้านล่างหรือใช้ preset
+          </p>
+          <div
+            v-for="(color, index) in selected.colors"
+            :key="color.id"
+            class="border-b border-line px-3 py-3 last:border-0"
+          >
+            <template v-if="editingId === color.id">
+              <div class="grid grid-cols-2 gap-2">
+                <input v-model="edit.code" class="field !py-1.5" placeholder="รหัส" />
+                <input v-model="edit.name_th" class="field !py-1.5" placeholder="ชื่อสี" />
+                <input v-model="edit.hex" class="field !py-1.5" placeholder="#RRGGBB" @input="onEditHexInput" />
+                <input v-model="edit.text_color" class="field !py-1.5" placeholder="#RRGGBB" />
+                <div class="col-span-2 flex gap-2">
+                  <AppButton size="sm" :loading="saving" @click="saveEdit">บันทึก</AppButton>
+                  <AppButton size="sm" variant="secondary" @click="editingId = null">ยกเลิก</AppButton>
+                </div>
+              </div>
+            </template>
+            <div v-else class="flex items-center gap-2">
+              <div class="flex shrink-0 flex-col">
+                <button
+                  type="button"
+                  class="grid h-7 w-7 place-items-center rounded text-ink-3 hover:bg-canvas hover:text-ink-1 disabled:opacity-30"
+                  :disabled="index === 0"
+                  aria-label="เลื่อนขึ้น"
+                  @click="moveColor(color, -1)"
+                >
+                  <i class="bi bi-chevron-up" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  class="grid h-7 w-7 place-items-center rounded text-ink-3 hover:bg-canvas hover:text-ink-1 disabled:opacity-30"
+                  :disabled="index === selected.colors.length - 1"
+                  aria-label="เลื่อนลง"
+                  @click="moveColor(color, 1)"
+                >
+                  <i class="bi bi-chevron-down" aria-hidden="true" />
+                </button>
+              </div>
+              <span
+                class="h-9 w-9 shrink-0 rounded-md border border-line"
+                :style="{ backgroundColor: color.hex }"
+                aria-hidden="true"
+              />
+              <div class="min-w-0 flex-1">
+                <div class="truncate text-sm font-semibold">{{ color.code }} · {{ color.name_th }}</div>
+                <div class="truncate font-mono text-[12px] text-ink-2">
+                  {{ color.hex }} · อักษร {{ color.text_color }}
+                </div>
+              </div>
+              <button
+                type="button"
+                class="grid h-9 w-9 shrink-0 place-items-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1"
+                aria-label="แก้ไข"
+                @click="startEdit(color)"
+              >
+                <i class="bi bi-pencil" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                class="grid h-9 w-9 shrink-0 place-items-center rounded-control text-ink-2 hover:bg-danger/5 hover:text-danger"
+                aria-label="ลบ"
+                @click="startDelete(color)"
+              >
+                <i class="bi bi-trash3" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </AppCard>
+
         <!-- ลบสี -->
         <AppCard v-if="deleteTarget" :padded="true" class="border-danger/30">
           <h3 class="font-display text-title-m font-bold mb-1">
@@ -648,7 +768,7 @@ const textColorPreviewStyle = (hex: string, text: string) => ({
         </AppCard>
 
         <!-- เพิ่มสี -->
-        <AppCard :padded="true">
+        <AppCard ref="addFormRef" :padded="true">
           <h3 class="font-display text-title-m font-bold mb-3">เพิ่มสี</h3>
           <form class="grid gap-3 sm:grid-cols-5" @submit.prevent="addColor">
             <div>

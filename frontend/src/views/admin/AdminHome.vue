@@ -5,7 +5,6 @@ import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import AppChip from '@/components/ui/AppChip.vue'
 import AppEmptyState from '@/components/ui/AppEmptyState.vue'
-import PageHeader from '@/components/ui/PageHeader.vue'
 import StagingBanner from '@/components/StagingBanner.vue'
 import { EVENT_STATUS } from '@/constants/status'
 import { errorMessage, formatDate, formatNumber } from '@/lib/format'
@@ -98,50 +97,51 @@ function openEvent(event: EventOut) {
 <template>
   <div>
     <StagingBanner />
-    <PageHeader
-      title="แดชบอร์ด"
-      :description="`สวัสดี ${authStore.displayName} — เลือกงานที่ต้องการจัดการ หรือสร้างงานใหม่`"
-    >
-      <template #actions>
-        <AppButton v-if="canManage" size="sm" @click="openCreate">
-          <template #icon><i class="bi bi-plus-lg" aria-hidden="true" /></template>
-          สร้างงานใหม่
-        </AppButton>
-      </template>
-    </PageHeader>
 
-    <!-- สรุปเร็ว -->
-    <div class="grid grid-cols-3 gap-3 mb-5">
-      <AppCard class="!p-4">
-        <div class="font-display text-title-l font-extrabold tabular-nums">
-          {{ formatNumber(counts.total) }}
-        </div>
-        <div class="mt-1 text-caption text-ink-2">งานทั้งหมด</div>
+    <!-- Header: ชื่อหน้า + CTA บรรทัดเดียวกัน -->
+    <div class="mb-5 flex items-center justify-between gap-3">
+      <div class="min-w-0">
+        <h2 class="text-title-l font-bold text-ink-1">แดชบอร์ด</h2>
+        <p class="mt-0.5 truncate text-sm text-ink-2">สวัสดี {{ authStore.displayName }}</p>
+      </div>
+      <AppButton v-if="canManage" @click="openCreate">
+        <template #icon><i class="bi bi-plus-lg" aria-hidden="true" /></template>
+        สร้างงานใหม่
+      </AppButton>
+    </div>
+
+    <!-- สรุปเร็ว (compact strip) -->
+    <div class="mb-4 grid grid-cols-3 gap-2">
+      <AppCard class="!px-3 !py-3">
+        <div class="text-xl font-bold tabular-nums">{{ formatNumber(counts.total) }}</div>
+        <div class="mt-0.5 text-caption text-ink-2">งานทั้งหมด</div>
       </AppCard>
-      <AppCard class="!p-4">
-        <div class="font-display text-title-l font-extrabold tabular-nums text-ok-strong">
-          {{ formatNumber(counts.active) }}
-        </div>
-        <div class="mt-1 text-caption text-ink-2">กำลังใช้งาน</div>
+      <AppCard class="!px-3 !py-3">
+        <div class="text-xl font-bold tabular-nums text-ok-strong">{{ formatNumber(counts.active) }}</div>
+        <div class="mt-0.5 text-caption text-ink-2">กำลังใช้งาน</div>
       </AppCard>
-      <AppCard class="!p-4">
-        <div class="font-display text-title-l font-extrabold tabular-nums">
-          {{ formatNumber(counts.published) }}
-        </div>
-        <div class="mt-1 text-caption text-ink-2">เคยเผยแพร่</div>
+      <AppCard class="!px-3 !py-3">
+        <div class="text-xl font-bold tabular-nums">{{ formatNumber(counts.published) }}</div>
+        <div class="mt-0.5 text-caption text-ink-2">เคยเผยแพร่</div>
       </AppCard>
     </div>
 
-    <!-- ฟิลเตอร์สถานะ -->
-    <div class="chip-row mb-4">
-      <AppChip label="ทั้งหมด" :active="filter === 'all'" :count="events.length" @click="filter = 'all'" />
-      <AppChip
-        v-for="opt in statusOptions"
-        :key="opt.key"
-        :label="opt.label"
-        :active="filter === opt.key"
-        :count="events.filter((e) => e.status === opt.key).length"
-        @click="filter = opt.key"
+    <!-- ฟิลเตอร์สถานะ (เลื่อนได้ + fade ขวา) -->
+    <div class="relative -mx-4 mb-4 px-4">
+      <div class="no-scrollbar flex gap-2 overflow-x-auto py-1">
+        <AppChip label="ทั้งหมด" :active="filter === 'all'" :count="events.length" @click="filter = 'all'" />
+        <AppChip
+          v-for="opt in statusOptions"
+          :key="opt.key"
+          :label="opt.label"
+          :active="filter === opt.key"
+          :count="events.filter((e) => e.status === opt.key).length"
+          @click="filter = opt.key"
+        />
+      </div>
+      <div
+        aria-hidden="true"
+        class="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-canvas to-transparent"
       />
     </div>
 
@@ -151,26 +151,26 @@ function openEvent(event: EventOut) {
 
     <!-- ฟอร์มสร้างงาน -->
     <AppCard v-if="showCreate" class="mb-5" :padded="true">
-      <h3 class="font-display text-title-m font-bold mb-3">สร้างงานใหม่</h3>
+      <h3 class="mb-3 font-display text-title-m font-bold">สร้างงานใหม่</h3>
       <form class="grid gap-3 sm:grid-cols-2" @submit.prevent="submitCreate">
         <div class="sm:col-span-2">
-          <label class="block text-caption font-semibold text-ink-2 mb-1" for="event-name">ชื่องาน</label>
+          <label class="mb-1 block text-caption font-semibold text-ink-2" for="event-name">ชื่องาน</label>
           <input id="event-name" v-model="form.name" class="field" placeholder="เช่น กีฬาสี 69" required />
         </div>
         <div>
-          <label class="block text-caption font-semibold text-ink-2 mb-1" for="event-slug">slug (ไม่บังคับ)</label>
+          <label class="mb-1 block text-caption font-semibold text-ink-2" for="event-slug">slug (ไม่บังคับ)</label>
           <input id="event-slug" v-model="form.slug" class="field" placeholder="สร้างจากชื่องานถ้าเว้นว่าง" />
         </div>
         <div>
-          <label class="block text-caption font-semibold text-ink-2 mb-1" for="event-date">วันที่จัดงาน</label>
+          <label class="mb-1 block text-caption font-semibold text-ink-2" for="event-date">วันที่จัดงาน</label>
           <input id="event-date" v-model="form.event_date" type="date" class="field" />
         </div>
         <div class="sm:col-span-2">
-          <label class="block text-caption font-semibold text-ink-2 mb-1" for="event-desc">รายละเอียด</label>
+          <label class="mb-1 block text-caption font-semibold text-ink-2" for="event-desc">รายละเอียด</label>
           <textarea id="event-desc" v-model="form.description" class="field" rows="2" />
         </div>
         <p v-if="formError" class="sm:col-span-2 text-caption text-danger">{{ formError }}</p>
-        <div class="sm:col-span-2 flex gap-2">
+        <div class="flex gap-2 sm:col-span-2">
           <AppButton type="submit" :loading="saving">สร้างงาน</AppButton>
           <AppButton variant="secondary" @click="showCreate = false">ยกเลิก</AppButton>
         </div>
@@ -196,30 +196,31 @@ function openEvent(event: EventOut) {
         v-for="event in filtered"
         :key="event.id"
         type="button"
-        class="text-left rounded-card border border-line bg-surface p-4 transition-colors hover:border-brand/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+        class="flex items-center gap-3 rounded-card border border-line bg-surface p-4 text-left transition-colors hover:border-brand/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
         @click="openEvent(event)"
       >
-        <div class="flex items-start gap-3">
-          <div class="min-w-0 flex-1">
-            <h3 class="font-display text-title-m font-bold truncate">{{ event.name }}</h3>
-            <p class="mt-0.5 text-caption text-ink-3 truncate">
-              /e/{{ event.slug }} · {{ formatDate(event.event_date) }}
-            </p>
+        <div class="min-w-0 flex-1">
+          <div class="flex items-start justify-between gap-2">
+            <h3 class="truncate font-display text-title-m font-bold">{{ event.name }}</h3>
+            <span
+              class="shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold"
+              :class="EVENT_STATUS[event.status].className"
+            >
+              {{ EVENT_STATUS[event.status].label }}
+            </span>
           </div>
-          <span
-            class="shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold"
-            :class="EVENT_STATUS[event.status].className"
-          >
-            {{ EVENT_STATUS[event.status].label }}
-          </span>
+          <p class="mt-0.5 truncate text-caption text-ink-3">
+            /e/{{ event.slug }} · {{ formatDate(event.event_date) }}
+          </p>
+          <div class="mt-3 flex items-center gap-4 text-caption text-ink-2">
+            <span><b class="tabular-nums">{{ event.version }}</b> เวอร์ชัน</span>
+            <span v-if="event.published_version > 0" class="text-ok-strong">
+              เผยแพร่ v.{{ event.published_version }}
+            </span>
+            <span v-else>ยังไม่เผยแพร่</span>
+          </div>
         </div>
-        <div class="mt-3 flex items-center gap-4 text-caption text-ink-2">
-          <span><b class="tabular-nums">{{ event.version }}</b> เวอร์ชัน</span>
-          <span v-if="event.published_version > 0" class="text-ok-strong">
-            เผยแพร่ v.{{ event.published_version }}
-          </span>
-          <span v-else>ยังไม่เผยแพร่</span>
-        </div>
+        <i class="bi bi-chevron-right shrink-0 text-xl text-ink-3" aria-hidden="true" />
       </button>
     </div>
   </div>

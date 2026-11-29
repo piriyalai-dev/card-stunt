@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { RouterLink, useRouter } from 'vue-router'
+import { useRouter } from 'vue-router'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
+import AppDropdown from '@/components/ui/AppDropdown.vue'
 import AppEmptyState from '@/components/ui/AppEmptyState.vue'
+import type { DropdownItem } from '@/components/ui/types'
 import { useEventContext } from '@/composables/eventContext'
 import { STUNT_STATUS } from '@/constants/status'
 import { errorMessage, formatDateTime } from '@/lib/format'
@@ -19,6 +21,9 @@ const ctx = useEventContext()
 const event = ctx?.event
 
 const canPublish = computed(() => authStore.hasPermission('PUBLISH_STUNTS'))
+
+/** จำนวนฉากที่ยังไม่เผยแพร่ — ใช้แสดง strip "รอเผยแพร่" */
+const draftCount = computed(() => stunts.value.filter((s) => s.status !== 'published').length)
 
 const stunts = ref<StuntOut[]>([])
 const stands = ref<StandOut[]>([])
@@ -312,6 +317,15 @@ function openUpload() {
   router.push({ name: 'stunt-upload', params: { eventId: event.value.id } })
 }
 
+/** เมนู `⋮` ของการ์ดฉาก — รวม action รอง (แก้ไข/ทำสำเนา/ลบ) ให้การ์ดเหลือแค่ 2 ปุ่มหลัก */
+function rowMenu(stunt: StuntOut): DropdownItem[] {
+  return [
+    { label: 'แก้ไข', icon: 'bi-pencil', onClick: () => openEdit(stunt) },
+    { label: 'ทำสำเนา', icon: 'bi-copy', onClick: () => duplicateStunt(stunt) },
+    { label: 'ลบฉาก', icon: 'bi-trash', danger: true, onClick: () => removeStunt(stunt) },
+  ]
+}
+
 const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => ({
   key,
   ...STUNT_STATUS[key],
@@ -327,7 +341,8 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
       {{ message }}
     </p>
 
-    <div class="flex flex-wrap items-center gap-2">
+    <!-- Row 1: การกระทำหลัก -->
+    <div class="flex items-center gap-2">
       <AppButton size="sm" :disabled="stands.length === 0" @click="openCreate">
         <template #icon><i class="bi bi-plus-lg" aria-hidden="true" /></template>
         สร้างฉาก
@@ -336,34 +351,39 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
         <template #icon><i class="bi bi-image" aria-hidden="true" /></template>
         อัปโหลดรูป
       </AppButton>
-      <AppButton variant="secondary" size="sm" @click="flatMode = !flatMode">
-        <template #icon><i class="bi bi-arrows-move" aria-hidden="true" /></template>
-        {{ flatMode ? 'มุมมองกลุ่ม' : 'โหมดเรียงลำดับ' }}
-      </AppButton>
-      <div class="inline-flex rounded-control border border-line p-0.5">
-        <button
-          v-for="opt in (['ALL', 'A', 'B'] as const)"
-          :key="opt"
-          type="button"
-          class="h-8 rounded-[10px] px-3 text-[13px] font-semibold"
-          :class="sideFilter === opt ? 'bg-brand text-white' : 'text-ink-2'"
-          @click="sideFilter = opt"
-        >
-          {{ opt === 'ALL' ? 'ทั้งหมด' : `ด้าน ${opt}` }}
-        </button>
-      </div>
-      <AppButton
-        v-if="canPublish"
-        size="sm"
-        class="ml-auto"
-        :loading="publishing"
-        :disabled="stunts.length === 0"
-        @click="publish"
-      >
-        <template #icon><i class="bi bi-send" aria-hidden="true" /></template>
-        เผยแพร่ทุกฉาก
+      <AppButton size="sm" variant="secondary" class="ml-auto" @click="flatMode = !flatMode">
+        <template #icon><i class="bi" :class="flatMode ? 'bi-grid' : 'bi-list-ol'" aria-hidden="true" /></template>
+        {{ flatMode ? 'มุมมองกลุ่ม' : 'เรียงลำดับ' }}
       </AppButton>
     </div>
+
+    <!-- Row 2: ฟิลเตอร์ด้าน (เต็มความกว้าง) -->
+    <div class="grid grid-cols-3 gap-1 rounded-control border border-line bg-surface p-1">
+      <button
+        v-for="opt in (['ALL', 'A', 'B'] as const)"
+        :key="opt"
+        type="button"
+        class="h-11 rounded-[10px] text-sm font-semibold transition-colors"
+        :class="sideFilter === opt ? 'bg-brand text-white' : 'text-ink-2 hover:bg-canvas'"
+        @click="sideFilter = opt"
+      >
+        {{ opt === 'ALL' ? 'ทั้งหมด' : `ด้าน ${opt}` }}
+      </button>
+    </div>
+
+    <!-- เผยแพร่ (เฉพาะเมื่อมีฉากรอ) -->
+    <AppCard v-if="canPublish && draftCount > 0" :padded="true" class="border-ok-line bg-ok-soft">
+      <div class="flex flex-wrap items-center gap-3">
+        <div class="min-w-0 flex-1">
+          <div class="text-sm font-semibold text-ink-1">{{ draftCount }} ฉากรอเผยแพร่</div>
+          <div class="mt-0.5 text-caption text-ink-2">ผู้ชมจะเห็นเวอร์ชันใหม่ทันทีหลังเผยแพร่</div>
+        </div>
+        <AppButton size="sm" :loading="publishing" @click="publish">
+          <template #icon><i class="bi bi-send" aria-hidden="true" /></template>
+          เผยแพร่ทุกฉาก
+        </AppButton>
+      </div>
+    </AppCard>
 
     <p v-if="stands.length === 0" class="rounded-control border border-warn/30 bg-warn-soft px-3 py-2 text-caption text-warn">
       ยังไม่มีแสตน — ไปที่แท็บ "ตั้งค่าแสตน" เพื่อสร้างก่อน แล้วจึงสร้างฉากได้
@@ -476,57 +496,46 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
         <h3 class="text-caption font-bold text-ink-2">{{ group.label }}</h3>
         <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           <AppCard v-for="stunt in group.items" :key="stunt.id" :padded="true" class="flex flex-col">
-            <div class="flex items-start gap-2">
-              <div class="grid h-10 w-10 shrink-0 place-items-center rounded-control bg-canvas font-mono text-sm font-bold text-ink-1">
+            <div class="flex items-start gap-3">
+              <div class="grid h-12 w-12 shrink-0 place-items-center rounded-control bg-canvas font-mono text-sm font-bold text-ink-1">
                 {{ stunt.code }}
               </div>
               <div class="min-w-0 flex-1">
-                <h4 class="truncate font-semibold">{{ stunt.title }}</h4>
-                <p class="text-caption text-ink-2">
+                <div class="flex items-start justify-between gap-2">
+                  <h4 class="truncate font-semibold">{{ stunt.title }}</h4>
+                  <AppDropdown :items="rowMenu(stunt)" :label="`การกระทำสำหรับฉาก ${stunt.code}`" />
+                </div>
+                <p class="mt-0.5 text-caption text-ink-2">
                   {{ standName(stunt.stand_id) }} · {{ stunt.grid_width }}×{{ stunt.grid_height }}
                 </p>
+                <div class="mt-1.5 flex items-center gap-2">
+                  <span
+                    class="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold"
+                    :class="stunt.side === 'A' ? 'bg-brand-tint text-brand' : 'bg-canvas text-ink-2'"
+                  >
+                    ด้าน {{ stunt.side }}
+                  </span>
+                  <span
+                    class="rounded-full border px-2 py-0.5 text-[11px] font-semibold"
+                    :class="STUNT_STATUS[stunt.status].className"
+                  >
+                    {{ STUNT_STATUS[stunt.status].label }}
+                  </span>
+                </div>
               </div>
-              <span
-                class="shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold"
-                :class="STUNT_STATUS[stunt.status].className"
-              >
-                {{ STUNT_STATUS[stunt.status].label }}
-              </span>
             </div>
 
-            <p class="mt-2 text-caption text-ink-2">
-              <span
-                class="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold uppercase"
-                :class="stunt.side === 'A' ? 'bg-brand-tint text-brand' : 'bg-canvas text-ink-2'"
-              >
-                ด้าน {{ stunt.side }}
-              </span>
-            </p>
-            <p v-if="stunt.notes" class="mt-1 line-clamp-2 text-caption text-ink-3">{{ stunt.notes }}</p>
+            <p v-if="stunt.notes" class="mt-2 line-clamp-2 text-caption text-ink-3">{{ stunt.notes }}</p>
             <p class="mt-1 text-[11px] text-ink-3">แก้ล่าสุด {{ formatDateTime(stunt.updated_at) }}</p>
 
-            <div class="mt-3 flex flex-wrap gap-1.5">
+            <div class="mt-3 flex gap-2">
               <AppButton size="sm" @click="openStudio(stunt)">เปิด Studio</AppButton>
               <AppButton size="sm" variant="secondary" @click="openConvert(stunt)">แปลงรูป</AppButton>
-              <AppButton size="sm" variant="secondary" @click="openEdit(stunt)">แก้ไข</AppButton>
-              <AppButton size="sm" variant="secondary" :loading="saving" @click="duplicateStunt(stunt)">
-                ทำสำเนา
-              </AppButton>
-              <AppButton size="sm" variant="danger" class="ml-auto" @click="removeStunt(stunt)">ลบ</AppButton>
             </div>
           </AppCard>
         </div>
       </section>
     </template>
 
-    <p class="text-caption text-ink-3">
-      <RouterLink :to="{ name: 'event-palettes', params: { eventId: event?.id } }" class="hover:text-brand">
-        จัดการชุดสี
-      </RouterLink>
-      ·
-      <RouterLink :to="{ name: 'event-stands', params: { eventId: event?.id } }" class="hover:text-brand">
-        ตั้งค่าแสตน
-      </RouterLink>
-    </p>
   </div>
 </template>

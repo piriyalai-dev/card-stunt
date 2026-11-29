@@ -163,35 +163,58 @@ onMounted(load)
         ยังไม่มีผู้ใช้
       </div>
 
-      <table v-else class="w-full text-sm">
-        <thead>
-          <tr class="border-b border-line text-left text-xs font-semibold text-ink-3">
-            <th class="py-2 pr-3">ผู้ใช้</th>
-            <th class="py-2 pr-3">role</th>
-            <th class="py-2 text-right">จัดการ</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="u in users" :key="u.id" class="border-b border-line last:border-0">
-            <td class="py-3 pr-3">
-              <div class="font-medium text-ink-1">{{ u.display_name || u.username }}</div>
+      <template v-else>
+        <!-- ตารางผู้ใช้ (desktop) -->
+        <table class="hidden w-full text-sm md:table">
+          <thead>
+            <tr class="border-b border-line text-left text-xs font-semibold text-ink-3">
+              <th class="py-2 pr-3">ผู้ใช้</th>
+              <th class="py-2 pr-3">role</th>
+              <th class="py-2 text-right">จัดการ</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="u in users" :key="u.id" class="border-b border-line last:border-0">
+              <td class="py-3 pr-3">
+                <div class="font-medium text-ink-1">{{ u.display_name || u.username }}</div>
+                <div class="text-xs text-ink-3">@{{ u.username }}</div>
+              </td>
+              <td class="py-3 pr-3">
+                <span
+                  class="inline-flex rounded-full border px-2 py-0.5 text-xs font-medium"
+                  :class="ROLE_BADGE[u.role]"
+                >
+                  {{ ROLE_LABEL[u.role] }}
+                </span>
+              </td>
+              <td class="py-3 text-right">
+                <AppButton variant="text" size="sm" @click="openEdit(u)">แก้ไข</AppButton>
+                <AppButton variant="danger" size="sm" @click="remove(u)">ลบ</AppButton>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        <!-- รายชื่อผู้ใช้ (มือถือ — card list) -->
+        <div class="divide-y divide-line md:hidden">
+          <div v-for="u in users" :key="u.id" class="flex items-center gap-2 py-3">
+            <div class="min-w-0 flex-1">
+              <div class="truncate font-medium text-ink-1">{{ u.display_name || u.username }}</div>
               <div class="text-xs text-ink-3">@{{ u.username }}</div>
-            </td>
-            <td class="py-3 pr-3">
               <span
-                class="inline-flex rounded-full border px-2 py-0.5 text-xs font-medium"
+                class="mt-1 inline-flex rounded-full border px-2 py-0.5 text-xs font-medium"
                 :class="ROLE_BADGE[u.role]"
               >
                 {{ ROLE_LABEL[u.role] }}
               </span>
-            </td>
-            <td class="py-3 text-right">
+            </div>
+            <div class="flex shrink-0 items-center gap-1">
               <AppButton variant="text" size="sm" @click="openEdit(u)">แก้ไข</AppButton>
               <AppButton variant="danger" size="sm" @click="remove(u)">ลบ</AppButton>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+            </div>
+          </div>
+        </div>
+      </template>
     </AppCard>
 
     <!-- create modal (ผ่าน PIRIvoice) -->

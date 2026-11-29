@@ -111,21 +111,21 @@ onMounted(() => {
           v-model="q"
           type="search"
           placeholder="ค้นหา actor / entity / endpoint…"
-          class="min-w-[200px] flex-1 rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink-1"
+          class="h-11 min-w-[200px] flex-1 rounded-control border border-line bg-surface px-3 text-sm text-ink-1"
         />
-        <select v-model="action" class="rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink-1">
+        <select v-model="action" class="h-11 rounded-control border border-line bg-surface px-3 text-sm text-ink-1">
           <option value="">ทุก action</option>
           <option v-for="a in options.actions" :key="a" :value="a">{{ a }}</option>
         </select>
-        <select v-model="serviceName" class="rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink-1">
+        <select v-model="serviceName" class="h-11 rounded-control border border-line bg-surface px-3 text-sm text-ink-1">
           <option value="">ทุก service</option>
           <option v-for="s in options.service_names" :key="s" :value="s">{{ s }}</option>
         </select>
-        <select v-model="status" class="rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink-1">
+        <select v-model="status" class="h-11 rounded-control border border-line bg-surface px-3 text-sm text-ink-1">
           <option value="">ทุกสถานะ</option>
           <option v-for="s in options.statuses" :key="s" :value="s">{{ statusLabel(s) }}</option>
         </select>
-        <select v-model="entityType" class="rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink-1">
+        <select v-model="entityType" class="h-11 rounded-control border border-line bg-surface px-3 text-sm text-ink-1">
           <option value="">ทุกชนิดข้อมูล</option>
           <option v-for="t in options.entity_types" :key="t" :value="t">{{ t }}</option>
         </select>

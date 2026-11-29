@@ -1,5 +1,5 @@
 // 🗺️ แผนที่เมนูฝั่ง admin — ที่เดียวที่ประกาศ "มีอะไรในเมนูบ้าง"
-// การกรองสิทธิ์ (hasPermission) อยู่ที่ MainLayout
+// การกรองสิทธิ์ (hasPermission) อยู่ที่ DashboardLayout
 
 export interface NavItem {
   key: string
@@ -23,8 +23,8 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'home', label: 'แดชบอร์ด', icon: 'bi-grid-1x2', to: { name: 'admin-home' } },
     ],
   },
-  // หน้างาน (stands / palettes / stunts) ผูกกับ event ⇒ อยู่ในแท็บของ EventWorkspace
-  // ไม่ใช่เมนูถาวร · กลุ่ม "ควบคุม" (live / rosters) จะมา Phase 5
+  // หน้างาน (stands / palettes / stunts / live / exports / settings) ผูกกับ event
+  // ⇒ อยู่ใน Bottom Nav / Sidebar ของ EventWorkspaceLayout ไม่ใช่เมนูถาวร
   {
     key: 'system',
     label: 'ระบบ',
@@ -64,6 +64,7 @@ export const routeTitles: Record<string, string> = {
   'event-stunts': 'ฉาก (Stunts)',
   'event-live': 'คิวสดวันแข่ง',
   'event-exports': 'รายชื่อ & Export',
+  'event-settings': 'ตั้งค่างาน',
   'stunt-studio': 'Pixel Studio',
   'stunt-convert': 'แปลงรูปเป็นพิกเซล',
   'admin-users': 'จัดการผู้ใช้',
