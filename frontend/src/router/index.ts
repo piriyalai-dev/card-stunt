@@ -34,56 +34,6 @@ const router = createRouter({
           meta: { requiresAuth: true },
         },
         {
-          // งาน (event) — หน้าลูกทั้งหมดอยู่ใน EventWorkspaceLayout
-          path: 'events/:eventId',
-          component: EventWorkspaceLayout,
-          meta: { requiresAuth: true },
-          children: [
-            {
-              path: '',
-              name: 'event-overview',
-              component: () => import('@/views/admin/EventOverview.vue'),
-              meta: { requiresAuth: true },
-            },
-            {
-              path: 'stands',
-              name: 'event-stands',
-              component: () => import('@/views/admin/StandConfigurator.vue'),
-              meta: { requiresAuth: true, requiresPermission: 'MANAGE_STANDS' },
-            },
-            {
-              path: 'palettes',
-              name: 'event-palettes',
-              component: () => import('@/views/admin/PaletteManager.vue'),
-              meta: { requiresAuth: true, requiresPermission: 'MANAGE_PALETTES' },
-            },
-            {
-              path: 'stunts',
-              name: 'event-stunts',
-              component: () => import('@/views/admin/StuntManager.vue'),
-              meta: { requiresAuth: true, requiresPermission: 'MANAGE_STUNTS' },
-            },
-            {
-              path: 'live',
-              name: 'event-live',
-              component: () => import('@/views/admin/LiveControl.vue'),
-              meta: { requiresAuth: true, requiresPermission: 'CONTROL_LIVE' },
-            },
-            {
-              path: 'exports',
-              name: 'event-exports',
-              component: () => import('@/views/admin/ExportCenter.vue'),
-              meta: { requiresAuth: true, requiresPermission: 'EXPORT' },
-            },
-            {
-              path: 'settings',
-              name: 'event-settings',
-              component: () => import('@/views/admin/EventSettingsView.vue'),
-              meta: { requiresAuth: true, requiresPermission: 'MANAGE_EVENTS' },
-            },
-          ],
-        },
-        {
           path: 'stunts/upload/:eventId',
           name: 'stunt-upload',
           component: () => import('@/views/admin/StuntUploadWizard.vue'),
@@ -103,10 +53,67 @@ const router = createRouter({
           meta: { requiresAuth: true, requiresPermission: 'MANAGE_USERS' },
         },
         {
+          // ➕ เพิ่มผู้ใช้จาก PIRIvoice — หน้าเต็ม (ไม่ใช่ modal) ค้นหาชัด ไม่โดนกรอบบีบ
+          path: 'users/new',
+          name: 'admin-users-new',
+          component: () => import('@/views/admin/UserCreateView.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'MANAGE_USERS' },
+        },
+        {
           path: 'audit',
           name: 'admin-audit',
           component: () => import('@/views/admin/AuditLogView.vue'),
           meta: { requiresAuth: true, requiresPermission: 'VIEW_AUDIT_LOG' },
+        },
+      ],
+    },
+    {
+      // 🗂 งาน (event) — single-shell แยกจาก DashboardLayout (ไม่ซ้อนกัน) · หน้า Studio ยังเป็น sibling อิสระ
+      path: '/admin/events/:eventId',
+      component: EventWorkspaceLayout,
+      meta: { requiresAuth: true },
+      children: [
+        {
+          path: '',
+          name: 'event-overview',
+          component: () => import('@/views/admin/EventOverview.vue'),
+          meta: { requiresAuth: true },
+        },
+        {
+          path: 'stands',
+          name: 'event-stands',
+          component: () => import('@/views/admin/StandConfigurator.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'MANAGE_STANDS' },
+        },
+        {
+          path: 'palettes',
+          name: 'event-palettes',
+          component: () => import('@/views/admin/PaletteManager.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'MANAGE_PALETTES' },
+        },
+        {
+          path: 'stunts',
+          name: 'event-stunts',
+          component: () => import('@/views/admin/StuntManager.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'MANAGE_STUNTS' },
+        },
+        {
+          path: 'live',
+          name: 'event-live',
+          component: () => import('@/views/admin/LiveControl.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'CONTROL_LIVE' },
+        },
+        {
+          path: 'exports',
+          name: 'event-exports',
+          component: () => import('@/views/admin/ExportCenter.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'EXPORT' },
+        },
+        {
+          path: 'settings',
+          name: 'event-settings',
+          component: () => import('@/views/admin/EventSettingsView.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'MANAGE_EVENTS' },
         },
       ],
     },

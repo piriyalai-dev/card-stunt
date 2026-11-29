@@ -1281,12 +1281,7 @@ function onDocPointerDown(event: PointerEvent): void {
           :active="tool === item.key"
           @click="setTool(item.key)"
         />
-        <span class="my-1 h-px w-6 shrink-0 bg-line" aria-hidden="true" />
-        <IconButton icon="bi-zoom-out" label="ย่อ ( - )" @click="canvasRef?.zoomBy(1 / 1.2)" />
-        <IconButton icon="bi-zoom-in" label="ขยาย ( + )" @click="canvasRef?.zoomBy(1.2)" />
-        <IconButton icon="bi-arrows-fullscreen" label="พอดีจอ (0)" @click="canvasRef?.fit()" />
-        <IconButton icon="bi-grid-3x3" label="แสดง/ซ่อนกริด" :active="showGrid" @click="showGrid = !showGrid" />
-        <IconButton icon="bi-binoculars" label="ทดสอบมองไกล (P)" :active="distanceMode" @click="distanceMode = !distanceMode" />
+        <!-- กลุ่มซูม/กริด/ทดสอบมองไกล อยู่ที่ HUD ขวาบนแล้ว — ไม่ซ้ำกับ rail -->
       </aside>
 
       <!-- เวทีกลาง + dock (mobile) -->

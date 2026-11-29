@@ -87,7 +87,7 @@ async def upsert_user(
                 )
 
             return await conn.fetchrow(
-                "SELECT id, username, display_name, role, must_change_password, token_version"
-                " FROM users WHERE id = $1",
+                "SELECT id, username, display_name, role, must_change_password, token_version,"
+                " pirivoice_user_id FROM users WHERE id = $1",
                 row["id"],
             )

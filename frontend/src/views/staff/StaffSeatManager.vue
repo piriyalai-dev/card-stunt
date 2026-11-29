@@ -299,17 +299,34 @@ watch(selectedStandId, () => {
       </template>
     </div>
 
-    <!-- Assign Modal -->
-    <div v-if="assignTarget" class="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-4" @click.self="closeAssign">
-      <div class="w-full max-w-md rounded-sheet bg-surface p-4">
-        <h2 class="font-display text-title-m font-bold text-ink-1">
-          ลงชื่อที่นั่ง {{ assignTarget.seatLabel }}
-        </h2>
-        <p class="mt-1 text-caption text-ink-2">ค้นชื่อนักเรียนจาก PIRIvoice</p>
-        <div class="mt-3">
+    <!-- Assign Modal — กลางจอบน desktop (sm:items-center) · bottom-sheet บนมือถือ -->
+    <div v-if="assignTarget" class="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4" @click.self="closeAssign">
+      <div class="flex max-h-[85vh] w-full flex-col overflow-hidden rounded-t-2xl bg-surface shadow-xl sm:max-w-lg sm:rounded-2xl">
+        <div class="flex shrink-0 items-start justify-between gap-3 border-b border-line p-4">
+          <div class="min-w-0">
+            <h2 class="font-display text-title-m font-bold text-ink-1">
+              ลงชื่อที่นั่ง {{ assignTarget.seatLabel }}
+            </h2>
+            <p class="mt-1 text-caption text-ink-2">ค้นชื่อนักเรียนจาก PIRIvoice</p>
+          </div>
+          <button
+            type="button"
+            class="flex h-9 w-9 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1"
+            aria-label="ปิด"
+            @click="closeAssign"
+          >
+            <i class="bi bi-x-lg" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div class="min-h-0 flex-1 overflow-y-auto p-4">
           <PirivoiceUserSearchInput scope="students" @select="onPickUser" />
         </div>
-        <button type="button" class="mt-3 h-11 w-full rounded-control border border-line text-sm font-semibold text-ink-2" @click="closeAssign">ยกเลิก</button>
+
+        <div class="flex shrink-0 items-center justify-between gap-3 border-t border-line bg-canvas p-3">
+          <span class="text-caption text-ink-3">กดเลือกชื่อเพื่อลงที่นั่งทันที</span>
+          <button type="button" class="h-11 rounded-control border border-line px-4 text-sm font-semibold text-ink-2" @click="closeAssign">ยกเลิก</button>
+        </div>
       </div>
     </div>
 
