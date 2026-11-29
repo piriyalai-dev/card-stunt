@@ -12,11 +12,13 @@ from core.init_db import init_db
 from core.request_context import set_audit_context, clear_audit_context
 from core.live_stream import hub
 from core.client_ip import client_ip
+from services.pirivoice_client import client as pirivoice_client
 
 from routers import (
     auth_router, users_router, events_router, stands_router, palettes_router,
-    stunts_router, rosters_router, exports_router, live_router, public_router,
+    stunts_router, rosters_router, exports_router, live_router,
     audit_router, version_router, media_router, queue_router, viewer_router,
+    pirivoice_users_router,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -29,17 +31,17 @@ async def lifespan(app: FastAPI):
     app.state.db_pool = await asyncpg.create_pool(settings.DATABASE_URL, min_size=1, max_size=10)
     await init_db(app.state.db_pool)
 
-    from core.seed_users import seed_default_users
-    await seed_default_users(app.state.db_pool)
+    # 🔗 shared httpx client สำหรับเรียก PIRIvoice internal API (reuse TCP/TLS pool)
+    await pirivoice_client.open()
 
-    # 📡 เปิด LISTEN สำหรับ SSE — ต้องเรียกหลัง init_db (trigger สร้างตอน migration)
-    #    `start()` ไม่ raise ถ้าต่อไม่ได้ (live sync เป็นของที่ทำให้เร็วขึ้น)
-    await hub.start(settings.DATABASE_URL)
+    # 📡 เปิด live sync hub (Redis Pub/Sub) — `start()` ไม่ raise ถ้าต่อไม่ได้ (live sync เป็นของที่ทำให้เร็วขึ้น)
+    await hub.start()
 
     yield
 
     logger.info("🛑 Shutting down...")
     await hub.stop()
+    await pirivoice_client.close()
     await app.state.db_pool.close()
     logger.info("✅ Database Pool Closed.")
 
@@ -117,8 +119,8 @@ app.include_router(rosters_router.router, prefix="/api/v1")
 app.include_router(exports_router.router, prefix="/api/v1")
 app.include_router(live_router.router, prefix="/api/v1")
 app.include_router(queue_router.router, prefix="/api/v1")
-app.include_router(public_router.router, prefix="/api/v1/public")
 app.include_router(viewer_router.router, prefix="/api/v1")
+app.include_router(pirivoice_users_router.router, prefix="/api/v1")
 app.include_router(media_router.router, prefix="/api/v1")
 app.include_router(audit_router.router, prefix="/api/v1")
 app.include_router(version_router.router, prefix="/api/v1")

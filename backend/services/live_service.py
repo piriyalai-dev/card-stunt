@@ -2,13 +2,14 @@ import asyncpg
 
 from core.exceptions import NotFoundError, ValidationError
 from core.logger import AuditLogger
-from core.rbac import require_permission
+from core.live_stream import hub
+from core.rbac import require_event_permission
 
 
 async def get_live_state_for_control(pool: asyncpg.Pool, actor_id: int, event_id: int) -> dict:
-    """เหมือน `get_live_state` แต่บังคับสิทธิ์ CONTROL_LIVE (สำหรับหน้า admin)"""
+    """เหมือน `get_live_state` แต่บังคับสิทธิ์ CONTROL_LIVE แบบ per-event (สำหรับหน้า admin)"""
     async with pool.acquire() as conn:
-        await require_permission(conn, actor_id, "CONTROL_LIVE")
+        await require_event_permission(conn, actor_id, event_id, "CONTROL_LIVE")
     return await get_live_state(pool, event_id)
 
 
@@ -23,9 +24,8 @@ async def get_live_state(pool: asyncpg.Pool, event_id: int) -> dict:
         return await _state(conn, row)
 
 
-async def get_live_state_viewer(pool: asyncpg.Pool, event_id: int) -> dict:
-    """live state สำหรับนักเรียน — ตัด stunt_ids/event_id (ไม่เปิดเผยโครงคิว/สัญญาณภายใน)."""
-    s = await get_live_state(pool, event_id)
+def _viewer_payload(s: dict) -> dict:
+    """payload ที่ PUBLISH ลง Redis สำหรับนักเรียน — ตัด stunt_ids/event_id/slug (ไม่เปิดเผยโครงคิว)."""
     return {
         "current_stunt_id": s["current_stunt_id"],
         "current_index": s["current_index"],
@@ -33,6 +33,12 @@ async def get_live_state_viewer(pool: asyncpg.Pool, event_id: int) -> dict:
         "published_version": s["published_version"],
         "is_active": s["is_active"],
     }
+
+
+async def get_live_state_viewer(pool: asyncpg.Pool, event_id: int) -> dict:
+    """live state สำหรับนักเรียน — payload เดียวกับที่ PUBLISH ลง Redis."""
+    s = await get_live_state(pool, event_id)
+    return _viewer_payload(s)
 
 
 async def _state(conn, event_row) -> dict:
@@ -58,10 +64,10 @@ async def _state(conn, event_row) -> dict:
 
 
 async def advance(pool: asyncpg.Pool, actor_id: int, event_id: int, action: str, stunt_id=None) -> dict:
-    """next/prev/goto — เฉพาะ stunt ที่ published เท่านั้น · update live + trigger notify."""
+    """next/prev/goto — เฉพาะ stunt ที่ published เท่านั้น · update live + PUBLISH ลง Redis."""
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_permission(conn, actor_id, "CONTROL_LIVE")
+            await require_event_permission(conn, actor_id, event_id, "CONTROL_LIVE")
             row = await conn.fetchrow(
                 "SELECT id FROM events WHERE id = $1 AND deleted_at IS NULL", event_id,
             )
@@ -105,4 +111,8 @@ async def advance(pool: asyncpg.Pool, actor_id: int, event_id: int, action: str,
                 "SELECT id, slug, live_stunt_id, live_is_active, live_updated_at, published_version FROM events"
                 " WHERE id = $1", event_id,
             )
-            return await _state(conn, fresh)
+            state = await _state(conn, fresh)
+
+    # PUBLISH หลัง commit — payload สำหรับนักเรียน (ตัดโครงคิว)
+    await hub.publish(event_id, _viewer_payload(state))
+    return state

@@ -4,80 +4,85 @@
 เส้นทาง Zero-Click:
   client ไป PIRIvoice /app/sso/pixel → ได้ `ticket` (single-use) → redirect มาที่นี่
   POST /api/v1/auth/sso/exchange {ticket}
-    → ฝั่งนี้ POST ไป {PIRIVOICE_SSO_EXCHANGE_URL} + X-Internal-Service-Key
+    → ฝั่งนี้ POST ไป {PIRIVOICE}/api/internal/sso/exchange + X-Internal-Service-Key
     → PIRIvoice อ่าน ticket ด้วย GETDEL (ใช้ได้ครั้งเดียว) → คืน identity
     → ฝั่งนี้ upsert user (ผูกด้วย pirivoice_user_id) → ออก access+refresh
 
-⚠️ PIRIVOICE_SSO_EXCHANGE_URL / SSO_INTERNAL_SECRET ว่าง = ปิด SSO (endpoint ตอบ 404)
+⚠️ Least Privilege Role Mapping (ไม่แจกสิทธิ์โดยอัตโนมัติ):
+  - is_super_admin / class_role == 'admin' → ยกระดับเป็น 'admin' ได้
+  - เข้าใหม่ครั้งแรก → 'student' เสมอ
+  - ห้าม downgrade designer/staff เดิมกลับเป็น 'student' (sync ข้อมูลอื่นอย่างเดียว)
 """
-import httpx
-
 import asyncpg
 
 from core.config import settings
+from services import pirivoice_client
 
 
 async def exchange_identity(ticket: str) -> dict | None:
     """POST ไป PIRIvoice แลก ticket เป็น identity — None ถ้า ticket ใช้ไปแล้ว/หมดอายุ/ปิด SSO."""
-    if not settings.PIRIVOICE_SSO_EXCHANGE_URL or not settings.SSO_INTERNAL_SECRET:
+    if not settings.SSO_INTERNAL_SECRET:
         return None
+    return await pirivoice_client.client.exchange_ticket(ticket)
 
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        try:
-            resp = await client.post(
-                settings.PIRIVOICE_SSO_EXCHANGE_URL,
-                json={"ticket": ticket},
-                headers={"X-Internal-Service-Key": settings.SSO_INTERNAL_SECRET},
-            )
-        except httpx.HTTPError:
-            return None
 
-    if resp.status_code != 200:
-        return None
-    try:
-        return resp.json()
-    except ValueError:
-        return None
+def _is_admin(identity: dict) -> bool:
+    return bool(identity.get("is_super_admin") or identity.get("class_role") == "admin")
 
 
 def _map_role(identity: dict) -> str:
-    """Least Privilege — เฉพาะ super admin / role 'admin' ของ PIRIvoice → admin · ที่เหลือ student.
+    """role สำหรับผู้ใช้ใหม่ — admin เฉพาะ super admin / role 'admin' ของ PIRIvoice · ที่เหลือ student."""
+    return "admin" if _is_admin(identity) else "student"
 
-    ⚠️ designer/staff **ไม่ถูกแจกอัตโนมัติ** — admin ของ Pixel ต้องเพิ่มเข้า `event_members` เอง
-       (กันครู/สภาสีอื่นแอบเปิดดูแบบแปรอักษรของสีอื่น)
+
+def normalize_student_code(value) -> str | None:
+    """student_code = student_id ถ้ามี ไม่งั้น username · normalized: strip + ตัด '.0' ท้าย (Excel float)."""
+    if not value:
+        return None
+    s = str(value).strip()
+    if s.endswith(".0"):
+        s = s[:-2]
+    return s or None
+
+
+async def upsert_user(
+    pool: asyncpg.Pool, identity: dict, forced_role: str | None = None,
+) -> asyncpg.Record:
+    """Upsert user ด้วย pirivoice_user_id · sync username/student_code/classroom/display_name.
+
+    - `forced_role` (admin|designer|staff) → ใช้สำหรับ pre-provision (จาก admin ตั้งใจตั้ง)
+    - ไม่มี `forced_role` → least-privilege: ยกระดับเป็น admin ได้, ห้าม downgrade designer/staff
     """
-    if identity.get("is_super_admin") or identity.get("class_role") == "admin":
-        return "admin"
-    return "student"
-
-
-async def upsert_user(pool: asyncpg.Pool, identity: dict) -> asyncpg.Record:
-    """Upsert user ด้วย pirivoice_user_id · sync student_code/classroom/display_name/role →
-    คืน user record (มี token_version สำหรับ mint token)."""
     pirivoice_user_id = int(identity["pirivoice_user_id"])
-    role = _map_role(identity)
-    student_code = identity.get("student_id") or identity.get("username")
+    username = identity.get("username") or f"pv_{pirivoice_user_id}"
+    student_code = normalize_student_code(identity.get("student_id") or identity.get("username"))
     display_name = identity.get("full_name")
     classroom = identity.get("classroom")
 
     async with pool.acquire() as conn:
         async with conn.transaction():
             row = await conn.fetchrow(
-                "SELECT id FROM users WHERE pirivoice_user_id = $1 AND deleted_at IS NULL",
+                "SELECT id, role FROM users WHERE pirivoice_user_id = $1 AND deleted_at IS NULL",
                 pirivoice_user_id,
             )
             if row:
+                if forced_role:
+                    new_role = forced_role
+                elif _is_admin(identity):
+                    new_role = "admin"  # ยกระดับได้อย่างเดียว
+                else:
+                    new_role = row["role"]  # ห้าม downgrade designer/staff
                 await conn.execute(
-                    "UPDATE users SET student_code = $2, classroom = $3, display_name = $4,"
-                    " role = $5, updated_at = NOW() WHERE id = $1",
-                    row["id"], student_code, classroom, display_name, role,
+                    "UPDATE users SET username = $2, student_code = $3, classroom = $4,"
+                    " display_name = $5, role = $6, updated_at = NOW() WHERE id = $1",
+                    row["id"], username, student_code, classroom, display_name, new_role,
                 )
             else:
-                username = identity.get("username") or f"pv_{pirivoice_user_id}"
+                role = forced_role or _map_role(identity)
                 row = await conn.fetchrow(
-                    "INSERT INTO users (username, password_hash, display_name, role,"
-                    " pirivoice_user_id, student_code, classroom, auth_provider, must_change_password)"
-                    " VALUES ($1, NULL, $2, $3, $4, $5, $6, 'pirivoice', FALSE) RETURNING id",
+                    "INSERT INTO users (username, display_name, role, pirivoice_user_id,"
+                    " student_code, classroom, must_change_password)"
+                    " VALUES ($1, $2, $3, $4, $5, $6, FALSE) RETURNING id",
                     username, display_name, role, pirivoice_user_id, student_code, classroom,
                 )
 

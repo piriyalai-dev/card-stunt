@@ -1,14 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
+import { RouterLink, RouterView, useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { NAV_GROUPS, routeTitles } from '@/constants/nav'
 import { roleLabel } from '@/constants/roles'
-import { PIRIVOICE_ORIGIN } from '@/constants/pirivoice'
-import { sendToParent } from '@/services/parentBridge'
+import { PIRIVOICE_WEB_ORIGIN } from '@/constants/pirivoice'
+import { sendToParent } from '@/services/hostBridge'
 
 const route = useRoute()
-const router = useRouter()
 const authStore = useAuthStore()
 
 const title = computed(() => {
@@ -28,13 +27,12 @@ const roleText = computed(() => roleLabel(authStore.role))
 
 function handleLogout() {
   authStore.logout()
-  router.push({ name: 'login' })
 }
 
 // 🔗 "← กลับ PIRIvoice" — ถ้าอยู่ใน iframe ส่ง postMessage ให้ parent จัดการ (ไม่ navigate ตัว iframe)
 function goBackToPirivoice() {
   if (sendToParent({ type: 'PIXEL_EXIT' })) return
-  window.location.href = `${PIRIVOICE_ORIGIN}/app/home`
+  window.location.href = `${PIRIVOICE_WEB_ORIGIN}/app/home`
 }
 </script>
 

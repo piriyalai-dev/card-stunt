@@ -2,16 +2,18 @@
 /**
  * 👥 จัดการผู้ใช้ (admin — MANAGE_USERS)
  *
- * สร้าง/แก้ (role · display_name · reset password) / ลบ บัญชี
+ * เพิ่มผู้ใช้ผ่าน PIRIvoice (ค้นชื่อ → pre-provision) · แก้ role/display_name · ลบ
  * role 3 ระดับ: admin / designer / staff — สิทธิ์ย่อยมาจาก config/roles.json ฝั่ง backend
  */
-import { computed, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
+import PirivoiceUserSearchInput from '@/components/PirivoiceUserSearchInput.vue'
 import { errorMessage } from '@/lib/format'
 import * as usersService from '@/services/users'
-import type { UserOut, UserRole } from '@/types/domain'
+import { provisionUser } from '@/services/pirivoiceUsers'
+import type { UserOut, UserRole, PirivoiceUserSearchItem } from '@/types/domain'
 
 const users = ref<UserOut[]>([])
 const loading = ref(true)
@@ -31,28 +33,59 @@ const ROLE_BADGE: Record<UserRole, string> = {
   staff: 'bg-canvas text-ink-2 border-line',
 }
 
-// ── modal ─────────────────────────────────────────────────────────
-const modalOpen = ref(false)
+// ── create modal (ผ่าน PIRIvoice) ─────────────────────────────────
+const createOpen = ref(false)
+const createUser = ref<PirivoiceUserSearchItem | null>(null)
+const createRole = ref<UserRole>('staff')
+const creating = ref(false)
+
+// ── edit modal ────────────────────────────────────────────────────
+const editOpen = ref(false)
 const editing = ref<UserOut | null>(null)
-const form = ref({ username: '', password: '', display_name: '', role: 'staff' as UserRole })
+const editForm = ref({ display_name: '', role: 'staff' as UserRole })
 const saving = ref(false)
 
 function openCreate(): void {
-  editing.value = null
-  form.value = { username: '', password: '', display_name: '', role: 'staff' }
+  createUser.value = null
+  createRole.value = 'staff'
   actionError.value = ''
-  modalOpen.value = true
+  createOpen.value = true
+}
+
+function closeCreate(): void {
+  createOpen.value = false
+  createUser.value = null
+}
+
+function onPickUser(user: PirivoiceUserSearchItem): void {
+  createUser.value = user
+}
+
+async function submitCreate(): Promise<void> {
+  if (!createUser.value || creating.value) return
+  creating.value = true
+  actionError.value = ''
+  try {
+    const created = await provisionUser(createUser.value.pirivoice_user_id, createRole.value)
+    message.value = `เพิ่ม "${created.display_name || created.username}" แล้ว`
+    closeCreate()
+    await load()
+  } catch (e) {
+    actionError.value = errorMessage(e)
+  } finally {
+    creating.value = false
+  }
 }
 
 function openEdit(u: UserOut): void {
   editing.value = u
-  form.value = { username: u.username, password: '', display_name: u.display_name ?? '', role: u.role }
+  editForm.value = { display_name: u.display_name ?? '', role: u.role }
   actionError.value = ''
-  modalOpen.value = true
+  editOpen.value = true
 }
 
-function closeModal(): void {
-  modalOpen.value = false
+function closeEdit(): void {
+  editOpen.value = false
   editing.value = null
 }
 
@@ -68,29 +101,17 @@ async function load(): Promise<void> {
   }
 }
 
-async function save(): Promise<void> {
-  if (saving.value) return
+async function saveEdit(): Promise<void> {
+  if (!editing.value || saving.value) return
   saving.value = true
   actionError.value = ''
   try {
-    const payload = {
-      display_name: form.value.display_name.trim() || null,
-      role: form.value.role,
-      ...(editing.value ? {} : { username: form.value.username.trim() }),
-      ...(form.value.password ? { password: form.value.password } : {}),
-    }
-    if (editing.value) {
-      await usersService.updateUser(editing.value.id, payload)
-      message.value = `อัปเดต "${editing.value.username}" แล้ว`
-    } else {
-      if (!payload.username || !form.value.password) {
-        actionError.value = 'ต้องกรอก username และรหัสผ่าน'
-        return
-      }
-      await usersService.createUser(payload as never)
-      message.value = `สร้างผู้ใช้ "${payload.username}" แล้ว`
-    }
-    closeModal()
+    await usersService.updateUser(editing.value.id, {
+      display_name: editForm.value.display_name.trim() || null,
+      role: editForm.value.role,
+    })
+    message.value = `อัปเดต "${editing.value.username}" แล้ว`
+    closeEdit()
     await load()
   } catch (e) {
     actionError.value = errorMessage(e)
@@ -110,8 +131,6 @@ async function remove(u: UserOut): Promise<void> {
   }
 }
 
-const isEditing = computed(() => editing.value !== null)
-
 onMounted(load)
 </script>
 
@@ -119,7 +138,7 @@ onMounted(load)
   <div>
     <PageHeader
       title="จัดการผู้ใช้"
-      description="บัญชีผู้ดูแลระบบแปรอักษร — role กำหนดสิทธิ์ย่อยจาก config/roles.json"
+      description="บัญชีผู้ดูแลระบบแปรอักษร — ค้นชื่อจาก PIRIvoice แล้วตั้ง role"
     >
       <template #actions>
         <AppButton @click="openCreate">
@@ -149,7 +168,6 @@ onMounted(load)
           <tr class="border-b border-line text-left text-xs font-semibold text-ink-3">
             <th class="py-2 pr-3">ผู้ใช้</th>
             <th class="py-2 pr-3">role</th>
-            <th class="py-2 pr-3">สถานะ</th>
             <th class="py-2 text-right">จัดการ</th>
           </tr>
         </thead>
@@ -167,9 +185,6 @@ onMounted(load)
                 {{ ROLE_LABEL[u.role] }}
               </span>
             </td>
-            <td class="py-3 pr-3 text-xs text-ink-2">
-              {{ u.must_change_password ? 'ต้องเปลี่ยนรหัสผ่าน' : 'ปกติ' }}
-            </td>
             <td class="py-3 text-right">
               <AppButton variant="text" size="sm" @click="openEdit(u)">แก้ไข</AppButton>
               <AppButton variant="danger" size="sm" @click="remove(u)">ลบ</AppButton>
@@ -179,41 +194,28 @@ onMounted(load)
       </table>
     </AppCard>
 
-    <!-- modal -->
+    <!-- create modal (ผ่าน PIRIvoice) -->
     <div
-      v-if="modalOpen"
+      v-if="createOpen"
       class="fixed inset-0 z-50 flex items-center justify-center bg-ink-1/40 p-4"
-      @click.self="closeModal"
+      @click.self="closeCreate"
     >
       <div class="w-full max-w-sm rounded-2xl border border-line bg-surface p-5 shadow-lg">
-        <h3 class="text-base font-bold text-ink-1">
-          {{ isEditing ? 'แก้ไขผู้ใช้' : 'เพิ่มผู้ใช้' }}
-        </h3>
+        <h3 class="text-base font-bold text-ink-1">เพิ่มผู้ใช้จาก PIRIvoice</h3>
+        <p class="mt-0.5 text-xs text-ink-3">ค้นชื่อ ครู/สภา/เจ้าหน้าที่ แล้วตั้ง role</p>
 
-        <label class="mt-4 block text-xs font-semibold text-ink-2">
-          Username
-          <input
-            v-model="form.username"
-            :disabled="isEditing"
-            type="text"
-            class="mt-1 w-full rounded-lg border border-line px-3 py-2 text-sm text-ink-1 disabled:opacity-60"
-            autocomplete="off"
-          />
-        </label>
+        <div class="mt-4">
+          <PirivoiceUserSearchInput scope="all" @select="onPickUser" />
+        </div>
 
-        <label class="mt-3 block text-xs font-semibold text-ink-2">
-          ชื่อที่แสดง
-          <input
-            v-model="form.display_name"
-            type="text"
-            class="mt-1 w-full rounded-lg border border-line px-3 py-2 text-sm text-ink-1"
-          />
-        </label>
+        <p v-if="createUser" class="mt-2 text-sm text-ink-1">
+          เลือก: <b>{{ createUser.full_name || createUser.username }}</b>
+        </p>
 
         <label class="mt-3 block text-xs font-semibold text-ink-2">
           Role
           <select
-            v-model="form.role"
+            v-model="createRole"
             class="mt-1 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink-1"
           >
             <option value="admin">แอดมิน</option>
@@ -222,21 +224,50 @@ onMounted(load)
           </select>
         </label>
 
-        <label class="mt-3 block text-xs font-semibold text-ink-2">
-          {{ isEditing ? 'รหัสผ่านใหม่ (ว่าง = ไม่เปลี่ยน)' : 'รหัสผ่าน' }}
+        <p v-if="actionError" class="mt-3 text-sm text-danger">{{ actionError }}</p>
+
+        <div class="mt-5 flex justify-end gap-2">
+          <AppButton variant="secondary" @click="closeCreate">ยกเลิก</AppButton>
+          <AppButton :loading="creating" :disabled="!createUser" @click="submitCreate">สร้าง</AppButton>
+        </div>
+      </div>
+    </div>
+
+    <!-- edit modal -->
+    <div
+      v-if="editOpen"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-ink-1/40 p-4"
+      @click.self="closeEdit"
+    >
+      <div class="w-full max-w-sm rounded-2xl border border-line bg-surface p-5 shadow-lg">
+        <h3 class="text-base font-bold text-ink-1">แก้ไขผู้ใช้</h3>
+
+        <label class="mt-4 block text-xs font-semibold text-ink-2">
+          ชื่อที่แสดง
           <input
-            v-model="form.password"
-            type="password"
+            v-model="editForm.display_name"
+            type="text"
             class="mt-1 w-full rounded-lg border border-line px-3 py-2 text-sm text-ink-1"
-            autocomplete="new-password"
           />
+        </label>
+
+        <label class="mt-3 block text-xs font-semibold text-ink-2">
+          Role
+          <select
+            v-model="editForm.role"
+            class="mt-1 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink-1"
+          >
+            <option value="admin">แอดมิน</option>
+            <option value="designer">ดีไซเนอร์</option>
+            <option value="staff">เจ้าหน้าที่</option>
+          </select>
         </label>
 
         <p v-if="actionError" class="mt-3 text-sm text-danger">{{ actionError }}</p>
 
         <div class="mt-5 flex justify-end gap-2">
-          <AppButton variant="secondary" @click="closeModal">ยกเลิก</AppButton>
-          <AppButton :loading="saving" @click="save">{{ isEditing ? 'บันทึก' : 'สร้าง' }}</AppButton>
+          <AppButton variant="secondary" @click="closeEdit">ยกเลิก</AppButton>
+          <AppButton :loading="saving" @click="saveEdit">บันทึก</AppButton>
         </div>
       </div>
     </div>

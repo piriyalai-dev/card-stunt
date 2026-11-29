@@ -3,7 +3,7 @@ import asyncpg
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.logger import AuditLogger
 from core.rbac import get_role_permissions, get_role_is_admin, require_permission
-from services.auth_service import hash_password
+from services import pirivoice_client, sso_service
 
 VALID_ROLES = ("admin", "designer", "staff")
 
@@ -30,31 +30,28 @@ async def list_users(pool: asyncpg.Pool, user_id: int) -> list:
     return [_row_to_out(r) for r in rows]
 
 
-async def create_user(pool: asyncpg.Pool, actor_id: int, data: dict) -> dict:
-    if data["role"] not in VALID_ROLES:
+async def provision_from_pirivoice(
+    pool: asyncpg.Pool, actor_id: int, pirivoice_user_id: int, role: str,
+) -> dict:
+    """Pre-provision user จาก PIRIvoice (ยังไม่ต้องเปิด Pixel มาก่อน) — ตั้ง role ตาม admin ระบุ."""
+    if role not in VALID_ROLES:
         raise ValidationError("role ไม่ถูกต้อง")
     async with pool.acquire() as conn:
-        async with conn.transaction():
-            await require_permission(conn, actor_id, "MANAGE_USERS")
-            try:
-                uid = await conn.fetchval(
-                    "INSERT INTO users (username, password_hash, display_name, role)"
-                    " VALUES ($1, $2, $3, $4) RETURNING id",
-                    data["username"], hash_password(data["password"]),
-                    data.get("display_name"), data["role"],
-                )
-            except asyncpg.UniqueViolationError:
-                raise ConflictError("username นี้ถูกใช้แล้ว")
-            await AuditLogger("users").log(
-                conn, "CREATE_USER", str(actor_id), "web",
-                user_id=actor_id, entity_type="user", entity_id=str(uid),
-                new_values={"username": data["username"], "role": data["role"]},
-            )
-            row = await conn.fetchrow(
-                "SELECT id, username, display_name, role, must_change_password"
-                " FROM users WHERE id = $1", uid,
-            )
-    return _row_to_out(row)
+        await require_permission(conn, actor_id, "MANAGE_USERS")
+
+    identity = await pirivoice_client.client.get_user(pirivoice_user_id)
+    if identity is None:
+        raise NotFoundError("ไม่พบผู้ใช้ใน PIRIvoice")
+
+    user = await sso_service.upsert_user(pool, identity, forced_role=role)
+
+    async with pool.acquire() as conn:
+        await AuditLogger("users").log(
+            conn, "PROVISION_USER", str(actor_id), "web",
+            user_id=actor_id, entity_type="user", entity_id=str(user["id"]),
+            new_values={"pirivoice_user_id": pirivoice_user_id, "role": role},
+        )
+    return _row_to_out(user)
 
 
 async def update_user(pool: asyncpg.Pool, actor_id: int, user_id: int, data: dict) -> dict:
@@ -80,11 +77,6 @@ async def update_user(pool: asyncpg.Pool, actor_id: int, user_id: int, data: dic
                 if col in data and data[col] is not None:
                     params.append(data[col])
                     sets.append(f"{col} = ${len(params)}")
-            if data.get("password"):
-                params.append(hash_password(data["password"]))
-                sets.append(f"password_hash = ${len(params)}")
-                params.append(False)
-                sets.append(f"must_change_password = ${len(params)}")
             if sets:
                 sets.append("updated_at = NOW()")
                 params.append(user_id)

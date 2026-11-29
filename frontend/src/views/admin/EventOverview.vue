@@ -11,8 +11,11 @@ import * as eventsService from '@/services/events'
 import * as palettesService from '@/services/palettes'
 import * as standsService from '@/services/stands'
 import * as stuntsService from '@/services/stunts'
+import * as membersService from '@/services/eventMembers'
+import PirivoiceUserSearchInput from '@/components/PirivoiceUserSearchInput.vue'
 import { useAuthStore } from '@/stores/auth'
-import type { EventStatus, PaletteOut, StandOut, StuntOut } from '@/types/domain'
+import type { EventStatus, PaletteOut, StandOut, StuntOut, PirivoiceUserSearchItem } from '@/types/domain'
+import type { EventMember } from '@/services/eventMembers'
 
 const authStore = useAuthStore()
 const router = useRouter()
@@ -27,6 +30,9 @@ const actionMessage = ref('')
 const stands = ref<StandOut[]>([])
 const palettes = ref<PaletteOut[]>([])
 const stunts = ref<StuntOut[]>([])
+
+const members = ref<EventMember[]>([])
+const memberRole = ref<'designer' | 'staff'>('staff')
 
 const canManageEvent = computed(() => authStore.hasPermission('MANAGE_EVENTS'))
 
@@ -89,7 +95,40 @@ async function load() {
   }
 }
 
-onMounted(load)
+async function loadMembers() {
+  if (!event?.value || !canManageEvent.value) return
+  try {
+    members.value = await membersService.listMembers(event.value.id)
+  } catch {
+    members.value = []
+  }
+}
+
+async function addMember(user: PirivoiceUserSearchItem): Promise<void> {
+  if (!event?.value) return
+  try {
+    await membersService.addMember(event.value.id, user.pirivoice_user_id, memberRole.value)
+    await loadMembers()
+    actionMessage.value = 'เพิ่มทีมงานแล้ว'
+  } catch (e) {
+    actionError.value = errorMessage(e)
+  }
+}
+
+async function removeMember(userId: number): Promise<void> {
+  if (!event?.value) return
+  try {
+    await membersService.removeMember(event.value.id, userId)
+    await loadMembers()
+  } catch (e) {
+    actionError.value = errorMessage(e)
+  }
+}
+
+onMounted(() => {
+  void load()
+  void loadMembers()
+})
 
 // ── ตั้งค่างาน ────────────────────────────────────────────────────
 const settings = reactive({
@@ -355,6 +394,33 @@ function go(name: string) {
           <AppButton type="submit" :loading="saving">บันทึก</AppButton>
         </div>
       </form>
+    </AppCard>
+
+    <!-- ทีมงานประจำงาน (admin) -->
+    <AppCard v-if="canManageEvent" :padded="true">
+      <h3 class="font-display text-title-m font-bold mb-1">ทีมงานประจำงาน</h3>
+      <p class="text-caption text-ink-2 mb-3">ค้นชื่อครู/สภา/เจ้าหน้าที่จาก PIRIvoice แล้วตั้ง role (designer / staff)</p>
+
+      <div class="mb-3 flex gap-2">
+        <select v-model="memberRole" class="field !w-40">
+          <option value="designer">ดีไซเนอร์</option>
+          <option value="staff">เจ้าหน้าที่</option>
+        </select>
+        <div class="min-w-0 flex-1">
+          <PirivoiceUserSearchInput scope="all" @select="addMember" />
+        </div>
+      </div>
+
+      <ul v-if="members.length" class="divide-y divide-line">
+        <li v-for="m in members" :key="m.id" class="flex items-center justify-between py-2">
+          <div class="min-w-0">
+            <div class="text-sm font-medium text-ink-1">{{ m.display_name || m.username }}</div>
+            <div class="text-caption text-ink-3">@{{ m.username }} · {{ m.member_role }}</div>
+          </div>
+          <AppButton variant="danger" size="sm" @click="removeMember(m.id)">ถอด</AppButton>
+        </li>
+      </ul>
+      <p v-else class="text-caption text-ink-3">ยังไม่มีทีมงาน</p>
     </AppCard>
 
     <p v-if="loading" class="text-caption text-ink-3">กำลังโหลดข้อมูลงาน…</p>

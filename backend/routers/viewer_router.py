@@ -3,7 +3,7 @@ import json
 
 import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, Response, JSONResponse
 
 from core.config import settings
 from core.dependencies import get_db_pool, get_current_user
@@ -23,11 +23,16 @@ async def my_events(user_ctx: dict = Depends(get_current_user), pool: asyncpg.Po
 
 
 @router.get("/events/{slug}/my-seat")
-async def my_seat(slug: str, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
+async def my_seat(slug: str, request: Request, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
     try:
-        return await viewer_service.my_seat(pool, user_ctx["user_id"], slug)
+        seat, published_version = await viewer_service.my_seat(pool, user_ctx["user_id"], slug)
     except Exception as e:
         raise map_err(e)
+    etag = f'W/"{slug}-v{published_version}-u{user_ctx["user_id"]}"'
+    headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    return JSONResponse(content=seat, headers=headers)
 
 
 @router.get("/events/{slug}/version")
@@ -56,32 +61,31 @@ async def live(
     except Exception as e:
         raise map_err(e)
 
-    if hub.at_capacity(slug):
+    if hub.at_capacity(event_id):
         raise HTTPException(status_code=503, detail="เซิร์ฟเวอร์มีผู้รับสตรีมเต็มแล้ว")
 
     async def event_gen():
-        queue = hub.subscribe(slug)
+        queue = hub.subscribe(event_id)
         try:
             state = await live_service.get_live_state_viewer(pool, event_id)
             yield _sse("snapshot", json.dumps(state, ensure_ascii=False, default=str))
             while True:
                 try:
-                    await asyncio.wait_for(queue.get(), timeout=settings.STREAM_HEARTBEAT_SECONDS)
+                    payload = await asyncio.wait_for(queue.get(), timeout=settings.STREAM_HEARTBEAT_SECONDS)
                 except asyncio.TimeoutError:
-                    yield ": ping\n\n"
+                    yield ": keepalive\n\n"
                     if await request.is_disconnected():
                         return
                     continue
-                state = await live_service.get_live_state_viewer(pool, event_id)
-                yield _sse("live", json.dumps(state, ensure_ascii=False, default=str))
+                yield _sse("live", json.dumps(payload, ensure_ascii=False, default=str))
         finally:
-            hub.unsubscribe(slug, queue)
+            hub.unsubscribe(event_id, queue)
 
     return StreamingResponse(
         event_gen(),
         media_type="text/event-stream",
         headers={
-            "Cache-Control": "no-cache, no-transform",
+            "Cache-Control": "no-cache",
             "X-Accel-Buffering": "no",
             "Connection": "keep-alive",
         },

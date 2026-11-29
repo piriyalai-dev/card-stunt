@@ -1,7 +1,7 @@
 import axios, { type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
-import { REDIRECT_QUERY, safeRedirect } from '@/router/redirect';
 import { accessToken } from './token';
-import { sendToParent } from './parentBridge';
+import { sendToParent } from './hostBridge';
+import { PIRIVOICE_WEB_ORIGIN } from '@/constants/pirivoice';
 import {
   buildCacheKey,
   clearQueryCache,
@@ -32,6 +32,7 @@ import {
  */
 export interface ApiError extends Error {
   status?: number;
+  detail?: unknown;
 }
 
 export const api = axios.create({
@@ -132,32 +133,6 @@ function handleSuccess(response: AxiosResponse): unknown {
   return response.data;
 }
 
-/**
- * 🔗 สร้าง URL ของหน้า Login **พร้อมจำปลายทางที่ผู้ใช้ตั้งใจจะไป** (§30)
- *
- * ⚠️ **ทำไมต้องมี** — 401 เป็นเส้นทางที่ **อยู่นอก router ทั้งหมด**: เกิดตอนที่ผู้ใช้
- *   *มี* token อยู่แล้วแต่มันหมดอายุ ⇒ guard (`router/index.ts`) เห็น `isAuthenticated = true`
- *   ⇒ **ไม่ยิง** ⇒ ผู้ใช้เข้าหน้าเป้าหมายได้ ⇒ พอยิง API ก็ได้ 401 ⇒ ถูกพาออกไปหน้า Login
- *   **โดยไม่มีใครรู้ว่าเขาจะไปไหน** ⇒ ล็อกอินเสร็จได้ `route.query.redirect === undefined`
- *   ⇒ `safeRedirect()` คืน `null` ⇒ ตกลงที่หน้าแรก (Home) — ซึ่งเป็นอาการที่ผู้ใช้รายงานตรง ๆ:
- *   *"มันจะเด้งไป login แล้วพอ login เสร็จ มันก็จะเข้าหน้า home"*
- *   ⇒ เส้นทางนี้ **guard ไม่มีทางแก้ให้ได้** เพราะมันไม่เคยถูกเรียกเลย
- *
- * 🔒 **ค่าที่เขียนต้องผ่านด่าน `safeRedirect()` ตัวเดียวกับที่หน้า Login ใช้** — ไม่ใช่
- *   "กติกาเดียวกันที่เขียนซ้ำ" แต่เป็น **ฟังก์ชันเดียวกัน** ⇒ สองฝั่งเพี้ยนจากกันไม่ได้
- *   (`pathname` มาจากเบราว์เซอร์ = ข้อมูลที่ผู้ใช้ควบคุมได้ เช่นเดียวกับ `?redirect=`)
- *   ⇒ หน้าที่ไม่ผ่านด่าน (ไม่ขึ้นต้น `/app/` เช่นหน้า public, หรือมี `\`) จะได้ `/login` เปล่า ๆ
- *     ตามพฤติกรรมเดิม — **ไม่ใช่ค่าแปลก ๆ ที่หน้า Login ต้องมาปฏิเสธเอง**
- *
- * ⚠️ `search` ต้องติดไปด้วย — ไม่งั้น deep link ที่พา query มา (`?tab=comments`) จะถึงหน้า
- *   ปลายทางแต่ **ไม่ถึงแท็บที่ตั้งใจ** = "เกือบถูก" ซึ่งดูเหมือนบั๊กของปลายทาง
- */
-export function loginUrlRemembering(pathname: string, search: string): string {
-  const target = safeRedirect(pathname + search);
-  if (!target) return '/login';
-  return `/login?${REDIRECT_QUERY}=${encodeURIComponent(target)}`;
-}
-
 // ── silent refresh ─────────────────────────────────────────────────
 // access token หมดอายุ (401) → ขอ access token ใหม่ด้วย refresh cookie (httpOnly)
 // ผ่าน fetch ตรง ๆ (ไม่ผ่าน axios) เพื่อกัน interceptor วนซ้ำ · dedupe ด้วย promise ตัวเดียว
@@ -195,7 +170,7 @@ api.interceptors.response.use(
       if (error.response.status === 401) {
         const config = error.config as InternalAxiosRequestConfig & { __retried?: boolean };
         const url = config?.url ?? '';
-        const isAuthCall = url.includes('/auth/login') || url.includes('/auth/refresh') || url.includes('/auth/logout');
+        const isAuthCall = url.includes('/auth/refresh') || url.includes('/auth/logout');
 
         // access token หมดอายุ → ลอง silent refresh แล้ว retry ครั้งเดียว
         if (!config?.__retried && !isAuthCall) {
@@ -212,11 +187,14 @@ api.interceptors.response.use(
         clearQueryCache();
         accessToken.value = null;
 
-        if (!isRedirectingToLogin && !window.location.pathname.startsWith('/login')) {
+        if (!isRedirectingToLogin) {
           isRedirectingToLogin = true;
-          // ถ้าอยู่ใน iframe → บอก parent (PIRIvoice) ให้ re-auth ที่ top แทน (กัน iframe inception)
-          if (sendToParent({ type: 'PIXEL_REAUTH' })) return Promise.reject(error);
-          window.location.href = loginUrlRemembering(window.location.pathname, window.location.search);
+          // 🔒 401 = session หมดอายุ → บอก parent (PIRIvoice) ให้ re-auth ที่ top (กัน iframe inception)
+          const next = window.location.pathname + window.location.search;
+          if (sendToParent({ type: 'PIXEL_REAUTH', next })) return Promise.reject(error);
+          window.location.replace(
+            `${PIRIVOICE_WEB_ORIGIN}/app/sso/pixel?next=${encodeURIComponent(next)}`,
+          );
         }
       }
 
@@ -242,9 +220,10 @@ api.interceptors.response.use(
         }).join('\n');
       }
 
-      // ⭐ แนบ status ไปกับ Error — ดู `ApiError` ข้างบน (ผู้เรียกเดิมไม่กระทบ)
-      const apiError = new Error(detail) as ApiError;
+      // ⭐ แนบ status + detail (ดิบ) ไปกับ Error — ดู `ApiError` ข้างบน (ผู้เรียกเดิมไม่กระทบ)
+      const apiError = new Error(typeof detail === 'string' ? detail : 'เกิดข้อผิดพลาดจาก API') as ApiError;
       apiError.status = error.response.status;
+      apiError.detail = error.response.data?.detail;
       return Promise.reject(apiError);
     }
     // ไม่มี response เลย (เน็ตหลุด/timeout) ⇒ **ไม่ต้องใส่ status** ให้เป็น undefined

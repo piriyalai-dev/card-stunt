@@ -26,6 +26,9 @@ export const meta = {
 
 export const seat = {
   slug: 'sport69',
+  name: 'กีฬาสี 69 — โซนกลาง',
+  event_date: '2026-11-27',
+  published_version: 3,
   stand_id: 11,
   row_index: 0,
   col_index: 0,
@@ -247,4 +250,72 @@ export async function mockAdminApi(page: Page): Promise<AdminMock> {
       newJobStatus = status
     },
   }
+}
+
+/** Staff Seat Manager — mock list/rows-summary/rows/seats + PIRIvoice search */
+export async function mockStaffSeatsApi(
+  page: Page,
+  opts: { conflictOnFirstAssign?: boolean } = {},
+): Promise<void> {
+  const rowsSummary = [
+    { row_index: 0, row_label: 'A', total_seats: 3, blocked_count: 1, assigned_count: 0 },
+    { row_index: 1, row_label: 'B', total_seats: 3, blocked_count: 0, assigned_count: 0 },
+  ]
+  const searchItem = {
+    pirivoice_user_id: 3001,
+    username: 'pv_3001',
+    student_id: '3001',
+    full_name: 'เด็ก หนึ่ง',
+    classroom: 'ม.6/1',
+  }
+
+  let firstAssign = true
+  let assignedSeat: { row: number; col: number } | null = null
+
+  const seatAt = (row: number, col: number) => {
+    const roster =
+      assignedSeat && assignedSeat.row === row && assignedSeat.col === col
+        ? { id: 1, pirivoice_user_id: 3001, student_code: '3001', student_name: 'เด็ก หนึ่ง', classroom: 'ม.6/1', note: null }
+        : null
+    return { col_index: col, seat_label: String(col + 1), is_blocked: col === 2, roster }
+  }
+
+  await page.route('**/api/v1/**', async (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const path = url.pathname
+    const method = request.method()
+
+    if (method === 'POST' && path === '/api/v1/auth/refresh') return fulfillJson(route, { access_token: 'e2e-token', user: authUser })
+    if (method === 'GET' && path === '/api/v1/auth/me') return fulfillJson(route, authUser)
+    if (method === 'GET' && path === '/api/v1/events') return fulfillJson(route, [eventAdmin])
+    if (method === 'GET' && path === '/api/v1/events/1/stands') return fulfillJson(route, [standAdmin])
+    if (path.endsWith('/rows-summary')) return fulfillJson(route, rowsSummary)
+    if (path.endsWith('/rows/0')) return fulfillJson(route, [seatAt(0, 0), seatAt(0, 1), seatAt(0, 2)])
+    if (path.endsWith('/rows/1')) return fulfillJson(route, [seatAt(1, 0), seatAt(1, 1), seatAt(1, 2)])
+    if (method === 'GET' && path === '/api/v1/pirivoice-users/search') return fulfillJson(route, { items: [searchItem] })
+    if (method === 'PUT' && path.includes('/seats/')) {
+      const seg = path.split('/')
+      const col = Number(seg[seg.length - 1])
+      const row = Number(seg[seg.length - 2])
+      if (firstAssign && opts.conflictOnFirstAssign) {
+        firstAssign = false
+        return fulfillJson(route, {
+          detail: {
+            code: 'STUDENT_ALREADY_ASSIGNED',
+            conflict_seat: { stand_id: 11, row_index: 1, col_index: 0, row_label: 'B', seat_label: '1' },
+          },
+        }, 409)
+      }
+      assignedSeat = { row, col }
+      return fulfillJson(route, {
+        row_index: row,
+        col_index: col,
+        stand_id: 11,
+        roster: { id: 1, pirivoice_user_id: 3001, student_code: '3001', student_name: 'เด็ก หนึ่ง', classroom: 'ม.6/1', note: null },
+      })
+    }
+    if (method === 'DELETE' && path.includes('/seats/')) return fulfillJson(route, { status: 'ok' })
+    return fulfillJson(route, { detail: `not mocked: ${method} ${path}` }, 404)
+  })
 }

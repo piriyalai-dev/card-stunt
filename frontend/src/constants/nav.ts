@@ -37,6 +37,13 @@ export const NAV_GROUPS: NavGroup[] = [
         permission: 'MANAGE_USERS',
       },
       {
+        key: 'staff-seats',
+        label: 'จัดการที่นั่งแสตน',
+        icon: 'bi-person-check',
+        to: { name: 'staff-seats' },
+        permission: 'VIEW_ROSTERS',
+      },
+      {
         key: 'audit',
         label: 'บันทึกการใช้งาน',
         icon: 'bi-clock-history',
@@ -50,7 +57,7 @@ export const NAV_GROUPS: NavGroup[] = [
 /** ชื่อหน้าสำหรับหัวแถบ — route ใหม่ต้องเพิ่มชื่อที่นี่ */
 export const routeTitles: Record<string, string> = {
   'admin-home': 'แดชบอร์ด',
-  'admin-password': 'เปลี่ยนรหัสผ่าน',
+  'staff-seats': 'จัดการที่นั่งแสตน',
   'event-overview': 'ภาพรวมงาน',
   'event-stands': 'ตั้งค่าแสตน',
   'event-palettes': 'ชุดสี',

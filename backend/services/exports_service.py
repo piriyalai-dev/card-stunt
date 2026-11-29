@@ -17,7 +17,7 @@ from core.config import settings
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.logger import AuditLogger
 from core.ratelimit import check_rate_limit
-from core.rbac import require_permission
+from core.rbac import require_event_permission
 from services import export_builders
 
 logger = logging.getLogger("EXPORTS")
@@ -44,7 +44,7 @@ async def create_export(pool: asyncpg.Pool, actor_id: int, event_id: int, data: 
     )
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_permission(conn, actor_id, "EXPORT")
+            await require_event_permission(conn, actor_id, event_id, "EXPORT")
             ok = await conn.fetchval("SELECT 1 FROM events WHERE id = $1 AND deleted_at IS NULL", event_id)
             if not ok:
                 raise NotFoundError("ไม่พบ event")
@@ -74,7 +74,7 @@ async def create_export(pool: asyncpg.Pool, actor_id: int, event_id: int, data: 
 
 async def list_exports(pool: asyncpg.Pool, actor_id: int, event_id: int, limit: int = 100) -> list:
     async with pool.acquire() as conn:
-        await require_permission(conn, actor_id, "EXPORT")
+        await require_event_permission(conn, actor_id, event_id, "EXPORT")
         rows = await conn.fetch(
             f"SELECT {EXPORT_COLS} FROM export_jobs"
             " WHERE event_id = $1 AND deleted_at IS NULL ORDER BY id DESC LIMIT $2",
@@ -85,25 +85,25 @@ async def list_exports(pool: asyncpg.Pool, actor_id: int, event_id: int, limit: 
 
 async def get_export(pool: asyncpg.Pool, job_id: int, actor_id: int | None = None):
     async with pool.acquire() as conn:
-        if actor_id is not None:
-            await require_permission(conn, actor_id, "EXPORT")
         row = await conn.fetchrow(
             f"SELECT {EXPORT_COLS} FROM export_jobs WHERE id = $1 AND deleted_at IS NULL", job_id,
         )
         if not row:
             raise NotFoundError("ไม่พบ export job")
+        if actor_id is not None:
+            await require_event_permission(conn, actor_id, row["event_id"], "EXPORT")
         return dict(row)
 
 
 async def retry_export(pool: asyncpg.Pool, actor_id: int, job_id: int) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_permission(conn, actor_id, "EXPORT")
             row = await conn.fetchrow(
-                "SELECT id, status FROM export_jobs WHERE id = $1 AND deleted_at IS NULL", job_id,
+                "SELECT id, status, event_id FROM export_jobs WHERE id = $1 AND deleted_at IS NULL", job_id,
             )
             if not row:
                 raise NotFoundError("ไม่พบ export job")
+            await require_event_permission(conn, actor_id, row["event_id"], "EXPORT")
             if row["status"] == "running":
                 raise ConflictError("งานนี้กำลังสร้างไฟล์อยู่ — รอให้เสร็จก่อน")
             await conn.execute(
@@ -122,14 +122,14 @@ async def retry_export(pool: asyncpg.Pool, actor_id: int, job_id: int) -> dict:
 async def download_export(pool: asyncpg.Pool, actor_id: int, job_id: int) -> tuple[str, str, str]:
     """คืน (absolute_path, filename, media_type) — ให้ router ตอบ FileResponse."""
     async with pool.acquire() as conn:
-        await require_permission(conn, actor_id, "EXPORT")
         row = await conn.fetchrow(
-            "SELECT j.status, j.file_path, j.format, j.id, e.slug"
+            "SELECT j.status, j.file_path, j.format, j.id, j.event_id, e.slug"
             " FROM export_jobs j JOIN events e ON e.id = j.event_id"
             " WHERE j.id = $1 AND j.deleted_at IS NULL", job_id,
         )
         if not row:
             raise NotFoundError("ไม่พบ export job")
+        await require_event_permission(conn, actor_id, row["event_id"], "EXPORT")
     if row["status"] != "done" or not row["file_path"]:
         raise ConflictError("export ยังไม่เสร็จ — ลองใหม่เมื่อสถานะเป็น done")
 

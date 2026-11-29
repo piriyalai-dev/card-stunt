@@ -2,7 +2,7 @@ import asyncpg
 
 from core.exceptions import ConflictError, NotFoundError, ValidationError, ForbiddenError
 from core.logger import AuditLogger
-from core.rbac import require_permission, get_user_role, get_role_info
+from core.rbac import require_permission, require_event_permission, get_user_role, get_role_info
 
 EVENT_COLUMNS = (
     "id, slug, name, description, event_date, status, version, published_version,"
@@ -101,7 +101,7 @@ async def create_event(pool: asyncpg.Pool, actor_id: int, data: dict):
 async def update_event(pool: asyncpg.Pool, actor_id: int, event_id: int, data: dict):
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_permission(conn, actor_id, "MANAGE_EVENTS")
+            await require_event_permission(conn, actor_id, event_id, "MANAGE_EVENTS")
             row = await conn.fetchrow(
                 "SELECT id FROM events WHERE id = $1 AND deleted_at IS NULL", event_id,
             )
@@ -146,7 +146,7 @@ async def delete_event(pool: asyncpg.Pool, actor_id: int, event_id: int):
     """soft delete event + soft-cascade children (DB CASCADE ใช้กับ hard delete เท่านั้น)."""
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_permission(conn, actor_id, "MANAGE_EVENTS")
+            await require_event_permission(conn, actor_id, event_id, "MANAGE_EVENTS")
             row = await conn.fetchrow(
                 "SELECT id FROM events WHERE id = $1 AND deleted_at IS NULL", event_id,
             )
@@ -169,7 +169,7 @@ async def duplicate_event(pool: asyncpg.Pool, actor_id: int, event_id: int, data
     """ลอก event + stands + palettes(+colors) + stunts(+grids) ใน transaction เดียว — ไม่ลอก live/revisions."""
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_permission(conn, actor_id, "MANAGE_EVENTS")
+            await require_event_permission(conn, actor_id, event_id, "MANAGE_EVENTS")
             src = await conn.fetchrow(
                 "SELECT id FROM events WHERE id = $1 AND deleted_at IS NULL", event_id,
             )
@@ -288,7 +288,7 @@ async def publish_event(pool: asyncpg.Pool, actor_id: int, event_id: int):
     """ตรวจแล้วตั้งทุก stunt เป็น published + bump published_version + reset live."""
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_permission(conn, actor_id, "PUBLISH_STUNTS")
+            await require_event_permission(conn, actor_id, event_id, "PUBLISH_STUNTS")
             row = await conn.fetchrow(
                 "SELECT id FROM events WHERE id = $1 AND deleted_at IS NULL", event_id,
             )

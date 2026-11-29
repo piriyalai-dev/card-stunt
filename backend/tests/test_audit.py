@@ -1,4 +1,4 @@
-"""Audit log: mutation writes 1 row in same tx + login audit + keyset."""
+"""Audit log: mutation writes 1 row in same tx + keyset pagination."""
 import pytest
 
 
@@ -9,22 +9,6 @@ async def test_mutation_writes_audit(client, admin, db_pool):
     async with db_pool.acquire() as conn:
         n = await conn.fetchval("SELECT COUNT(*) FROM audit_logs WHERE action = 'CREATE_EVENT'")
     assert n == 1
-
-
-@pytest.mark.asyncio
-async def test_login_audit_success(client, admin, db_pool):
-    client.post("/api/v1/auth/login", json={"username": "admin", "password": "secret123"})
-    async with db_pool.acquire() as conn:
-        n = await conn.fetchval("SELECT COUNT(*) FROM audit_logs WHERE service_name = 'auth' AND action = 'LOGIN'")
-    assert n >= 1
-
-
-@pytest.mark.asyncio
-async def test_login_audit_failure(client, admin, db_pool):
-    client.post("/api/v1/auth/login", json={"username": "admin", "password": "wrongpass"})
-    async with db_pool.acquire() as conn:
-        n = await conn.fetchval("SELECT COUNT(*) FROM audit_logs WHERE action = 'LOGIN_FAILED'")
-    assert n >= 1
 
 
 @pytest.mark.asyncio

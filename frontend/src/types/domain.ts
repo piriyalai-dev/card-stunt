@@ -225,6 +225,8 @@ export interface RosterOut {
   seat_label: string | null
   student_code: string | null
   student_name: string
+  pirivoice_user_id: number | null
+  classroom: string | null
   note: string | null
   created_at: string
   updated_at: string
@@ -282,16 +284,26 @@ export interface UserOut {
 }
 
 export interface UserCreate {
-  username: string
-  password: string
-  display_name?: string | null
+  pirivoice_user_id: number
   role?: UserRole
 }
 
 export interface UserUpdate {
   display_name?: string | null
   role?: UserRole
-  password?: string
+}
+
+/** ผลลัพธ์ search proxy ไป PIRIvoice (GET /pirivoice-users/search) */
+export interface PirivoiceUserSearchItem {
+  pirivoice_user_id: number
+  username: string
+  student_id?: string | null
+  full_name?: string | null
+  nickname?: string | null
+  classroom?: string | null
+  account_type?: string
+  class_role?: string | null
+  title_position?: string | null
 }
 
 // ── Audit log (admin — VIEW_AUDIT_LOG) ────────────────────────────

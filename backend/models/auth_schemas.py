@@ -1,24 +1,16 @@
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
-from models.password import validate_password_strength
 from models.user_schemas import UserOut
-
-
-class LoginRequest(BaseModel):
-    username: str = Field(..., description="username")
-    password: str = Field(..., min_length=1, description="รหัสผ่าน")
-
-
-class ChangePasswordRequest(BaseModel):
-    old_password: str = Field(..., description="รหัสผ่านเดิม")
-    new_password: str = Field(..., description="รหัสผ่านใหม่")
-
-    _validate_new_password = field_validator("new_password")(validate_password_strength)
 
 
 class SsoExchangeRequest(BaseModel):
     """Body ของ POST /auth/sso/exchange — แลก ticket (จาก PIRIvoice) เป็น session"""
     ticket: str = Field(..., min_length=1, description="SSO ticket แบบใช้ครั้งเดียว")
+
+
+class TestSessionRequest(BaseModel):
+    """Body ของ POST /auth/test-session — mint token ให้ user (เฉพาะ ENV=test เท่านั้น)"""
+    user_id: int = Field(..., description="id ของ user ในตาราง users")
 
 
 class LoginResponse(BaseModel):
