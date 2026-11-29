@@ -26,12 +26,6 @@ for arg in "$@"; do
     esac
 done
 
-STACK_INFRA="${ENV_NAME}_infra"
-STACK_APP="${ENV_NAME}_app"
-NET="pixelstand-internal-${ENV_NAME}"
-BACKEND_IMG="pixelstand-${ENV_NAME}-backend"
-FRONTEND_IMG="pixelstand-${ENV_NAME}-frontend"
-
 step "โหลด .env"
 if [ ! -f .env ]; then
     red "❌ ไม่พบ .env — คัดลอกก่อน: cp .env.example .env แล้วแก้ค่า"
@@ -43,6 +37,13 @@ for v in ENV_NAME API_DOMAIN WEB_DOMAIN POSTGRES_USER POSTGRES_PASSWORD POSTGRES
     if [ -z "${!v:-}" ]; then red "❌ ยังไม่ได้ตั้ง $v ใน .env"; exit 1; fi
 done
 green "   ✔ โหลด .env แล้ว"
+
+# ⚠️ ประกาศหลังโหลด .env (ENV_NAME มาจาก .env — ไม่งั้น set -u จะ fail ตอนยัง unbound)
+STACK_INFRA="${ENV_NAME}_infra"
+STACK_APP="${ENV_NAME}_app"
+NET="pixelstand-internal-${ENV_NAME}"
+BACKEND_IMG="pixelstand-${ENV_NAME}-backend"
+FRONTEND_IMG="pixelstand-${ENV_NAME}-frontend"
 
 if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
     red "❌ Docker daemon ไม่ทำงาน"; exit 1

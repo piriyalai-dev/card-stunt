@@ -163,16 +163,26 @@ async function fulfillJson(route: Route, data: unknown, status = 200): Promise<v
   await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) })
 }
 
-/** viewer: meta / claim / version — `/live` ถูก abort (ไม่ต้องเปิด SSE จริง) */
+/** viewer: auth (refresh/me) + my-seat + public meta/version — `/live` ถูก abort (ไม่เปิด SSE จริง) */
 export async function mockPublicApi(page: Page): Promise<void> {
-  await page.route('**/api/v1/public/events/**', async (route) => {
-    const url = new URL(route.request().url())
-    if (url.pathname.endsWith('/meta')) return fulfillJson(route, meta)
-    if (url.pathname.endsWith('/version')) {
+  await page.route('**/api/v1/**', async (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const path = url.pathname
+    const method = request.method()
+
+    // viewer ต้อง bootstrap (silent refresh) ตอนเข้า /e — ไม่มี access token ใน memory
+    if (method === 'POST' && path === '/api/v1/auth/refresh') {
+      return fulfillJson(route, { access_token: 'e2e-token', user: authUser })
+    }
+    if (method === 'GET' && path === '/api/v1/auth/me') return fulfillJson(route, authUser)
+    // โพยที่นั่งตัวเอง (auth'd) — แทน claim เดิม
+    if (method === 'GET' && path.endsWith('/my-seat')) return fulfillJson(route, seat)
+    if (path.endsWith('/meta')) return fulfillJson(route, meta)
+    if (path.endsWith('/version')) {
       return fulfillJson(route, { published_version: 3, updated_at: now })
     }
-    if (url.pathname.endsWith('/claim')) return fulfillJson(route, seat)
-    if (url.pathname.endsWith('/live')) return route.abort()
+    if (path.endsWith('/live')) return route.abort()
     return fulfillJson(route, { detail: 'not mocked' }, 404)
   })
 }

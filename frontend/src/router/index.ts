@@ -148,8 +148,12 @@ router.beforeEach(async (to) => {
   if (to.name === 'viewer' && !authStore.isAuthenticated) {
     try {
       await authStore.bootstrap()
-    } catch {
-      /* ignore — refresh fail → SSO */
+    } catch (e) {
+      // network error (refresh ไม่ถึง server เช่น ออฟไลน์กลางสนาม) → ไม่ redirect SSO
+      // ปล่อยให้ StudentViewer fallback ไป cache (localStorage) แทน
+      if ((e as { status?: number }).status === undefined) {
+        return true
+      }
     }
     if (!authStore.isAuthenticated) {
       window.location.replace(
