@@ -13,8 +13,10 @@ import { useRoute, useRouter } from 'vue-router'
 import CueList from '@/components/viewer/CueList.vue'
 import FocusMode from '@/components/viewer/FocusMode.vue'
 import StagingBanner from '@/components/StagingBanner.vue'
+import { PIRIVOICE_WEB_ORIGIN } from '@/constants/pirivoice'
 import { roleLabel } from '@/constants/roles'
 import { errorMessage } from '@/lib/format'
+import { sendToParent } from '@/services/hostBridge'
 import { setLastSlug, cacheKeys } from '@/services/publicCache'
 import { checkVersion, loadMySeat, subscribeLive, fetchMyEvents } from '@/services/publicApi'
 import { useAuthStore } from '@/stores/auth'
@@ -211,6 +213,12 @@ function openMyEvent(ev: MyEvent): void {
   void router.replace(`/e/${ev.slug}`)
 }
 
+/** ออกจาก Pixel กลับ PIRIvoice — เหมือนฝั่ง admin: ใน iframe ส่ง postMessage ให้ parent ไปเอง */
+function exitToPirivoice(): void {
+  if (sendToParent({ type: 'PIXEL_EXIT' })) return
+  window.location.href = `${PIRIVOICE_WEB_ORIGIN}/app/home`
+}
+
 async function tickVersion(): Promise<void> {
   if (!slug.value || !seat.value) return
   const version = await checkVersion(slug.value)
@@ -266,10 +274,19 @@ onUnmounted(() => {
     <div v-if="!hasEvent" class="mx-auto flex min-h-[100dvh] w-full max-w-md flex-col px-5 py-8">
       <div class="flex items-center gap-3">
         <div class="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-brand font-display text-2xl font-extrabold text-white">P</div>
-        <div class="min-w-0">
+        <div class="min-w-0 flex-1">
           <h1 class="font-display text-title-l font-bold text-ink-1">Pixel Stand</h1>
           <p class="truncate text-caption text-ink-2">แปรอักษร · โพยของฉัน</p>
         </div>
+        <!-- ออกจาก Pixel — เฉพาะหน้าแรก (เหมือนปุ่มฝั่ง admin) -->
+        <button
+          type="button"
+          class="ml-auto flex h-11 shrink-0 items-center gap-1.5 self-start rounded-control border border-line bg-surface px-3 text-[13px] font-semibold text-ink-2 transition-colors hover:border-brand hover:text-brand"
+          @click="exitToPirivoice"
+        >
+          <i class="bi bi-box-arrow-right" aria-hidden="true" />
+          ออกจาก Pixel
+        </button>
       </div>
 
       <p v-if="loading" class="mt-6 text-body text-ink-2">กำลังโหลดงานของคุณ…</p>
