@@ -58,8 +58,8 @@ function emptyForm(): FormShape {
     aspect: 1,
     rowDirection: 'bottom_to_top',
     colDirection: 'left_to_right',
-    rowLabelStyle: 'numeric',
-    colLabelStyle: 'alpha',
+    rowLabelStyle: 'alpha',
+    colLabelStyle: 'numeric',
     rowPrefix: '',
     colPrefix: '',
   }
@@ -103,8 +103,8 @@ const directionHint = computed(() => {
       : 'แถวแรกอยู่ด้านบน'
   const colHint =
     form.colDirection === 'left_to_right'
-      ? 'ที่นั่ง A อยู่ซ้ายสุด'
-      : 'ที่นั่ง A อยู่ขวาสุด'
+      ? 'ที่นั่ง 1 อยู่ซ้ายสุด'
+      : 'ที่นั่ง 1 อยู่ขวาสุด'
   return `${rowHint} · ${colHint}`
 })
 
