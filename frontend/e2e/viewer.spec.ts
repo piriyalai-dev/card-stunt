@@ -11,6 +11,8 @@ test('ผู้ชม: /e แสดงทุกงานของตัวเอ
   await expect(page.getByText('งานที่คุณมีชื่ออยู่ (2)')).toBeVisible()
   // งานที่ยังไม่เผยแพร่เห็นได้แต่ยังกดไม่ได้
   await expect(page.getByText('รอผู้ดูแลเผยแพร่')).toBeVisible()
+  // ปุ่มออกจาก Pixel มีเฉพาะหน้าแรก
+  await expect(page.getByRole('button', { name: 'ออกจาก Pixel' })).toBeVisible()
 
   await page.getByRole('button', { name: /กีฬาสี 69 — โซนกลาง/ }).click()
   await expect(page.getByRole('heading', { name: 'แถว A · ที่นั่ง 1' })).toBeVisible()

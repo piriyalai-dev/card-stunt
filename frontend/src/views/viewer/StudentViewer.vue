@@ -13,8 +13,10 @@ import { useRoute, useRouter } from 'vue-router'
 import CueList from '@/components/viewer/CueList.vue'
 import FocusMode from '@/components/viewer/FocusMode.vue'
 import StagingBanner from '@/components/StagingBanner.vue'
+import { PIRIVOICE_WEB_ORIGIN } from '@/constants/pirivoice'
 import { roleLabel } from '@/constants/roles'
 import { errorMessage } from '@/lib/format'
+import { sendToParent } from '@/services/hostBridge'
 import { setLastSlug, cacheKeys } from '@/services/publicCache'
 import { checkVersion, loadMySeat, subscribeLive, fetchMyEvents } from '@/services/publicApi'
 import { useAuthStore } from '@/stores/auth'
@@ -23,6 +25,9 @@ import type { MyEvent, PublicSeat, ViewerMeta } from '@/types/public'
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+
+/** scroll container ภายใน (document ไม่เลื่อน — แบบ PIRIvoice MainLayout) */
+const scrollEl = ref<HTMLElement | null>(null)
 
 // `/e` = หน้าเลือกงาน (แสดงทุกงานที่เรามีชื่อ) · `/e/:slug` = เปิดโพยเลย (ลิงก์/QR ตรง)
 const slug = ref(String(route.params.slug ?? '').trim())
@@ -97,7 +102,7 @@ async function loadSeat(): Promise<void> {
     offline.value = offline.value || result.offline
     savedAt.value = result.saved_at
     view.value = 'list'
-    window.scrollTo({ top: 0 })
+    scrollEl.value?.scrollTo({ top: 0 })
   } catch (e) {
     seatError.value = errorMessage(e)
   }
@@ -211,6 +216,12 @@ function openMyEvent(ev: MyEvent): void {
   void router.replace(`/e/${ev.slug}`)
 }
 
+/** ออกจาก Pixel กลับ PIRIvoice — เหมือนฝั่ง admin: ใน iframe ส่ง postMessage ให้ parent ไปเอง */
+function exitToPirivoice(): void {
+  if (sendToParent({ type: 'PIXEL_EXIT' })) return
+  window.location.href = `${PIRIVOICE_WEB_ORIGIN}/app/home`
+}
+
 async function tickVersion(): Promise<void> {
   if (!slug.value || !seat.value) return
   const version = await checkVersion(slug.value)
@@ -258,18 +269,34 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="min-h-[100dvh] bg-canvas">
+  <!--
+    🔒 ล็อกแบบ PIRIvoice MainLayout: `h-[100dvh] overflow-hidden` ที่ shell + scroll
+       container ข้างใน (`overflow-y-auto overscroll-contain`) ⇒ **body/document ไม่มีอะไรให้เลื่อน**
+       → เลื่อนสุดเนื้อหาแล้วดึงต่อ/overscroll จนเลยขอบไม่ได้
+    ⚠️ อย่าเปลี่ยนกลับไป `min-h-[100dvh]` ที่ root — นั่นคือสาเหตุเดิมที่ document เลื่อนได้
+  -->
+  <div class="flex h-[100dvh] flex-col overflow-hidden overscroll-none bg-canvas">
     <!-- ⚠️ แถบเตือน Staging — เฉพาะหน้าแรก (ไม่มี slug) ไม่ทับโหมดดูโพย -->
-    <StagingBanner v-if="!hasEvent" />
+    <StagingBanner v-if="!hasEvent" class="shrink-0" />
 
+    <div ref="scrollEl" class="relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
     <!-- ไม่มี slug: แสดงทุกงานที่มีชื่อของเรา — กดงานเดียวเข้าไปดูโพยของตัวเอง -->
-    <div v-if="!hasEvent" class="mx-auto flex min-h-[100dvh] w-full max-w-md flex-col px-5 py-8">
+    <div v-if="!hasEvent" class="mx-auto flex min-h-full w-full max-w-md flex-col px-5 py-8">
       <div class="flex items-center gap-3">
         <div class="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-brand font-display text-2xl font-extrabold text-white">P</div>
-        <div class="min-w-0">
+        <div class="min-w-0 flex-1">
           <h1 class="font-display text-title-l font-bold text-ink-1">Pixel Stand</h1>
           <p class="truncate text-caption text-ink-2">แปรอักษร · โพยของฉัน</p>
         </div>
+        <!-- ออกจาก Pixel — เฉพาะหน้าแรก (เหมือนปุ่มฝั่ง admin) -->
+        <button
+          type="button"
+          class="ml-auto flex h-11 shrink-0 items-center gap-1.5 self-start rounded-control border border-line bg-surface px-3 text-[13px] font-semibold text-ink-2 transition-colors hover:border-brand hover:text-brand"
+          @click="exitToPirivoice"
+        >
+          <i class="bi bi-box-arrow-right" aria-hidden="true" />
+          ออกจาก Pixel
+        </button>
       </div>
 
       <p v-if="loading" class="mt-6 text-body text-ink-2">กำลังโหลดงานของคุณ…</p>
@@ -333,7 +360,7 @@ onUnmounted(() => {
     </div>
 
     <!-- ⚠️ ไม่มี seat (403 NOT_IN_ROSTER / 404 ยังไม่เผยแพร่ / network) — ต้องมี branch นี้ ไม่งั้นจอขาว -->
-    <div v-else-if="!seat" class="mx-auto flex min-h-[100dvh] max-w-md flex-col items-center justify-center px-5 text-center">
+    <div v-else-if="!seat" class="mx-auto flex min-h-full max-w-md flex-col items-center justify-center px-5 text-center">
       <i :class="seatError ? 'bi bi-person-x' : 'bi bi-wifi-off'" class="text-4xl text-ink-3" aria-hidden="true" />
       <h1 class="mt-3 font-display text-title-m font-bold text-ink-1">
         {{ seatError ? 'ยังเห็นโพยไม่ได้' : 'เปิดงานไม่ได้' }}
@@ -390,5 +417,6 @@ onUnmounted(() => {
         @close="closeFocus"
       />
     </template>
+    </div>
   </div>
 </template>
