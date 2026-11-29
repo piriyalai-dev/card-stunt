@@ -7,8 +7,10 @@ import { useAuthStore } from '@/stores/auth'
  * 📱 Bottom Navigation ของงาน — มือถือเท่านั้น (ซ่อนบน `lg`)
  * แทนแถบแท็บแนวนอนเดิมที่โดนตัดขอบ · แสดงครบทุกเมนูโดยไม่ต้องปัดซ้ายขวา
  *
- * ⚠️ **ไม่ใช้ `fixed`** — แถบนี้เป็น flex child ของ layout (`shrink-0`) จึง *จองพื้นที่*
- *    ด้านล่างของจอจริง ⇒ เนื้อหาไม่ถูกทับเวลาของยาว/เลื่อนสุด
+ * 📐 ทำแบบ PIRIvoice `MainLayout` — แถบ **fixed** อยู่ล่างตลอด และ scroll container
+ *    จองพื้นที่ด้วย `padding-bottom: calc(var(--event-nav-h) + env(safe-area-inset-bottom) + 1rem)`
+ *    (ตั้ง `--event-nav-h` ที่ `EventWorkspaceLayout`) ⇒ ไม่ทับเนื้อหา และแถบไม่หาย
+ *    ระหว่างเลื่อน
  */
 const props = defineProps<{ eventId: number }>()
 
@@ -31,7 +33,7 @@ const items = computed(() =>
 
 <template>
   <nav
-    class="shrink-0 border-t border-line bg-surface pb-safe lg:hidden"
+    class="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface pb-safe lg:hidden"
     aria-label="เมนูงาน"
   >
     <div

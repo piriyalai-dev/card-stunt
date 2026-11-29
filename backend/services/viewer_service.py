@@ -120,18 +120,24 @@ async def _build_seat(conn, ev, stand, g, r0, c0, roster) -> dict:
 # ── viewer endpoints ───────────────────────────────────────────────
 
 async def my_events(pool: asyncpg.Pool, user_id: int) -> list:
-    """event ที่มีชื่อของ user ใน roster (public + published) — ไม่เปิดเผย event อื่น."""
+    """ทุกงานที่มีชื่อของ user ใน roster — คืน `is_open` บอกว่างานนั้นเปิดให้ผู้ชมหรือยัง
+
+    ⚠️ **ไม่กรองงานที่ยังไม่เผยแพร่ออก** — ไม่งั้นนักเรียนที่เพิ่งนำเข้ารายชื่อจะเห็น
+       "ไม่มีรายชื่อ" ทั้งที่ชื่ออยู่แล้ว (แยกไม่ออกจาก "ไม่มีชื่อจริง") ⇒ คืนมาแต่ติดธง
+       `is_open=false` ให้หน้าเว็บบอกว่า "รอผู้ดูแลเผยแพร่" แทน
+       · ความปลอดภัย: เห็นเฉพาะงานที่ *ตัวเองมีชื่อใน roster* — ไม่เปิดเผยงานอื่น
+    """
     async with pool.acquire() as conn:
         pvid, sc = await _user_identity(conn, user_id)
         rows = await conn.fetch(
             f"""
             SELECT DISTINCT ON (e.id) e.slug, e.name, e.event_date,
+                   e.public_access_enabled, e.published_version,
                    r.row_label, r.seat_label
             FROM seat_rosters r
             JOIN events e ON e.id = r.event_id
             WHERE r.deleted_at IS NULL
-              AND e.deleted_at IS NULL AND e.public_access_enabled
-              AND e.published_version > 0 AND e.status != 'archived'
+              AND e.deleted_at IS NULL AND e.status != 'archived'
               AND {_match_condition()}
             ORDER BY e.id, r.id
             """,
@@ -144,6 +150,7 @@ async def my_events(pool: asyncpg.Pool, user_id: int) -> list:
             "event_date": r["event_date"].isoformat() if r["event_date"] else None,
             "row_label": r["row_label"],
             "seat_label": r["seat_label"],
+            "is_open": bool(r["public_access_enabled"] and r["published_version"] > 0),
         }
         for r in rows
     ]

@@ -94,7 +94,10 @@ const menuItems = computed<DropdownItem[]>(() => {
 </script>
 
 <template>
-  <div class="flex h-[100dvh] overflow-hidden overscroll-none bg-canvas font-sans text-ink-1">
+  <div
+    class="flex h-[100dvh] overflow-hidden overscroll-none bg-canvas font-sans text-ink-1"
+    :style="{ '--event-nav-h': '4rem' }"
+  >
     <EventSidebar v-if="event" :event-id="event.id" />
 
     <div class="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -130,9 +133,12 @@ const menuItems = computed<DropdownItem[]>(() => {
         <AppDropdown :items="menuItems" label="เมนูเพิ่มเติม" />
       </header>
 
-      <!-- overscroll-contain: กัน scroll ทะลุไปทั้งหน้า (mobile) -->
-      <main class="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <div class="mx-auto w-full max-w-5xl px-4 py-5 pb-6 sm:px-6 lg:px-8 lg:pb-8">
+      <!-- overscroll-contain: กัน scroll ทะลุไปทั้งหน้า (mobile)
+           pb = ความสูงแถบล่างที่ fixed + safe-area + 1rem ⇒ แถบจองพื้นที่ เนื้อหาไม่ถูกทับ -->
+      <main
+        class="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[calc(var(--event-nav-h)+env(safe-area-inset-bottom,0px)+1rem)] lg:pb-8"
+      >
+        <div class="mx-auto w-full max-w-5xl px-4 py-5 sm:px-6 lg:px-8">
           <div v-if="loading && !event" class="space-y-3">
             <div class="h-8 w-56 rounded-control bg-canvas skeleton-shimmer" />
             <div class="h-40 rounded-card border border-line bg-surface skeleton-shimmer" />
@@ -149,9 +155,9 @@ const menuItems = computed<DropdownItem[]>(() => {
           <RouterView v-else-if="event" />
         </div>
       </main>
-
-      <!-- 📱 Bottom nav อยู่ใน flex flow (ไม่ fixed) — จองพื้นที่ด้านล่าง ไม่ทับเนื้อหา -->
-      <EventBottomNav v-if="event" :event-id="event.id" />
     </div>
+
+    <!-- 📱 Bottom nav แบบ PIRIvoice MainLayout: fixed อยู่ล่างตลอด · <main> จองพื้นที่ให้แล้ว -->
+    <EventBottomNav v-if="event" :event-id="event.id" />
   </div>
 </template>

@@ -54,6 +54,8 @@ export interface MyEvent {
   event_date: string | null
   row_label: string
   seat_label: string
+  /** งานเปิดให้ผู้ชมแล้วหรือยัง (published + public access) — false = รอผู้ดูแลเผยแพร่ */
+  is_open: boolean
 }
 
 /** payload ของ SSE live (viewer) — ตัด stunt_ids/event_id/slug (ล็อกดาวน์) */

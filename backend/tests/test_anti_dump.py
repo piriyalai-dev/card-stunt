@@ -152,8 +152,32 @@ async def test_viewer_my_events_and_my_seat(client, student, admin, event_row, s
     my = client.get("/api/v1/viewer/my-events", headers=_auth(student["token"]))
     assert my.status_code == 200, my.text
     assert my.json()[0]["slug"] == "sport69"
+    assert my.json()[0]["is_open"] is True
 
     seat = client.get("/api/v1/viewer/events/sport69/my-seat", headers=_auth(student["token"]))
     assert seat.status_code == 200, seat.text
     assert seat.json()["student"]["student_code"] == "10001"
     assert seat.json()["seat_label"] == "1"
+
+
+@pytest.mark.asyncio
+async def test_my_events_lists_unpublished_with_is_open_false(
+    client, student, admin, event_row, stand_row,
+):
+    """งานที่ยังไม่เผยแพร่ต้องยัง *เห็น* ในรายการ (is_open=false) — ไม่งั้นนักเรียนจะเข้าใจผิดว่าไม่มีชื่อ."""
+    headers = _auth(admin["token"])
+    assert client.post(
+        f"/api/v1/events/{event_row['id']}/rosters",
+        json={"stand_id": stand_row["id"], "row_index": 0, "col_index": 0,
+              "student_name": "Student", "student_code": "10001"},
+        headers=headers,
+    ).status_code == 200
+
+    my = client.get("/api/v1/viewer/my-events", headers=_auth(student["token"]))
+    assert my.status_code == 200, my.text
+    row = next(r for r in my.json() if r["slug"] == "sport69")
+    assert row["is_open"] is False
+
+    # ยังเปิดโพยไม่ได้จนกว่าจะเผยแพร่
+    seat = client.get("/api/v1/viewer/events/sport69/my-seat", headers=_auth(student["token"]))
+    assert seat.status_code == 404
