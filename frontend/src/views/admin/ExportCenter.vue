@@ -59,6 +59,7 @@ const FORMAT_LABEL: Record<ExportFormat, string> = {
   pdf: 'PDF โพยรายที่นั่ง',
   csv: 'CSV ตารางรวม',
   zip: 'ZIP ภาพกริดทุกฉาก',
+  sheet: 'แผ่นโค้ด (A4 PDF)',
 }
 
 const standName = computed(() => {
@@ -210,7 +211,7 @@ async function download(job: ExportJob): Promise<void> {
   actionError.value = ''
   try {
     const blob = await exportsService.downloadExport(job.id)
-    const ext = job.format
+    const ext = job.format === 'sheet' ? 'pdf' : job.format
     exportsService.saveBlob(blob, `${event.value.slug}-${job.format}-${job.id}.${ext}`)
   } catch (e) {
     actionError.value = errorMessage(e)
@@ -371,7 +372,8 @@ onUnmounted(stopPolling)
     <AppCard>
       <h3 class="font-display text-title-m font-bold">สร้างไฟล์ส่งออก</h3>
       <p class="mt-1 text-caption text-ink-2">
-        PDF = การ์ดโพยรายที่นั่ง (4 ใบ/หน้า A4) · CSV = ตารางทุกที่นั่ง×ฉาก · ZIP = ภาพกริดเต็มทุกฉาก + seats.csv
+        PDF = การ์ดโพยรายที่นั่ง (4 ใบ/หน้า A4) · CSV = ตารางทุกที่นั่ง×ฉาก · ZIP = ภาพกริดเต็มทุกฉาก + seats.csv ·
+        แผ่นโค้ด = ตาราง 4×4 ฉากหลักพร้อม QR สแกนเข้าระบบ
       </p>
       <div class="mt-3 flex flex-wrap items-end gap-2">
         <label class="min-w-[12rem] flex-1">
@@ -384,7 +386,7 @@ onUnmounted(stopPolling)
       </div>
       <div class="mt-3 flex flex-wrap gap-2">
         <AppButton
-          v-for="format in (['pdf', 'csv', 'zip'] as ExportFormat[])"
+          v-for="format in (['pdf', 'csv', 'zip', 'sheet'] as ExportFormat[])"
           :key="format"
           variant="secondary"
           :loading="creating === format"

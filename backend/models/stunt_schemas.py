@@ -12,6 +12,7 @@ class StuntCreate(BaseModel):
     order_index: int = 0
     stand_id: Optional[int] = None
     side: str = Field("A", pattern="^(A|B)$")
+    is_main: bool = False
 
 
 class StuntUpdate(BaseModel):
@@ -22,6 +23,7 @@ class StuntUpdate(BaseModel):
     order_index: Optional[int] = None
     status: Optional[str] = Field(None, pattern="^(draft|ready|published)$")
     side: Optional[str] = Field(None, pattern="^(A|B)$")
+    is_main: Optional[bool] = None
     reference_transform: Optional[dict] = None
 
 
@@ -45,6 +47,7 @@ class StuntOut(BaseModel):
     notes: Optional[str] = None
     order_index: int
     status: str
+    is_main: bool = False
     grid_width: int
     grid_height: int
     reference_image_path: Optional[str] = None

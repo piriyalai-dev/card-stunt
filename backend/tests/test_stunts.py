@@ -18,6 +18,26 @@ async def test_create_stunt_shell(client, admin, event_row, stand_row):
 
 
 @pytest.mark.asyncio
+async def test_stunt_is_main_defaults_false_and_updates(client, admin, event_row, stand_row):
+    """โค้ดหลัก flag: default เป็นด่วน (False) แล้วแก้เป็นหลัก (True) ได้."""
+    headers = {"Authorization": f"Bearer {admin['token']}"}
+    r = client.post(f"/api/v1/events/{event_row['id']}/stunts",
+                    json={"code": "S1", "title": "ฉาก", "side": "A"},
+                    headers=headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["is_main"] is False
+
+    sid = r.json()["id"]
+    r = client.patch(f"/api/v1/stunts/{sid}", json={"is_main": True}, headers=headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["is_main"] is True
+
+    r = client.patch(f"/api/v1/stunts/{sid}", json={"is_main": False}, headers=headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["is_main"] is False
+
+
+@pytest.mark.asyncio
 async def test_grid_validation(client, admin, event_with_palettes, stand_row):
     event_id = event_with_palettes["id"]
     s = client.post(f"/api/v1/events/{event_id}/stunts",

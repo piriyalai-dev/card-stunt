@@ -43,6 +43,24 @@ services:
         limits: { cpus: '0.5', memory: 256M }
         reservations: { cpus: '0.1', memory: 32M }
 
+  # 🖨️ Gotenberg (headless Chromium) — ใช้เรนเดอร์ export "แผ่นโค้ด" (HTML → PDF)
+  # worker เข้าถึงที่ `${ENV_NAME}_infra_gotenberg:3000` (stack name = DNS name)
+  gotenberg:
+    image: gotenberg/gotenberg:8
+    # --api-timeout=120s ให้ตรงกับ html_to_pdf(timeout=120) ฝั่ง worker —
+    # แผ่นโค้ดงานใหญ่ (หลายสิบหน้า) เรนเดอร์นานกว่า default 30s ของ Gotenberg
+    command:
+      - "gotenberg"
+      - "--api-timeout=120s"
+      - "--chromium-auto-start"
+    networks:
+      - internal
+    deploy:
+      replicas: 1
+      resources:
+        limits: { cpus: '1.0', memory: 1G }
+        reservations: { cpus: '0.1', memory: 128M }
+
 volumes:
   # ชื่อ volume ตาม ENV_NAME — staging/production แยกข้อมูลจากกัน
   postgres_data:

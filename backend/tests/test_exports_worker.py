@@ -8,7 +8,7 @@ import zipfile
 import pytest
 
 from core.config import settings
-from services import exports_service
+from services import exports_service, export_sheet
 
 AUTH = lambda token: {"Authorization": f"Bearer {token}"}  # noqa: E731
 
@@ -152,3 +152,56 @@ async def test_purge_expired_exports(client, admin, db_pool, event_row, stand_ro
     # ไฟล์หายแล้ว → ดาวน์โหลดต้องไม่สำเร็จแบบ conflict
     r = client.get(f"/api/v1/exports/{job_id}/download", headers=AUTH(admin["token"]))
     assert r.status_code == 409
+
+
+# ── แผ่นโค้ด (sheet) ────────────────────────────────────────────────
+
+def _sheet_fixture():
+    """ข้อมูลจำลองสำหรับ build_sheet_html — ฉากหลัก 1 + ฉากด่วน 1."""
+    event = {"name": "กีฬาสี 69", "slug": "sport69", "event_date": None}
+    stands = [{
+        "id": 1, "rows": 1, "cols": 2, "sub_rows": 2, "sub_cols": 2,
+        "row_direction": "bottom_to_top", "col_direction": "left_to_right",
+    }]
+    palettes = [{
+        "id": 1, "name": "A",
+        "colors": [{"id": 1, "code": "01", "name_th": "แดงสด", "hex": "#B91C1C", "text_color": "#FFFFFF"}],
+    }]
+    stunts = [
+        {"id": 1, "stand_id": 1, "code": "M1", "title": "ฉากหลัก", "is_main": True,
+         "grid_width": 4, "grid_height": 2, "grid_data": [1] * 8},
+        {"id": 2, "stand_id": 1, "code": "Q1", "title": "ฉากด่วน", "is_main": False,
+         "grid_width": 4, "grid_height": 2, "grid_data": [1] * 8},
+    ]
+    return event, stands, palettes, stunts
+
+
+def test_sheet_builder_filters_main_stunts_and_embeds_qr():
+    event, stands, palettes, stunts = _sheet_fixture()
+    html = export_sheet.build_sheet_html(event, stands, palettes, stunts, "https://x.example/e/sport69")
+
+    assert "ฉากหลัก" in html      # ฉากหลักอยู่ในแผ่น (ชื่อภาษาไทย — ไม่ชน base64)
+    assert "ฉากด่วน" not in html  # ฉากด่วนถูกกรองออก
+    assert "<svg" in html          # QR (segno inline SVG)
+    assert "data:image/png;base64," in html  # thumbnail กริด
+
+
+def test_sheet_builder_empty_when_no_main_stunts():
+    event, stands, palettes, stunts = _sheet_fixture()
+    for s in stunts:
+        s["is_main"] = False
+    html = export_sheet.build_sheet_html(event, stands, palettes, stunts, "https://x.example/e/sport69")
+    assert "ยังไม่มีโค้ดหลัก" in html
+
+
+@pytest.mark.asyncio
+async def test_sheet_export_dispatch_uses_gotenberg(client, admin, db_pool, event_row, stand_row, palette_row, monkeypatch):
+    """dispatch sheet → export_sheet.build_sheet (แทน Gotenberg จริงในเทสต์)."""
+    _prepare_published(client, admin, event_row, stand_row, palette_row)
+
+    async def fake_build_sheet(event, stands, palettes, stunts):
+        return b"%PDF-1.4 fake sheet"
+
+    monkeypatch.setattr(export_sheet, "build_sheet", fake_build_sheet)
+    _, content = await _run(client, admin, db_pool, event_row, "sheet")
+    assert content[:4] == b"%PDF"
