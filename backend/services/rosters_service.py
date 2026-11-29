@@ -354,7 +354,7 @@ async def cols_summary(pool: asyncpg.Pool, actor_id: int, event_id: int, stand_i
 
 async def col_seats(pool: asyncpg.Pool, actor_id: int, event_id: int, stand_id: int, col_index: int) -> list:
     """ทุกตำแหน่งในหลักนั้น เรียงจากแถวบนสุดลงมา (ตาม row_direction) —
-    row_index / seat_label / is_blocked / roster|null.
+    row_index / seat_label (เต็ม เช่น A1) / is_blocked / roster|null.
     """
     async with pool.acquire() as conn:
         await require_event_permission(conn, actor_id, event_id, "VIEW_ROSTERS")
@@ -374,12 +374,13 @@ async def col_seats(pool: asyncpg.Pool, actor_id: int, event_id: int, stand_id: 
         row_order = range(g.rows - 1, -1, -1) if g.row_direction == "bottom_to_top" else range(g.rows)
         out = []
         for row_index in row_order:
-            _, sl = seat_labels(row_index, col_index, g, stand["row_label_style"], stand["col_label_style"],
-                                stand["row_label_prefix"], stand["col_label_prefix"])
+            rl, cl = seat_labels(row_index, col_index, g, stand["row_label_style"], stand["col_label_style"],
+                                 stand["row_label_prefix"], stand["col_label_prefix"])
             r = rosters.get(row_index)
             out.append({
                 "row_index": row_index,
-                "seat_label": sl,
+                # ป้ายเต็มสำหรับลิสต์รายหลัก — ในมุมนี้ไม่มีแท็บแถวให้ context จึงต้องมีทั้งแถว+หลัก
+                "seat_label": f"{rl}{cl}",
                 "is_blocked": is_blocked(row_index, col_index, blocked),
                 "roster": None if r is None else _roster_view(r),
             })
