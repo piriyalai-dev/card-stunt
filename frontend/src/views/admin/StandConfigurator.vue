@@ -58,8 +58,8 @@ function emptyForm(): FormShape {
     aspect: 1,
     rowDirection: 'bottom_to_top',
     colDirection: 'left_to_right',
-    rowLabelStyle: 'alpha',
-    colLabelStyle: 'numeric',
+    rowLabelStyle: 'numeric',
+    colLabelStyle: 'alpha',
     rowPrefix: '',
     colPrefix: '',
   }
