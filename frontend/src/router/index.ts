@@ -3,7 +3,9 @@ import { useAuthStore } from '@/stores/auth'
 import { PIRIVOICE_WEB_ORIGIN } from '@/constants/pirivoice'
 import { shouldBounceTopLevel, bounceUrl } from '@/lib/hostGuard'
 import { sendToParent, notifyReady } from '@/services/hostBridge'
-import MainLayout from '@/layouts/MainLayout.vue'
+import DashboardLayout from '@/layouts/DashboardLayout.vue'
+import EventWorkspaceLayout from '@/layouts/EventWorkspaceLayout.vue'
+import StudioFullscreenLayout from '@/layouts/StudioFullscreenLayout.vue'
 
 function getHomeRoute(): { name: string } {
   return { name: 'admin-home' }
@@ -21,7 +23,7 @@ const router = createRouter({
     },
     {
       path: '/admin',
-      component: MainLayout,
+      component: DashboardLayout,
       meta: { requiresAuth: true },
       redirect: () => getHomeRoute(),
       children: [
@@ -32,9 +34,9 @@ const router = createRouter({
           meta: { requiresAuth: true },
         },
         {
-          // งาน (event) — แท็บย่อยทั้งหมดอยู่ใน EventWorkspace
+          // งาน (event) — หน้าลูกทั้งหมดอยู่ใน EventWorkspaceLayout
           path: 'events/:eventId',
-          component: () => import('@/views/admin/EventWorkspace.vue'),
+          component: EventWorkspaceLayout,
           meta: { requiresAuth: true },
           children: [
             {
@@ -73,19 +75,13 @@ const router = createRouter({
               component: () => import('@/views/admin/ExportCenter.vue'),
               meta: { requiresAuth: true, requiresPermission: 'EXPORT' },
             },
+            {
+              path: 'settings',
+              name: 'event-settings',
+              component: () => import('@/views/admin/EventSettingsView.vue'),
+              meta: { requiresAuth: true, requiresPermission: 'MANAGE_EVENTS' },
+            },
           ],
-        },
-        {
-          path: 'stunts/:stuntId/studio',
-          name: 'stunt-studio',
-          component: () => import('@/views/admin/PixelStudio.vue'),
-          meta: { requiresAuth: true, requiresPermission: 'MANAGE_STUNTS' },
-        },
-        {
-          path: 'stunts/:stuntId/convert',
-          name: 'stunt-convert',
-          component: () => import('@/views/admin/ImageConverter.vue'),
-          meta: { requiresAuth: true, requiresPermission: 'MANAGE_STUNTS' },
         },
         {
           path: 'stunts/upload/:eventId',
@@ -111,6 +107,26 @@ const router = createRouter({
           name: 'admin-audit',
           component: () => import('@/views/admin/AuditLogView.vue'),
           meta: { requiresAuth: true, requiresPermission: 'VIEW_AUDIT_LOG' },
+        },
+      ],
+    },
+    {
+      // 🎨 เครื่องมือวาด — เต็มหน้าจอ (ไม่อยู่ใน max-w-5xl shell)
+      path: '/admin/stunts/:stuntId',
+      component: StudioFullscreenLayout,
+      meta: { requiresAuth: true, requiresPermission: 'MANAGE_STUNTS' },
+      children: [
+        {
+          path: 'studio',
+          name: 'stunt-studio',
+          component: () => import('@/views/admin/PixelStudio.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'MANAGE_STUNTS' },
+        },
+        {
+          path: 'convert',
+          name: 'stunt-convert',
+          component: () => import('@/views/admin/ImageConverter.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'MANAGE_STUNTS' },
         },
       ],
     },

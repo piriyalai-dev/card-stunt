@@ -1,0 +1,51 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { RouterLink, useRoute } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
+
+/**
+ * 📱 Bottom Navigation ของงาน — มือถือเท่านั้น (ซ่อนบน `lg`)
+ * แทนแถบแท็บแนวนอนเดิมที่โดนตัดขอบ · แสดงครบทุกเมนูโดยไม่ต้องปัดซ้ายขวา
+ */
+const props = defineProps<{ eventId: number }>()
+
+const route = useRoute()
+const authStore = useAuthStore()
+
+const ITEMS = [
+  { name: 'event-overview', label: 'ภาพรวม', icon: 'bi-house-door', permission: null },
+  { name: 'event-stands', label: 'แสตน', icon: 'bi-grid-3x3-gap', permission: 'MANAGE_STANDS' },
+  { name: 'event-palettes', label: 'ชุดสี', icon: 'bi-palette', permission: 'MANAGE_PALETTES' },
+  { name: 'event-stunts', label: 'ฉาก', icon: 'bi-easel2', permission: 'MANAGE_STUNTS' },
+  { name: 'event-live', label: 'คิวสด', icon: 'bi-broadcast', permission: 'CONTROL_LIVE' },
+  { name: 'event-exports', label: 'ส่งออก', icon: 'bi-file-earmark-arrow-down', permission: 'EXPORT' },
+] as const
+
+const items = computed(() =>
+  ITEMS.filter((i) => !i.permission || authStore.hasPermission(i.permission)),
+)
+</script>
+
+<template>
+  <nav
+    class="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface pb-safe lg:hidden"
+    aria-label="เมนูงาน"
+  >
+    <div
+      class="grid"
+      :style="{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }"
+    >
+      <RouterLink
+        v-for="item in items"
+        :key="item.name"
+        :to="{ name: item.name, params: { eventId: props.eventId } }"
+        class="flex min-h-[52px] flex-col items-center justify-center gap-1 px-1 py-1.5"
+        :class="route.name === item.name ? 'text-brand' : 'text-ink-2'"
+        :aria-current="route.name === item.name ? 'page' : undefined"
+      >
+        <i :class="['bi', item.icon, 'text-[20px] leading-none']" aria-hidden="true" />
+        <span class="text-[11px] font-medium leading-none">{{ item.label }}</span>
+      </RouterLink>
+    </div>
+  </nav>
+</template>
