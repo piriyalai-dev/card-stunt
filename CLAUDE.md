@@ -10,7 +10,7 @@
 
 ## จุดต่างจาก prsc_portal (สำคัญ)
 
-- **single environment** — ไม่มี `ENV_NAME` multi-env: image/stack/volume/network ใช้ prefix คงที่ `pixelstand`
+- **multi-env** — มี `ENV_NAME` (staging/production): image/stack/volume/network ขับด้วย `${ENV_NAME}` (ตาม prsc_portal)
 - **role อยู่บน `users`** (`users.role`) — ไม่มีตาราง `students`/`rooms` (3 บทบาท admin/designer/staff ไม่มีห้อง/ระดับชั้น)
 - **RBAC** ใน `core/rbac.py` → `require_permission(conn, user_id, perm)` อ่าน `config/roles.json`
 - **มีแล้ว**: ARQ export worker (PDF/CSV/ZIP), signed media URL, audit_logs + SSE live sync (Phase 3/5)
@@ -22,13 +22,14 @@ docker compose -f docker-compose.test.yml run --rm test_runner   # backend tests
 cd frontend && npm run type-check && npm run lint && npm run test:unit && npm run test:e2e && npm run build
 ```
 
-## Naming (locked)
+## Naming (multi-env — ขับด้วย ENV_NAME)
 
 | | ค่า |
 |---|---|
-| stacks / images | `pixelstand_infra` `pixelstand_app` / `pixelstand-backend` `pixelstand-frontend` |
-| internal net | `pixelstand-internal` |
-| DB / user / redis db | `pixelstand_db` / `pixelstand` / `1` |
+| ENV_NAME | `pixelstand_production` / `pixelstand_staging` |
+| stacks / images | `${ENV_NAME}_infra` `${ENV_NAME}_app` / `pixelstand-${ENV_NAME}-backend` `-frontend` |
+| internal net | `pixelstand-internal-${ENV_NAME}` |
+| DB / user / redis db | `${ENV_NAME}_db` / `pixelstand` / `1` |
 | ARQ queue / PG NOTIFY | `pixelstand:queue:export` / `pixelstand_live` (Phase 3/5) |
 | test pg port | `5436` |
 

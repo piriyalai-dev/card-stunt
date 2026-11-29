@@ -4,8 +4,8 @@ import asyncpg
 
 from core import cache
 from core.config import settings
-from core.exceptions import NotFoundError, ValidationError
-from core.grid import StandGeometry, extract_plate, is_blocked, seat_labels
+from core.exceptions import NotFoundError
+from core.grid import extract_plate, seat_labels
 
 
 async def _get_public_event(conn: asyncpg.Connection, slug: str):
@@ -61,37 +61,8 @@ async def _build_meta(conn, ev) -> dict:
     }
 
 
-async def claim(pool: asyncpg.Pool, slug: str, access_code: str) -> dict:
-    """ล็อกอินด้วยรหัสสุ่ม — คืน (seat + palettes + stunts) ของที่นั่งนั้น. ไม่แคช ETag (per-user)."""
-    code = (access_code or "").strip().upper()
-    if not code:
-        raise ValidationError("กรุณากรอกรหัสล็อกอิน")
-    async with pool.acquire() as conn:
-        ev = await _get_public_event(conn, slug)
-        roster = await conn.fetchrow(
-            "SELECT stand_id, row_index, col_index, student_code, student_name FROM seat_rosters"
-            " WHERE event_id = $1 AND access_code = $2 AND deleted_at IS NULL ORDER BY id LIMIT 1",
-            ev["id"], code,
-        )
-        if not roster:
-            raise NotFoundError("รหัสล็อกอินไม่ถูกต้อง")
-        stand = await conn.fetchrow(
-            "SELECT * FROM stands WHERE id = $1 AND event_id = $2 AND deleted_at IS NULL",
-            roster["stand_id"], ev["id"],
-        )
-        if not stand:
-            raise NotFoundError("ไม่พบ stand ของที่นั่งนี้")
-        g = StandGeometry(rows=stand["rows"], cols=stand["cols"], sub_rows=stand["sub_rows"],
-                          sub_cols=stand["sub_cols"], row_direction=stand["row_direction"],
-                          col_direction=stand["col_direction"])
-        r0, c0 = roster["row_index"], roster["col_index"]
-        if is_blocked(r0, c0, _jsonb(stand["blocked_seats"])):
-            raise NotFoundError("ที่นั่งนี้เป็นช่องปิด")
-        return await _build_seat(conn, ev, stand, g, r0, c0, roster)
-
-
 async def _load_event_palettes(conn, event_id) -> list:
-    """โหลด palette A/B ของ event พร้อมสี — ต้องแนบมากับ claim ไม่งั้น render plate ไม่ได้ออฟไลน์."""
+    """โหลด palette A/B ของ event พร้อมสี — ต้องแนบมากับ my-seat ไม่งั้น render plate ไม่ได้ออฟไลน์."""
     ev = await conn.fetchrow("SELECT palette_a_id, palette_b_id FROM events WHERE id = $1", event_id)
     ids = []
     for pid in (ev["palette_a_id"], ev["palette_b_id"]):

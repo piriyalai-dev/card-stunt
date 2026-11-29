@@ -11,11 +11,12 @@ from core.config import settings
 from core.init_db import init_db
 from core.request_context import set_audit_context, clear_audit_context
 from core.live_stream import hub
+from core.client_ip import client_ip
 
 from routers import (
     auth_router, users_router, events_router, stands_router, palettes_router,
     stunts_router, rosters_router, exports_router, live_router, public_router,
-    audit_router, version_router, media_router, queue_router,
+    audit_router, version_router, media_router, queue_router, viewer_router,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -48,6 +49,10 @@ app = FastAPI(
     version=settings.PROJECT_VERSION,
     description="Pixel Stand API — ระบบแปรอักษรกีฬาสี",
     lifespan=lifespan,
+    # ⛔ Anti-Dump: ปิด /docs /redoc /openapi.json ใน production (ไม่เปิดเผย schema ภายใน)
+    docs_url=None if settings.is_prod else "/docs",
+    redoc_url=None if settings.is_prod else "/redoc",
+    openapi_url=None if settings.is_prod else "/openapi.json",
 )
 
 # 🌐 CORS — frontend ที่ deploy จริงอยู่คนละ subdomain จาก API (pixel.* → api.*)
@@ -64,14 +69,8 @@ app.add_middleware(
 
 
 def _client_ip(request: Request) -> str:
-    """IP จริงของ client — cf-connecting-ip → x-forwarded-for → x-real-ip → client.host"""
-    cf_ip = request.headers.get("cf-connecting-ip")
-    if cf_ip:
-        return cf_ip.strip()
-    xff = request.headers.get("x-forwarded-for")
-    if xff:
-        return xff.split(",")[0].strip()
-    return request.headers.get("x-real-ip") or (request.client.host if request.client else "")
+    """IP จริงของ client — ผ่าน trusted-proxy allowlist (กัน header spoofing)."""
+    return client_ip(request)
 
 
 @app.middleware("http")
@@ -119,6 +118,7 @@ app.include_router(exports_router.router, prefix="/api/v1")
 app.include_router(live_router.router, prefix="/api/v1")
 app.include_router(queue_router.router, prefix="/api/v1")
 app.include_router(public_router.router, prefix="/api/v1/public")
+app.include_router(viewer_router.router, prefix="/api/v1")
 app.include_router(media_router.router, prefix="/api/v1")
 app.include_router(audit_router.router, prefix="/api/v1")
 app.include_router(version_router.router, prefix="/api/v1")

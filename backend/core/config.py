@@ -87,7 +87,7 @@ class Settings(BaseSettings):
     MEDIA_MAX_UPLOAD_MB: int = 10
     MEDIA_MAX_DIMENSION: int = 10000
     MEDIA_THUMB_DIMENSION: int = 480
-    MEDIA_SIGNED_TTL_SECONDS: int = 900
+    MEDIA_SIGNED_TTL_SECONDS: int = 300
 
     # Export — ไฟล์ PDF/CSV/ZIP ที่ ARQ worker สร้าง (relative path เก็บใน export_jobs.file_path)
     EXPORT_STORAGE_DIR: str = "/data/exports"
@@ -103,6 +103,30 @@ class Settings(BaseSettings):
     # Roster import limits
     ROSTER_MAX_ROWS: int = 5000
     ROSTER_FILE_SIZE_LIMIT_MB: int = 5
+
+    # ============================================================
+    # 🔗 SSO (Single Sign-On จาก PIRIvoice) + production gating
+    # ============================================================
+    # ค่า environment — 'development' | 'production' (ปิด /docs, cookie secure ฯลฯ)
+    ENV: str = "development"
+
+    # SSO: Pixel (RP) รับ identity จาก PIRIvoice (IdP) ผ่าน exchange endpoint
+    # ⚠️ SSO_INTERNAL_SECRET ว่าง = ปิด SSO (exchange endpoint ตอบ 404)
+    SSO_INTERNAL_SECRET: str = ""
+    # ปลายทางแลก ticket ของ PIRIvoice:
+    #   ระยะ 1 (Cross-VPS) = https://api.pirivoice.com/api/internal/sso/exchange
+    #   ระยะ 2 (รวมเครื่อง) = http://<stack>_backend:8000/api/internal/sso/exchange
+    PIRIVOICE_SSO_EXCHANGE_URL: str = ""
+    # break-glass: อนุญาต login ด้วย username/password (เฉพาะ auth_provider='local')
+    LOCAL_LOGIN_ENABLED: bool = True
+
+    # 🌐 trusted proxy — header CF-Connecting-IP / X-Forwarded-For เชื่อถือได้เฉพาะเมื่อ
+    #    request.client.host อยู่ใน CIDR เหล่านี้ (คั่นด้วย comma) — กัน IP spoofing rate-limit
+    TRUSTED_PROXY_CIDRS: str = ""
+
+    @property
+    def is_prod(self) -> bool:
+        return self.ENV.lower() in ("production", "prod")
 
     @field_validator("SUPER_ADMIN_ID", mode="before")
     @classmethod
@@ -131,6 +155,14 @@ class Settings(BaseSettings):
         if secret:
             return secret
         raise ValueError(f"{info.field_name} ไม่ถูกตั้ง — ใส่ใน .env หรือ Docker secret")
+
+    @field_validator("SSO_INTERNAL_SECRET", mode="after")
+    @classmethod
+    def _sso_secret_or_off(cls, value):
+        """SSO_INTERNAL_SECRET อ่านจาก env ก่อน แล้ว fallback Docker secret · ว่าง = ปิด SSO."""
+        if value:
+            return value
+        return _read_secret("pixelstand_sso_internal_secret") or ""
 
     @field_validator("DATABASE_URL", mode="after")
     @classmethod

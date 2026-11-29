@@ -1,34 +1,32 @@
 # Pixel Stand — application (backend + frontend + ARQ export worker)
-# Swarm-ready: traefik labels + external network
+# Swarm-ready: traefik labels + external network · multi-env (ENV_NAME ขับชื่อ stack/image/network/volume)
 version: "3.8"
 
 services:
   backend:
-    image: pixelstand-backend:${IMAGE_TAG:-latest}
+    image: pixelstand-${ENV_NAME}-backend:${IMAGE_TAG:-latest}
     env_file:
       - .env
     environment:
       # ⚠️ .env ใช้ localhost สำหรับรันบน host — ใน container ต้องชี้ service ของ infra stack
-      - DATABASE_URL=postgresql://${POSTGRES_USER}@pixelstand_infra_db:5432/${POSTGRES_DB}
-      - REDIS_URL=redis://pixelstand_infra_redis:6379/1
-      # sensitive ถูก override เป็นว่าง (env_file) ⇒ อ่านจาก Docker secret แทน (core/config.py)
-      - API_KEY=
-      - SECRET_KEY=
-      - JWT_SECRET=
-      - POSTGRES_PASSWORD=
-    secrets:
-      - pixelstand_postgres_password
-      - pixelstand_api_key
-      - pixelstand_secret_key
-      - pixelstand_jwt_secret
+      - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${ENV_NAME}_infra_db:5432/${POSTGRES_DB}
+      - REDIS_URL=redis://${ENV_NAME}_infra_redis:6379/1
+      # 🔗 SSO — แลก identity กับ PIRIvoice (IdP) · secret ผ่าน .env (แยก per-env)
+      - PIRIVOICE_SSO_EXCHANGE_URL=${PIRIVOICE_SSO_EXCHANGE_URL:-}
+      - SSO_INTERNAL_SECRET=${SSO_INTERNAL_SECRET:-}
+      # production gating (ปิด /docs, cookie secure, trusted proxy)
+      - ENV=${ENV:-development}
+      - REFRESH_COOKIE_SECURE=${REFRESH_COOKIE_SECURE:-false}
+      - TRUSTED_PROXY_CIDRS=${TRUSTED_PROXY_CIDRS:-}
     volumes:
       # reference image/thumbnail — persist ข้าม redeploy (served ผ่าน signed URL)
       - media_data:/data/media
       # ไฟล์ export — worker เขียน, backend อ่านมาตอบ download
       - export_data:/data/exports
     networks:
-      - pixelstand-internal
+      - internal
       - traefik-public
+      - piri-sso-internal
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 10s
@@ -47,40 +45,29 @@ services:
         order: start-first
       labels:
         - "traefik.enable=true"
-        - "traefik.http.routers.pixelstand_backend.rule=Host(`${API_DOMAIN}`)"
-        - "traefik.http.services.pixelstand_backend.loadbalancer.server.port=8000"
+        - "traefik.http.routers.${ENV_NAME}_backend.rule=Host(`${API_DOMAIN}`)"
+        - "traefik.http.services.${ENV_NAME}_backend.loadbalancer.server.port=8000"
         - "traefik.docker.network=traefik-public"
         # 🔒 HTTPS: uncomment 3 บรรทัดล่าง เมื่อ global_proxy traefik มี :443 + ACME certresolver แล้ว
-        #    (ดู docs/4-developer-playbook/production-hardening.md) — อย่าเปิดก่อน ไม่งั้น route HTTP พัง
-        # - "traefik.http.routers.pixelstand_backend.entrypoints=websecure"
-        # - "traefik.http.routers.pixelstand_backend.tls=true"
-        # - "traefik.http.routers.pixelstand_backend.tls.certresolver=letsencrypt"
+        # - "traefik.http.routers.${ENV_NAME}_backend.entrypoints=websecure"
+        # - "traefik.http.routers.${ENV_NAME}_backend.tls=true"
+        # - "traefik.http.routers.${ENV_NAME}_backend.tls.certresolver=letsencrypt"
 
   # ── ARQ worker (export PDF/CSV/ZIP) ────────────────────────────────
   # ใช้ image เดียวกับ backend แต่ override command · max_jobs=1 ใน WorkerSettings
   worker:
-    image: pixelstand-backend:${IMAGE_TAG:-latest}
+    image: pixelstand-${ENV_NAME}-backend:${IMAGE_TAG:-latest}
     command: ["python", "-m", "workers.export_worker"]
     env_file:
       - .env
     environment:
-      - DATABASE_URL=postgresql://${POSTGRES_USER}@pixelstand_infra_db:5432/${POSTGRES_DB}
-      - REDIS_URL=redis://pixelstand_infra_redis:6379/1
-      # sensitive ถูก override เป็นว่าง (env_file) ⇒ อ่านจาก Docker secret แทน (core/config.py)
-      - API_KEY=
-      - SECRET_KEY=
-      - JWT_SECRET=
-      - POSTGRES_PASSWORD=
-    secrets:
-      - pixelstand_postgres_password
-      - pixelstand_api_key
-      - pixelstand_secret_key
-      - pixelstand_jwt_secret
+      - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${ENV_NAME}_infra_db:5432/${POSTGRES_DB}
+      - REDIS_URL=redis://${ENV_NAME}_infra_redis:6379/1
     volumes:
       - media_data:/data/media
       - export_data:/data/exports
     networks:
-      - pixelstand-internal
+      - internal
     deploy:
       replicas: 1
       resources:
@@ -92,12 +79,10 @@ services:
         max_attempts: 10
 
   frontend:
-    image: pixelstand-frontend:${IMAGE_TAG:-latest}
+    image: pixelstand-${ENV_NAME}-frontend:${IMAGE_TAG:-latest}
     networks:
       - traefik-public
     healthcheck:
-      # ⚠️ ใช้ 127.0.0.1 ไม่ใช่ localhost — ใน alpine `localhost` resolve เป็น `::1` (IPv6)
-      #    แต่ nginx bind แค่ IPv4 ⇒ busybox wget ไม่ fallback → healthcheck หลุด (Connection refused)
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
       interval: 15s
       timeout: 5s
@@ -115,32 +100,25 @@ services:
         order: start-first
       labels:
         - "traefik.enable=true"
-        - "traefik.http.routers.pixelstand_frontend.rule=Host(`${WEB_DOMAIN}`)"
-        - "traefik.http.services.pixelstand_frontend.loadbalancer.server.port=80"
+        - "traefik.http.routers.${ENV_NAME}_frontend.rule=Host(`${WEB_DOMAIN}`)"
+        - "traefik.http.services.${ENV_NAME}_frontend.loadbalancer.server.port=80"
         - "traefik.docker.network=traefik-public"
         # 🔒 HTTPS: uncomment 3 บรรทัดล่าง เมื่อ global_proxy traefik มี :443 + ACME certresolver แล้ว
-        # - "traefik.http.routers.pixelstand_frontend.entrypoints=websecure"
-        # - "traefik.http.routers.pixelstand_frontend.tls=true"
-        # - "traefik.http.routers.pixelstand_frontend.tls.certresolver=letsencrypt"
+        # - "traefik.http.routers.${ENV_NAME}_frontend.entrypoints=websecure"
+        # - "traefik.http.routers.${ENV_NAME}_frontend.tls=true"
+        # - "traefik.http.routers.${ENV_NAME}_frontend.tls.certresolver=letsencrypt"
 
 volumes:
   media_data:
-    name: pixelstand_media_data
+    name: ${ENV_NAME}_media_data
   export_data:
-    name: pixelstand_export_data
-
-secrets:
-  pixelstand_postgres_password:
-    external: true
-  pixelstand_api_key:
-    external: true
-  pixelstand_secret_key:
-    external: true
-  pixelstand_jwt_secret:
-    external: true
+    name: ${ENV_NAME}_export_data
 
 networks:
   traefik-public:
     external: true
-  pixelstand-internal:
+  internal:
+    name: pixelstand-internal-${ENV_NAME}
+    external: true
+  piri-sso-internal:
     external: true

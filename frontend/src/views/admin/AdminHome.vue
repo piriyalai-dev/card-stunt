@@ -6,6 +6,7 @@ import AppCard from '@/components/ui/AppCard.vue'
 import AppChip from '@/components/ui/AppChip.vue'
 import AppEmptyState from '@/components/ui/AppEmptyState.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
+import StagingBanner from '@/components/StagingBanner.vue'
 import { EVENT_STATUS } from '@/constants/status'
 import { errorMessage, formatDate, formatNumber } from '@/lib/format'
 import * as eventsService from '@/services/events'
@@ -96,6 +97,7 @@ function openEvent(event: EventOut) {
 
 <template>
   <div>
+    <StagingBanner />
     <PageHeader
       title="แดชบอร์ด"
       :description="`สวัสดี ${authStore.displayName} — เลือกงานที่ต้องการจัดการ หรือสร้างงานใหม่`"

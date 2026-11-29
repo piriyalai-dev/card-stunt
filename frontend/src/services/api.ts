@@ -1,6 +1,7 @@
 import axios, { type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
 import { REDIRECT_QUERY, safeRedirect } from '@/router/redirect';
 import { accessToken } from './token';
+import { sendToParent } from './parentBridge';
 import {
   buildCacheKey,
   clearQueryCache,
@@ -213,6 +214,8 @@ api.interceptors.response.use(
 
         if (!isRedirectingToLogin && !window.location.pathname.startsWith('/login')) {
           isRedirectingToLogin = true;
+          // ถ้าอยู่ใน iframe → บอก parent (PIRIvoice) ให้ re-auth ที่ top แทน (กัน iframe inception)
+          if (sendToParent({ type: 'PIXEL_REAUTH' })) return Promise.reject(error);
           window.location.href = loginUrlRemembering(window.location.pathname, window.location.search);
         }
       }

@@ -4,30 +4,14 @@ import json
 import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
 
 from core.config import settings
 from core.dependencies import get_db_pool
 from core.live_stream import hub
-from core.ratelimit import check_rate_limit
 from routers._common import map_err
 from services import public_service, live_service
 
 router = APIRouter(prefix="/events", tags=["Public"])
-
-
-class ClaimRequest(BaseModel):
-    access_code: str
-
-
-def _ip(request: Request) -> str:
-    cf = request.headers.get("cf-connecting-ip")
-    if cf:
-        return cf.strip()
-    xff = request.headers.get("x-forwarded-for")
-    if xff:
-        return xff.split(",")[0].strip()
-    return request.headers.get("x-real-ip") or (request.client.host if request.client else "unknown")
 
 
 @router.get("/{slug}/meta")
@@ -37,19 +21,6 @@ async def meta(slug: str, request: Request, pool: asyncpg.Pool = Depends(get_db_
     except Exception as e:
         raise map_err(e)
     return public_service.respond_cached(body, etag, max_age, request.headers.get("if-none-match"))
-
-
-@router.post("/{slug}/claim")
-async def claim(slug: str, req: ClaimRequest, request: Request, pool: asyncpg.Pool = Depends(get_db_pool)):
-    """ล็อกอินด้วยรหัสสุ่ม (พิมพ์แจกนักเรียน) — rate-limit ต่อ IP กัน brute-force."""
-    try:
-        await check_rate_limit(
-            [f"pixelstand:ratelimit:claim:ip:{_ip(request)}"],
-            settings.CLAIM_RATE_LIMIT_MAX, settings.CLAIM_RATE_LIMIT_WINDOW_SECONDS,
-        )
-        return await public_service.claim(pool, slug, req.access_code)
-    except Exception as e:
-        raise map_err(e)
 
 
 @router.get("/{slug}/version")

@@ -7,6 +7,9 @@ COPY package*.json ./
 RUN npm install
 ARG VITE_API_BASE_URL
 ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
+# ⚠️ แถบเตือน Staging — staging build ผ่าน --build-arg VITE_APP_ENV=staging
+ARG VITE_APP_ENV=production
+ENV VITE_APP_ENV=$VITE_APP_ENV
 COPY . .
 RUN npm run build
 
@@ -33,6 +36,7 @@ RUN echo 'server { \
         try_files $uri =404; \
     } \
     location / { \
+        add_header Content-Security-Policy "frame-ancestors 'self' https://www.pirivoice.com https://prsc-test.pirivoice.com"; \
         try_files $uri /index.html; \
     } \
 }' > /etc/nginx/conf.d/default.conf

@@ -1,0 +1,88 @@
+import asyncio
+import json
+
+import asyncpg
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import StreamingResponse
+
+from core.config import settings
+from core.dependencies import get_db_pool, get_current_user
+from core.live_stream import hub
+from routers._common import map_err
+from services import live_service, viewer_service
+
+router = APIRouter(prefix="/viewer", tags=["Viewer"])
+
+
+@router.get("/my-events")
+async def my_events(user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
+    try:
+        return await viewer_service.my_events(pool, user_ctx["user_id"])
+    except Exception as e:
+        raise map_err(e)
+
+
+@router.get("/events/{slug}/my-seat")
+async def my_seat(slug: str, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
+    try:
+        return await viewer_service.my_seat(pool, user_ctx["user_id"], slug)
+    except Exception as e:
+        raise map_err(e)
+
+
+@router.get("/events/{slug}/version")
+async def version(slug: str, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
+    try:
+        return await viewer_service.version(pool, user_ctx["user_id"], slug)
+    except Exception as e:
+        raise map_err(e)
+
+
+def _sse(event: str | None, data: str) -> str:
+    prefix = f"event: {event}\n" if event else ""
+    return f"{prefix}data: {data}\n\n"
+
+
+@router.get("/events/{slug}/live")
+async def live(
+    slug: str,
+    request: Request,
+    user_ctx: dict = Depends(get_current_user),
+    pool: asyncpg.Pool = Depends(get_db_pool),
+):
+    """SSE live (auth'd) — snapshot แรก + poke เมื่อ state เปลี่ยน · ตัด stunt_ids/event_id."""
+    try:
+        event_id = await viewer_service.event_id_for_member(pool, user_ctx["user_id"], slug)
+    except Exception as e:
+        raise map_err(e)
+
+    if hub.at_capacity(slug):
+        raise HTTPException(status_code=503, detail="เซิร์ฟเวอร์มีผู้รับสตรีมเต็มแล้ว")
+
+    async def event_gen():
+        queue = hub.subscribe(slug)
+        try:
+            state = await live_service.get_live_state_viewer(pool, event_id)
+            yield _sse("snapshot", json.dumps(state, ensure_ascii=False, default=str))
+            while True:
+                try:
+                    await asyncio.wait_for(queue.get(), timeout=settings.STREAM_HEARTBEAT_SECONDS)
+                except asyncio.TimeoutError:
+                    yield ": ping\n\n"
+                    if await request.is_disconnected():
+                        return
+                    continue
+                state = await live_service.get_live_state_viewer(pool, event_id)
+                yield _sse("live", json.dumps(state, ensure_ascii=False, default=str))
+        finally:
+            hub.unsubscribe(slug, queue)
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )

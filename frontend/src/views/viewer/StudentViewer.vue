@@ -1,53 +1,44 @@
 <script setup lang="ts">
 /**
- * 🎓 Student Viewer (public PWA) — /e/:slug?
+ * 🎓 Student Viewer (PWA) — /e/:slug?
  *
- * 3 สถานะ: code (ใส่รหัสล็อกอิน) → list (โพยทุกฉาก) → focus (โฟกัสกลางแสตน)
+ * 2 สถานะ: list (โพยทุกฉากของที่นั่งตัวเอง) → focus (โฟกัสกลางแสตน)
  *
- * - ล็อกอินด้วยรหัสสุ่มที่พิมพ์แจกนักเรียน (ไม่เลือกที่นั่ง/ค้นหาเลข ปชช. — กันลิงค์หลุดต่อภาพ)
- * - ข้อมูล meta/seat ถูก cache ลง localStorage ⇒ เปิดออฟไลน์กลางสนามได้หลังเคยเปิดออนไลน์
+ * - ล็อกอินผ่าน SSO (PIRIvoice) · ที่นั่งผูกกับ student_code ของบัญชี ⇒ เห็นเฉพาะที่นั่งตัวเอง
+ * - ข้อมูล my-seat ถูก cache ลง localStorage ⇒ เปิดออฟไลน์กลางสนามได้หลังเคยเปิดออนไลน์
  * - SSE live sync เป็น "ของแถม": หลุดได้โดยผู้ใช้ยังเลื่อนเองได้ (ห้าม block UI)
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
-import CodeEntry from '@/components/viewer/CodeEntry.vue'
+import { useRoute, useRouter } from 'vue-router'
 import CueList from '@/components/viewer/CueList.vue'
 import FocusMode from '@/components/viewer/FocusMode.vue'
+import StagingBanner from '@/components/StagingBanner.vue'
 import { errorMessage } from '@/lib/format'
-import {
-  cacheKeys,
-  getLastAccess,
-  getLastSlug,
-  removeCache,
-  setLastAccess,
-  setLastSlug,
-} from '@/services/publicCache'
-import {
-  checkVersion,
-  loadClaim,
-  loadMeta,
-  subscribeLive,
-} from '@/services/publicApi'
-import type { PublicMeta, PublicSeat } from '@/types/public'
+import { getLastSlug, setLastSlug } from '@/services/publicCache'
+import { checkVersion, loadMeta, loadMySeat, subscribeLive, fetchMyEvents } from '@/services/publicApi'
+import type { MyEvent, PublicMeta, PublicSeat } from '@/types/public'
 
 const route = useRoute()
+const router = useRouter()
 
 const slug = ref(String(route.params.slug ?? '').trim() || getLastSlug() || '')
 const slugInput = ref(slug.value)
 const meta = ref<PublicMeta | null>(null)
 const seat = ref<PublicSeat | null>(null)
 const loading = ref(true)
-const busy = ref(false)
 const error = ref('')
 const seatError = ref('')
 const offline = ref(false)
 const savedAt = ref<number | null>(null)
-const view = ref<'code' | 'list' | 'focus'>('code')
+const view = ref<'list' | 'focus'>('list')
 const focusIndex = ref(0)
 const liveStuntId = ref<number | null>(null)
 const liveActive = ref(false)
 const liveConnected = ref(false)
 const notice = ref('')
+
+// 🏠 Smart Landing — เมื่อไม่มี slug (next=/ จาก PIRIvoice) ให้เลือกงานจาก my-events
+const myEvents = ref<MyEvent[] | null>(null)
 
 let closeLive: (() => void) | null = null
 let versionTimer: number | null = null
@@ -74,32 +65,18 @@ function savedAtText(ts: number | null): string {
   })
 }
 
-async function claim(code: string): Promise<void> {
-  busy.value = true
+async function loadSeat(): Promise<void> {
   seatError.value = ''
   try {
-    const result = await loadClaim(slug.value, code)
+    const result = await loadMySeat(slug.value)
     seat.value = result.data
-    offline.value = result.offline
+    offline.value = offline.value || result.offline
     savedAt.value = result.saved_at
-    setLastAccess(slug.value, code)
     view.value = 'list'
     window.scrollTo({ top: 0 })
   } catch (e) {
     seatError.value = errorMessage(e)
-  } finally {
-    busy.value = false
   }
-}
-
-function changeCode(): void {
-  const code = getLastAccess(slug.value)
-  if (code) removeCache(cacheKeys.access(slug.value, code))
-  removeCache(cacheKeys.lastAccess(slug.value))
-  seat.value = null
-  seatError.value = ''
-  view.value = 'code'
-  window.scrollTo({ top: 0 })
 }
 
 function openFocus(index: number): void {
@@ -162,13 +139,10 @@ async function refreshData(reason?: string): Promise<void> {
     liveActive.value = metaResult.data.live.is_active
 
     if (seat.value) {
-      const code = getLastAccess(slug.value)
-      if (code) {
-        const seatResult = await loadClaim(slug.value, code)
-        seat.value = seatResult.data
-        offline.value = offline.value || seatResult.offline
-        savedAt.value = seatResult.saved_at
-      }
+      const seatResult = await loadMySeat(slug.value)
+      seat.value = seatResult.data
+      offline.value = offline.value || seatResult.offline
+      savedAt.value = seatResult.saved_at
     }
 
     if (reason) showNotice(reason)
@@ -181,8 +155,22 @@ async function refreshData(reason?: string): Promise<void> {
 }
 
 async function init(): Promise<void> {
+  // 🏠 Smart Landing — ไม่มี slug → เรียก my-events (student เห็นงานตัวเอง · admin อยู่ /admin อยู่แล้ว)
   if (!slug.value) {
-    loading.value = false
+    loading.value = true
+    try {
+      const events = await fetchMyEvents()
+      myEvents.value = events
+      const [first] = events
+      if (events.length === 1 && first) {
+        router.replace('/e/' + first.slug)
+        return
+      }
+    } catch {
+      myEvents.value = []
+    } finally {
+      loading.value = false
+    }
     return
   }
   setLastSlug(slug.value)
@@ -197,21 +185,7 @@ async function init(): Promise<void> {
     liveActive.value = metaResult.data.live.is_active
 
     startLive()
-
-    const savedCode = getLastAccess(slug.value)
-    if (savedCode) {
-      try {
-        const seatResult = await loadClaim(slug.value, savedCode)
-        seat.value = seatResult.data
-        offline.value = offline.value || seatResult.offline
-        savedAt.value = seatResult.saved_at
-        view.value = 'list'
-      } catch {
-        // รหัสเดิมใช้ไม่ได้แล้ว (โดนลบ/งานเปลี่ยน) — กลับไปใส่ใหม่ ไม่ใช่ค้าง error
-        removeCache(cacheKeys.access(slug.value, savedCode))
-        removeCache(cacheKeys.lastAccess(slug.value))
-      }
-    }
+    await loadSeat()
   } catch (e) {
     error.value = errorMessage(e)
   } finally {
@@ -236,7 +210,7 @@ function openSlug(): void {
 watch(slug, () => {
   seat.value = null
   meta.value = null
-  view.value = 'code'
+  view.value = 'list'
   void init()
 })
 
@@ -258,14 +232,47 @@ onUnmounted(() => {
 
 <template>
   <div class="min-h-[100dvh] bg-canvas">
-    <!-- ไม่มี slug: เปิดจาก home screen หลังติดตั้ง หรือลิงก์ไม่มีรหัสงาน -->
-    <div v-if="!hasEvent" class="mx-auto flex min-h-[100dvh] max-w-md flex-col items-center justify-center px-5 text-center">
+    <!-- ⚠️ แถบเตือน Staging — เฉพาะหน้าแรก (ไม่มี slug) ไม่ทับโหมดดูโพย -->
+    <StagingBanner v-if="!hasEvent" />
+
+    <!-- ไม่มี slug: Smart Landing — เลือกงานจาก my-events / แจ้งไม่มีรายชื่อ -->
+    <div v-if="!hasEvent" class="mx-auto flex min-h-[100dvh] max-w-md flex-col items-center justify-center px-5 py-8">
       <div class="grid h-16 w-16 place-items-center rounded-2xl bg-brand font-display text-3xl font-extrabold text-white">P</div>
       <h1 class="mt-4 font-display text-title-l font-bold text-ink-1">Pixel Stand</h1>
-      <p class="mt-2 text-body text-ink-2">
-        เปิดลิงก์/QR ของงานจากผู้ดูแล แล้วใส่รหัสล็อกอินของที่นั่งคุณ
-      </p>
-      <form class="mt-5 flex w-full gap-2" @submit.prevent="openSlug">
+
+      <!-- ยังโหลดรายการงาน -->
+      <p v-if="loading" class="mt-4 text-body text-ink-2">กำลังโหลดงานของคุณ…</p>
+
+      <!-- มีหลายงาน → เลือก -->
+      <div v-else-if="myEvents && myEvents.length > 1" class="mt-5 w-full space-y-3 text-left">
+        <p class="text-caption font-semibold text-ink-2">เลือกงานของคุณ</p>
+        <button
+          v-for="ev in myEvents"
+          :key="ev.slug"
+          type="button"
+          class="w-full rounded-card border border-line bg-surface p-4 text-left transition-colors hover:border-brand"
+          @click="router.replace('/e/' + ev.slug)"
+        >
+          <div class="font-semibold text-ink-1">{{ ev.name }}</div>
+          <div class="mt-0.5 text-caption text-ink-2">
+            <span v-if="ev.row_label">แถว {{ ev.row_label }} · ที่นั่ง {{ ev.seat_label }}</span>
+            <span v-if="ev.event_date"> · {{ ev.event_date }}</span>
+          </div>
+        </button>
+      </div>
+
+      <!-- ไม่มีรายชื่อ -->
+      <template v-else-if="myEvents && myEvents.length === 0">
+        <p class="mt-4 max-w-xs text-body text-ink-2">
+          ยังไม่มีรายชื่อที่นั่งแปรอักษรของคุณในระบบ
+        </p>
+        <p class="mt-1 text-caption text-ink-3">
+          ถ้าคิดว่าน่าจะมีชื่อ กรุณาติดต่อผู้ดูแลงานแปรอักษร
+        </p>
+      </template>
+
+      <!-- เปิดลิงก์/QR ตรง ๆ (fallback) -->
+      <form class="mt-6 flex w-full gap-2" @submit.prevent="openSlug">
         <input
           v-model="slugInput"
           placeholder="รหัสงาน เช่น sport69"
@@ -305,13 +312,15 @@ onUnmounted(() => {
         {{ notice }}
       </div>
 
-      <CodeEntry
-        v-if="view === 'code'"
-        :meta="meta"
-        :busy="busy"
-        :error="seatError"
-        @claim="claim"
-      />
+      <!-- ไม่มีที่นั่งของตัวเองในงานนี้ -->
+      <div v-if="seatError && !seat" class="mx-auto flex max-w-md flex-col items-center justify-center px-5 py-16 text-center">
+        <i class="bi bi-person-x text-4xl text-ink-3" aria-hidden="true" />
+        <h1 class="mt-3 font-display text-title-m font-bold text-ink-1">ไม่พบที่นั่งของคุณ</h1>
+        <p class="mt-1 text-body text-ink-2">{{ seatError }}</p>
+        <button class="mt-4 h-11 rounded-control bg-brand px-5 text-sm font-bold text-white" @click="loadSeat">
+          ลองใหม่
+        </button>
+      </div>
 
       <CueList
         v-else-if="view === 'list' && seat"
@@ -321,7 +330,6 @@ onUnmounted(() => {
         :saved-at="savedAt"
         :live-connected="liveConnected"
         @focus="openFocus"
-        @change-seat="changeCode"
       />
 
       <FocusMode

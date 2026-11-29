@@ -84,10 +84,9 @@ async def test_csv_export_contains_seat_and_cue(client, admin, db_pool, event_ro
     seat = next(r for r in rows[1:] if r[0] == "โซนกลาง" and r[1] == "A" and r[2] == "1")
     assert seat[5] == "10001"          # student_code
     assert seat[6] == "นาย ตัวอย่าง"   # student_name
-    assert len(seat[7]) == 8           # access_code
-    assert seat[8] == "S1"             # stunt_code
-    assert seat[10] == "A"             # side
-    assert seat[11].split()[0] == "01"  # รหัสสีช่องแรก
+    assert seat[7] == "S1"             # stunt_code
+    assert seat[9] == "A"              # side
+    assert seat[10].split()[0] == "01"  # รหัสสีช่องแรก
 
 
 @pytest.mark.asyncio

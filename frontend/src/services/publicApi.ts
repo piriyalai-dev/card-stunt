@@ -1,16 +1,18 @@
 /**
- * 🌐 Public API (ไม่ auth) — ใช้ `fetch` ตรง ๆ **ไม่ใช่ axios instance ของ admin**
+ * 🌐 Viewer API — ใช้ `fetch` ตรง ๆ **ไม่ใช่ axios instance ของ admin**
  *
  * เหตุผล: `services/api.ts` มี interceptor 401 ที่พาไปหน้า Login + cache SWR ที่ผูกกับ token
- * ⇒ ถ้าผู้ชมมี token หมดอายุค้างใน localStorage แล้วยิง public endpoint ผ่าน instance นั้น
- *   จะถูกเด้งออกจากหน้าโฟกัสกลางสนามทั้งที่ endpoint นี้ไม่ต้องล็อกอินเลย
+ * ⇒ ใช้ fetch ตรง ๆ กับ endpoint viewer (ต้องล็อกอินด้วย Bearer) เพื่อคุม offline fallback
+ *    เอง ไม่ให้ interceptor เด้งผู้ชมออกกลางสนาม
  */
 import type {
   LiveState,
+  MyEvent,
   PublicMeta,
   PublicSeat,
   PublicVersion,
 } from '@/types/public'
+import { accessToken } from './token'
 import {
   cacheKeys,
   readCache,
@@ -50,13 +52,46 @@ async function parseError(response: Response): Promise<PublicApiError> {
   return new PublicApiError(detail, response.status)
 }
 
+function authHeaders(): Record<string, string> {
+  const t = accessToken.value
+  return t ? { Authorization: `Bearer ${t}` } : {}
+}
+
+let refreshPromise: Promise<boolean> | null = null
+
+async function tryRefreshToken(): Promise<boolean> {
+  if (!refreshPromise) {
+    refreshPromise = (async () => {
+      try {
+        const res = await fetch(`${apiBase()}/api/v1/auth/refresh`, {
+          method: 'POST',
+          credentials: 'include',
+        })
+        if (!res.ok) return false
+        const data = (await res.json()) as { access_token: string }
+        accessToken.value = data.access_token
+        return true
+      } catch {
+        return false
+      } finally {
+        refreshPromise = null
+      }
+    })()
+  }
+  return refreshPromise
+}
+
+async function doGet(path: string, signal?: AbortSignal): Promise<Response> {
+  return fetch(`${apiBase()}${path}`, {
+    signal,
+    headers: { Accept: 'application/json', ...authHeaders() },
+  })
+}
+
 async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   let response: Response
   try {
-    response = await fetch(`${apiBase()}${path}`, {
-      signal,
-      headers: { Accept: 'application/json' },
-    })
+    response = await doGet(path, signal)
   } catch (error) {
     throw new PublicApiError(
       error instanceof Error && error.name === 'AbortError'
@@ -65,25 +100,20 @@ async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
     )
   }
 
-  if (!response.ok) throw await parseError(response)
-  return (await response.json()) as T
-}
-
-async function postJson<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
-  let response: Response
-  try {
-    response = await fetch(`${apiBase()}${path}`, {
-      method: 'POST',
-      signal,
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify(body),
-    })
-  } catch (error) {
-    throw new PublicApiError(
-      error instanceof Error && error.name === 'AbortError'
-        ? 'ยกเลิกคำขอ'
-        : 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้',
-    )
+  // access token หมด (15 นาที) → refresh ด้วย cookie (7 วัน) แล้ว retry ครั้งเดียว
+  if (response.status === 401) {
+    const ok = await tryRefreshToken()
+    if (ok) {
+      try {
+        response = await doGet(path, signal)
+      } catch (error) {
+        throw new PublicApiError(
+          error instanceof Error && error.name === 'AbortError'
+            ? 'ยกเลิกคำขอ'
+            : 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้',
+        )
+      }
+    }
   }
 
   if (!response.ok) throw await parseError(response)
@@ -96,17 +126,18 @@ export function fetchMeta(slug: string, signal?: AbortSignal): Promise<PublicMet
   return getJson(`/api/v1/public/events/${encodeURIComponent(slug)}/meta`, signal)
 }
 
-/** ล็อกอินด้วยรหัสสุ่มที่พิมพ์แจกนักเรียน — คืนโพยของที่นั่งนั้น */
-export function claimSeat(slug: string, accessCode: string, signal?: AbortSignal): Promise<PublicSeat> {
-  return postJson(
-    `/api/v1/public/events/${encodeURIComponent(slug)}/claim`,
-    { access_code: accessCode },
-    signal,
-  )
-}
-
 export function fetchVersion(slug: string, signal?: AbortSignal): Promise<PublicVersion> {
   return getJson(`/api/v1/public/events/${encodeURIComponent(slug)}/version`, signal)
+}
+
+/** โพยที่นั่งของตัวเอง (login บังคับ) — 403 NOT_IN_ROSTER ถ้าไม่มีชื่อในงาน */
+export function fetchMySeat(slug: string, signal?: AbortSignal): Promise<PublicSeat> {
+  return getJson(`/api/v1/viewer/events/${encodeURIComponent(slug)}/my-seat`, signal)
+}
+
+/** event ที่มีชื่อของตัวเอง (Smart Landing /e) */
+export function fetchMyEvents(signal?: AbortSignal): Promise<MyEvent[]> {
+  return getJson('/api/v1/viewer/my-events', signal)
 }
 
 // ── offline-first loaders ──────────────────────────────────────────
@@ -119,10 +150,6 @@ export interface LoadResult<T> {
 
 export function cacheMetaPayload(slug: string, data: PublicMeta): Cached<PublicMeta> {
   return writeCache(cacheKeys.meta(slug), data)
-}
-
-export function cacheClaimPayload(slug: string, code: string, seat: PublicSeat): Cached<PublicSeat> {
-  return writeCache(cacheKeys.access(slug, code), seat)
 }
 
 export async function loadMeta(slug: string, signal?: AbortSignal): Promise<LoadResult<PublicMeta>> {
@@ -138,15 +165,11 @@ export async function loadMeta(slug: string, signal?: AbortSignal): Promise<Load
   }
 }
 
-export async function loadClaim(
-  slug: string,
-  accessCode: string,
-  signal?: AbortSignal,
-): Promise<LoadResult<PublicSeat>> {
-  const key = cacheKeys.access(slug, accessCode)
+export async function loadMySeat(slug: string, signal?: AbortSignal): Promise<LoadResult<PublicSeat>> {
+  const key = cacheKeys.mySeat(slug)
   try {
-    const data = await claimSeat(slug, accessCode, signal)
-    const entry = cacheClaimPayload(slug, accessCode, data)
+    const data = await fetchMySeat(slug, signal)
+    const entry = writeCache(key, data)
     return { data, offline: false, saved_at: entry.saved_at }
   } catch (error) {
     const cached = readCache<PublicSeat>(key)

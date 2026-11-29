@@ -10,6 +10,15 @@ from core.exceptions import ValidationError
 
 router = APIRouter(prefix="/media", tags=["Media"])
 
+# ⚠️ mimetypes.guess_type ไม่รู้จัก webp ในบาง environment (เช่น CI Ubuntu) → hardcode ภาพที่รู้จัก
+_IMAGE_TYPES = {
+    ".webp": "image/webp",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+}
+
 
 @router.get("/{path:path}", name="get_media")
 async def get_media(path: str, exp: int = Query(...), sig: str = Query(...)):
@@ -22,7 +31,8 @@ async def get_media(path: str, exp: int = Query(...), sig: str = Query(...)):
     if not os.path.isfile(absolute):
         raise HTTPException(status_code=404, detail="ไม่พบไฟล์")
 
-    media_type = mimetypes.guess_type(absolute)[0] or "application/octet-stream"
+    ext = os.path.splitext(absolute)[1].lower()
+    media_type = _IMAGE_TYPES.get(ext) or mimetypes.guess_type(absolute)[0] or "application/octet-stream"
     return FileResponse(
         absolute,
         media_type=media_type,

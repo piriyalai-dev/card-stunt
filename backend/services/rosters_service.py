@@ -1,7 +1,6 @@
 import csv
 import io
 import json
-import secrets
 
 import asyncpg
 
@@ -12,27 +11,7 @@ from core.logger import AuditLogger
 from core.ratelimit import check_rate_limit
 from core.rbac import require_permission
 
-ROSTER_COLS = "id, event_id, stand_id, row_index, col_index, row_label, seat_label, student_code, access_code, student_name, note, created_at, updated_at"
-
-# charset ไม่กำกวม (ตัด 0/O/1/I) — รหัสล็อกอินที่พิมพ์แจกนักเรียน
-_ACCESS_CODE_CHARSET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-
-
-def _random_access_code() -> str:
-    return "".join(secrets.choice(_ACCESS_CODE_CHARSET) for _ in range(8))
-
-
-async def _mint_access_code(conn: asyncpg.Connection, event_id: int) -> str:
-    """สร้างรหัสล็อกอินสุ่ม unique ต่อ event (unique index เป็น safety net กัน race)."""
-    for _ in range(10):
-        code = _random_access_code()
-        exists = await conn.fetchval(
-            "SELECT 1 FROM seat_rosters WHERE event_id = $1 AND access_code = $2 AND deleted_at IS NULL",
-            event_id, code,
-        )
-        if not exists:
-            return code
-    raise ConflictError("สร้างรหัสล็อกอินไม่สำเร็จ (ชนกัน) — ลองใหม่")
+ROSTER_COLS = "id, event_id, stand_id, row_index, col_index, row_label, seat_label, student_code, student_name, note, created_at, updated_at"
 
 
 async def get_roster(pool: asyncpg.Pool, roster_id: int) -> dict:
@@ -69,13 +48,12 @@ async def create_roster(pool: asyncpg.Pool, actor_id: int, event_id: int, data: 
             rl, sl = seat_labels(data["row_index"], data["col_index"], g,
                                  row["row_label_style"], row["col_label_style"],
                                  row["row_label_prefix"], row["col_label_prefix"])
-            access_code = await _mint_access_code(conn, event_id)
             try:
                 rid = await conn.fetchval(
                     "INSERT INTO seat_rosters (event_id, stand_id, row_index, col_index, row_label, seat_label,"
-                    " student_code, access_code, student_name, note) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id",
+                    " student_code, student_name, note) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",
                     event_id, data["stand_id"], data["row_index"], data["col_index"], rl, sl,
-                    data.get("student_code"), access_code, data["student_name"], data.get("note"),
+                    data.get("student_code"), data["student_name"], data.get("note"),
                 )
             except asyncpg.UniqueViolationError:
                 raise ConflictError("ที่นั่งนี้มีนักเรียนอยู่แล้ว (หรือ student_code ซ้ำ)")
@@ -166,18 +144,19 @@ async def import_roster(pool: asyncpg.Pool, actor_id: int, event_id: int, stand_
                         raise ValidationError(f"ช่อง ({row_index},{col_index}) เป็นช่องปิด")
                     rl, sl = seat_labels(row_index, col_index, g, stand["row_label_style"], stand["col_label_style"],
                                          stand["row_label_prefix"], stand["col_label_prefix"])
-                    student_code = (_cell_text(r.get("student_code")) or _cell_text(r.get("code"))) or None
+                    student_code = _normalize_code(r.get("student_code") or r.get("code"))
                     student_name = (_cell_text(r.get("student_name")) or _cell_text(r.get("name")))
                     if not student_name:
                         raise ValidationError("student_name ห้ามว่าง")
-                    access_code = await _mint_access_code(conn, event_id)
+                    if not student_code:
+                        raise ValidationError("student_code ห้ามว่าง — นักเรียนจะดูโพยที่นั่งของตัวเองไม่ได้")
                     try:
                         await conn.execute(
                             "INSERT INTO seat_rosters (event_id, stand_id, row_index, col_index, row_label,"
-                            " seat_label, student_code, access_code, student_name, note)"
-                            " VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+                            " seat_label, student_code, student_name, note)"
+                            " VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
                             event_id, stand_id, row_index, col_index, rl, sl, student_code,
-                            access_code, student_name, r.get("note"),
+                            student_name, r.get("note"),
                         )
                         inserted += 1
                     except asyncpg.UniqueViolationError:
@@ -221,6 +200,17 @@ def _cell_text(v) -> str:
     if isinstance(v, float) and v.is_integer():
         return str(int(v))
     return str(v).strip()
+
+
+def _normalize_code(v) -> str | None:
+    """student_code → str ที่ normalize แล้ว (ตัดช่องว่าง + ตัด '.0' ท้ายจาก Excel) — None ถ้าว่าง."""
+    s = _cell_text(v).strip()
+    if not s:
+        return None
+    # "47075.0" (Excel float เป็นข้อความ) → "47075"
+    if "." in s and s.replace(".", "", 1).isdigit():
+        s = s.rstrip("0").rstrip(".")
+    return s
 
 
 def _parse_seat(r: dict, g: StandGeometry):

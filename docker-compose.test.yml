@@ -19,7 +19,7 @@ services:
     image: redis:7-alpine
     container_name: pixelstand_test_redis
     ports:
-      - "6379:6379" # เปิดให้ host รัน pytest ตรง ๆ ได้ (test runner ใช้ service name)
+      - "6380:6379" # 6380 (6379 = prsc_portal test redis) — test runner ใช้ service name test_redis:6379 ภายใน
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s

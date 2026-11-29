@@ -1,8 +1,8 @@
 import asyncpg
 
-from core.exceptions import ConflictError, NotFoundError, ValidationError
+from core.exceptions import ConflictError, NotFoundError, ValidationError, ForbiddenError
 from core.logger import AuditLogger
-from core.rbac import require_permission
+from core.rbac import require_permission, get_user_role, get_role_info
 
 EVENT_COLUMNS = (
     "id, slug, name, description, event_date, status, version, published_version,"
@@ -35,11 +35,33 @@ async def _gen_slug(conn: asyncpg.Connection, base: str) -> str:
     return slug
 
 
-async def list_events(pool: asyncpg.Pool) -> list:
+async def list_events(pool: asyncpg.Pool, user_id: int | None = None) -> list:
     async with pool.acquire() as conn:
-        rows = await conn.fetch(
-            f"SELECT {EVENT_COLUMNS} FROM events WHERE deleted_at IS NULL ORDER BY id DESC"
-        )
+        if user_id is None:
+            rows = await conn.fetch(
+                f"SELECT {EVENT_COLUMNS} FROM events WHERE deleted_at IS NULL ORDER BY id DESC"
+            )
+            return [dict(r) for r in rows]
+
+        # RBAC (per-event): admin/super → ทั้งหมด · designer/staff → event_members · student → 403
+        from core.config import settings
+        is_super = bool(settings.SUPER_ADMIN_ID and int(user_id) == int(settings.SUPER_ADMIN_ID))
+        role = await get_user_role(conn, user_id)
+        if role is None:
+            raise ForbiddenError("Access Denied: ไม่พบผู้ใช้")
+        if is_super or get_role_info(role)["is_admin"]:
+            rows = await conn.fetch(
+                f"SELECT {EVENT_COLUMNS} FROM events WHERE deleted_at IS NULL ORDER BY id DESC"
+            )
+        elif role in ("designer", "staff"):
+            rows = await conn.fetch(
+                f"SELECT {EVENT_COLUMNS} FROM events e"
+                " JOIN event_members m ON m.event_id = e.id"
+                " WHERE m.user_id = $1 AND e.deleted_at IS NULL ORDER BY e.id DESC",
+                user_id,
+            )
+        else:
+            raise ForbiddenError("Access Denied: นักเรียนเข้าถึงส่วนจัดการไม่ได้")
         return [dict(r) for r in rows]
 
 
@@ -231,19 +253,17 @@ async def duplicate_event(pool: asyncpg.Pool, actor_id: int, event_id: int, data
                 )
                 stunt_map[st["id"]] = sid
 
-            # rosters — mint access_code ใหม่ (ห้าม copy code เดิมข้ามงาน)
-            from services.rosters_service import _mint_access_code
+            # rosters — copy ข้ามงาน (student_code ใช้ค่าเดิม · ไม่มี access_code แล้ว)
             for r in await conn.fetch(
                 "SELECT stand_id, row_index, col_index, row_label, seat_label, student_code, student_name, note"
                 " FROM seat_rosters WHERE event_id = $1 AND deleted_at IS NULL ORDER BY id", event_id,
             ):
-                access_code = await _mint_access_code(conn, new_id)
                 await conn.execute(
                     "INSERT INTO seat_rosters (event_id, stand_id, row_index, col_index, row_label,"
-                    " seat_label, student_code, access_code, student_name, note)"
-                    " VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+                    " seat_label, student_code, student_name, note)"
+                    " VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
                     new_id, stand_map.get(r["stand_id"]), r["row_index"], r["col_index"], r["row_label"],
-                    r["seat_label"], r["student_code"], access_code, r["student_name"], r["note"],
+                    r["seat_label"], r["student_code"], r["student_name"], r["note"],
                 )
 
             # live_queue (remap stunt_id)

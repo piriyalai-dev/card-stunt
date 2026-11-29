@@ -20,7 +20,6 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: 'focus', index: number): void
-  (e: 'change-seat'): void
 }>()
 
 const colors = computed(() => colorIndex(props.seat.palettes))
@@ -58,16 +57,6 @@ function savedAtText(ts: number | null): string {
           <div v-else-if="liveConnected" class="mt-0.5 text-[11px] text-ok-strong">ออนไลน์</div>
           <div v-else class="mt-0.5 text-[11px] font-semibold text-warn">ไม่ได้รับคิวสด</div>
         </div>
-      </div>
-
-      <div class="mt-3 flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          class="h-9 rounded-control border border-line px-3 text-[13px] font-semibold text-ink-2 hover:text-brand"
-          @click="emit('change-seat')"
-        >
-          เปลี่ยนรหัส
-        </button>
       </div>
     </header>
 

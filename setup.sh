@@ -26,12 +26,6 @@ for arg in "$@"; do
     esac
 done
 
-STACK_INFRA="pixelstand_infra"
-STACK_APP="pixelstand_app"
-NET="pixelstand-internal"
-BACKEND_IMG="pixelstand-backend"
-FRONTEND_IMG="pixelstand-frontend"
-
 step "โหลด .env"
 if [ ! -f .env ]; then
     red "❌ ไม่พบ .env — คัดลอกก่อน: cp .env.example .env แล้วแก้ค่า"
@@ -39,10 +33,17 @@ if [ ! -f .env ]; then
 fi
 set -a; . ./.env; set +a
 
-for v in API_DOMAIN WEB_DOMAIN POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB API_KEY SECRET_KEY JWT_SECRET VITE_API_BASE_URL; do
+for v in ENV_NAME API_DOMAIN WEB_DOMAIN POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB API_KEY SECRET_KEY JWT_SECRET VITE_API_BASE_URL; do
     if [ -z "${!v:-}" ]; then red "❌ ยังไม่ได้ตั้ง $v ใน .env"; exit 1; fi
 done
 green "   ✔ โหลด .env แล้ว"
+
+# ⚠️ ประกาศหลังโหลด .env (ENV_NAME มาจาก .env — ไม่งั้น set -u จะ fail ตอนยัง unbound)
+STACK_INFRA="${ENV_NAME}_infra"
+STACK_APP="${ENV_NAME}_app"
+NET="pixelstand-internal-${ENV_NAME}"
+BACKEND_IMG="pixelstand-${ENV_NAME}-backend"
+FRONTEND_IMG="pixelstand-${ENV_NAME}-frontend"
 
 if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
     red "❌ Docker daemon ไม่ทำงาน"; exit 1
@@ -53,7 +54,7 @@ if docker node ls >/dev/null 2>&1; then green "   ✔ Swarm เปิดอย�
 else docker swarm init; green "   ✔ Swarm พร้อมใช้แล้ว"; fi
 
 step "2/5 สร้าง Docker Networks"
-for net in "$NET" "traefik-public"; do
+for net in "$NET" "traefik-public" "piri-sso-internal"; do
     if docker network ls --format '{{.Name}}' | grep -qx "$net"; then
         green "   ✔ Network $net มีอยู่แล้ว"
     else
@@ -67,21 +68,6 @@ if docker ps --format '{{.Image}}' | grep -qiE '(^|/)traefik[:@]'; then
 else
     yellow "   ⚠️ ยังไม่พบ Traefik — ติดตั้งครั้งเดียวต่อเครื่อง: ./setup_traefik.sh"
 fi
-
-step "สร้าง Docker Secrets (idempotent — credential ออกจาก env)"
-ensure_secret() {
-    local name="$1" var="$2"
-    if docker secret inspect "$name" >/dev/null 2>&1; then
-        green "   ✔ Secret $name มีอยู่แล้ว"
-    else
-        printf '%s' "${!var}" | docker secret create "$name" -
-        green "   ✔ สร้าง secret $name (จาก \$$var)"
-    fi
-}
-ensure_secret pixelstand_postgres_password POSTGRES_PASSWORD
-ensure_secret pixelstand_api_key API_KEY
-ensure_secret pixelstand_secret_key SECRET_KEY
-ensure_secret pixelstand_jwt_secret JWT_SECRET
 
 step "4/5 Deploy Infrastructure (PostgreSQL + Redis)"
 docker stack deploy -c docker-compose.infra.yml "$STACK_INFRA"
@@ -112,7 +98,7 @@ if [ "$NO_BUILD" = "1" ]; then
     yellow "   ⏭️ (--no-build) ใช้ image ${BACKEND_IMG}:${IMAGE_TAG} / ${FRONTEND_IMG}:${IMAGE_TAG}"
 else
     docker build $BUILD_NETWORK --build-arg GIT_SHA="${IMAGE_TAG}" -t "${BACKEND_IMG}:${IMAGE_TAG}" ./backend
-    docker build $BUILD_NETWORK --build-arg VITE_API_BASE_URL="${VITE_API_BASE_URL}" -t "${FRONTEND_IMG}:${IMAGE_TAG}" ./frontend
+    docker build $BUILD_NETWORK --build-arg VITE_API_BASE_URL="${VITE_API_BASE_URL}" --build-arg VITE_APP_ENV="${VITE_APP_ENV:-production}" -t "${FRONTEND_IMG}:${IMAGE_TAG}" ./frontend
     green "   ✔ Build เสร็จทั้ง 2 image"
 fi
 

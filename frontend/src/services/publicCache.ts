@@ -3,11 +3,13 @@
  *
  * ⛔ **ห้ามย้ายไป service worker** — SW cache เป็น per-origin ไม่ใช่ per-user และกฎของ
  *    โปรเจกต์ห้าม cache `/api` ใน `sw.js` เด็ดขาด (ดู `public/sw.js`)
- * ✅ ข้อมูล public ไม่มีข้อมูลส่วนตัวนอกจากชื่อ/เลขนักศึกษา *ของที่นั่งที่ผู้ใช้ใส่รหัสล็อกอิน*
- *    ⇒ เก็บใน localStorage ของเครื่องนั้นเป็นเรื่องที่ผู้ใช้คาดหมาย (เปิดออฟไลน์กลางสนาม)
+ * ✅ เก็บเฉพาะโพยที่นั่งของ *ผู้ใช้ที่ล็อกอินแล้ว* (my-seat) ลง localStorage ของเครื่องนั้น
+ *    ⇒ เปิดออฟไลน์กลางสนามได้ (login ผ่าน refresh cookie สำเร็จแล้ว)
+ *
+ * 🔑 v2: เปลี่ยนจาก "access:{code}" (รหัสล็อกอิน) → "my-seat:{slug}" (ผูกกับผู้ใช้ที่ล็อกอิน)
  */
 
-const PREFIX = 'pixelstand:v1'
+const PREFIX = 'pixelstand:v2'
 
 export interface Cached<T> {
   data: T
@@ -42,9 +44,7 @@ function safeRemove(key: string): void {
 
 export const cacheKeys = {
   meta: (slug: string) => `${PREFIX}:event:${slug}:meta`,
-  access: (slug: string, code: string) =>
-    `${PREFIX}:event:${slug}:access:${code.trim().toUpperCase()}`,
-  lastAccess: (slug: string) => `${PREFIX}:event:${slug}:last-access`,
+  mySeat: (slug: string) => `${PREFIX}:my-seat:${slug}`,
   lastSlug: () => `${PREFIX}:last-slug`,
   followLive: () => `${PREFIX}:follow-live`,
 }
@@ -79,10 +79,14 @@ export function getLastSlug(): string | null {
   return safeGet(cacheKeys.lastSlug())
 }
 
-export function setLastAccess(slug: string, code: string): void {
-  safeSet(cacheKeys.lastAccess(slug), code.trim().toUpperCase())
-}
-
-export function getLastAccess(slug: string): string | null {
-  return safeGet(cacheKeys.lastAccess(slug))
+/** ล้าง cache ทั้งหมด — เรียกตอน logout กันข้อมูลข้ามบัญชีบนเครื่องที่ยืมกันใช้ */
+export function clearAllCache(): void {
+  try {
+    const keys = Object.keys(localStorage)
+    for (const k of keys) {
+      if (k.startsWith(PREFIX)) localStorage.removeItem(k)
+    }
+  } catch {
+    /* ignore */
+  }
 }

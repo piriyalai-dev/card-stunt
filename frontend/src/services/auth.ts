@@ -25,6 +25,14 @@ export async function fetchMe(): Promise<AuthUser> {
   return (await api.get('/api/v1/auth/me', { noCache: true })) as AuthUser
 }
 
+export async function ssoExchange(ticket: string): Promise<{ access_token: string; user: AuthUser }> {
+  // แลก ticket จาก PIRIvoice → access token + user (Zero-Click SSO)
+  return (await api.post('/api/v1/auth/sso/exchange', { ticket })) as {
+    access_token: string
+    user: AuthUser
+  }
+}
+
 export async function changePassword(
   old_password: string,
   new_password: string,

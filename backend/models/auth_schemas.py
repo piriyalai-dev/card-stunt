@@ -16,6 +16,11 @@ class ChangePasswordRequest(BaseModel):
     _validate_new_password = field_validator("new_password")(validate_password_strength)
 
 
+class SsoExchangeRequest(BaseModel):
+    """Body ของ POST /auth/sso/exchange — แลก ticket (จาก PIRIvoice) เป็น session"""
+    ticket: str = Field(..., min_length=1, description="SSO ticket แบบใช้ครั้งเดียว")
+
+
 class LoginResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"

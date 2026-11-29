@@ -4,6 +4,8 @@ import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { NAV_GROUPS, routeTitles } from '@/constants/nav'
 import { roleLabel } from '@/constants/roles'
+import { PIRIVOICE_ORIGIN } from '@/constants/pirivoice'
+import { sendToParent } from '@/services/parentBridge'
 
 const route = useRoute()
 const router = useRouter()
@@ -27,6 +29,12 @@ const roleText = computed(() => roleLabel(authStore.role))
 function handleLogout() {
   authStore.logout()
   router.push({ name: 'login' })
+}
+
+// 🔗 "← กลับ PIRIvoice" — ถ้าอยู่ใน iframe ส่ง postMessage ให้ parent จัดการ (ไม่ navigate ตัว iframe)
+function goBackToPirivoice() {
+  if (sendToParent({ type: 'PIXEL_EXIT' })) return
+  window.location.href = `${PIRIVOICE_ORIGIN}/app/home`
 }
 </script>
 
@@ -58,6 +66,7 @@ function handleLogout() {
       <div class="border-t border-line px-5 py-4">
         <div class="font-semibold text-sm">{{ displayName }}</div>
         <div class="text-caption text-ink-2">{{ roleText }}</div>
+        <button type="button" class="mt-2 block text-sm text-ink-2 hover:text-brand" @click="goBackToPirivoice">← กลับ PIRIvoice</button>
         <button class="mt-2 text-sm text-ink-2 hover:text-brand" @click="handleLogout">ออกจากระบบ</button>
       </div>
     </aside>
@@ -67,6 +76,7 @@ function handleLogout() {
       <header class="shrink-0 flex items-center gap-3 h-16 px-5 border-b border-line bg-surface lg:hidden">
         <div class="grid place-items-center w-8 h-8 rounded-lg bg-brand text-white font-display font-extrabold">P</div>
         <h1 class="font-display font-bold text-title-m truncate">{{ title }}</h1>
+        <button type="button" class="text-sm text-ink-2 hover:text-brand" aria-label="กลับ PIRIvoice" @click="goBackToPirivoice">← PIRIvoice</button>
         <button class="ml-auto text-sm text-ink-2 hover:text-brand" @click="handleLogout">ออกจากระบบ</button>
       </header>
 
