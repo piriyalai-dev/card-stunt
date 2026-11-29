@@ -13,8 +13,8 @@ class StandCreate(BaseModel):
     seat_aspect_ratio: float = Field(1.0, ge=0.4, le=2.5)
     row_direction: str = Field("bottom_to_top", pattern="^(bottom_to_top|top_to_bottom)$")
     col_direction: str = Field("left_to_right", pattern="^(left_to_right|right_to_left)$")
-    row_label_style: str = Field("numeric", pattern="^(numeric|alpha)$")
-    col_label_style: str = Field("alpha", pattern="^(numeric|alpha)$")
+    row_label_style: str = Field("alpha", pattern="^(numeric|alpha)$")
+    col_label_style: str = Field("numeric", pattern="^(numeric|alpha)$")
     row_label_prefix: str = ""
     col_label_prefix: str = ""
     blocked_seats: List[dict] = []

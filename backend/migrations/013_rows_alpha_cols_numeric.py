@@ -1,11 +1,13 @@
 """
-012 — แถว (rows) = ตัวเลข 1.. · หลัก/ที่นั่ง (cols) = ตัวอักษร A..
+013 — คืนป้ายที่นั่ง: แถว (rows) = ตัวอักษร A.., หลัก/ที่นั่ง (cols) = ตัวเลข 1.. (undo 012)
 
-มาตรฐานที่ถูก: ป้ายที่นั่งอ่านแบบ "A1" = หลัก A (ซ้าย→ขวา) + แถว 1 (หน้า→หลัง)
-⇒ row_label_style = 'numeric' (แถว 1, 2, 3...) · col_label_style = 'alpha' (ที่นั่ง A, B, C...)
+migration 012 สลับไปผิดทาง (rows=numeric, cols=alpha) แล้วถูก revert โค้ดกลับ
+แต่ 012 อาจรันไปแล้วบน DB ⇒ ต้องสลับ **ข้อมูล** กลับ
+
+มาตรฐานที่ถูก: "A1" = แถว A + หลัก 1 ⇒ row_label_style='alpha', col_label_style='numeric'
 """
-VERSION = "012_numeric_rows_alpha_cols"
-DESCRIPTION = "rows=numeric (แถว 1..), cols=alpha (ที่นั่ง A..)"
+VERSION = "013_rows_alpha_cols_numeric"
+DESCRIPTION = "คืนป้าย: rows=alpha, cols=numeric (undo 012)"
 
 
 def _alpha(n: int) -> str:
@@ -19,19 +21,19 @@ def _alpha(n: int) -> str:
 
 
 async def upgrade(conn) -> None:
-    # 1. เปลี่ยน default ใหม่
-    await conn.execute("ALTER TABLE stands ALTER COLUMN row_label_style SET DEFAULT 'numeric'")
-    await conn.execute("ALTER TABLE stands ALTER COLUMN col_label_style SET DEFAULT 'alpha'")
+    # 1. คืน default คอลัมน์
+    await conn.execute("ALTER TABLE stands ALTER COLUMN row_label_style SET DEFAULT 'alpha'")
+    await conn.execute("ALTER TABLE stands ALTER COLUMN col_label_style SET DEFAULT 'numeric'")
 
-    # 2. แก้ stands เดิม: row alpha→numeric, col numeric→alpha
+    # 2. สลับ stands ที่ 012 เคยสลับไว้ (numeric/alpha) → กลับเป็น (alpha/numeric)
     await conn.execute(
-        "UPDATE stands SET row_label_style = 'numeric' WHERE row_label_style = 'alpha'"
+        "UPDATE stands SET row_label_style = 'alpha' WHERE row_label_style = 'numeric'"
     )
     await conn.execute(
-        "UPDATE stands SET col_label_style = 'alpha' WHERE col_label_style = 'numeric'"
+        "UPDATE stands SET col_label_style = 'numeric' WHERE col_label_style = 'alpha'"
     )
 
-    # 3. recompute ป้ายที่นั่งที่ denormalize ไว้ให้ตรง
+    # 3. recompute ป้ายที่นั่งที่ denormalize ไว้ให้ตรง (rows=alpha, cols=numeric)
     stands = await conn.fetch(
         "SELECT id, row_label_style, col_label_style, row_label_prefix, col_label_prefix FROM stands"
     )
