@@ -6,6 +6,9 @@ import { useAuthStore } from '@/stores/auth'
 /**
  * 📱 Bottom Navigation ของงาน — มือถือเท่านั้น (ซ่อนบน `lg`)
  * แทนแถบแท็บแนวนอนเดิมที่โดนตัดขอบ · แสดงครบทุกเมนูโดยไม่ต้องปัดซ้ายขวา
+ *
+ * ⚠️ **ไม่ใช้ `fixed`** — แถบนี้เป็น flex child ของ layout (`shrink-0`) จึง *จองพื้นที่*
+ *    ด้านล่างของจอจริง ⇒ เนื้อหาไม่ถูกทับเวลาของยาว/เลื่อนสุด
  */
 const props = defineProps<{ eventId: number }>()
 
@@ -28,7 +31,7 @@ const items = computed(() =>
 
 <template>
   <nav
-    class="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface pb-safe lg:hidden"
+    class="shrink-0 border-t border-line bg-surface pb-safe lg:hidden"
     aria-label="เมนูงาน"
   >
     <div

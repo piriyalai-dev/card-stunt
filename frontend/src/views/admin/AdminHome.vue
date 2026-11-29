@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import AppChip from '@/components/ui/AppChip.vue'
@@ -21,6 +21,7 @@ const error = ref('')
 const filter = ref<'all' | EventStatus>('all')
 
 const canManage = computed(() => authStore.hasPermission('MANAGE_EVENTS'))
+const canViewRosters = computed(() => authStore.hasPermission('VIEW_ROSTERS'))
 
 const statusOptions = (Object.keys(EVENT_STATUS) as EventStatus[]).map((key) => ({
   key,
@@ -109,6 +110,22 @@ function openEvent(event: EventOut) {
         สร้างงานใหม่
       </AppButton>
     </div>
+
+    <!-- ทางลัด: จัดนักเรียน / ที่นั่งแสตน (หน้าที่ใช้บ่อยที่สุดช่วงเตรียมงาน) -->
+    <RouterLink
+      v-if="canViewRosters"
+      :to="{ name: 'staff-seats' }"
+      class="mb-4 flex items-center gap-3 rounded-card border border-line bg-surface p-3 transition-colors hover:border-brand/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+    >
+      <span class="grid h-10 w-10 shrink-0 place-items-center rounded-control bg-brand-tint text-brand">
+        <i class="bi bi-person-check text-xl" aria-hidden="true" />
+      </span>
+      <span class="min-w-0 flex-1">
+        <span class="block font-semibold text-ink-1">จัดการนักเรียน / ที่นั่งแสตน</span>
+        <span class="block truncate text-caption text-ink-2">เลือกงาน → เลือกแสตน → ค้นชื่อนักเรียนแล้ววางลงที่นั่ง</span>
+      </span>
+      <i class="bi bi-chevron-right shrink-0 text-ink-3" aria-hidden="true" />
+    </RouterLink>
 
     <!-- สรุปเร็ว (compact strip) -->
     <div class="mb-4 grid grid-cols-3 gap-2">
