@@ -1,23 +1,17 @@
 /**
  * 🌐 Viewer API — ใช้ `fetch` ตรง ๆ **ไม่ใช่ axios instance ของ admin**
  *
- * เหตุผล: `services/api.ts` มี interceptor 401 ที่พาไปหน้า Login + cache SWR ที่ผูกกับ token
+ * เหตุผล: `services/api.ts` มี interceptor 401 ที่พาไป re-auth + cache SWR ที่ผูกกับ token
  * ⇒ ใช้ fetch ตรง ๆ กับ endpoint viewer (ต้องล็อกอินด้วย Bearer) เพื่อคุม offline fallback
  *    เอง ไม่ให้ interceptor เด้งผู้ชมออกกลางสนาม
  */
-import type {
-  LiveState,
-  MyEvent,
-  PublicMeta,
-  PublicSeat,
-  PublicVersion,
-} from '@/types/public'
+import type { LiveState, MyEvent, PublicSeat, PublicVersion } from '@/types/public'
 import { accessToken } from './token'
 import {
   cacheKeys,
   readCache,
+  removeCache,
   writeCache,
-  type Cached,
 } from './publicCache'
 
 export class PublicApiError extends Error {
@@ -122,14 +116,6 @@ async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
 
 // ── fetch ───────────────────────────────────────────────────────────
 
-export function fetchMeta(slug: string, signal?: AbortSignal): Promise<PublicMeta> {
-  return getJson(`/api/v1/public/events/${encodeURIComponent(slug)}/meta`, signal)
-}
-
-export function fetchVersion(slug: string, signal?: AbortSignal): Promise<PublicVersion> {
-  return getJson(`/api/v1/public/events/${encodeURIComponent(slug)}/version`, signal)
-}
-
 /** โพยที่นั่งของตัวเอง (login บังคับ) — 403 NOT_IN_ROSTER ถ้าไม่มีชื่อในงาน */
 export function fetchMySeat(slug: string, signal?: AbortSignal): Promise<PublicSeat> {
   return getJson(`/api/v1/viewer/events/${encodeURIComponent(slug)}/my-seat`, signal)
@@ -140,29 +126,17 @@ export function fetchMyEvents(signal?: AbortSignal): Promise<MyEvent[]> {
   return getJson('/api/v1/viewer/my-events', signal)
 }
 
+/** published_version ของ event (viewer) — ใช้ polling แบบเงียบ ๆ */
+export function fetchVersion(slug: string, signal?: AbortSignal): Promise<PublicVersion> {
+  return getJson(`/api/v1/viewer/events/${encodeURIComponent(slug)}/version`, signal)
+}
+
 // ── offline-first loaders ──────────────────────────────────────────
 
 export interface LoadResult<T> {
   data: T
   offline: boolean
   saved_at: number
-}
-
-export function cacheMetaPayload(slug: string, data: PublicMeta): Cached<PublicMeta> {
-  return writeCache(cacheKeys.meta(slug), data)
-}
-
-export async function loadMeta(slug: string, signal?: AbortSignal): Promise<LoadResult<PublicMeta>> {
-  const key = cacheKeys.meta(slug)
-  try {
-    const data = await fetchMeta(slug, signal)
-    const entry = cacheMetaPayload(slug, data)
-    return { data, offline: false, saved_at: entry.saved_at }
-  } catch (error) {
-    const cached = readCache<PublicMeta>(key)
-    if (cached) return { data: cached.data, offline: true, saved_at: cached.saved_at }
-    throw error
-  }
 }
 
 export async function loadMySeat(slug: string, signal?: AbortSignal): Promise<LoadResult<PublicSeat>> {
@@ -172,6 +146,11 @@ export async function loadMySeat(slug: string, signal?: AbortSignal): Promise<Lo
     const entry = writeCache(key, data)
     return { data, offline: false, saved_at: entry.saved_at }
   } catch (error) {
+    // 403 NOT_IN_ROSTER → ลบ cache ของงานนั้นทิ้งทันที (ถูกถอดชื่อแล้ว — ห้ามโชว์โพยเก่า)
+    if (error instanceof PublicApiError && error.status === 403) {
+      removeCache(key)
+      throw error
+    }
     const cached = readCache<PublicSeat>(key)
     if (cached) return { data: cached.data, offline: true, saved_at: cached.saved_at }
     throw error
@@ -188,7 +167,7 @@ export async function checkVersion(slug: string): Promise<number | null> {
   }
 }
 
-// ── live sync (SSE) ─────────────────────────────────────────────────
+// ── live sync (SSE — authenticated fetch + backoff/jitter) ─────────
 
 export interface LiveHandlers {
   onState: (state: LiveState) => void
@@ -196,24 +175,105 @@ export interface LiveHandlers {
   onError?: () => void
 }
 
-/** เปิด SSE — คืนฟังก์ชันปิด · EventSource reconnect เองอัตโนมัติ */
-export function subscribeLive(slug: string, handlers: LiveHandlers): () => void {
-  if (typeof window === 'undefined' || typeof EventSource === 'undefined') return () => {}
+function parseSseFrame(frame: string, handlers: LiveHandlers): void {
+  const dataLines: string[] = []
+  for (const raw of frame.split('\n')) {
+    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw
+    if (line.startsWith(':')) continue // comment / keepalive
+    if (line.startsWith('data:')) dataLines.push(line.slice(5).replace(/^ /, ''))
+  }
+  if (!dataLines.length) return
+  try {
+    handlers.onState(JSON.parse(dataLines.join('\n')) as LiveState)
+  } catch {
+    /* payload เพี้ยน — ข้าม */
+  }
+}
 
-  const source = new EventSource(
-    `${apiBase()}/api/v1/public/events/${encodeURIComponent(slug)}/live`,
-  )
-  const onMessage = (event: MessageEvent) => {
+const BACKOFF_MIN = 3000
+const BACKOFF_MAX = 20000
+
+/**
+ * เปิด authenticated SSE (`fetch` + ReadableStream) — ไม่ใช้ EventSource เพราะต้องแนบ
+ * `Authorization: Bearer` · ต่อใหม่เองด้วย exponential backoff + random jitter (3–20 วิ)
+ */
+export function subscribeLive(slug: string, handlers: LiveHandlers): () => void {
+  if (typeof window === 'undefined') return () => {}
+
+  const controller = new AbortController()
+  let stopped = false
+  let retry = 0
+  let timer: number | null = null
+
+  async function connect(): Promise<void> {
+    const t = accessToken.value
+    if (!t) {
+      scheduleRetry()
+      return
+    }
     try {
-      handlers.onState(JSON.parse(event.data) as LiveState)
+      const res = await fetch(
+        `${apiBase()}/api/v1/viewer/events/${encodeURIComponent(slug)}/live`,
+        {
+          method: 'GET',
+          headers: { Accept: 'text/event-stream', Authorization: `Bearer ${t}` },
+          signal: controller.signal,
+          cache: 'no-store',
+        },
+      )
+      if (res.status === 401) {
+        const ok = await tryRefreshToken()
+        if (ok) {
+          scheduleRetry()
+          return
+        }
+        stopped = true
+        handlers.onError?.()
+        return
+      }
+      if (!res.ok || !res.body) {
+        scheduleRetry()
+        return
+      }
+
+      retry = 0
+      handlers.onOpen?.()
+
+      const reader = res.body.getReader()
+      const decoder = new TextDecoder('utf-8')
+      let buf = ''
+      while (!stopped) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buf += decoder.decode(value, { stream: true })
+        let idx: number
+        while ((idx = buf.indexOf('\n\n')) !== -1) {
+          const frame = buf.slice(0, idx)
+          buf = buf.slice(idx + 2)
+          parseSseFrame(frame, handlers)
+        }
+      }
+      scheduleRetry()
     } catch {
-      /* payload เพี้ยน — ข้าม */
+      if (stopped || controller.signal.aborted) return
+      scheduleRetry()
     }
   }
-  source.addEventListener('snapshot', onMessage as EventListener)
-  source.addEventListener('live', onMessage as EventListener)
-  source.onopen = () => handlers.onOpen?.()
-  source.onerror = () => handlers.onError?.()
 
-  return () => source.close()
+  function scheduleRetry(): void {
+    if (stopped) return
+    const base = Math.min(BACKOFF_MIN * 2 ** retry, BACKOFF_MAX)
+    const jitter = Math.random() * 3000
+    const delay = Math.max(BACKOFF_MIN, Math.min(BACKOFF_MAX, base + jitter))
+    retry += 1
+    timer = window.setTimeout(() => void connect(), delay)
+  }
+
+  void connect()
+
+  return () => {
+    stopped = true
+    if (timer) window.clearTimeout(timer)
+    controller.abort()
+  }
 }

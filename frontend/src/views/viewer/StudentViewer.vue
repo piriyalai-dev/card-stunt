@@ -1,10 +1,10 @@
 <script setup lang="ts">
 /**
- * 🎓 Student Viewer (PWA) — /e/:slug?
+ * 🎓 Student Viewer — /e/:slug?
  *
  * 2 สถานะ: list (โพยทุกฉากของที่นั่งตัวเอง) → focus (โฟกัสกลางแสตน)
  *
- * - ล็อกอินผ่าน SSO (PIRIvoice) · ที่นั่งผูกกับ student_code ของบัญชี ⇒ เห็นเฉพาะที่นั่งตัวเอง
+ * - ล็อกอินผ่าน SSO (PIRIvoice) · ที่นั่งผูกกับ identity ของบัญชี ⇒ เห็นเฉพาะที่นั่งตัวเอง
  * - ข้อมูล my-seat ถูก cache ลง localStorage ⇒ เปิดออฟไลน์กลางสนามได้หลังเคยเปิดออนไลน์
  * - SSE live sync เป็น "ของแถม": หลุดได้โดยผู้ใช้ยังเลื่อนเองได้ (ห้าม block UI)
  */
@@ -14,16 +14,15 @@ import CueList from '@/components/viewer/CueList.vue'
 import FocusMode from '@/components/viewer/FocusMode.vue'
 import StagingBanner from '@/components/StagingBanner.vue'
 import { errorMessage } from '@/lib/format'
-import { getLastSlug, setLastSlug } from '@/services/publicCache'
-import { checkVersion, loadMeta, loadMySeat, subscribeLive, fetchMyEvents } from '@/services/publicApi'
-import type { MyEvent, PublicMeta, PublicSeat } from '@/types/public'
+import { getLastSlug, setLastSlug, cacheKeys } from '@/services/publicCache'
+import { checkVersion, loadMySeat, subscribeLive, fetchMyEvents } from '@/services/publicApi'
+import type { MyEvent, PublicSeat, ViewerMeta } from '@/types/public'
 
 const route = useRoute()
 const router = useRouter()
 
 const slug = ref(String(route.params.slug ?? '').trim() || getLastSlug() || '')
 const slugInput = ref(slug.value)
-const meta = ref<PublicMeta | null>(null)
 const seat = ref<PublicSeat | null>(null)
 const loading = ref(true)
 const error = ref('')
@@ -36,6 +35,7 @@ const liveStuntId = ref<number | null>(null)
 const liveActive = ref(false)
 const liveConnected = ref(false)
 const notice = ref('')
+const followLive = ref(true)
 
 // 🏠 Smart Landing — เมื่อไม่มี slug (next=/ จาก PIRIvoice) ให้เลือกงานจาก my-events
 const myEvents = ref<MyEvent[] | null>(null)
@@ -46,7 +46,10 @@ let noticeTimer: number | null = null
 let onlineHandler: (() => void) | null = null
 
 const hasEvent = computed(() => !!slug.value)
-const showOfflineBanner = computed(() => offline.value && !!meta.value)
+const showOfflineBanner = computed(() => offline.value && !!seat.value)
+const viewerMeta = computed<ViewerMeta | null>(() =>
+  seat.value ? { name: seat.value.name, published_version: seat.value.published_version } : null,
+)
 
 function showNotice(text: string): void {
   notice.value = text
@@ -96,7 +99,7 @@ function stopLive(): void {
 
 function startLive(): void {
   stopLive()
-  if (!slug.value) return
+  if (!slug.value || !followLive.value) return
   closeLive = subscribeLive(slug.value, {
     onState(state) {
       liveConnected.value = true
@@ -107,10 +110,20 @@ function startLive(): void {
       liveConnected.value = true
     },
     onError() {
-      // EventSource จะ reconnect เอง — แค่บอกว่าตอนนี้ไม่ได้รับสัญญาณ
       liveConnected.value = false
     },
   })
+}
+
+function toggleFollowLive(): void {
+  followLive.value = !followLive.value
+  if (followLive.value) startLive()
+  else stopLive()
+  try {
+    localStorage.setItem(cacheKeys.followLive(), followLive.value ? '1' : '0')
+  } catch {
+    /* ignore */
+  }
 }
 
 // ผู้คุม advance แล้วต้องตามทันที แม้ผู้ชมอยู่หน้าโพย (list) — ดึงเข้าโฟกัสที่ฉากล่าสุด
@@ -130,27 +143,15 @@ watch(
 async function refreshData(reason?: string): Promise<void> {
   if (!slug.value) return
   try {
-    const metaResult = await loadMeta(slug.value)
-    const previousVersion = meta.value?.published_version ?? 0
-    meta.value = metaResult.data
-    offline.value = metaResult.offline
-    savedAt.value = metaResult.saved_at
-    liveStuntId.value = metaResult.data.live.stunt_id
-    liveActive.value = metaResult.data.live.is_active
-
-    if (seat.value) {
-      const seatResult = await loadMySeat(slug.value)
-      seat.value = seatResult.data
-      offline.value = offline.value || seatResult.offline
-      savedAt.value = seatResult.saved_at
-    }
-
+    const previousVersion = seat.value?.published_version ?? 0
+    await loadSeat()
+    const newVersion = seat.value?.published_version ?? 0
     if (reason) showNotice(reason)
-    else if (metaResult.data.published_version > previousVersion && previousVersion > 0) {
-      showNotice(`มีอัปเดตใหม่ v.${metaResult.data.published_version}`)
+    else if (newVersion > previousVersion && previousVersion > 0) {
+      showNotice(`มีอัปเดตใหม่ v.${newVersion}`)
     }
   } catch (e) {
-    if (!meta.value) error.value = errorMessage(e)
+    if (!seat.value) error.value = errorMessage(e)
   }
 }
 
@@ -177,15 +178,8 @@ async function init(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    const metaResult = await loadMeta(slug.value)
-    meta.value = metaResult.data
-    offline.value = metaResult.offline
-    savedAt.value = metaResult.saved_at
-    liveStuntId.value = metaResult.data.live.stunt_id
-    liveActive.value = metaResult.data.live.is_active
-
-    startLive()
     await loadSeat()
+    startLive()
   } catch (e) {
     error.value = errorMessage(e)
   } finally {
@@ -194,9 +188,9 @@ async function init(): Promise<void> {
 }
 
 async function tickVersion(): Promise<void> {
-  if (!slug.value || !meta.value) return
+  if (!slug.value || !seat.value) return
   const version = await checkVersion(slug.value)
-  if (version !== null && version > meta.value.published_version) {
+  if (version !== null && version > seat.value.published_version) {
     await refreshData()
   }
 }
@@ -209,12 +203,16 @@ function openSlug(): void {
 
 watch(slug, () => {
   seat.value = null
-  meta.value = null
   view.value = 'list'
   void init()
 })
 
 onMounted(() => {
+  try {
+    followLive.value = localStorage.getItem(cacheKeys.followLive()) !== '0'
+  } catch {
+    /* ignore */
+  }
   void init()
   versionTimer = window.setInterval(() => void tickVersion(), 60_000)
   onlineHandler = () => void refreshData('กลับมาออนไลน์แล้ว — อัปเดตข้อมูลล่าสุด')
@@ -240,10 +238,8 @@ onUnmounted(() => {
       <div class="grid h-16 w-16 place-items-center rounded-2xl bg-brand font-display text-3xl font-extrabold text-white">P</div>
       <h1 class="mt-4 font-display text-title-l font-bold text-ink-1">Pixel Stand</h1>
 
-      <!-- ยังโหลดรายการงาน -->
       <p v-if="loading" class="mt-4 text-body text-ink-2">กำลังโหลดงานของคุณ…</p>
 
-      <!-- มีหลายงาน → เลือก -->
       <div v-else-if="myEvents && myEvents.length > 1" class="mt-5 w-full space-y-3 text-left">
         <p class="text-caption font-semibold text-ink-2">เลือกงานของคุณ</p>
         <button
@@ -261,7 +257,6 @@ onUnmounted(() => {
         </button>
       </div>
 
-      <!-- ไม่มีรายชื่อ -->
       <template v-else-if="myEvents && myEvents.length === 0">
         <p class="mt-4 max-w-xs text-body text-ink-2">
           ยังไม่มีรายชื่อที่นั่งแปรอักษรของคุณในระบบ
@@ -271,7 +266,6 @@ onUnmounted(() => {
         </p>
       </template>
 
-      <!-- เปิดลิงก์/QR ตรง ๆ (fallback) -->
       <form class="mt-6 flex w-full gap-2" @submit.prevent="openSlug">
         <input
           v-model="slugInput"
@@ -292,7 +286,7 @@ onUnmounted(() => {
     </div>
 
     <!-- error ระดับงาน -->
-    <div v-else-if="error && !meta" class="mx-auto flex min-h-[100dvh] max-w-md flex-col items-center justify-center px-5 text-center">
+    <div v-else-if="error && !seat" class="mx-auto flex min-h-[100dvh] max-w-md flex-col items-center justify-center px-5 text-center">
       <i class="bi bi-wifi-off text-4xl text-ink-3" aria-hidden="true" />
       <h1 class="mt-3 font-display text-title-m font-bold text-ink-1">เปิดงานไม่ได้</h1>
       <p class="mt-1 text-body text-ink-2">{{ error }}</p>
@@ -302,7 +296,7 @@ onUnmounted(() => {
       <button class="mt-2 text-sm text-ink-2 hover:text-brand" @click="slug = ''">เปลี่ยนรหัสงาน</button>
     </div>
 
-    <template v-else-if="meta">
+    <template v-else-if="seat && viewerMeta">
       <!-- แบนเนอร์สถานะ -->
       <div v-if="showOfflineBanner" class="sticky top-0 z-30 bg-warn-soft px-4 py-2 text-center text-caption font-semibold text-warn">
         กำลังใช้ข้อมูลออฟไลน์{{ savedAt ? ` (บันทึก ${savedAtText(savedAt)})` : '' }} —
@@ -322,9 +316,23 @@ onUnmounted(() => {
         </button>
       </div>
 
+      <!-- สวิตช์ปิด Live Sync ชั่วคราว -->
+      <div v-else class="mx-auto flex max-w-2xl items-center justify-end gap-2 px-4 pt-3">
+        <span class="text-caption text-ink-3">ติดตามคิวสด</span>
+        <button
+          type="button"
+          class="relative h-6 w-11 rounded-full transition-colors"
+          :class="followLive ? 'bg-brand' : 'bg-line'"
+          :aria-pressed="followLive"
+          @click="toggleFollowLive"
+        >
+          <span class="absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all" :class="followLive ? 'left-[22px]' : 'left-0.5'" />
+        </button>
+      </div>
+
       <CueList
-        v-else-if="view === 'list' && seat"
-        :meta="meta"
+        v-if="view === 'list'"
+        :meta="viewerMeta"
         :seat="seat"
         :offline="offline"
         :saved-at="savedAt"
@@ -333,8 +341,8 @@ onUnmounted(() => {
       />
 
       <FocusMode
-        v-if="view === 'focus' && seat"
-        :meta="meta"
+        v-if="view === 'focus'"
+        :meta="viewerMeta"
         :seat="seat"
         :start-index="focusIndex"
         :live-stunt-id="liveStuntId"

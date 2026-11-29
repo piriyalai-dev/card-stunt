@@ -1,5 +1,5 @@
-// 🌐 ชนิดข้อมูลฝั่ง public viewer — ตรงกับ backend `services/public_service.py`
-// (ไม่ใช้ `types/domain.ts` เพราะ endpoint public ส่งเฉพาะ subset ที่ปลอดภัย — ไม่มี id ภายในอื่น)
+// 🌐 ชนิดข้อมูลฝั่ง viewer — ตรงกับ backend `services/viewer_service.py`
+// (ไม่ใช้ `types/domain.ts` เพราะ endpoint viewer ส่งเฉพาะ subset ที่ปลอดภัย — ไม่มี id ภายในอื่น)
 
 export interface PublicColor {
   /** id ของ palette_colors — `plate` ของเพลทเก็บค่านี้ ⇒ viewer ต้องใช้ resolve สี */
@@ -16,22 +16,6 @@ export interface PublicPalette {
   colors: PublicColor[]
 }
 
-export interface PublicLive {
-  stunt_id: number | null
-  stunt_index: number | null
-  total: number
-  is_active: boolean
-  published_version: number
-}
-
-export interface PublicMeta {
-  slug: string
-  name: string
-  published_version: number
-  event_date: string | null
-  live: PublicLive
-}
-
 export type Plate = Array<Array<number | null>> | null
 
 export interface PublicSeatStunt {
@@ -45,6 +29,9 @@ export interface PublicSeatStunt {
 
 export interface PublicSeat {
   slug: string
+  name: string
+  event_date: string | null
+  published_version: number
   stand_id: number
   row_index: number
   col_index: number
@@ -69,13 +56,17 @@ export interface MyEvent {
   seat_label: string
 }
 
+/** payload ของ SSE live (viewer) — ตัด stunt_ids/event_id/slug (ล็อกดาวน์) */
 export interface LiveState {
-  event_id: number
-  slug: string
   current_stunt_id: number | null
   current_index: number | null
   total: number
   published_version: number
   is_active: boolean
-  stunt_ids: number[]
+}
+
+/** meta ย่อที่ CueList/FocusMode ใช้โชว์หัว (มาจาก my-seat) */
+export interface ViewerMeta {
+  name: string
+  published_version: number
 }

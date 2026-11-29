@@ -1,0 +1,61 @@
+import api from './api'
+
+const BASE = '/api/v1/events'
+
+export interface RowSummary {
+  row_index: number
+  row_label: string
+  total_seats: number
+  blocked_count: number
+  assigned_count: number
+}
+
+export interface RowSeatRoster {
+  id: number
+  pirivoice_user_id: number | null
+  student_code: string | null
+  student_name: string
+  classroom: string | null
+  note: string | null
+}
+
+export interface RowSeat {
+  col_index: number
+  seat_label: string
+  is_blocked: boolean
+  roster: RowSeatRoster | null
+}
+
+export interface AssignSeatResult {
+  row_index: number
+  col_index: number
+  stand_id: number
+  roster: RowSeatRoster | null
+}
+
+export async function fetchRowsSummary(eventId: number, standId: number): Promise<RowSummary[]> {
+  return (await api.get(`${BASE}/${eventId}/stands/${standId}/rows-summary`)) as unknown as RowSummary[]
+}
+
+export async function fetchRowSeats(eventId: number, standId: number, rowIndex: number): Promise<RowSeat[]> {
+  return (await api.get(`${BASE}/${eventId}/stands/${standId}/rows/${rowIndex}`)) as unknown as RowSeat[]
+}
+
+export async function assignSeat(
+  eventId: number,
+  standId: number,
+  rowIndex: number,
+  colIndex: number,
+  body: { pirivoice_user_id: number; conflict_mode?: 'reject' | 'move' | 'swap'; note?: string | null },
+): Promise<AssignSeatResult> {
+  return (await api.put(`${BASE}/${eventId}/stands/${standId}/seats/${rowIndex}/${colIndex}`, body)) as unknown as AssignSeatResult
+}
+
+export async function unassignSeat(
+  eventId: number,
+  standId: number,
+  rowIndex: number,
+  colIndex: number,
+): Promise<void> {
+  await api.delete(`${BASE}/${eventId}/stands/${standId}/seats/${rowIndex}/${colIndex}`)
+}

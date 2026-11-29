@@ -1,8 +1,8 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { REDIRECT_QUERY } from '@/router/redirect'
 import { useAuthStore } from '@/stores/auth'
-import { PIRIVOICE_ORIGIN } from '@/constants/pirivoice'
-import { sendToParent } from '@/services/parentBridge'
+import { PIRIVOICE_WEB_ORIGIN } from '@/constants/pirivoice'
+import { shouldBounceTopLevel, bounceUrl } from '@/lib/hostGuard'
+import { sendToParent, notifyReady } from '@/services/hostBridge'
 import MainLayout from '@/layouts/MainLayout.vue'
 
 function getHomeRoute(): { name: string } {
@@ -12,18 +12,6 @@ function getHomeRoute(): { name: string } {
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
-    {
-      path: '/login',
-      name: 'login',
-      component: () => import('@/views/auth/LoginPage.vue'),
-      meta: { requiresAuth: false },
-    },
-    {
-      // 🔒 break-glass — ทางเข้า login ฝั่ง local แบบไม่โชว์ใน UI (ไม่มีลิงก์ชี้มา)
-      path: '/admin/local-login',
-      component: () => import('@/views/auth/LoginPage.vue'),
-      meta: { requiresAuth: false },
-    },
     {
       // 🔗 SSO callback — PIRIvoice redirect มาที่นี่พร้อม ticket (Zero-Click)
       path: '/auth/sso-callback',
@@ -106,10 +94,11 @@ const router = createRouter({
           meta: { requiresAuth: true, requiresPermission: 'MANAGE_STUNTS' },
         },
         {
-          path: 'password',
-          name: 'admin-password',
-          component: () => import('@/views/auth/ChangePassword.vue'),
-          meta: { requiresAuth: true },
+          // 👥 จัดการที่นั่งแสตนรายแถว (admin + staff)
+          path: 'staff-seats',
+          name: 'staff-seats',
+          component: () => import('@/views/staff/StaffSeatManager.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'VIEW_ROSTERS' },
         },
         {
           path: 'users',
@@ -126,8 +115,7 @@ const router = createRouter({
       ],
     },
     {
-      // โหมดนักเรียน (public) — slug เป็น optional เพื่อให้ PWA ที่ติดตั้งแล้วเปิด `/e`
-      // แล้วกลับไปงานล่าสุดจาก localStorage ได้ (ดู StudentViewer)
+      // โหมดนักเรียน — slug เป็น optional เพื่อให้เปิด `/e` แล้วกลับไปงานล่าสุดจาก localStorage
       path: '/e/:slug?',
       name: 'viewer',
       component: () => import('@/views/viewer/StudentViewer.vue'),
@@ -137,12 +125,18 @@ const router = createRouter({
     {
       path: '/:pathMatch(.*)*',
       name: 'not-found',
-      redirect: (to) => ({ name: 'login', query: { [REDIRECT_QUERY]: to.fullPath } }),
+      redirect: () => getHomeRoute(),
     },
   ],
 })
 
 router.beforeEach(async (to) => {
+  // 🚫 Top-Level Bounce — เปิดโดเมน Pixel ตรง ๆ (ไม่อยู่ใน iframe) → ตีกลับไป PIRIvoice SSO เสมอ
+  if (shouldBounceTopLevel()) {
+    window.location.replace(bounceUrl(to.fullPath, PIRIVOICE_WEB_ORIGIN))
+    return false
+  }
+
   const authStore = useAuthStore()
 
   // 📱 viewer (student) — ต้องล็อกอินผ่าน SSO (PIRIvoice) ไม่ใช่ local login
@@ -160,7 +154,7 @@ router.beforeEach(async (to) => {
       // ถ้าอยู่ใน iframe → บอก parent (PIRIvoice) ให้ re-auth ที่ top แทน (กัน iframe inception)
       if (sendToParent({ type: 'PIXEL_REAUTH', next: to.fullPath })) return false
       window.location.replace(
-        `${PIRIVOICE_ORIGIN}/app/sso/pixel?next=${encodeURIComponent(to.fullPath)}`,
+        `${PIRIVOICE_WEB_ORIGIN}/app/sso/pixel?next=${encodeURIComponent(to.fullPath)}`,
       )
       return false
     }
@@ -171,10 +165,14 @@ router.beforeEach(async (to) => {
     try {
       await authStore.bootstrap()
     } catch {
-      /* ignore — refresh fail → login */
+      /* ignore — refresh fail → re-auth */
     }
     if (!authStore.isAuthenticated) {
-      return { name: 'login', query: { [REDIRECT_QUERY]: to.fullPath } }
+      if (sendToParent({ type: 'PIXEL_REAUTH', next: to.fullPath })) return false
+      window.location.replace(
+        `${PIRIVOICE_WEB_ORIGIN}/app/sso/pixel?next=${encodeURIComponent(to.fullPath)}`,
+      )
+      return false
     }
   }
 
@@ -186,17 +184,9 @@ router.beforeEach(async (to) => {
     }
   }
 
-  if (to.path === '/login' && authStore.isAuthenticated) {
-    return getHomeRoute()
-  }
-
   // 🏠 Smart Landing — student ไม่เข้าฝั่ง admin → ไป viewer (โพยตัวเอง) เสมอ
   if (authStore.isAuthenticated && authStore.role === 'student' && to.name !== 'viewer') {
     return { name: 'viewer' }
-  }
-
-  if (authStore.isAuthenticated && authStore.mustChangePassword && to.name !== 'admin-password') {
-    return { name: 'admin-password', query: { [REDIRECT_QUERY]: to.fullPath } }
   }
 
   const needPermission = to.meta.requiresPermission as string | undefined
@@ -205,6 +195,16 @@ router.beforeEach(async (to) => {
   }
 
   return true
+})
+
+// 📡 บอก PIRIvoice ว่า Pixel พร้อมแล้ว 1 ครั้ง หลัง navigation แรกสำเร็จ (SSO callback หรือ refresh cookie)
+let readySent = false
+router.afterEach(() => {
+  if (readySent) return
+  if (useAuthStore().isAuthenticated) {
+    readySent = true
+    notifyReady()
+  }
 })
 
 export default router

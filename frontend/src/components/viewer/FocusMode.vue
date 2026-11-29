@@ -10,10 +10,10 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import PlateGrid from './PlateGrid.vue'
 import { colorIndex, cueView } from '@/lib/seatView'
 import { useWakeLock } from '@/lib/wakeLock'
-import type { PublicMeta, PublicSeat } from '@/types/public'
+import type { ViewerMeta, PublicSeat } from '@/types/public'
 
 const props = defineProps<{
-  meta: PublicMeta
+  meta: ViewerMeta
   seat: PublicSeat
   startIndex: number
   liveStuntId: number | null

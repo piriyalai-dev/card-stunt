@@ -5,11 +5,11 @@
 import { computed } from 'vue'
 import PlateGrid from './PlateGrid.vue'
 import { colorIndex, cueView } from '@/lib/seatView'
-import type { PublicMeta, PublicSeat } from '@/types/public'
+import type { ViewerMeta, PublicSeat } from '@/types/public'
 
 const props = withDefaults(
   defineProps<{
-    meta: PublicMeta
+    meta: ViewerMeta
     seat: PublicSeat
     offline: boolean
     savedAt: number | null

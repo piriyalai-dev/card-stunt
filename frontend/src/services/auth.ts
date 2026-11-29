@@ -1,16 +1,6 @@
 import api from './api'
 import type { AuthUser } from '@/types/auth'
 
-export async function login(
-  username: string,
-  password: string,
-): Promise<{ access_token: string; user: AuthUser }> {
-  return (await api.post('/api/v1/auth/login', { username, password })) as {
-    access_token: string
-    user: AuthUser
-  }
-}
-
 export async function refresh(): Promise<{ access_token: string; user: AuthUser }> {
   // อาศัย httpOnly refresh cookie (withCredentials) — ไม่ต้องส่ง token
   return (await api.post('/api/v1/auth/refresh')) as { access_token: string; user: AuthUser }
@@ -30,14 +20,5 @@ export async function ssoExchange(ticket: string): Promise<{ access_token: strin
   return (await api.post('/api/v1/auth/sso/exchange', { ticket })) as {
     access_token: string
     user: AuthUser
-  }
-}
-
-export async function changePassword(
-  old_password: string,
-  new_password: string,
-): Promise<{ status: string }> {
-  return (await api.post('/api/v1/auth/change-password', { old_password, new_password })) as {
-    status: string
   }
 }

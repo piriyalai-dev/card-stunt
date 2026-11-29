@@ -3,8 +3,8 @@ import { ref, computed } from 'vue'
 import * as authService from '@/services/auth'
 import { accessToken } from '@/services/token'
 import { clearQueryCache } from '@/services/queryCache'
-import { PIRIVOICE_ORIGIN } from '@/constants/pirivoice'
-import { sendToParent } from '@/services/parentBridge'
+import { PIRIVOICE_WEB_ORIGIN } from '@/constants/pirivoice'
+import { sendToParent } from '@/services/hostBridge'
 import type { AuthUser } from '@/types/auth'
 
 export const useAuthStore = defineStore('auth', () => {
@@ -16,7 +16,6 @@ export const useAuthStore = defineStore('auth', () => {
   const role = computed(() => user.value?.role ?? null)
   const isAdmin = computed(() => user.value?.is_admin ?? false)
   const permissions = computed(() => user.value?.permissions || [])
-  const mustChangePassword = computed(() => user.value?.must_change_password ?? false)
 
   function setToken(token: string | null) {
     accessToken.value = token
@@ -24,14 +23,6 @@ export const useAuthStore = defineStore('auth', () => {
 
   function setUser(u: AuthUser | null) {
     user.value = u
-  }
-
-  async function login(username: string, password: string): Promise<AuthUser> {
-    const res = await authService.login(username, password)
-    clearQueryCache()
-    setToken(res.access_token)
-    setUser(res.user)
-    return res.user
   }
 
   // 🔗 SSO — แลก ticket (จาก PIRIvoice) เป็น session (Zero-Click)
@@ -67,24 +58,25 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function logout() {
-    const wasStudent = role.value === 'student'
     try {
       await authService.logout()
     } catch {
       /* ignore — ล้างฝั่ง client ต่อให้ล้ม */
     } finally {
       clearQueryCache()
+      // ล้าง localStorage cache ของ viewer (pixelstand:v2:*) + draft
+      if (typeof localStorage !== 'undefined') {
+        Object.keys(localStorage)
+          .filter((k) => k.startsWith('pixelstand:v2:'))
+          .forEach((k) => localStorage.removeItem(k))
+      }
       setToken(null)
       setUser(null)
     }
 
-    // 🔒 นักเรียน → ล้าง session ฝั่ง PIRIvoice ด้วย (กันบัญชีคนเดิมแอบล็อกอินกลับอัตโนมัติ
-    //    บนมือถือที่ยืมเพื่อนมาใช้) · admin/designer/staff → กลับ /login ฝั่ง local ตามเดิม
-    if (wasStudent) {
-      // ถ้าอยู่ใน iframe → บอก parent (PIRIvoice) จัดการ logout แทน (กัน iframe inception)
-      if (sendToParent({ type: 'PIXEL_LOGOUT' })) return
-      window.location.replace(`${PIRIVOICE_ORIGIN}/app/sso/logout`)
-    }
+    // 🔒 บอก parent (PIRIvoice) ให้ล้าง session ฝั่ง IdP ด้วย (กันบัญชีเดิมล็อกอินกลับอัตโนมัติ)
+    if (sendToParent({ type: 'PIXEL_LOGOUT' })) return
+    window.location.replace(`${PIRIVOICE_WEB_ORIGIN}/app/sso/logout`)
   }
 
   return {
@@ -95,10 +87,8 @@ export const useAuthStore = defineStore('auth', () => {
     role,
     isAdmin,
     permissions,
-    mustChangePassword,
     setToken,
     setUser,
-    login,
     ssoLogin,
     bootstrap,
     loadMe,
