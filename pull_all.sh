@@ -40,36 +40,21 @@ echo "🏷️ Commit: ${IMAGE_TAG}"
 # 5. Build (host network — container บนเครื่องนี้ resolve DNS ไม่ได้ 2026-11-25)
 BUILD_NETWORK="--network=${DOCKER_BUILD_NETWORK:-host}"
 echo "🔨 Build backend (GIT_SHA=${IMAGE_TAG})..."
-docker build $BUILD_NETWORK --build-arg GIT_SHA="${IMAGE_TAG}" -t "pixelstand-backend:${IMAGE_TAG}" ./backend
-echo "🔨 Build frontend (VITE_API_BASE_URL=${VITE_API_BASE_URL:-http://localhost:8000})..."
-docker build $BUILD_NETWORK --build-arg VITE_API_BASE_URL="${VITE_API_BASE_URL:-http://localhost:8000}" -t "pixelstand-frontend:${IMAGE_TAG}" ./frontend
+docker build $BUILD_NETWORK --build-arg GIT_SHA="${IMAGE_TAG}" -t "pixelstand-${ENV_NAME}-backend:${IMAGE_TAG}" ./backend
+echo "🔨 Build frontend (VITE_API_BASE_URL=${VITE_API_BASE_URL:-http://localhost:8000}, VITE_APP_ENV=${VITE_APP_ENV:-production})..."
+docker build $BUILD_NETWORK --build-arg VITE_API_BASE_URL="${VITE_API_BASE_URL:-http://localhost:8000}" --build-arg VITE_APP_ENV="${VITE_APP_ENV:-production}" -t "pixelstand-${ENV_NAME}-frontend:${IMAGE_TAG}" ./frontend
 
 # 6. ตรวจ image มีจริงก่อน deploy (docker stack deploy ไม่ตรวจให้)
-for img in pixelstand-backend pixelstand-frontend; do
+for img in "pixelstand-${ENV_NAME}-backend" "pixelstand-${ENV_NAME}-frontend"; do
     if ! docker image inspect "${img}:${IMAGE_TAG}" >/dev/null 2>&1; then
         echo "❌ ไม่พบ image ${img}:${IMAGE_TAG} — หยุดก่อน deploy"; exit 1
     fi
 done
 echo "✅ image ครบพร้อม deploy"
 
-# 7. Deploy (zero-downtime)
-echo "🔐 Docker secrets (idempotent)..."
-ensure_secret() {
-    local name="$1" var="$2"
-    if docker secret inspect "$name" >/dev/null 2>&1; then
-        echo "   ✔ Secret $name มีอยู่แล้ว"
-    else
-        printf '%s' "${!var}" | docker secret create "$name" -
-        echo "   ✔ สร้าง secret $name (จาก \$$var)"
-    fi
-}
-ensure_secret pixelstand_postgres_password POSTGRES_PASSWORD
-ensure_secret pixelstand_api_key API_KEY
-ensure_secret pixelstand_secret_key SECRET_KEY
-ensure_secret pixelstand_jwt_secret JWT_SECRET
-
-echo "🚀 Deploy stack pixelstand_app..."
-docker stack deploy -c docker-compose.app.yml pixelstand_app
+# 7. Deploy (zero-downtime) — secrets ผ่าน env (.env) แล้ว ไม่ใช้ Docker secret
+echo "🚀 Deploy stack ${ENV_NAME}_app..."
+docker stack deploy -c docker-compose.app.yml "${ENV_NAME}_app"
 
 # 8. รอ service ขึ้นครบ + rollover จบ (กัน "สำเร็จ" แต่ task ใหม่ขึ้นไม่ได้)
 service_update_state() {
@@ -82,7 +67,7 @@ deadline=$((SECONDS + DEPLOY_WAIT_SECONDS))
 ready_streak=0
 while :; do
     not_ready=""
-    services_out=$(docker stack services pixelstand_app --format '{{.Name}} {{.Replicas}}')
+    services_out=$(docker stack services "${ENV_NAME}_app" --format '{{.Name}} {{.Replicas}}')
     while read -r name replicas; do
         [ -z "$name" ] && continue
         if [ -z "$replicas" ] || [ "${replicas%%/*}" != "${replicas##*/}" ]; then

@@ -28,14 +28,22 @@ async def init_db(pool: asyncpg.Pool):
                 CREATE TABLE IF NOT EXISTS users (
                     id SERIAL PRIMARY KEY,
                     username VARCHAR(100) UNIQUE NOT NULL,
-                    password_hash TEXT NOT NULL,
+                    password_hash TEXT,
                     display_name TEXT,
-                    role TEXT NOT NULL DEFAULT 'staff',
+                    role TEXT NOT NULL DEFAULT 'student' CHECK (role IN ('admin','designer','staff','student')),
                     must_change_password BOOLEAN NOT NULL DEFAULT FALSE,
                     token_version INT NOT NULL DEFAULT 0,
+                    pirivoice_user_id INT UNIQUE,
+                    student_code VARCHAR(32),
+                    classroom TEXT,
+                    auth_provider TEXT NOT NULL DEFAULT 'local' CHECK (auth_provider IN ('local','pirivoice')),
                     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    deleted_at TIMESTAMPTZ
+                    deleted_at TIMESTAMPTZ,
+                    CONSTRAINT chk_users_password_auth CHECK (
+                        (auth_provider = 'local' AND password_hash IS NOT NULL) OR
+                        (auth_provider = 'pirivoice' AND password_hash IS NULL)
+                    )
                 );
             """)
 
@@ -182,7 +190,6 @@ async def init_db(pool: asyncpg.Pool):
                     row_label TEXT,
                     seat_label TEXT,
                     student_code TEXT,
-                    access_code TEXT,
                     student_name TEXT NOT NULL,
                     note TEXT,
                     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,

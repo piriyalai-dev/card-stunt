@@ -1,6 +1,6 @@
 # Pixel Stand — data layer (Postgres + Redis)
-# Swarm-ready: แชร์ network `pixelstand-internal` กับ stack app
-# ⚠️ Phase 2 ยังไม่ deploy — ใช้ `docker compose config` เช็ค syntax + test harness (docker-compose.test.yml) แทน
+# Swarm-ready: แชร์ network `pixelstand-internal-${ENV_NAME}` กับ stack app
+# ⚠️ multi-env: ENV_NAME (pixelstand_production / pixelstand_staging) ขับชื่อ network/volume
 version: "3.8"
 services:
   db:
@@ -8,14 +8,11 @@ services:
     environment:
       - POSTGRES_USER=${POSTGRES_USER}
       - POSTGRES_DB=${POSTGRES_DB}
-      # postgres image อ่าน password จากไฟล์นี้ (ไม่ต้องฝังใน env)
-      - POSTGRES_PASSWORD_FILE=/run/secrets/pixelstand_postgres_password
-    secrets:
-      - pixelstand_postgres_password
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     networks:
-      - pixelstand-internal
+      - internal
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 10s
@@ -34,7 +31,7 @@ services:
     volumes:
       - redis_data:/data
     networks:
-      - pixelstand-internal
+      - internal
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -47,16 +44,13 @@ services:
         reservations: { cpus: '0.1', memory: 32M }
 
 volumes:
-  # ชื่อ volume คงที่ (single environment — ไม่มี ENV_NAME แบบ prsc)
+  # ชื่อ volume ตาม ENV_NAME — staging/production แยกข้อมูลจากกัน
   postgres_data:
-    name: pixelstand_postgres_data
+    name: ${ENV_NAME}_postgres_data
   redis_data:
-    name: pixelstand_redis_data
-
-secrets:
-  pixelstand_postgres_password:
-    external: true
+    name: ${ENV_NAME}_redis_data
 
 networks:
-  pixelstand-internal:
+  internal:
+    name: pixelstand-internal-${ENV_NAME}
     external: true

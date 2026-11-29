@@ -23,6 +23,18 @@ async def get_live_state(pool: asyncpg.Pool, event_id: int) -> dict:
         return await _state(conn, row)
 
 
+async def get_live_state_viewer(pool: asyncpg.Pool, event_id: int) -> dict:
+    """live state สำหรับนักเรียน — ตัด stunt_ids/event_id (ไม่เปิดเผยโครงคิว/สัญญาณภายใน)."""
+    s = await get_live_state(pool, event_id)
+    return {
+        "current_stunt_id": s["current_stunt_id"],
+        "current_index": s["current_index"],
+        "total": s["total"],
+        "published_version": s["published_version"],
+        "is_active": s["is_active"],
+    }
+
+
 async def _state(conn, event_row) -> dict:
     # คิวแสดง = live_queue (ไม่ใช่ order_index ของคลังฉาก)
     stunts = await conn.fetch(

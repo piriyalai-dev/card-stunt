@@ -149,7 +149,6 @@ def seat_records(event: dict, stands: list[dict], palettes: list[dict],
                     "seat_label": seat_label,
                     "student_code": (student or {}).get("student_code"),
                     "student_name": (student or {}).get("student_name"),
-                    "access_code": (student or {}).get("access_code"),
                     "cues": cues,
                 })
     return records
@@ -159,7 +158,7 @@ def seat_records(event: dict, stands: list[dict], palettes: list[dict],
 
 CSV_HEADER = [
     "stand", "row", "seat", "row_index", "col_index",
-    "student_code", "student_name", "access_code",
+    "student_code", "student_name",
     "stunt_code", "stunt_title", "side", "sub_grid_codes", "notes",
 ]
 
@@ -197,7 +196,7 @@ def build_csv(records: list[dict], palettes: list[dict]) -> bytes:
             rec["stand_name"], rec["row_label"], rec["seat_label"],
             # index เป็น 0-based (ตรงกับ DB/API) — label ด้านบนเป็น 1-based ตามป้ายแสตน
             rec["row_index"], rec["col_index"],
-            rec["student_code"] or "", rec["student_name"] or "", rec.get("access_code") or "",
+            rec["student_code"] or "", rec["student_name"] or "",
         ]
         for cue in rec["cues"]:
             writer.writerow(base + [
@@ -320,14 +319,6 @@ def _draw_card(draw, box, rec: dict, colors: dict[int, dict]) -> None:
         student = f"{student} · {rec['student_code']}"
     draw.text((x0 + 24, y0 + 70), _fit_text(draw, student, _font(14), x1 - x0 - 48),
               font=_font(14), fill=INK)
-
-    # รหัสล็อกอิน (พิมพ์แจกนักเรียน) — มุมบนขวาของการ์ด
-    if rec.get("access_code"):
-        label = "รหัสล็อกอิน"
-        lw = draw.textlength(label, font=_font(12))
-        draw.text((x1 - 24 - lw, y0 + 22), label, font=_font(12), fill=MUTED)
-        acw = draw.textlength(rec["access_code"], font=_font(26))
-        draw.text((x1 - 24 - acw, y0 + 38), rec["access_code"], font=_font(26), fill=INK)
 
     draw.line([x0 + 24, y0 + 98, x1 - 24, y0 + 98], fill=LINE, width=2)
 

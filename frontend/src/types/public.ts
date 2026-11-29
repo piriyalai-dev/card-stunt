@@ -60,6 +60,15 @@ export interface PublicVersion {
   updated_at: string
 }
 
+/** event ที่ student มีชื่อใน roster (GET /viewer/my-events) */
+export interface MyEvent {
+  slug: string
+  name: string
+  event_date: string | null
+  row_label: string
+  seat_label: string
+}
+
 export interface LiveState {
   event_id: number
   slug: string

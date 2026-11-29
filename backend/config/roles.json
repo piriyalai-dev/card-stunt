@@ -1,5 +1,5 @@
 {
-  "_comment": "3 บทบาทของ Pixel Stand — admin ⊃ designer ⊃ staff (ตาม design report §3) · VIEW_AUDIT_LOG admin-only",
+  "_comment": "4 บทบาทของ Pixel Stand — admin ⊃ designer/staff (scoped ตาม event_members) ⊃ student (ดูโพยตัวเอง)",
   "roles": {
     "admin": {
       "label": "แอดมิน",
@@ -13,12 +13,23 @@
     "designer": {
       "label": "นักออกแบบ",
       "is_admin": false,
-      "permissions": ["MANAGE_PALETTES", "MANAGE_STUNTS", "MANAGE_REVISIONS", "PUBLISH_STUNTS"]
+      "permissions": [
+        "VIEW_EVENTS", "VIEW_STUNTS",
+        "MANAGE_PALETTES", "MANAGE_STUNTS", "MANAGE_REVISIONS", "PUBLISH_STUNTS"
+      ]
     },
     "staff": {
       "label": "สตาฟ",
       "is_admin": false,
-      "permissions": ["CONTROL_LIVE", "MANAGE_ROSTERS", "EXPORT"]
+      "permissions": [
+        "VIEW_EVENTS", "VIEW_STUNTS", "VIEW_ROSTERS",
+        "MANAGE_ROSTERS", "CONTROL_LIVE", "EXPORT"
+      ]
+    },
+    "student": {
+      "label": "นักเรียน",
+      "is_admin": false,
+      "permissions": []
     }
   }
 }

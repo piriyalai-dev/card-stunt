@@ -75,14 +75,22 @@ async def authenticate_user(pool: asyncpg.Pool, username: str, password: str) ->
     ip = get_audit_context().get("ip_address") or "unknown"
     await check_login_rate_limit(ip, username)
 
+    # 🔒 break-glass switch — ปิด local login ทั้งระบบได้ (SSO ยังใช้ได้)
+    if not settings.LOCAL_LOGIN_ENABLED:
+        raise ForbiddenError("การเข้าสู่ระบบด้วยรหัสผ่านถูกปิด — ใช้ PIRIvoice แทน")
+
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            "SELECT id, password_hash FROM users WHERE username = $1 AND deleted_at IS NULL",
+            "SELECT id, password_hash, auth_provider FROM users WHERE username = $1 AND deleted_at IS NULL",
             username,
         )
         if not row:
             await _audit_login(conn, username, None, False)
             raise NotFoundError("ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง")
+        # 🔒 บัญชี SSO (pirivoice) ไม่มี password — ห้าม login ผ่านช่องนี้เด็ดขาด
+        if row["auth_provider"] != "local":
+            await _audit_login(conn, username, row["id"], False)
+            raise ForbiddenError("บัญชีนี้ใช้ล็อกอินผ่าน PIRIvoice เท่านั้น")
         if not verify_password(password, row["password_hash"]):
             await _audit_login(conn, username, row["id"], False)
             raise ForbiddenError("ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง")

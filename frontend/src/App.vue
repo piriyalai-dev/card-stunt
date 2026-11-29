@@ -3,9 +3,20 @@ import { RouterView, useRoute } from 'vue-router';
 import InstallPrompt from '@/components/InstallPrompt.vue';
 
 const route = useRoute();
+
+// ⚠️ แถบเตือน Staging — แสดงเมื่อ build ด้วย VITE_APP_ENV=staging (กันนักเรียนหลงเข้ามา)
+const isStaging = import.meta.env.VITE_APP_ENV === 'staging';
 </script>
 
 <template>
+  <!-- ⚠️ แถบเตือน: ระบบทดสอบ (Staging) -->
+  <div
+    v-if="isStaging"
+    class="sticky top-0 z-50 bg-amber-400 px-4 py-2 text-center text-sm font-bold text-stone-900"
+  >
+    ⚠️ นี่คือระบบทดสอบ (Staging) — ข้อมูลที่นี่ไม่ใช่ข้อมูลจริง
+  </div>
+
   <RouterView v-slot="{ Component }">
     <!-- Login: standalone — render ตรง ไม่ซ้อน transition (MainLayout มีของตัวเอง)
          หน้าอื่น: อยู่ใน MainLayout แล้ว จะ animate ข้างในเอง -->

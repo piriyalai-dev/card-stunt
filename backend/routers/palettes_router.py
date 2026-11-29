@@ -6,14 +6,15 @@ from models.palette_schemas import (
     PaletteCreate, PaletteUpdate, PaletteOut, ColorCreate, ColorUpdate, ColorDelete, ColorOut,
 )
 from services import palettes_service
-from routers._common import map_err, ensure_user
+from routers._common import map_err, ensure_user, require_palette_view
 
 router = APIRouter(prefix="/palettes", tags=["Palettes"])
 
 
 @router.get("/{palette_id}", response_model=PaletteOut)
 async def get_palette(palette_id: int, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
-    ensure_user(user_ctx)
+    uid = ensure_user(user_ctx)
+    await require_palette_view(pool, uid, palette_id, "VIEW_STUNTS")
     try:
         return await palettes_service.get_palette(pool, palette_id)
     except Exception as e:

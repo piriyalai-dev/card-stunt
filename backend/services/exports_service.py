@@ -343,7 +343,7 @@ async def _load_data(pool: asyncpg.Pool, job: dict) -> dict:
             })
 
         roster_rows = await conn.fetch(
-            "SELECT stand_id, row_index, col_index, row_label, seat_label, student_code, access_code, student_name"
+            "SELECT stand_id, row_index, col_index, row_label, seat_label, student_code, student_name"
             " FROM seat_rosters WHERE event_id = $1 AND deleted_at IS NULL"
             " ORDER BY stand_id, row_index, col_index",
             event["id"],

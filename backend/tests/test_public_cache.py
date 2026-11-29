@@ -24,7 +24,6 @@ async def _published(client, admin, event_row, stand_row, palette_row):
     assert roster.status_code == 200, roster.text
     assert client.post(f"/api/v1/events/{event_row['id']}/publish",
                        headers=headers).status_code == 200
-    return roster.json()["access_code"]
 
 
 @pytest.mark.asyncio
@@ -53,19 +52,6 @@ async def test_etag_304(client, admin, event_row, stand_row, palette_row):
     etag = r1.headers["ETag"]
     r2 = client.get("/api/v1/public/events/sport69/meta", headers={"If-None-Match": etag})
     assert r2.status_code == 304
-
-
-@pytest.mark.asyncio
-async def test_claim_returns_plate(client, admin, event_row, stand_row, palette_row):
-    code = await _published(client, admin, event_row, stand_row, palette_row)
-    r = client.post("/api/v1/public/events/sport69/claim", json={"access_code": code})
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["row_label"] == "A"
-    assert body["seat_label"] == "1"
-    # plate 5×5 = 25 cells
-    assert len(body["stunts"][0]["plate"]) == 5
-    assert len(body["stunts"][0]["plate"][0]) == 5
 
 
 @pytest.mark.asyncio

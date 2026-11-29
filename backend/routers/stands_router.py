@@ -4,14 +4,15 @@ from fastapi import APIRouter, Depends
 from core.dependencies import get_current_user, get_db_pool
 from models.stand_schemas import StandCreate, StandUpdate, StandResize, BlockedSeatsUpdate, StandOut
 from services import stands_service
-from routers._common import map_err, ensure_user
+from routers._common import map_err, ensure_user, require_stand_view
 
 router = APIRouter(prefix="/stands", tags=["Stands"])
 
 
 @router.get("/{stand_id}", response_model=StandOut)
 async def get_stand(stand_id: int, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
-    ensure_user(user_ctx)
+    uid = ensure_user(user_ctx)
+    await require_stand_view(pool, uid, stand_id, "VIEW_EVENTS")
     try:
         return await stands_service.get_stand(pool, stand_id)
     except Exception as e:

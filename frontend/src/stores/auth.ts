@@ -3,6 +3,7 @@ import { ref, computed } from 'vue'
 import * as authService from '@/services/auth'
 import { accessToken } from '@/services/token'
 import { clearQueryCache } from '@/services/queryCache'
+import { PIRIVOICE_ORIGIN } from '@/constants/pirivoice'
 import type { AuthUser } from '@/types/auth'
 
 export const useAuthStore = defineStore('auth', () => {
@@ -26,6 +27,15 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function login(username: string, password: string): Promise<AuthUser> {
     const res = await authService.login(username, password)
+    clearQueryCache()
+    setToken(res.access_token)
+    setUser(res.user)
+    return res.user
+  }
+
+  // 🔗 SSO — แลก ticket (จาก PIRIvoice) เป็น session (Zero-Click)
+  async function ssoLogin(ticket: string): Promise<AuthUser> {
+    const res = await authService.ssoExchange(ticket)
     clearQueryCache()
     setToken(res.access_token)
     setUser(res.user)
@@ -56,6 +66,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function logout() {
+    const wasStudent = role.value === 'student'
     try {
       await authService.logout()
     } catch {
@@ -64,6 +75,11 @@ export const useAuthStore = defineStore('auth', () => {
       clearQueryCache()
       setToken(null)
       setUser(null)
+      // 🔒 นักเรียน → ล้าง session ฝั่ง PIRIvoice ด้วย (กันบัญชีคนเดิมแอบล็อกอินกลับอัตโนมัติ
+      //    บนมือถือที่ยืมเพื่อนมาใช้) · admin/designer/staff → กลับ /login ฝั่ง local ตามเดิม
+      if (wasStudent) {
+        window.location.replace(`${PIRIVOICE_ORIGIN}/app/sso/logout`)
+      }
     }
   }
 
@@ -79,6 +95,7 @@ export const useAuthStore = defineStore('auth', () => {
     setToken,
     setUser,
     login,
+    ssoLogin,
     bootstrap,
     loadMe,
     hasPermission,

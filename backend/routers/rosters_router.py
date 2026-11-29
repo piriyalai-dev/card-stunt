@@ -4,14 +4,15 @@ from fastapi import APIRouter, Depends, File, UploadFile, Form
 from core.dependencies import get_current_user, get_db_pool
 from models.roster_schemas import RosterCreate, RosterUpdate, RosterOut
 from services import rosters_service
-from routers._common import map_err, ensure_user
+from routers._common import map_err, ensure_user, require_roster_view
 
 router = APIRouter(prefix="/rosters", tags=["Rosters"])
 
 
 @router.get("/{roster_id}", response_model=RosterOut)
 async def get_roster(roster_id: int, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
-    ensure_user(user_ctx)
+    uid = ensure_user(user_ctx)
+    await require_roster_view(pool, uid, roster_id, "VIEW_ROSTERS")
     try:
         return await rosters_service.get_roster(pool, roster_id)
     except Exception as e:

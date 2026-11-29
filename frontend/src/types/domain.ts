@@ -224,7 +224,6 @@ export interface RosterOut {
   row_label: string | null
   seat_label: string | null
   student_code: string | null
-  access_code: string | null
   student_name: string
   note: string | null
   created_at: string

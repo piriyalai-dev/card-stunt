@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { REDIRECT_QUERY } from '@/router/redirect'
 import { useAuthStore } from '@/stores/auth'
+import { PIRIVOICE_ORIGIN } from '@/constants/pirivoice'
 import MainLayout from '@/layouts/MainLayout.vue'
 
 function getHomeRoute(): { name: string } {
@@ -14,6 +15,19 @@ const router = createRouter({
       path: '/login',
       name: 'login',
       component: () => import('@/views/auth/LoginPage.vue'),
+      meta: { requiresAuth: false },
+    },
+    {
+      // 🔒 break-glass — ทางเข้า login ฝั่ง local แบบไม่โชว์ใน UI (ไม่มีลิงก์ชี้มา)
+      path: '/admin/local-login',
+      component: () => import('@/views/auth/LoginPage.vue'),
+      meta: { requiresAuth: false },
+    },
+    {
+      // 🔗 SSO callback — PIRIvoice redirect มาที่นี่พร้อม ticket (Zero-Click)
+      path: '/auth/sso-callback',
+      name: 'sso-callback',
+      component: () => import('@/views/auth/SsoCallback.vue'),
       meta: { requiresAuth: false },
     },
     {
@@ -130,6 +144,21 @@ const router = createRouter({
 router.beforeEach(async (to) => {
   const authStore = useAuthStore()
 
+  // 📱 viewer (student) — ต้องล็อกอินผ่าน SSO (PIRIvoice) ไม่ใช่ local login
+  if (to.name === 'viewer' && !authStore.isAuthenticated) {
+    try {
+      await authStore.bootstrap()
+    } catch {
+      /* ignore — refresh fail → SSO */
+    }
+    if (!authStore.isAuthenticated) {
+      window.location.replace(
+        `${PIRIVOICE_ORIGIN}/app/sso/pixel?next=${encodeURIComponent(to.fullPath)}`,
+      )
+      return false
+    }
+  }
+
   if (to.meta.requiresAuth && !authStore.isAuthenticated) {
     // เปิดหน้าแรกไม่มี access token ใน memory → ลอง silent refresh (refresh cookie httpOnly)
     try {
@@ -152,6 +181,11 @@ router.beforeEach(async (to) => {
 
   if (to.path === '/login' && authStore.isAuthenticated) {
     return getHomeRoute()
+  }
+
+  // 🏠 Smart Landing — student ไม่เข้าฝั่ง admin → ไป viewer (โพยตัวเอง) เสมอ
+  if (authStore.isAuthenticated && authStore.role === 'student' && to.name !== 'viewer') {
+    return { name: 'viewer' }
   }
 
   if (authStore.isAuthenticated && authStore.mustChangePassword && to.name !== 'admin-password') {

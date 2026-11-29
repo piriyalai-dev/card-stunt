@@ -33,6 +33,7 @@ settings.EXPORT_STORAGE_DIR = tempfile.mkdtemp(prefix="pixel_export_test_")
 _TABLES = (
     "users", "events", "stands", "palettes", "palette_colors", "stunts",
     "stunt_revisions", "seat_rosters", "export_jobs", "audit_logs", "live_queue",
+    "event_members",
 )
 
 

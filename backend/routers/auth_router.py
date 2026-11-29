@@ -4,9 +4,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from core.config import settings
 from core.dependencies import get_db_pool, get_current_user
 from core.exceptions import ForbiddenError, NotFoundError, RateLimitError
-from models.auth_schemas import LoginRequest, LoginResponse, ChangePasswordRequest
+from models.auth_schemas import LoginRequest, LoginResponse, ChangePasswordRequest, SsoExchangeRequest
 from models.user_schemas import UserOut
 from services import auth_service
+from services import sso_service
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
@@ -63,6 +64,21 @@ async def logout(response: Response):
     """ล้าง refresh cookie — access token (สั้น) หมดอายุเอง."""
     _clear_refresh_cookie(response)
     return {"status": "ok"}
+
+
+@router.post("/sso/exchange", response_model=LoginResponse)
+async def sso_exchange(req: SsoExchangeRequest, response: Response, pool: asyncpg.Pool = Depends(get_db_pool)):
+    """Zero-Click SSO — แลก ticket จาก PIRIvoice → identity → upsert user → access+refresh."""
+    if not settings.SSO_INTERNAL_SECRET or not settings.PIRIVOICE_SSO_EXCHANGE_URL:
+        raise HTTPException(status_code=404, detail="SSO ไม่ได้เปิดใช้งาน")
+    identity = await sso_service.exchange_identity(req.ticket)
+    if identity is None:
+        raise HTTPException(status_code=401, detail="Invalid or expired ticket")
+    user = await sso_service.upsert_user(pool, identity)
+    access = auth_service.create_access_token(user["id"], user["token_version"])
+    refresh = auth_service.create_refresh_token(user["id"], user["token_version"])
+    _set_refresh_cookie(response, refresh)
+    return LoginResponse(access_token=access, user=UserOut(**auth_service.make_user_out(user)))
 
 
 @router.get("/me", response_model=UserOut)

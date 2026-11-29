@@ -9,20 +9,24 @@ from models.stunt_schemas import StuntCreate, StuntOut, ReorderRequest
 from models.roster_schemas import RosterCreate, RosterOut
 from models.export_schemas import ExportCreate, ExportOut
 from services import events_service, stands_service, palettes_service, stunts_service, rosters_service, exports_service
-from routers._common import map_err, ensure_user
+from routers._common import map_err, ensure_user, require_event_view
 
 router = APIRouter(prefix="/events", tags=["Events"])
 
 
 @router.get("", response_model=list[EventOut])
 async def list_events(user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
-    ensure_user(user_ctx)
-    return await events_service.list_events(pool)
+    uid = ensure_user(user_ctx)
+    try:
+        return await events_service.list_events(pool, uid)
+    except Exception as e:
+        raise map_err(e)
 
 
 @router.get("/{event_id}", response_model=EventOut)
 async def get_event(event_id: int, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
-    ensure_user(user_ctx)
+    uid = ensure_user(user_ctx)
+    await require_event_view(pool, uid, event_id, "VIEW_EVENTS")
     try:
         return await events_service.get_event(pool, event_id)
     except Exception as e:
@@ -79,7 +83,8 @@ async def publish_event(event_id: int, user_ctx: dict = Depends(get_current_user
 
 @router.get("/{event_id}/stands", response_model=list[StandOut])
 async def list_stands(event_id: int, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
-    ensure_user(user_ctx)
+    uid = ensure_user(user_ctx)
+    await require_event_view(pool, uid, event_id, "VIEW_EVENTS")
     return await stands_service.list_stands(pool, event_id)
 
 
@@ -105,7 +110,8 @@ async def update_stand(event_id: int, stand_id: int, req: StandUpdate, user_ctx:
 
 @router.get("/{event_id}/palettes", response_model=list[PaletteOut])
 async def list_palettes(event_id: int, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
-    ensure_user(user_ctx)
+    uid = ensure_user(user_ctx)
+    await require_event_view(pool, uid, event_id, "VIEW_STUNTS")
     return await palettes_service.list_palettes(pool, event_id)
 
 
@@ -122,7 +128,8 @@ async def create_palette(event_id: int, req: PaletteCreate, user_ctx: dict = Dep
 
 @router.get("/{event_id}/stunts", response_model=list[StuntOut])
 async def list_stunts(event_id: int, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
-    ensure_user(user_ctx)
+    uid = ensure_user(user_ctx)
+    await require_event_view(pool, uid, event_id, "VIEW_STUNTS")
     return await stunts_service.list_stunts(pool, event_id)
 
 
@@ -149,7 +156,8 @@ async def reorder_stunts(event_id: int, req: ReorderRequest, user_ctx: dict = De
 
 @router.get("/{event_id}/rosters", response_model=list[RosterOut])
 async def list_rosters(event_id: int, stand_id: int | None = None, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
-    ensure_user(user_ctx)
+    uid = ensure_user(user_ctx)
+    await require_event_view(pool, uid, event_id, "VIEW_ROSTERS")
     return await rosters_service.list_rosters(pool, event_id, stand_id)
 
 

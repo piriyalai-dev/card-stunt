@@ -4,6 +4,7 @@ import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { NAV_GROUPS, routeTitles } from '@/constants/nav'
 import { roleLabel } from '@/constants/roles'
+import { PIRIVOICE_ORIGIN } from '@/constants/pirivoice'
 
 const route = useRoute()
 const router = useRouter()
@@ -58,6 +59,7 @@ function handleLogout() {
       <div class="border-t border-line px-5 py-4">
         <div class="font-semibold text-sm">{{ displayName }}</div>
         <div class="text-caption text-ink-2">{{ roleText }}</div>
+        <a :href="`${PIRIVOICE_ORIGIN}/app/home`" class="mt-2 block text-sm text-ink-2 hover:text-brand">← กลับ PIRIvoice</a>
         <button class="mt-2 text-sm text-ink-2 hover:text-brand" @click="handleLogout">ออกจากระบบ</button>
       </div>
     </aside>
@@ -67,6 +69,7 @@ function handleLogout() {
       <header class="shrink-0 flex items-center gap-3 h-16 px-5 border-b border-line bg-surface lg:hidden">
         <div class="grid place-items-center w-8 h-8 rounded-lg bg-brand text-white font-display font-extrabold">P</div>
         <h1 class="font-display font-bold text-title-m truncate">{{ title }}</h1>
+        <a :href="`${PIRIVOICE_ORIGIN}/app/home`" class="text-sm text-ink-2 hover:text-brand" aria-label="กลับ PIRIvoice">← PIRIvoice</a>
         <button class="ml-auto text-sm text-ink-2 hover:text-brand" @click="handleLogout">ออกจากระบบ</button>
       </header>
 
