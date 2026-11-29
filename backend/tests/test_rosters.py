@@ -11,8 +11,8 @@ async def test_create_roster(client, admin, event_row, stand_row):
                           "student_name": "นาย ก", "student_code": "11111"},
                     headers={"Authorization": f"Bearer {admin['token']}"})
     assert r.status_code == 200, r.text
-    assert r.json()["row_label"] == "A"
-    assert r.json()["seat_label"] == "1"
+    assert r.json()["row_label"] == "1"
+    assert r.json()["seat_label"] == "A"
 
 
 @pytest.mark.asyncio

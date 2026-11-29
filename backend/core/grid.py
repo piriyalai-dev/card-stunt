@@ -5,8 +5,8 @@
 - แสตนจริง = `cols` คอลัมน์ × `rows` แถว (default 33×9 = 297 ที่นั่ง)
 - แต่ละคนถือเพลท `sub_rows × sub_cols` (default 5×5 = 25 พิกเซล)
 - กริดรวม = `grid_width × grid_height` = (cols*sub_cols) × (rows*sub_rows) = 165×45 = 7,425
-- `grid_data` เก็บแบบ **row-major flat array** ใน Audience View: `r=0` = แถว A (แถวล่างสุด
-  เมื่อมองจากสนาม ถ้า row_direction=bottom_to_top) · `c=0` = ที่นั่ง 1 (ซ้ายสุด ถ้า left_to_right)
+- `grid_data` เก็บแบบ **row-major flat array** ใน Audience View: `r=0` = แถว 1 (แถวล่างสุด
+  เมื่อมองจากสนาม ถ้า row_direction=bottom_to_top) · `c=0` = ที่นั่ง A (ซ้ายสุด ถ้า left_to_right)
 - พิกัดภายในเป็น **0-based** เสมอ · ป้าย (label) เป็น 1-based · API public รับ 1-based แล้วแปลง
 
 ทิศทาง (กันภาพกลับด้าน — §1): `row_direction`/`col_direction` กำหนดว่าแถว/ที่นั่งของจริง
@@ -130,7 +130,7 @@ def _alpha(n: int) -> str:
 
 
 def seat_labels(seat_row: int, seat_col: int, g: StandGeometry,
-                row_style: str = "alpha", col_style: str = "numeric",
+                row_style: str = "numeric", col_style: str = "alpha",
                 row_prefix: str = "", col_prefix: str = "") -> Tuple[str, str]:
     """ป้ายแถว/ที่นั่งแบบ 1-based — 'alpha' = A..Z,AA.. · 'numeric' = 1,2,3..."""
     if row_style == "alpha":
