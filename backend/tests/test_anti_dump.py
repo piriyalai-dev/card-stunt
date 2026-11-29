@@ -157,7 +157,7 @@ async def test_viewer_my_events_and_my_seat(client, student, admin, event_row, s
     seat = client.get("/api/v1/viewer/events/sport69/my-seat", headers=_auth(student["token"]))
     assert seat.status_code == 200, seat.text
     assert seat.json()["student"]["student_code"] == "10001"
-    assert seat.json()["seat_label"] == "1"
+    assert seat.json()["seat_label"] == "A"
 
 
 @pytest.mark.asyncio
