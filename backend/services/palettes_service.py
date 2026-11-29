@@ -4,9 +4,26 @@ import asyncpg
 
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.logger import AuditLogger
-from core.rbac import require_permission
+from core.rbac import require_permission, require_event_permission
 
 PALETTE_COLS = "id, event_id, name, description, is_default, created_at, updated_at"
+
+
+async def _require_palette_perm(conn, actor_id: int, event_id, perm: str) -> None:
+    """palette ผูกกับ event (per-event) · global palette (event_id NULL) ใช้ role check."""
+    if event_id is None:
+        await require_permission(conn, actor_id, perm)
+    else:
+        await require_event_permission(conn, actor_id, event_id, perm)
+
+
+async def _resolve_palette_event_id(conn, palette_id: int):
+    event_id = await conn.fetchval(
+        "SELECT event_id FROM palettes WHERE id = $1 AND deleted_at IS NULL", palette_id,
+    )
+    if event_id is None:
+        raise NotFoundError("ไม่พบ palette")
+    return event_id
 
 
 async def _with_colors(conn: asyncpg.Connection, row) -> dict:
@@ -41,7 +58,7 @@ async def get_palette(pool: asyncpg.Pool, palette_id: int) -> dict:
 async def create_palette(pool: asyncpg.Pool, actor_id: int, event_id: int, data: dict) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_permission(conn, actor_id, "MANAGE_PALETTES")
+            await _require_palette_perm(conn, actor_id, event_id, "MANAGE_PALETTES")
             if data.get("is_default"):
                 await conn.execute(
                     "UPDATE palettes SET is_default = FALSE WHERE event_id = $1 AND deleted_at IS NULL",
@@ -74,12 +91,12 @@ async def create_palette(pool: asyncpg.Pool, actor_id: int, event_id: int, data:
 async def update_palette(pool: asyncpg.Pool, actor_id: int, palette_id: int, data: dict) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_permission(conn, actor_id, "MANAGE_PALETTES")
             row = await conn.fetchrow(
                 f"SELECT {PALETTE_COLS} FROM palettes WHERE id = $1 AND deleted_at IS NULL", palette_id,
             )
             if not row:
                 raise NotFoundError("ไม่พบ palette")
+            await _require_palette_perm(conn, actor_id, row["event_id"], "MANAGE_PALETTES")
             if data.get("is_default"):
                 await conn.execute(
                     "UPDATE palettes SET is_default = FALSE WHERE event_id = $1 AND deleted_at IS NULL AND id <> $2",
@@ -105,12 +122,12 @@ async def update_palette(pool: asyncpg.Pool, actor_id: int, palette_id: int, dat
 async def delete_palette(pool: asyncpg.Pool, actor_id: int, palette_id: int) -> None:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_permission(conn, actor_id, "MANAGE_PALETTES")
             row = await conn.fetchrow(
-                "SELECT id FROM palettes WHERE id = $1 AND deleted_at IS NULL", palette_id,
+                "SELECT id, event_id FROM palettes WHERE id = $1 AND deleted_at IS NULL", palette_id,
             )
             if not row:
                 raise NotFoundError("ไม่พบ palette")
+            await _require_palette_perm(conn, actor_id, row["event_id"], "MANAGE_PALETTES")
             in_use = await conn.fetchval(
                 "SELECT 1 FROM events WHERE (palette_a_id = $1 OR palette_b_id = $1) AND deleted_at IS NULL LIMIT 1",
                 palette_id,
@@ -128,8 +145,8 @@ async def delete_palette(pool: asyncpg.Pool, actor_id: int, palette_id: int) -> 
 async def add_color(pool: asyncpg.Pool, actor_id: int, palette_id: int, data: dict) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_permission(conn, actor_id, "MANAGE_PALETTES")
-            await _ensure_palette(conn, palette_id)
+            event_id = await _resolve_palette_event_id(conn, palette_id)
+            await _require_palette_perm(conn, actor_id, event_id, "MANAGE_PALETTES")
             try:
                 cid = await conn.fetchval(
                     "INSERT INTO palette_colors (palette_id, code, name_th, hex, text_color, order_index)"
@@ -153,12 +170,13 @@ async def add_color(pool: asyncpg.Pool, actor_id: int, palette_id: int, data: di
 async def update_color(pool: asyncpg.Pool, actor_id: int, color_id: int, data: dict) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_permission(conn, actor_id, "MANAGE_PALETTES")
             row = await conn.fetchrow(
                 "SELECT id, palette_id FROM palette_colors WHERE id = $1 AND deleted_at IS NULL", color_id,
             )
             if not row:
                 raise NotFoundError("ไม่พบสี")
+            event_id = await _resolve_palette_event_id(conn, row["palette_id"])
+            await _require_palette_perm(conn, actor_id, event_id, "MANAGE_PALETTES")
             sets, params = [], []
             for col in ("code", "name_th", "hex", "text_color", "order_index"):
                 if data.get(col) is not None:
@@ -185,12 +203,13 @@ async def update_color(pool: asyncpg.Pool, actor_id: int, color_id: int, data: d
 async def delete_color(pool: asyncpg.Pool, actor_id: int, color_id: int, replacement_color_id=None) -> None:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_permission(conn, actor_id, "MANAGE_PALETTES")
             row = await conn.fetchrow(
                 "SELECT id, palette_id FROM palette_colors WHERE id = $1 AND deleted_at IS NULL", color_id,
             )
             if not row:
                 raise NotFoundError("ไม่พบสี")
+            event_id = await _resolve_palette_event_id(conn, row["palette_id"])
+            await _require_palette_perm(conn, actor_id, event_id, "MANAGE_PALETTES")
             used = await conn.fetch(
                 "SELECT id, grid_data FROM stunts"
                 " WHERE deleted_at IS NULL AND grid_data IS NOT NULL",
@@ -225,8 +244,3 @@ async def delete_color(pool: asyncpg.Pool, actor_id: int, color_id: int, replace
 
 def _json(v):
     return json.loads(v) if isinstance(v, str) else (v or [])
-
-
-async def _ensure_palette(conn, palette_id):
-    if not await conn.fetchval("SELECT 1 FROM palettes WHERE id = $1 AND deleted_at IS NULL", palette_id):
-        raise NotFoundError("ไม่พบ palette")

@@ -65,15 +65,12 @@ class Settings(BaseSettings):
         "https://pixel.singto1597.xyz,http://pixel.singto1597.xyz"
     )
 
-    # Seed users — ไฟล์เก็บ username + รหัสชั่วคราว (บังคับเปลี่ยนตอน login ครั้งแรก)
-    SEED_CREDENTIALS_FILE: str = "default_admin_credentials.txt"
-
     # Redis — public cache + ETag (ว่าง = ปิด cache แล้วอ่านจาก DB ตรง ๆ)
     REDIS_URL: str = ""
 
-    # Live sync (SSE) — PG LISTEN/NOTIFY channel ต้องตรงกับ trigger ใน migration 004
-    # ⚠️ เปลี่ยนชื่อที่นี่ = เงียบทั้งระบบโดยไม่มี error (LISTEN ค้างบน channel ที่ไม่มีใครส่ง)
-    NOTIFY_CHANNEL: str = "pixelstand_live"
+    # Live sync (SSE) — Redis Pub/Sub multiplexed hub (1 PSUBSCRIBE connection ต่อ replica)
+    # channel = f"{REDIS_LIVE_CHANNEL_PREFIX}:{event_id}"
+    REDIS_LIVE_CHANNEL_PREFIX: str = "pixelstand:live"
     STREAM_HEARTBEAT_SECONDS: float = 20.0
     STREAM_MAX_SUBSCRIBERS: int = 2000
 
@@ -117,8 +114,14 @@ class Settings(BaseSettings):
     #   ระยะ 1 (Cross-VPS) = https://api.pirivoice.com/api/internal/sso/exchange
     #   ระยะ 2 (รวมเครื่อง) = http://<stack>_backend:8000/api/internal/sso/exchange
     PIRIVOICE_SSO_EXCHANGE_URL: str = ""
-    # break-glass: อนุญาต login ด้วย username/password (เฉพาะ auth_provider='local')
-    LOCAL_LOGIN_ENABLED: bool = True
+    # base URL ของ PIRIvoice internal API (ใช้รวม 3 endpoints: exchange/search/get_user)
+    #   Cross-VPS = https://api.pirivoice.com · Same-VPS = http://prsc_portal_app_backend:8000
+    #   ว่าง ⇒ derive จาก PIRIVOICE_SSO_EXCHANGE_URL (fallback) หรือปิด SSO
+    PIRIVOICE_INTERNAL_BASE_URL: str = ""
+    # origin ของเว็บ PIRIvoice — ใช้ redirect top-level bounce + target postMessage
+    PIRIVOICE_WEB_ORIGIN: str = "https://www.pirivoice.com"
+    # frame-ancestors ที่อนุญาต (nginx CSP) — คั่นด้วย space
+    ALLOWED_FRAME_ANCESTORS: str = "'self' https://www.pirivoice.com https://prsc-test.pirivoice.com"
 
     # 🌐 trusted proxy — header CF-Connecting-IP / X-Forwarded-For เชื่อถือได้เฉพาะเมื่อ
     #    request.client.host อยู่ใน CIDR เหล่านี้ (คั่นด้วย comma) — กัน IP spoofing rate-limit

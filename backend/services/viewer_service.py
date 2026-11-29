@@ -1,58 +1,141 @@
 """
 📱 Student Viewer — ดึงโพยที่นั่งของตัวเอง (login บังคับ · ไม่รับ row/col/student_code จาก client)
 
-แทนที่ `public/claim` (รหัสล็อกอิน) เดิม — ตอนนี้ผูกกับ `users.student_code` (จาก SSO) แทน
+แทนที่ `public/*` เดิม — ตอนนี้ผูกกับ identity ของ user (pirivoice_user_id หรือ student_code)
 ⇒ นักเรียนเห็นเฉพาะที่นั่งตัวเองใน event ที่มีชื่ออยู่ใน `seat_rosters` เท่านั้น
 """
+import json
+
 import asyncpg
 
 from core.exceptions import ForbiddenError, NotFoundError
-from core.grid import StandGeometry, is_blocked
-from services import public_service
+from core.grid import StandGeometry, is_blocked, seat_labels, extract_plate
 
 
-async def _student_code(conn: asyncpg.Connection, user_id: int) -> str:
-    """student_code ที่ normalize แล้วของ user — 403 ถ้าไม่มี (ยังไม่ได้ผูก/import)."""
+# ── identity matching ──────────────────────────────────────────────
+
+async def _user_identity(conn: asyncpg.Connection, user_id: int):
+    """(pirivoice_user_id, student_code) ของ user — 403 ถ้าไม่มีทั้งคู่ (ยังไม่ได้ผูก/import)."""
     row = await conn.fetchrow(
-        "SELECT student_code FROM users WHERE id = $1 AND deleted_at IS NULL", int(user_id),
+        "SELECT pirivoice_user_id, student_code FROM users WHERE id = $1 AND deleted_at IS NULL",
+        int(user_id),
     )
-    if not row or not row["student_code"]:
+    if not row:
         raise ForbiddenError("NOT_IN_ROSTER")
-    return row["student_code"].strip()
+    sc = (row["student_code"] or "").strip() if row["student_code"] else None
+    return row["pirivoice_user_id"], sc
 
 
-async def _event_and_code(conn: asyncpg.Connection, user_id: int, slug: str):
-    """(event_row, student_code) — ตรวจว่า event public + user มี student_code."""
-    sc = await _student_code(conn, user_id)
-    ev = await public_service._get_public_event(conn, slug)
-    return ev, sc
+def _match_condition():
+    """SQL เงื่อนไขจับคู่ roster กับ user — pirivoice_user_id ตรง หรือ student_code ตรง."""
+    return (
+        " (($1::int IS NOT NULL AND r.pirivoice_user_id = $1)"
+        "  OR ($2::text IS NOT NULL AND r.student_code = $2))"
+    )
 
 
-async def _assert_in_roster(conn, event_id, student_code) -> None:
+async def _assert_in_roster(conn, event_id, pvid, sc) -> None:
     ok = await conn.fetchval(
-        "SELECT 1 FROM seat_rosters WHERE event_id = $1 AND student_code = $2 AND deleted_at IS NULL LIMIT 1",
-        event_id, student_code,
+        f"SELECT 1 FROM seat_rosters r WHERE r.event_id = $3 AND r.deleted_at IS NULL"
+        f" AND {_match_condition()} LIMIT 1",
+        pvid, sc, event_id,
     )
     if not ok:
         raise ForbiddenError("NOT_IN_ROSTER")
 
 
+# ── helpers (ย้ายจาก public_service เดิม) ───────────────────────────
+
+async def _get_public_event(conn: asyncpg.Connection, slug: str):
+    row = await conn.fetchrow(
+        "SELECT * FROM events WHERE slug = $1 AND deleted_at IS NULL", slug,
+    )
+    if not row:
+        raise NotFoundError("ไม่พบ event")
+    if not row["public_access_enabled"] or row["published_version"] <= 0:
+        raise NotFoundError("event ยังไม่เผยแพร่")
+    return row
+
+
+def _jsonb(v):
+    return json.loads(v) if isinstance(v, str) else (v or [])
+
+
+async def _load_event_palettes(conn, event_id) -> list:
+    """โหลด palette A/B ของ event พร้อมสี — ต้องแนบมากับ my-seat ไม่งั้น render plate ไม่ได้ออฟไลน์."""
+    ev = await conn.fetchrow("SELECT palette_a_id, palette_b_id FROM events WHERE id = $1", event_id)
+    ids = []
+    for pid in (ev["palette_a_id"], ev["palette_b_id"]):
+        if pid and pid not in ids:
+            ids.append(pid)
+    palettes = []
+    for pid in ids:
+        p = await conn.fetchrow("SELECT id, name FROM palettes WHERE id = $1 AND deleted_at IS NULL", pid)
+        if not p:
+            continue
+        colors = [
+            {"id": c["id"], "code": c["code"], "name_th": c["name_th"],
+             "hex": c["hex"], "text_color": c["text_color"]}
+            for c in await conn.fetch(
+                "SELECT id, code, name_th, hex, text_color FROM palette_colors"
+                " WHERE palette_id = $1 AND deleted_at IS NULL ORDER BY order_index, id", p["id"],
+            )
+        ]
+        palettes.append({"id": p["id"], "name": p["name"], "colors": colors})
+    return palettes
+
+
+async def _build_seat(conn, ev, stand, g, r0, c0, roster) -> dict:
+    rl, sl = seat_labels(r0, c0, g, stand["row_label_style"], stand["col_label_style"],
+                         stand["row_label_prefix"], stand["col_label_prefix"])
+    student = {"student_code": roster["student_code"], "student_name": roster["student_name"]}
+
+    palettes = await _load_event_palettes(conn, ev["id"])
+
+    stunts = []
+    # ⚠️ ต้องกรอง stand_id — งานที่มีหลายแสตน แต่ละแสตนมีฉากของตัวเอง
+    for s in await conn.fetch(
+        "SELECT id, code, title, notes, side, grid_width, grid_height, grid_data FROM stunts"
+        " WHERE event_id = $1 AND stand_id = $2 AND deleted_at IS NULL AND status = 'published'"
+        " ORDER BY order_index, id",
+        ev["id"], stand["id"],
+    ):
+        grid = _jsonb(s["grid_data"])
+        plate = extract_plate(grid, g, r0, c0) if len(grid) == s["grid_width"] * s["grid_height"] else None
+        stunts.append({
+            "id": s["id"], "code": s["code"], "title": s["title"], "notes": s["notes"],
+            "side": s["side"], "plate": plate,
+        })
+
+    return {
+        "slug": ev["slug"], "name": ev["name"],
+        "event_date": ev["event_date"].isoformat() if ev["event_date"] else None,
+        "published_version": ev["published_version"],
+        "stand_id": stand["id"], "row_index": r0, "col_index": c0,
+        "row_label": rl, "seat_label": sl, "student": student,
+        "palettes": palettes, "stunts": stunts,
+    }
+
+
+# ── viewer endpoints ───────────────────────────────────────────────
+
 async def my_events(pool: asyncpg.Pool, user_id: int) -> list:
     """event ที่มีชื่อของ user ใน roster (public + published) — ไม่เปิดเผย event อื่น."""
     async with pool.acquire() as conn:
-        sc = await _student_code(conn, user_id)
+        pvid, sc = await _user_identity(conn, user_id)
         rows = await conn.fetch(
-            """
+            f"""
             SELECT DISTINCT ON (e.id) e.slug, e.name, e.event_date,
                    r.row_label, r.seat_label
             FROM seat_rosters r
             JOIN events e ON e.id = r.event_id
-            WHERE r.student_code = $1 AND r.deleted_at IS NULL
+            WHERE r.deleted_at IS NULL
               AND e.deleted_at IS NULL AND e.public_access_enabled
               AND e.published_version > 0 AND e.status != 'archived'
+              AND {_match_condition()}
             ORDER BY e.id, r.id
             """,
-            sc,
+            pvid, sc,
         )
     return [
         {
@@ -66,14 +149,16 @@ async def my_events(pool: asyncpg.Pool, user_id: int) -> list:
     ]
 
 
-async def my_seat(pool: asyncpg.Pool, user_id: int, slug: str) -> dict:
-    """โพยที่นั่งของ user ใน event นี้ — 403 NOT_IN_ROSTER ถ้าไม่มีชื่อ."""
+async def my_seat(pool: asyncpg.Pool, user_id: int, slug: str):
+    """โพยที่นั่งของ user ใน event นี้ — คืน (seat, published_version) · 403 NOT_IN_ROSTER ถ้าไม่มีชื่อ."""
     async with pool.acquire() as conn:
-        ev, sc = await _event_and_code(conn, user_id, slug)
+        pvid, sc = await _user_identity(conn, user_id)
+        ev = await _get_public_event(conn, slug)
         roster = await conn.fetchrow(
-            "SELECT stand_id, row_index, col_index, student_code, student_name FROM seat_rosters"
-            " WHERE event_id = $1 AND student_code = $2 AND deleted_at IS NULL ORDER BY id LIMIT 1",
-            ev["id"], sc,
+            f"SELECT stand_id, row_index, col_index, student_code, student_name FROM seat_rosters r"
+            f" WHERE r.event_id = $3 AND r.deleted_at IS NULL AND {_match_condition()}"
+            f" ORDER BY r.id LIMIT 1",
+            pvid, sc, ev["id"],
         )
         if not roster:
             raise ForbiddenError("NOT_IN_ROSTER")
@@ -87,16 +172,17 @@ async def my_seat(pool: asyncpg.Pool, user_id: int, slug: str) -> dict:
                           sub_cols=stand["sub_cols"], row_direction=stand["row_direction"],
                           col_direction=stand["col_direction"])
         r0, c0 = roster["row_index"], roster["col_index"]
-        if is_blocked(r0, c0, public_service._jsonb(stand["blocked_seats"])):
+        if is_blocked(r0, c0, _jsonb(stand["blocked_seats"])):
             raise NotFoundError("ที่นั่งนี้เป็นช่องปิด")
-        return await public_service._build_seat(conn, ev, stand, g, r0, c0, roster)
+        return await _build_seat(conn, ev, stand, g, r0, c0, roster), ev["published_version"]
 
 
 async def version(pool: asyncpg.Pool, user_id: int, slug: str) -> dict:
     """published_version ของ event — ตรวจว่าอยู่ใน roster ก่อน (เล็ก < 100 bytes)."""
     async with pool.acquire() as conn:
-        ev, sc = await _event_and_code(conn, user_id, slug)
-        await _assert_in_roster(conn, ev["id"], sc)
+        pvid, sc = await _user_identity(conn, user_id)
+        ev = await _get_public_event(conn, slug)
+        await _assert_in_roster(conn, ev["id"], pvid, sc)
         return {
             "published_version": ev["published_version"],
             "updated_at": ev["updated_at"].isoformat(),
@@ -106,6 +192,7 @@ async def version(pool: asyncpg.Pool, user_id: int, slug: str) -> dict:
 async def event_id_for_member(pool: asyncpg.Pool, user_id: int, slug: str) -> int:
     """event_id ถ้า user อยู่ใน roster ของงาน — ใช้เป็น gate ของ SSE live."""
     async with pool.acquire() as conn:
-        ev, sc = await _event_and_code(conn, user_id, slug)
-        await _assert_in_roster(conn, ev["id"], sc)
+        pvid, sc = await _user_identity(conn, user_id)
+        ev = await _get_public_event(conn, slug)
+        await _assert_in_roster(conn, ev["id"], pvid, sc)
         return ev["id"]

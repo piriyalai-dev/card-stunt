@@ -1,26 +1,19 @@
-"""Anti-Dump — student/designer ต้อง 403 · claim 404 · SSO login ปฏิเสธ · my-seat gate roster."""
+"""Anti-Dump — student 403 ทุกทาง · /public/* 404 · search 403 · cross-event 403 · viewer gate."""
 import pytest
 import pytest_asyncio
-
-from services.auth_service import hash_password
 
 
 def _auth(token):
     return {"Authorization": f"Bearer {token}"}
 
 
-@pytest_asyncio.fixture
-async def student(db_pool, client):
-    """นักเรียน (auth_provider='local' สำหรับ test — login ได้) + student_code=10001."""
-    async with db_pool.acquire() as conn:
-        uid = await conn.fetchval(
-            "INSERT INTO users (username, password_hash, display_name, role, student_code)"
-            " VALUES ($1, $2, 'Student', 'student', '10001') RETURNING id",
-            "student", hash_password("secret123"),
+async def _add_member(pool, event_id, user_id, role="staff"):
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO event_members (event_id, user_id, role) VALUES ($1,$2,$3)"
+            " ON CONFLICT (event_id, user_id) DO NOTHING",
+            event_id, user_id, role,
         )
-    res = client.post("/api/v1/auth/login", json={"username": "student", "password": "secret123"})
-    assert res.status_code == 200, res.text
-    return {"id": uid, "token": res.json()["access_token"]}
 
 
 @pytest_asyncio.fixture
@@ -33,6 +26,16 @@ async def stunt_row(admin, client, event_row, stand_row, event_with_palettes):
     )
     assert s.status_code == 200, s.text
     return s.json()
+
+
+# ── /public/* ต้องหายไป (404) ──────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_public_endpoints_gone(client):
+    assert client.get("/api/v1/public/events/sport69/meta").status_code == 404
+    assert client.get("/api/v1/public/events/sport69/version").status_code == 404
+    assert client.get("/api/v1/public/events/sport69/live").status_code == 404
+    assert client.post("/api/v1/public/events/sport69/claim", json={"access_code": "X"}).status_code == 404
 
 
 # ── student ต้อง 403 ทุกทางฝั่ง admin/studio ────────────────────────
@@ -72,7 +75,14 @@ async def test_student_cannot_get_palette(client, student, palette_row):
     assert r.status_code == 403
 
 
-# ── designer ไม่ได้อยู่ใน event_members → 403 ───────────────────────
+@pytest.mark.asyncio
+async def test_student_cannot_search_pirivoice(client, student):
+    r = client.get("/api/v1/pirivoice-users/search", params={"q": "ab"},
+                   headers=_auth(student["token"]))
+    assert r.status_code == 403
+
+
+# ── designer/staff ไม่ได้อยู่ใน event_members → 403 ─────────────────
 
 @pytest.mark.asyncio
 async def test_designer_cannot_access_other_event(client, designer, event_row):
@@ -80,12 +90,26 @@ async def test_designer_cannot_access_other_event(client, designer, event_row):
     assert r.status_code == 403
 
 
-# ── claim ต้องหายไป (404) ──────────────────────────────────────────
+@pytest.mark.asyncio
+async def test_staff_cannot_mutate_other_event(client, staff, event_row):
+    # staff ไม่ได้อยู่ใน event_members ของ event_row → แก้ roster ไม่ได้
+    r = client.post(f"/api/v1/events/{event_row['id']}/rosters",
+                    json={"stand_id": 1, "row_index": 0, "col_index": 0, "student_name": "X"},
+                    headers=_auth(staff["token"]))
+    assert r.status_code == 403
+
 
 @pytest.mark.asyncio
-async def test_claim_endpoint_gone(client):
-    r = client.post("/api/v1/public/events/sport69/claim", json={"access_code": "ABC12345"})
-    assert r.status_code == 404
+async def test_designer_cannot_read_other_event(client, db_pool, designer, admin, event_row):
+    # designer เป็น member ของ event A → อ่าน event B ต้อง 403
+    other = client.post("/api/v1/events", json={"name": "อีกงาน", "slug": "other"},
+                        headers=_auth(admin["token"]))
+    assert other.status_code == 200, other.text
+    await _add_member(db_pool, event_row["id"], designer["id"], "designer")
+    # อ่าน event ของตัวเอง (member) → 200
+    assert client.get(f"/api/v1/events/{event_row['id']}", headers=_auth(designer["token"])).status_code == 200
+    # อ่าน event อื่น → 403
+    assert client.get(f"/api/v1/events/{other.json()['id']}", headers=_auth(designer["token"])).status_code == 403
 
 
 # ── student ไม่มีชื่อใน roster → my-seat 403 ───────────────────────
@@ -93,20 +117,17 @@ async def test_claim_endpoint_gone(client):
 @pytest.mark.asyncio
 async def test_my_seat_not_in_roster_403(client, student, admin, event_row, stand_row, db_pool):
     headers = _auth(admin["token"])
-    # roster คนอื่น (student_code 99999) — student (10001) ไม่ตรง
     assert client.post(
         f"/api/v1/events/{event_row['id']}/rosters",
         json={"stand_id": stand_row["id"], "row_index": 0, "col_index": 0,
               "student_name": "นาย ก", "student_code": "99999"},
         headers=headers,
     ).status_code == 200
-    # ทำให้ event "เผยแพร่แล้ว" ตรง ๆ (ไม่ต้องผ่าน publish flow ที่ต้องมี grid)
     async with db_pool.acquire() as conn:
         await conn.execute(
             "UPDATE events SET public_access_enabled = TRUE, published_version = 1,"
             " status = 'active' WHERE id = $1", event_row["id"],
         )
-
     r = client.get("/api/v1/viewer/events/sport69/my-seat", headers=_auth(student["token"]))
     assert r.status_code == 403
 
@@ -116,7 +137,6 @@ async def test_my_seat_not_in_roster_403(client, student, admin, event_row, stan
 @pytest.mark.asyncio
 async def test_viewer_my_events_and_my_seat(client, student, admin, event_row, stand_row, db_pool):
     headers = _auth(admin["token"])
-    # roster ผูกกับ student_code ของ student (10001)
     assert client.post(
         f"/api/v1/events/{event_row['id']}/rosters",
         json={"stand_id": stand_row["id"], "row_index": 0, "col_index": 0,
@@ -137,17 +157,3 @@ async def test_viewer_my_events_and_my_seat(client, student, admin, event_row, s
     assert seat.status_code == 200, seat.text
     assert seat.json()["student"]["student_code"] == "10001"
     assert seat.json()["seat_label"] == "1"
-
-
-# ── SSO account login ต้องถูกปฏิเสธ ────────────────────────────────
-
-@pytest.mark.asyncio
-async def test_sso_account_cannot_password_login(client, db_pool):
-    async with db_pool.acquire() as conn:
-        await conn.execute(
-            "INSERT INTO users (username, password_hash, display_name, role,"
-            " pirivoice_user_id, student_code, auth_provider)"
-            " VALUES ('sso_user', NULL, 'SSO', 'student', 999, '20001', 'pirivoice')"
-        )
-    r = client.post("/api/v1/auth/login", json={"username": "sso_user", "password": "whatever"})
-    assert r.status_code in (401, 403)

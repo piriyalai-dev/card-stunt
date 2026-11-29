@@ -2,7 +2,9 @@ import asyncpg
 
 from core.exceptions import NotFoundError, ValidationError
 from core.logger import AuditLogger
-from core.rbac import require_permission
+from core.live_stream import hub
+from core.rbac import require_event_permission
+from services import live_service
 
 
 async def _ensure_event(conn: asyncpg.Connection, event_id: int) -> None:
@@ -38,9 +40,18 @@ async def _rewrite(conn: asyncpg.Connection, event_id: int, stunt_ids: list) -> 
         )
 
 
+async def _publish_live(pool: asyncpg.Pool, event_id: int) -> None:
+    """คิวเปลี่ยน ⇒ total/index เปลี่ยน — PUBLISH payload ใหม่ให้นักเรียนทุก replica."""
+    try:
+        payload = await live_service.get_live_state_viewer(pool, event_id)
+        await hub.publish(event_id, payload)
+    except NotFoundError:
+        pass  # event ถูกลบ — ไม่ต้อง publish
+
+
 async def get_queue(pool: asyncpg.Pool, actor_id: int, event_id: int) -> list:
     async with pool.acquire() as conn:
-        await require_permission(conn, actor_id, "CONTROL_LIVE")
+        await require_event_permission(conn, actor_id, event_id, "CONTROL_LIVE")
         await _ensure_event(conn, event_id)
         return [_item(r) for r in await _queue_rows(conn, event_id)]
 
@@ -49,7 +60,7 @@ async def set_queue(pool: asyncpg.Pool, actor_id: int, event_id: int, order: lis
     """แทนทั้งคิวด้วย `order` (เป็น subset ของฉากได้ — เลือกเฉพาะที่จะแสดงจริง)."""
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_permission(conn, actor_id, "CONTROL_LIVE")
+            await require_event_permission(conn, actor_id, event_id, "CONTROL_LIVE")
             await _ensure_event(conn, event_id)
             valid = {
                 r["id"] for r in await conn.fetch(
@@ -66,14 +77,16 @@ async def set_queue(pool: asyncpg.Pool, actor_id: int, event_id: int, order: lis
                 user_id=actor_id, entity_type="event", entity_id=str(event_id),
                 new_values={"order": order},
             )
-            return [_item(r) for r in await _queue_rows(conn, event_id)]
+            result = [_item(r) for r in await _queue_rows(conn, event_id)]
+    await _publish_live(pool, event_id)
+    return result
 
 
 async def insert_stunt(pool: asyncpg.Pool, actor_id: int, event_id: int, stunt_id: int, position: int) -> list:
     """แทรก stunt เข้าคิวที่ตำแหน่ง `position` (0-based) แล้ว renumber ตำแหน่งให้ต่อเนื่อง."""
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_permission(conn, actor_id, "CONTROL_LIVE")
+            await require_event_permission(conn, actor_id, event_id, "CONTROL_LIVE")
             await _ensure_event(conn, event_id)
             ok = await conn.fetchval(
                 "SELECT 1 FROM stunts WHERE id = $1 AND event_id = $2 AND deleted_at IS NULL", stunt_id, event_id,
@@ -91,13 +104,15 @@ async def insert_stunt(pool: asyncpg.Pool, actor_id: int, event_id: int, stunt_i
                 user_id=actor_id, entity_type="event", entity_id=str(event_id),
                 new_values={"stunt_id": stunt_id, "position": position},
             )
-            return [_item(r) for r in await _queue_rows(conn, event_id)]
+            result = [_item(r) for r in await _queue_rows(conn, event_id)]
+    await _publish_live(pool, event_id)
+    return result
 
 
 async def remove_stunt(pool: asyncpg.Pool, actor_id: int, event_id: int, stunt_id: int) -> list:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_permission(conn, actor_id, "CONTROL_LIVE")
+            await require_event_permission(conn, actor_id, event_id, "CONTROL_LIVE")
             await _ensure_event(conn, event_id)
             rows = [r["stunt_id"] for r in await _queue_rows(conn, event_id)]
             if stunt_id not in rows:
@@ -109,4 +124,6 @@ async def remove_stunt(pool: asyncpg.Pool, actor_id: int, event_id: int, stunt_i
                 user_id=actor_id, entity_type="event", entity_id=str(event_id),
                 new_values={"stunt_id": stunt_id},
             )
-            return [_item(r) for r in await _queue_rows(conn, event_id)]
+            result = [_item(r) for r in await _queue_rows(conn, event_id)]
+    await _publish_live(pool, event_id)
+    return result

@@ -17,14 +17,13 @@ import pytest_asyncio
 from fastapi.testclient import TestClient
 
 from core.config import settings
+
+# ⚠️ ต้อง set ENV=test ก่อน import main (auth_router guard `test-session` + hub in-memory fallback)
+settings.ENV = "test"
+
 from core.init_db import init_db
 from main import app
-from services.auth_service import hash_password
 
-# ไฟล์ credentials ของ seed users — ชี้ไป temp dir (กันเขียนทับไฟล์จริงตอนเทส)
-settings.SEED_CREDENTIALS_FILE = os.path.join(
-    tempfile.mkdtemp(prefix="pixel_seed_test_"), "seed_credentials.txt"
-)
 # media ลง temp dir — กันเขียนลง /data/media ของ container
 settings.MEDIA_STORAGE_DIR = tempfile.mkdtemp(prefix="pixel_media_test_")
 # export ลง temp dir — กันเขียนลง /data/exports ของ container
@@ -116,11 +115,30 @@ def client(test_db_url):
 
 # ── factories / helpers ────────────────────────────────────────────
 
-async def _create_user(pool, username, password="secret123", role="admin", display_name="T"):
+_PVID = [10_000_000]
+
+
+def _next_pvid() -> int:
+    _PVID[0] += 1
+    return _PVID[0]
+
+
+async def _create_user(pool, username, role="admin", display_name="T", student_code=None, pirivoice_user_id=None):
     async with pool.acquire() as conn:
         return await conn.fetchval(
-            "INSERT INTO users (username, password_hash, display_name, role) VALUES ($1,$2,$3,$4) RETURNING id",
-            username, hash_password(password), display_name, role,
+            "INSERT INTO users (username, display_name, role, pirivoice_user_id, student_code)"
+            " VALUES ($1,$2,$3,$4,$5) RETURNING id",
+            username, display_name, role, pirivoice_user_id or _next_pvid(), student_code,
+        )
+
+
+async def _add_member(pool, event_id, user_id, role="staff"):
+    """เพิ่ม user เข้า event_members ตรง ๆ (ใช้แทน members endpoint ที่ต้องยิง PIRIvoice)."""
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO event_members (event_id, user_id, role) VALUES ($1,$2,$3)"
+            " ON CONFLICT (event_id, user_id) DO NOTHING",
+            event_id, user_id, role,
         )
 
 
@@ -128,31 +146,39 @@ def _auth(token):
     return {"Authorization": f"Bearer {token}"}
 
 
-async def _login(client, username, password="secret123"):
-    res = client.post("/api/v1/auth/login", json={"username": username, "password": password})
+async def _login(client, user_id):
+    """mint token ผ่าน /auth/test-session (ENV=test เท่านั้น)."""
+    res = client.post("/api/v1/auth/test-session", json={"user_id": user_id})
     assert res.status_code == 200, res.text
     return res.json()["access_token"]
 
 
 @pytest_asyncio.fixture
 async def admin(db_pool, client):
-    uid = await _create_user(db_pool, "admin", "secret123", "admin", "Admin")
-    token = await _login(client, "admin")
+    uid = await _create_user(db_pool, "admin", "admin", "Admin")
+    token = await _login(client, uid)
     return {"id": uid, "username": "admin", "token": token}
 
 
 @pytest_asyncio.fixture
 async def designer(db_pool, client):
-    uid = await _create_user(db_pool, "designer", "secret123", "designer", "Designer")
-    token = await _login(client, "designer")
+    uid = await _create_user(db_pool, "designer", "designer", "Designer")
+    token = await _login(client, uid)
     return {"id": uid, "username": "designer", "token": token}
 
 
 @pytest_asyncio.fixture
 async def staff(db_pool, client):
-    uid = await _create_user(db_pool, "staff", "secret123", "staff", "Staff")
-    token = await _login(client, "staff")
+    uid = await _create_user(db_pool, "staff", "staff", "Staff")
+    token = await _login(client, uid)
     return {"id": uid, "username": "staff", "token": token}
+
+
+@pytest_asyncio.fixture
+async def student(db_pool, client):
+    uid = await _create_user(db_pool, "student", "student", "Student", student_code="10001")
+    token = await _login(client, uid)
+    return {"id": uid, "username": "student", "token": token, "student_code": "10001"}
 
 
 @pytest_asyncio.fixture

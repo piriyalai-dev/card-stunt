@@ -9,9 +9,6 @@ from core.config import settings
 
 bearer_auth = HTTPBearer(auto_error=False)
 
-# เส้นทางที่ยังใช้ได้แม้ `must_change_password` ยังจริง (ต้องยอมให้เรียกเพื่อเปลี่ยนรหัส)
-_PASSWORD_CHANGE_ALLOWED = {"/api/v1/auth/me", "/api/v1/auth/change-password"}
-
 
 async def get_db_pool(request: Request) -> asyncpg.Pool:
     return request.app.state.db_pool
@@ -25,9 +22,7 @@ async def get_current_user(
     """JWT Bearer → {"user_id", "must_change_password"} · revalidate ว่า user ยัง active อยู่.
 
     - token หมดอายุ/ไม่ถูกต้อง → 401
-    - user ถูกลบ (soft delete) → 401 (token เก่าใช้ต่อไม่ได้ — กัน token อายุ 30 วันหลุด)
-    - `must_change_password` ยังจริง → 403 ยกเว้น `/auth/me` + `/auth/change-password`
-      (บังคับเปลี่ยนรหัสฝั่ง server ไม่ใช่แค่ฝั่ง frontend)
+    - user ถูกลบ (soft delete) → 401 (token เก่าใช้ต่อไม่ได้)
     """
     if not auth:
         raise HTTPException(status_code=401, detail="Not authenticated: Bearer Token required")
@@ -46,15 +41,11 @@ async def get_current_user(
 
     pool = request.app.state.db_pool
     row = await pool.fetchrow(
-        "SELECT must_change_password, token_version FROM users WHERE id = $1 AND deleted_at IS NULL",
+        "SELECT token_version FROM users WHERE id = $1 AND deleted_at IS NULL",
         int(user_id),
     )
-    # row None = user ถูกลบ · ver ไม่ตรง = session ถูกเพิกถอน (เปลี่ยนรหัส/logout-all)
+    # row None = user ถูกลบ · ver ไม่ตรง = session ถูกเพิกถอน
     if row is None or int(row["token_version"]) != int(ver):
         raise HTTPException(status_code=401, detail="Invalid or expired token")
 
-    must_change = bool(row["must_change_password"])
-    if must_change and request.url.path not in _PASSWORD_CHANGE_ALLOWED:
-        raise HTTPException(status_code=403, detail="ต้องเปลี่ยนรหัสผ่านก่อนใช้งาน")
-
-    return {"user_id": int(user_id), "must_change_password": must_change}
+    return {"user_id": int(user_id), "must_change_password": False}

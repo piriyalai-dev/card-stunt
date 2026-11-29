@@ -37,7 +37,7 @@ async def test_body_size_limit_returns_413(client):
     original = settings.MAX_REQUEST_BODY_MB
     settings.MAX_REQUEST_BODY_MB = 0  # reject ทุก body ที่ไม่ว่าง
     try:
-        res = client.post("/api/v1/auth/login", json={"username": "a", "password": "b"})
+        res = client.post("/api/v1/events", json={"name": "a"})
         assert res.status_code == 413
     finally:
         settings.MAX_REQUEST_BODY_MB = original

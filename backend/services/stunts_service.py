@@ -7,7 +7,7 @@ from core.config import settings
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.logger import AuditLogger
 from core.ratelimit import check_rate_limit
-from core.rbac import require_permission
+from core.rbac import require_event_permission
 
 STUNT_COLS = (
     "id, event_id, stand_id, side, code, title, section, notes, order_index,"
@@ -65,7 +65,7 @@ async def get_stunt(pool: asyncpg.Pool, stunt_id: int):
 async def create_stunt(pool: asyncpg.Pool, actor_id: int, event_id: int, data: dict) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_permission(conn, actor_id, "MANAGE_STUNTS")
+            await require_event_permission(conn, actor_id, event_id, "MANAGE_STUNTS")
             stand_id = data.get("stand_id")
             if not stand_id:
                 stand_id = await conn.fetchval(
@@ -110,12 +110,12 @@ async def create_stunt(pool: asyncpg.Pool, actor_id: int, event_id: int, data: d
 async def update_stunt(pool: asyncpg.Pool, actor_id: int, stunt_id: int, data: dict) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_permission(conn, actor_id, "MANAGE_STUNTS")
             row = await conn.fetchrow(
                 f"SELECT {STUNT_COLS} FROM stunts WHERE id = $1 AND deleted_at IS NULL", stunt_id,
             )
             if not row:
                 raise NotFoundError("ไม่พบ stunt")
+            await require_event_permission(conn, actor_id, row["event_id"], "MANAGE_STUNTS")
             sets, params = [], []
             for col in ("code", "title", "section", "notes", "order_index", "status", "side"):
                 if data.get(col) is not None:
@@ -143,12 +143,12 @@ async def update_stunt(pool: asyncpg.Pool, actor_id: int, stunt_id: int, data: d
 async def delete_stunt(pool: asyncpg.Pool, actor_id: int, stunt_id: int) -> None:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_permission(conn, actor_id, "MANAGE_STUNTS")
             row = await conn.fetchrow(
                 "SELECT id, event_id FROM stunts WHERE id = $1 AND deleted_at IS NULL", stunt_id,
             )
             if not row:
                 raise NotFoundError("ไม่พบ stunt")
+            await require_event_permission(conn, actor_id, row["event_id"], "MANAGE_STUNTS")
             from services.events_service import _bump_version
             await _bump_version(conn, row["event_id"])
             await conn.execute("UPDATE stunts SET deleted_at = NOW() WHERE id = $1", stunt_id)
@@ -164,7 +164,7 @@ async def delete_stunt(pool: asyncpg.Pool, actor_id: int, stunt_id: int) -> None
 async def reorder_stunts(pool: asyncpg.Pool, actor_id: int, event_id: int, order: list) -> None:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_permission(conn, actor_id, "MANAGE_STUNTS")
+            await require_event_permission(conn, actor_id, event_id, "MANAGE_STUNTS")
             existing = {
                 r["id"] for r in await conn.fetch(
                     "SELECT id FROM stunts WHERE event_id = $1 AND deleted_at IS NULL", event_id,
@@ -187,7 +187,6 @@ async def update_grid(pool: asyncpg.Pool, actor_id: int, stunt_id: int, data: di
     """ตรวจ + บันทึก grid ใหม่ + snapshot revision (ใน transaction เดียว)."""
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_permission(conn, actor_id, "MANAGE_STUNTS")
             # fetch พร้อม grid_data เดิม (STUNT_COLS ไม่มี grid_data — ต้องดึงแยกสำหรับ snapshot)
             row = await conn.fetchrow(
                 "SELECT id, event_id, side, grid_width, grid_height, grid_data"
@@ -195,6 +194,7 @@ async def update_grid(pool: asyncpg.Pool, actor_id: int, stunt_id: int, data: di
             )
             if not row:
                 raise NotFoundError("ไม่พบ stunt")
+            await require_event_permission(conn, actor_id, row["event_id"], "MANAGE_STUNTS")
 
             # palette มาจาก event ตาม side ของฉาก (ชุดสีระดับงาน)
             if row["side"] == "A":
@@ -306,7 +306,6 @@ async def list_revisions(pool: asyncpg.Pool, stunt_id: int) -> list:
 async def restore_revision(pool: asyncpg.Pool, actor_id: int, stunt_id: int, revision_id: int) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_permission(conn, actor_id, "MANAGE_REVISIONS")
             # fetch พร้อม grid_data เดิม (STUNT_COLS ไม่มี grid_data — ต้องดึงแยกสำหรับ snapshot)
             stunt = await conn.fetchrow(
                 "SELECT id, event_id, side, grid_width, grid_height, grid_data"
@@ -314,6 +313,7 @@ async def restore_revision(pool: asyncpg.Pool, actor_id: int, stunt_id: int, rev
             )
             if not stunt:
                 raise NotFoundError("ไม่พบ stunt")
+            await require_event_permission(conn, actor_id, stunt["event_id"], "MANAGE_REVISIONS")
             rev = await conn.fetchrow(
                 "SELECT * FROM stunt_revisions WHERE id = $1 AND stunt_id = $2", revision_id, stunt_id,
             )
@@ -344,7 +344,7 @@ async def upload_reference(pool: asyncpg.Pool, actor_id: int, stunt_id: int, con
     paths = await media.save_reference(stunt_id, content, filename)
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_permission(conn, actor_id, "MANAGE_STUNTS")
+            await require_event_permission(conn, actor_id, stunt["event_id"], "MANAGE_STUNTS")
             from services.events_service import _bump_version
             await _bump_version(conn, stunt["event_id"])
             await conn.execute(

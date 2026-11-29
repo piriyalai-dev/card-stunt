@@ -62,9 +62,14 @@ async def test_queue_insert_and_remove(client, admin, event_row, stand_row):
 
 
 @pytest.mark.asyncio
-async def test_queue_rbac(client, admin, designer, staff, event_row, stand_row):
+async def test_queue_rbac(client, admin, designer, staff, event_row, stand_row, db_pool):
     ids = await _stunts(client, admin, event_row, ["S0", "S1"])
-    # staff (CONTROL_LIVE) ทำได้
+    async with db_pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO event_members (event_id, user_id, role) VALUES ($1,$2,'staff') ON CONFLICT DO NOTHING",
+            event_row["id"], staff["id"],
+        )
+    # staff (CONTROL_LIVE + member) ทำได้
     assert client.put(f"/api/v1/events/{event_row['id']}/queue",
                       json={"order": ids}, headers=AUTH(staff["token"])).status_code == 200
     # designer (ไม่มี CONTROL_LIVE) ทำไม่ได้

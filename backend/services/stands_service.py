@@ -8,7 +8,7 @@ from core.grid import (
     StandGeometry, crop_or_pad_grid, normalize_blocked, validate_blocked_seats, validate_geometry,
 )
 from core.logger import AuditLogger
-from core.rbac import require_permission
+from core.rbac import require_event_permission
 
 
 def _geometry(row) -> StandGeometry:
@@ -57,7 +57,7 @@ async def create_stand(pool: asyncpg.Pool, actor_id: int, event_id: int, data: d
 
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_permission(conn, actor_id, "MANAGE_STANDS")
+            await require_event_permission(conn, actor_id, event_id, "MANAGE_STANDS")
             from services.events_service import _bump_version
             await _bump_version(conn, event_id)
             try:
@@ -86,12 +86,12 @@ async def create_stand(pool: asyncpg.Pool, actor_id: int, event_id: int, data: d
 async def update_stand(pool: asyncpg.Pool, actor_id: int, stand_id: int, data: dict) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_permission(conn, actor_id, "MANAGE_STANDS")
             row = await conn.fetchrow(
                 "SELECT * FROM stands WHERE id = $1 AND deleted_at IS NULL", stand_id,
             )
             if not row:
                 raise NotFoundError("ไม่พบ stand")
+            await require_event_permission(conn, actor_id, row["event_id"], "MANAGE_STANDS")
             sets, params = [], []
             for col in ("name", "seat_aspect_ratio", "row_direction", "col_direction",
                         "row_label_style", "col_label_style", "row_label_prefix", "col_label_prefix"):
@@ -114,12 +114,12 @@ async def update_stand(pool: asyncpg.Pool, actor_id: int, stand_id: int, data: d
 async def resize_stand(pool: asyncpg.Pool, actor_id: int, stand_id: int, data: dict) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_permission(conn, actor_id, "MANAGE_STANDS")
             row = await conn.fetchrow(
                 "SELECT * FROM stands WHERE id = $1 AND deleted_at IS NULL", stand_id,
             )
             if not row:
                 raise NotFoundError("ไม่พบ stand")
+            await require_event_permission(conn, actor_id, row["event_id"], "MANAGE_STANDS")
             old_g = _geometry(row)
             new_g = StandGeometry(
                 rows=data["rows"], cols=data["cols"],
@@ -172,12 +172,12 @@ async def resize_stand(pool: asyncpg.Pool, actor_id: int, stand_id: int, data: d
 async def set_blocked(pool: asyncpg.Pool, actor_id: int, stand_id: int, blocked: list) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_permission(conn, actor_id, "MANAGE_STANDS")
             row = await conn.fetchrow(
                 "SELECT * FROM stands WHERE id = $1 AND deleted_at IS NULL", stand_id,
             )
             if not row:
                 raise NotFoundError("ไม่พบ stand")
+            await require_event_permission(conn, actor_id, row["event_id"], "MANAGE_STANDS")
             g = _geometry(row)
             validate_blocked_seats(blocked, g)
             # กัน blocked ทับ roster ที่มีคนนั่ง

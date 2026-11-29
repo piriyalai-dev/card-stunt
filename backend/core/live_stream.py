@@ -1,14 +1,16 @@
 """
-📡 Live Sync hub — Postgres `LISTEN/NOTIFY` → SSE (design §4: channel `pixelstand_live`)
+📡 Live Sync hub — Redis Pub/Sub (multiplexed) → SSE
 
-ลอกแบบ prsc_portal/services/notification_stream.py แต่ keyed ด้วย `event_slug` (public
-viewer ไม่ต้อง login) แทน user_id — สถาปัตยกรรมเหมือนกันเป๊ะ:
-
-- 1 connection ต่อโปรเซส (ไม่ใช่ต่อ viewer) — LISTEN ตัวเดียว fan-out ในหน่วยความจำ
-- connection ของ listener **ต้องไม่มาจาก pool** → `asyncpg.connect()` ตรง ๆ
-- event เป็น "สัญญาณ" ไม่ใช่ข้อมูล (`Queue(maxsize=1)` + ทิ้งเมื่อเต็ม) — client ไปอ่าน
-  สถานะจริงจาก DB ทุกครั้งที่ถูก poke
+Multi-Replica Load Balancing:
+- **1 PSUBSCRIBE connection ต่อ replica** (`pixelstand:live:*`) — ไม่ใช่ 1 connection ต่อนักเรียน
+  (300 คนจะทำให้ Redis connection เต็ม) — รับ message จากทุก event แล้ว fan-out ไปยัง
+  `asyncio.Queue` ของ SSE clients ที่เกาะอยู่บน replica นั้น (1 queue ต่อ client)
+- Staff กดเปลี่ยนฉาก (`live_service.advance`) → `PUBLISH pixelstand:live:{event_id} <json>`
+  payload มีเฉพาะ `{current_stunt_id, current_index, total, published_version, is_active}`
+  (ห้ามส่ง stunt_ids/event_id)
+- queue เป็น "ข้อมูลจริง" ไม่ใช่แค่ signal (`maxsize=1` + ทิ้งเมื่อเต็ม)
 - `_supervise()` ต่อใหม่พร้อม backoff 1→30 วิ — กันความล้มเหลวแบบเงียบ
+- in-memory fallback เฉพาะเมื่อ `ENV == "test"` และ `REDIS_URL == ""`
 """
 from __future__ import annotations
 
@@ -16,7 +18,7 @@ import asyncio
 import json
 import logging
 
-import asyncpg
+import redis.asyncio as aioredis
 
 from core.config import settings
 
@@ -32,37 +34,38 @@ class StreamAtCapacity(RuntimeError):
 
 
 class LiveHub:
-    """ทะเบียนผู้รับ SSE (keyed ด้วย event slug) + connection LISTEN ตัวเดียว."""
+    """ทะเบียนผู้รับ SSE (keyed ด้วย event_id) + PSUBSCRIBE 1 connection ต่อ replica."""
 
-    def __init__(self, *, channel: str | None = None, max_subscribers: int | None = None) -> None:
-        self._channel = channel or settings.NOTIFY_CHANNEL
+    def __init__(self, *, channel_prefix: str | None = None, max_subscribers: int | None = None) -> None:
+        self._channel_prefix = channel_prefix or settings.REDIS_LIVE_CHANNEL_PREFIX
         self._max_subscribers = max_subscribers or settings.STREAM_MAX_SUBSCRIBERS
-        self._subscribers: dict[str, set[asyncio.Queue]] = {}
-        self._conn: asyncpg.Connection | None = None
+        self._subscribers: dict[int, set[asyncio.Queue]] = {}
         self._supervisor: asyncio.Task | None = None
-        self._dsn: str | None = None
         self._stopping = False
-        self._conn_lost: asyncio.Event | None = None
+        self._publish_conn: aioredis.Redis | None = None
         self._stale_dropped = 0
+
+    # ── mode ───────────────────────────────────────────────────────
+    @property
+    def _use_memory(self) -> bool:
+        return settings.ENV == "test" and not settings.REDIS_URL
 
     @property
     def subscriber_count(self) -> int:
         return len(self._subscribers)
 
-    @property
-    def is_connected(self) -> bool:
-        return self._conn is not None and not self._conn.is_closed()
-
-    async def start(self, dsn: str) -> None:
+    # ── lifecycle ──────────────────────────────────────────────────
+    async def start(self) -> None:
         """เริ่ม supervisor — ไม่ raise ถ้าต่อไม่ได้ (live sync เป็นของที่ทำให้เร็วขึ้น)."""
         if self._supervisor is not None:
             return
-        self._dsn = dsn
         self._stopping = False
-        self._conn_lost = asyncio.Event()
+        if self._use_memory:
+            logger.info("📡 live stream: in-memory mode (ENV=test, no REDIS_URL)")
+            return
         self._supervisor = asyncio.create_task(self._supervise(), name="live-stream-supervisor")
         self._supervisor.add_done_callback(self._on_supervisor_done)
-        logger.info("📡 live stream: supervisor started (channel=%s)", self._channel)
+        logger.info("📡 live stream: supervisor started (prefix=%s)", self._channel_prefix)
 
     @staticmethod
     def _on_supervisor_done(task) -> None:
@@ -74,8 +77,6 @@ class LiveHub:
 
     async def stop(self) -> None:
         self._stopping = True
-        if self._conn_lost is not None:
-            self._conn_lost.set()
         if self._supervisor is not None:
             self._supervisor.cancel()
             try:
@@ -85,100 +86,127 @@ class LiveHub:
             except Exception:  # noqa: BLE001
                 logger.debug("📡 supervisor จบด้วย exception", exc_info=True)
             self._supervisor = None
-        await self._close_conn()
+        await self._close_publish_conn()
         self._subscribers.clear()
         logger.info("📡 live stream: stopped")
 
-    def at_capacity(self, slug: str) -> bool:
-        if slug in self._subscribers:
+    # ── subscribe / unsubscribe ────────────────────────────────────
+    def at_capacity(self, event_id: int) -> bool:
+        event_id = int(event_id)
+        if event_id in self._subscribers:
             return False
         return len(self._subscribers) >= self._max_subscribers
 
-    def subscribe(self, slug: str) -> asyncio.Queue:
-        queues = self._subscribers.get(slug)
+    def subscribe(self, event_id: int) -> asyncio.Queue:
+        event_id = int(event_id)
+        queues = self._subscribers.get(event_id)
         if queues is None:
             if len(self._subscribers) >= self._max_subscribers:
                 logger.warning("📡 live stream: ถึงเพดานผู้ฟัง (%d)", self._max_subscribers)
                 raise StreamAtCapacity(f"เปิด stream พร้อมกันเกินเพดาน ({self._max_subscribers})")
             queues = set()
-            self._subscribers[slug] = queues
+            self._subscribers[event_id] = queues
         q: asyncio.Queue = asyncio.Queue(maxsize=_QUEUE_MAXSIZE)
         queues.add(q)
         return q
 
-    def unsubscribe(self, slug: str, q: asyncio.Queue) -> None:
-        queues = self._subscribers.get(slug)
+    def unsubscribe(self, event_id: int, q: asyncio.Queue) -> None:
+        queues = self._subscribers.get(int(event_id))
         if not queues:
             return
         queues.discard(q)
         if not queues:
-            self._subscribers.pop(slug, None)
+            self._subscribers.pop(int(event_id), None)
 
-    def _publish(self, slug: str) -> None:
-        for q in self._subscribers.get(slug, ()):
+    # ── fan-out ────────────────────────────────────────────────────
+    def _fanout(self, event_id: int, payload: dict) -> None:
+        for q in self._subscribers.get(int(event_id), ()):
             try:
-                q.put_nowait(None)
+                q.put_nowait(payload)
             except asyncio.QueueFull:
                 self._stale_dropped += 1
 
-    async def _on_notify(self, _conn, _pid, _channel, payload: str) -> None:
+    async def publish(self, event_id: int, payload: dict) -> None:
+        """PUBLISH payload ไปยังทุก replica (รวมตัวเอง) · in-memory = fan-out ตรง ๆ."""
+        event_id = int(event_id)
+        if self._use_memory:
+            self._fanout(event_id, payload)
+            return
+        if self._supervisor is None:
+            return
         try:
-            data = json.loads(payload)
-            slug = data.get("slug")
-            if not isinstance(slug, str) or not slug:
-                logger.warning("📡 payload ไม่มี slug: %r", payload[:120])
-                return
-            self._publish(slug)
-        except Exception:  # noqa: BLE001 — ห้าม raise ใน callback
-            logger.exception("📡 ประมวลผล NOTIFY ไม่สำเร็จ (payload=%r)", payload[:120])
+            conn = await self._get_publish_conn()
+            await conn.publish(
+                f"{self._channel_prefix}:{event_id}",
+                json.dumps(payload, ensure_ascii=False, default=str),
+            )
+        except Exception:  # noqa: BLE001 — live sync ไม่ควรทำให้ advance ล้ม
+            logger.exception("📡 publish ไป Redis ไม่สำเร็จ (event_id=%s)", event_id)
 
-    async def _open_conn(self) -> None:
-        conn = await asyncpg.connect(self._dsn)
-        conn.add_termination_listener(lambda _c: self._conn_lost.set())
-        await conn.add_listener(self._channel, self._on_notify)
-        self._conn = conn
-        logger.info("📡 live stream: LISTEN %s พร้อมใช้งาน", self._channel)
+    # ── Redis connections ──────────────────────────────────────────
+    async def _get_publish_conn(self) -> aioredis.Redis:
+        if self._publish_conn is None:
+            self._publish_conn = aioredis.from_url(settings.REDIS_URL)
+        return self._publish_conn
 
-    async def _close_conn(self) -> None:
-        conn, self._conn = self._conn, None
+    async def _close_publish_conn(self) -> None:
+        conn, self._publish_conn = self._publish_conn, None
         if conn is None:
             return
         try:
-            if not conn.is_closed():
-                await conn.remove_listener(self._channel, self._on_notify)
-                await conn.close()
+            await conn.aclose()
         except Exception:  # noqa: BLE001
-            logger.debug("📡 ปิด connection listener ไม่สำเร็จ", exc_info=True)
+            logger.debug("📡 ปิด publish connection ไม่สำเร็จ", exc_info=True)
+
+    def _on_pmessage(self, message: dict) -> None:
+        try:
+            channel = message.get("channel")
+            data = message.get("data")
+            if isinstance(channel, bytes):
+                channel = channel.decode()
+            if isinstance(data, bytes):
+                data = data.decode()
+            event_id = int(str(channel).rsplit(":", 1)[-1])
+            payload = json.loads(data)
+            self._fanout(event_id, payload)
+        except Exception:  # noqa: BLE001 — ห้าม raise ใน callback
+            logger.exception("📡 ประมวลผล pmessage ไม่สำเร็จ (%r)", message)
+
+    async def _listen_loop(self) -> None:
+        r = aioredis.from_url(settings.REDIS_URL)
+        pubsub = r.pubsub()
+        try:
+            await pubsub.psubscribe(f"{self._channel_prefix}:*")
+            logger.info("📡 live stream: PSUBSCRIBE %s:* พร้อม", self._channel_prefix)
+            async for message in pubsub.listen():
+                if self._stopping:
+                    break
+                if message.get("type") != "pmessage":
+                    continue
+                self._on_pmessage(message)
+        finally:
+            try:
+                await pubsub.aclose()
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                await r.aclose()
+            except Exception:  # noqa: BLE001
+                pass
 
     async def _supervise(self) -> None:
-        lost = self._conn_lost
-        assert lost is not None, "start() ต้องถูกเรียกก่อน _supervise()"
         delay = _RECONNECT_MIN
         while not self._stopping:
-            if not self.is_connected:
-                lost.clear()
-                try:
-                    await self._open_conn()
-                    delay = _RECONNECT_MIN
-                except asyncio.CancelledError:
-                    raise
-                except Exception as e:  # noqa: BLE001
-                    logger.error("📡 ต่อ LISTEN ไม่สำเร็จ (ลองใหม่ %.0f วิ): %s", delay, e)
-                    await self._sleep_or_stop(lost, delay)
-                    delay = min(delay * 2, _RECONNECT_MAX)
-                    continue
-            await lost.wait()
+            try:
+                await self._listen_loop()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # noqa: BLE001
+                logger.error("📡 PSUBSCRIBE หลุด (ลองใหม่ %.0f วิ): %s", delay, e)
             if self._stopping:
                 return
-            lost.clear()
-            logger.warning("📡 connection listener หลุด — ต่อใหม่")
-            await self._close_conn()
-
-    async def _sleep_or_stop(self, lost: asyncio.Event, seconds: float) -> None:
-        try:
-            await asyncio.wait_for(lost.wait(), timeout=seconds)
-        except asyncio.TimeoutError:
-            pass
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, _RECONNECT_MAX)
 
 
 # singleton ระดับโมดูล — main.py start/stop (เทสต์สร้าง instance ใหม่เองได้)

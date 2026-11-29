@@ -20,9 +20,6 @@ async def upgrade(conn) -> None:
     await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS student_code VARCHAR(32)")
     await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS classroom TEXT")
     await conn.execute(
-        "ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_provider TEXT NOT NULL DEFAULT 'local'"
-    )
-    await conn.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS uq_users_pirivoice_user_id"
         " ON users(pirivoice_user_id) WHERE pirivoice_user_id IS NOT NULL"
     )
@@ -42,28 +39,25 @@ async def upgrade(conn) -> None:
     """)
     await conn.execute("ALTER TABLE users ALTER COLUMN role SET DEFAULT 'student'")
 
+    # auth_provider + password_hash เป็น legacy — บน schema ใหม่ init_db ตัดไปแล้ว (ดู 008)
+    #  ⇒ guard ด้วยการมีอยู่ของคอลัมน์ password_hash (รันเฉพาะ DB เดิมที่ยังมี password)
     await conn.execute("""
         DO $$
         BEGIN
-          IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_users_auth_provider') THEN
-            ALTER TABLE users ADD CONSTRAINT chk_users_auth_provider
-              CHECK (auth_provider IN ('local','pirivoice'));
-          END IF;
-        END $$;
-    """)
-
-    # password_hash ยอม NULL (บัญชี SSO ไม่มี password)
-    await conn.execute("ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL")
-
-    # DB-enforce: local ต้องมี password · pirivoice ต้องไม่มี
-    await conn.execute("""
-        DO $$
-        BEGIN
-          IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_users_password_auth') THEN
-            ALTER TABLE users ADD CONSTRAINT chk_users_password_auth CHECK (
-              (auth_provider = 'local' AND password_hash IS NOT NULL) OR
-              (auth_provider = 'pirivoice' AND password_hash IS NULL)
-            );
+          IF EXISTS (SELECT 1 FROM information_schema.columns
+                     WHERE table_name = 'users' AND column_name = 'password_hash') THEN
+            ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_provider TEXT NOT NULL DEFAULT 'local';
+            ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL;
+            IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_users_auth_provider') THEN
+              ALTER TABLE users ADD CONSTRAINT chk_users_auth_provider
+                CHECK (auth_provider IN ('local','pirivoice'));
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_users_password_auth') THEN
+              ALTER TABLE users ADD CONSTRAINT chk_users_password_auth CHECK (
+                (auth_provider = 'local' AND password_hash IS NOT NULL) OR
+                (auth_provider = 'pirivoice' AND password_hash IS NULL)
+              );
+            END IF;
           END IF;
         END $$;
     """)

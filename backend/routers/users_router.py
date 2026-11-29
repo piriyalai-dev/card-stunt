@@ -1,8 +1,7 @@
 import asyncpg
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 
 from core.dependencies import get_current_user, get_db_pool
-from core.exceptions import ForbiddenError, NotFoundError, ConflictError, ValidationError
 from models.user_schemas import UserCreate, UserUpdate, UserOut
 from services import users_service
 from routers._common import map_err, ensure_user
@@ -19,11 +18,16 @@ async def list_users(user_ctx: dict = Depends(get_current_user), pool: asyncpg.P
         raise map_err(e)
 
 
-@router.post("", response_model=UserOut)
-async def create_user(req: UserCreate, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
+@router.post("/from-pirivoice", response_model=UserOut)
+async def provision_from_pirivoice(
+    req: UserCreate,
+    user_ctx: dict = Depends(get_current_user),
+    pool: asyncpg.Pool = Depends(get_db_pool),
+):
+    """Pre-provision user จาก PIRIvoice (verify ตัวตนจริงก่อน upsert) — แทนการสร้างด้วย username/password."""
     uid = ensure_user(user_ctx)
     try:
-        return await users_service.create_user(pool, uid, req.model_dump())
+        return await users_service.provision_from_pirivoice(pool, uid, req.pirivoice_user_id, req.role)
     except Exception as e:
         raise map_err(e)
 

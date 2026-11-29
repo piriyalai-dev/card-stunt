@@ -1,17 +1,30 @@
 import asyncpg
-from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, UploadFile, HTTPException
+from pydantic import BaseModel, Field
 
 from core.dependencies import get_current_user, get_db_pool
+from core.exceptions import SeatConflictError
 from models.event_schemas import EventCreate, EventUpdate, EventOut, DuplicateRequest
 from models.stand_schemas import StandCreate, StandUpdate, StandOut
 from models.palette_schemas import PaletteCreate, PaletteOut
 from models.stunt_schemas import StuntCreate, StuntOut, ReorderRequest
 from models.roster_schemas import RosterCreate, RosterOut
 from models.export_schemas import ExportCreate, ExportOut
-from services import events_service, stands_service, palettes_service, stunts_service, rosters_service, exports_service
+from services import events_service, stands_service, palettes_service, stunts_service, rosters_service, exports_service, event_members_service
 from routers._common import map_err, ensure_user, require_event_view
 
 router = APIRouter(prefix="/events", tags=["Events"])
+
+
+class MemberCreate(BaseModel):
+    pirivoice_user_id: int = Field(..., description="pirivoice_user_id ของผู้ใช้ใน PIRIvoice")
+    role: str = Field(..., pattern="^(designer|staff)$")
+
+
+class SeatAssignRequest(BaseModel):
+    pirivoice_user_id: int = Field(..., description="pirivoice_user_id ของนักเรียน")
+    conflict_mode: str = Field("reject", pattern="^(reject|move|swap)$")
+    note: str | None = None
 
 
 @router.get("", response_model=list[EventOut])
@@ -75,6 +88,36 @@ async def publish_event(event_id: int, user_ctx: dict = Depends(get_current_user
     uid = ensure_user(user_ctx)
     try:
         return await events_service.publish_event(pool, uid, event_id)
+    except Exception as e:
+        raise map_err(e)
+
+
+# ── event members (designer/staff ประจำ Event) ─────────────────────
+
+@router.get("/{event_id}/members")
+async def list_members(event_id: int, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
+    uid = ensure_user(user_ctx)
+    try:
+        return await event_members_service.list_members(pool, uid, event_id)
+    except Exception as e:
+        raise map_err(e)
+
+
+@router.post("/{event_id}/members")
+async def add_member(event_id: int, req: MemberCreate, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
+    uid = ensure_user(user_ctx)
+    try:
+        return await event_members_service.add_member(pool, uid, event_id, req.pirivoice_user_id, req.role)
+    except Exception as e:
+        raise map_err(e)
+
+
+@router.delete("/{event_id}/members/{user_id}", response_model=dict)
+async def remove_member(event_id: int, user_id: int, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
+    uid = ensure_user(user_ctx)
+    try:
+        await event_members_service.remove_member(pool, uid, event_id, user_id)
+        return {"status": "ok"}
     except Exception as e:
         raise map_err(e)
 
@@ -177,6 +220,52 @@ async def import_roster(event_id: int, stand_id: int = Form(...), file: UploadFi
     content = await file.read()
     try:
         return await rosters_service.import_roster(pool, uid, event_id, stand_id, content, file.filename or "roster.csv")
+    except Exception as e:
+        raise map_err(e)
+
+
+# ── Staff Row Seat Manager (จัดที่นั่งรายแถว) ───────────────────────
+
+@router.get("/{event_id}/stands/{stand_id}/rows-summary")
+async def rows_summary(event_id: int, stand_id: int, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
+    uid = ensure_user(user_ctx)
+    try:
+        return await rosters_service.rows_summary(pool, uid, event_id, stand_id)
+    except Exception as e:
+        raise map_err(e)
+
+
+@router.get("/{event_id}/stands/{stand_id}/rows/{row_index}")
+async def row_seats(event_id: int, stand_id: int, row_index: int, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
+    uid = ensure_user(user_ctx)
+    try:
+        return await rosters_service.row_seats(pool, uid, event_id, stand_id, row_index)
+    except Exception as e:
+        raise map_err(e)
+
+
+@router.put("/{event_id}/stands/{stand_id}/seats/{row_index}/{col_index}")
+async def assign_seat(event_id: int, stand_id: int, row_index: int, col_index: int, req: SeatAssignRequest,
+                      user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
+    uid = ensure_user(user_ctx)
+    try:
+        return await rosters_service.assign_seat(
+            pool, uid, event_id, stand_id, row_index, col_index,
+            req.pirivoice_user_id, req.conflict_mode, req.note,
+        )
+    except SeatConflictError as e:
+        raise HTTPException(status_code=409, detail={"code": "STUDENT_ALREADY_ASSIGNED", "conflict_seat": e.conflict_seat})
+    except Exception as e:
+        raise map_err(e)
+
+
+@router.delete("/{event_id}/stands/{stand_id}/seats/{row_index}/{col_index}", response_model=dict)
+async def unassign_seat(event_id: int, stand_id: int, row_index: int, col_index: int,
+                        user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
+    uid = ensure_user(user_ctx)
+    try:
+        await rosters_service.unassign_seat(pool, uid, event_id, stand_id, row_index, col_index)
+        return {"status": "ok"}
     except Exception as e:
         raise map_err(e)
 

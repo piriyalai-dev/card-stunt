@@ -41,6 +41,7 @@ services:
       - SECRET_KEY=test-secret
       - JWT_SECRET=test-jwt-secret
       - SUPER_ADMIN_ID=999999999999999
+      - ENV=test
       - MEDIA_STORAGE_DIR=/tmp/pixelstand_media
       - EXPORT_STORAGE_DIR=/tmp/pixelstand_exports
       - PYTHONPATH=/app
