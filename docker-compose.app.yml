@@ -67,6 +67,10 @@ services:
     environment:
       - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${ENV_NAME}_infra_db:5432/${POSTGRES_DB}
       - REDIS_URL=redis://${ENV_NAME}_infra_redis:6379/1
+      # 🖨️ Gotenberg (ใน infra stack) — ใช้เรนเดอร์ export "แผ่นโค้ด"
+      - GOTENBERG_URL=http://${ENV_NAME}_infra_gotenberg:3000
+      # origin สาธารณะของ viewer — ใช้สร้าง QR บนแผ่นโค้ด (ต้องเป็น URL สมบูรณ์)
+      - PUBLIC_WEB_ORIGIN=${PUBLIC_WEB_ORIGIN:-}
     volumes:
       - media_data:/data/media
       - export_data:/data/exports

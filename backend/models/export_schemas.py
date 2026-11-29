@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 
 
 class ExportCreate(BaseModel):
-    format: str = Field(..., pattern="^(pdf|csv|zip)$")
+    format: str = Field(..., pattern="^(pdf|csv|zip|sheet)$")
     scope: Literal["event", "stand"] = "event"
     stand_id: Optional[int] = None
 

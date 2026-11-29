@@ -18,3 +18,5 @@ python-multipart>=0.0.9
 openpyxl==3.1.5
 # ARQ export worker (job `generate_export`) — Phase 5
 arq==0.26.3
+# QR code (SVG inline) สำหรับ export "แผ่นโค้ด" (pure-Python ไม่มี native dep)
+segno==1.6.6

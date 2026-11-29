@@ -85,6 +85,7 @@ interface Draft {
   status: StuntStatus
   stand_id: number | null
   side: Side
+  is_main: boolean
 }
 
 const editorOpen = ref(false)
@@ -97,6 +98,7 @@ const draft = reactive<Draft>({
   status: 'draft',
   stand_id: null,
   side: 'A',
+  is_main: false,
 })
 const formError = ref('')
 
@@ -114,6 +116,7 @@ function openCreate() {
     status: 'draft',
     stand_id: stands.value[0]!.id,
     side: 'A' as Side,
+    is_main: false,
   })
   formError.value = ''
   editorOpen.value = true
@@ -129,6 +132,7 @@ function openEdit(stunt: StuntOut) {
     status: stunt.status,
     stand_id: stunt.stand_id,
     side: stunt.side,
+    is_main: stunt.is_main,
   })
   formError.value = ''
   editorOpen.value = true
@@ -152,6 +156,7 @@ async function saveDraft() {
         order_index: stunts.value.length,
         stand_id: draft.stand_id,
         side: draft.side,
+        is_main: draft.is_main,
       }
       await stuntsService.createStunt(event.value.id, body)
       message.value = 'สร้างฉากแล้ว'
@@ -163,6 +168,7 @@ async function saveDraft() {
         notes: draft.notes.trim(),
         status: draft.status,
         side: draft.side,
+        is_main: draft.is_main,
       })
       message.value = 'บันทึกฉากแล้ว'
     }
@@ -193,6 +199,7 @@ async function duplicateStunt(stunt: StuntOut) {
       order_index: stunt.order_index,
       stand_id: stunt.stand_id,
       side: stunt.side,
+      is_main: stunt.is_main,
     })
     createdId = created.id
     const size = stunt.grid_width * stunt.grid_height
@@ -439,6 +446,10 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
             <option value="B">ด้าน B</option>
           </select>
         </div>
+        <label class="flex items-center gap-2 self-end pb-2 text-sm">
+          <input v-model="draft.is_main" type="checkbox" class="h-4 w-4" />
+          โค้ดหลัก (ปริ้นท์ลงแผ่น)
+        </label>
         <div v-if="draft.id !== null">
           <label class="block text-caption font-semibold text-ink-2 mb-1">สถานะ</label>
           <select v-model="draft.status" class="field">
@@ -520,6 +531,12 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
                     :class="STUNT_STATUS[stunt.status].className"
                   >
                     {{ STUNT_STATUS[stunt.status].label }}
+                  </span>
+                  <span
+                    v-if="stunt.is_main"
+                    class="inline-flex items-center rounded-full bg-brand px-2 py-0.5 text-[10px] font-bold text-white"
+                  >
+                    โค้ดหลัก
                   </span>
                 </div>
               </div>

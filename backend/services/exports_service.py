@@ -18,7 +18,7 @@ from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.logger import AuditLogger
 from core.ratelimit import check_rate_limit
 from core.rbac import require_event_permission
-from services import export_builders
+from services import export_builders, export_sheet
 
 logger = logging.getLogger("EXPORTS")
 
@@ -31,8 +31,9 @@ _MEDIA_TYPES = {
     "pdf": "application/pdf",
     "csv": "text/csv; charset=utf-8",
     "zip": "application/zip",
+    "sheet": "application/pdf",
 }
-_EXTENSIONS = {"pdf": "pdf", "csv": "csv", "zip": "zip"}
+_EXTENSIONS = {"pdf": "pdf", "csv": "csv", "zip": "zip", "sheet": "pdf"}
 
 
 # ── create / list / retry ───────────────────────────────────────────
@@ -179,7 +180,7 @@ async def run_export(pool: asyncpg.Pool, job_id: int) -> None:
 
     try:
         data = await _load_data(pool, job)
-        content, ext = _render(job, data)
+        content, ext = await _render(job, data)
         rel_path = f"exports/{job_id}/export.{ext}"
         exports_io.write(rel_path, content)
 
@@ -261,7 +262,7 @@ async def purge_expired_exports(pool: asyncpg.Pool) -> int:
     return len(removed)
 
 
-def _render(job: dict, data: dict) -> tuple[bytes, str]:
+async def _render(job: dict, data: dict) -> tuple[bytes, str]:
     event = data["event"]
     stands = data["stands"]
     palettes = data["palettes"]
@@ -281,6 +282,8 @@ def _render(job: dict, data: dict) -> tuple[bytes, str]:
         return export_builders.build_csv(records, palettes), "csv"
     if job["format"] == "zip":
         return export_builders.build_zip(event, stands, palettes, stunts, records), "zip"
+    if job["format"] == "sheet":
+        return await export_sheet.build_sheet(event, stands, palettes, stunts), "pdf"
     raise ValidationError(f"ไม่รู้จัก format: {job['format']}")
 
 

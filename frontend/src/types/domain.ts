@@ -161,6 +161,7 @@ export interface StuntOut {
   notes: string | null
   order_index: number
   status: StuntStatus
+  is_main: boolean
   grid_width: number
   grid_height: number
   reference_image_path: string | null
@@ -178,6 +179,7 @@ export interface StuntCreate {
   order_index?: number
   stand_id?: number | null
   side?: Side
+  is_main?: boolean
 }
 
 export interface StuntUpdate {
@@ -188,6 +190,7 @@ export interface StuntUpdate {
   order_index?: number
   status?: StuntStatus
   side?: Side
+  is_main?: boolean
   reference_transform?: Record<string, unknown> | null
 }
 
@@ -232,7 +235,7 @@ export interface RosterOut {
   updated_at: string
 }
 
-export type ExportFormat = 'pdf' | 'csv' | 'zip'
+export type ExportFormat = 'pdf' | 'csv' | 'zip' | 'sheet'
 export type ExportStatus = 'queued' | 'running' | 'done' | 'failed'
 
 export interface ExportJob {

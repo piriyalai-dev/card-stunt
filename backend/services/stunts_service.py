@@ -11,7 +11,7 @@ from core.rbac import require_event_permission
 
 STUNT_COLS = (
     "id, event_id, stand_id, side, code, title, section, notes, order_index,"
-    " status, grid_width, grid_height, reference_image_path, reference_transform, thumbnail_path,"
+    " status, is_main, grid_width, grid_height, reference_image_path, reference_transform, thumbnail_path,"
     " created_at, updated_at"
 )
 
@@ -90,11 +90,11 @@ async def create_stunt(pool: asyncpg.Pool, actor_id: int, event_id: int, data: d
             try:
                 sid = await conn.fetchval(
                     "INSERT INTO stunts (event_id, stand_id, side, code, title,"
-                    " section, notes, order_index, grid_width, grid_height, created_by, updated_by)"
-                    " VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11) RETURNING id",
+                    " section, notes, order_index, is_main, grid_width, grid_height, created_by, updated_by)"
+                    " VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12) RETURNING id",
                     event_id, stand_id, side, data["code"], data["title"],
                     data.get("section"), data.get("notes"),
-                    data.get("order_index", 0), gw, gh, actor_id,
+                    data.get("order_index", 0), data.get("is_main", False), gw, gh, actor_id,
                 )
             except asyncpg.UniqueViolationError:
                 raise ConflictError("code ซ้ำใน event นี้")
@@ -117,7 +117,7 @@ async def update_stunt(pool: asyncpg.Pool, actor_id: int, stunt_id: int, data: d
                 raise NotFoundError("ไม่พบ stunt")
             await require_event_permission(conn, actor_id, row["event_id"], "MANAGE_STUNTS")
             sets, params = [], []
-            for col in ("code", "title", "section", "notes", "order_index", "status", "side"):
+            for col in ("code", "title", "section", "notes", "order_index", "status", "side", "is_main"):
                 if data.get(col) is not None:
                     params.append(data[col])
                     sets.append(f"{col} = ${len(params)}")
