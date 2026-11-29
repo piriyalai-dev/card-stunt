@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { REDIRECT_QUERY } from '@/router/redirect'
 import { useAuthStore } from '@/stores/auth'
 import { PIRIVOICE_ORIGIN } from '@/constants/pirivoice'
+import { sendToParent } from '@/services/parentBridge'
 import MainLayout from '@/layouts/MainLayout.vue'
 
 function getHomeRoute(): { name: string } {
@@ -156,6 +157,8 @@ router.beforeEach(async (to) => {
       }
     }
     if (!authStore.isAuthenticated) {
+      // ถ้าอยู่ใน iframe → บอก parent (PIRIvoice) ให้ re-auth ที่ top แทน (กัน iframe inception)
+      if (sendToParent({ type: 'PIXEL_REAUTH', next: to.fullPath })) return false
       window.location.replace(
         `${PIRIVOICE_ORIGIN}/app/sso/pixel?next=${encodeURIComponent(to.fullPath)}`,
       )

@@ -9,16 +9,17 @@
  * - SSE live sync เป็น "ของแถม": หลุดได้โดยผู้ใช้ยังเลื่อนเองได้ (ห้าม block UI)
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import CueList from '@/components/viewer/CueList.vue'
 import FocusMode from '@/components/viewer/FocusMode.vue'
 import StagingBanner from '@/components/StagingBanner.vue'
 import { errorMessage } from '@/lib/format'
 import { getLastSlug, setLastSlug } from '@/services/publicCache'
-import { checkVersion, loadMeta, loadMySeat, subscribeLive } from '@/services/publicApi'
-import type { PublicMeta, PublicSeat } from '@/types/public'
+import { checkVersion, loadMeta, loadMySeat, subscribeLive, fetchMyEvents } from '@/services/publicApi'
+import type { MyEvent, PublicMeta, PublicSeat } from '@/types/public'
 
 const route = useRoute()
+const router = useRouter()
 
 const slug = ref(String(route.params.slug ?? '').trim() || getLastSlug() || '')
 const slugInput = ref(slug.value)
@@ -35,6 +36,9 @@ const liveStuntId = ref<number | null>(null)
 const liveActive = ref(false)
 const liveConnected = ref(false)
 const notice = ref('')
+
+// 🏠 Smart Landing — เมื่อไม่มี slug (next=/ จาก PIRIvoice) ให้เลือกงานจาก my-events
+const myEvents = ref<MyEvent[] | null>(null)
 
 let closeLive: (() => void) | null = null
 let versionTimer: number | null = null
@@ -151,8 +155,22 @@ async function refreshData(reason?: string): Promise<void> {
 }
 
 async function init(): Promise<void> {
+  // 🏠 Smart Landing — ไม่มี slug → เรียก my-events (student เห็นงานตัวเอง · admin อยู่ /admin อยู่แล้ว)
   if (!slug.value) {
-    loading.value = false
+    loading.value = true
+    try {
+      const events = await fetchMyEvents()
+      myEvents.value = events
+      const [first] = events
+      if (events.length === 1 && first) {
+        router.replace('/e/' + first.slug)
+        return
+      }
+    } catch {
+      myEvents.value = []
+    } finally {
+      loading.value = false
+    }
     return
   }
   setLastSlug(slug.value)
@@ -217,14 +235,44 @@ onUnmounted(() => {
     <!-- ⚠️ แถบเตือน Staging — เฉพาะหน้าแรก (ไม่มี slug) ไม่ทับโหมดดูโพย -->
     <StagingBanner v-if="!hasEvent" />
 
-    <!-- ไม่มี slug: เปิดจาก home screen หลังติดตั้ง หรือลิงก์ไม่มีรหัสงาน -->
-    <div v-if="!hasEvent" class="mx-auto flex min-h-[100dvh] max-w-md flex-col items-center justify-center px-5 text-center">
+    <!-- ไม่มี slug: Smart Landing — เลือกงานจาก my-events / แจ้งไม่มีรายชื่อ -->
+    <div v-if="!hasEvent" class="mx-auto flex min-h-[100dvh] max-w-md flex-col items-center justify-center px-5 py-8">
       <div class="grid h-16 w-16 place-items-center rounded-2xl bg-brand font-display text-3xl font-extrabold text-white">P</div>
       <h1 class="mt-4 font-display text-title-l font-bold text-ink-1">Pixel Stand</h1>
-      <p class="mt-2 text-body text-ink-2">
-        เปิดลิงก์/QR ของงานจากผู้ดูแล แล้วระบบจะแสดงโพยที่นั่งของคุณเอง
-      </p>
-      <form class="mt-5 flex w-full gap-2" @submit.prevent="openSlug">
+
+      <!-- ยังโหลดรายการงาน -->
+      <p v-if="loading" class="mt-4 text-body text-ink-2">กำลังโหลดงานของคุณ…</p>
+
+      <!-- มีหลายงาน → เลือก -->
+      <div v-else-if="myEvents && myEvents.length > 1" class="mt-5 w-full space-y-3 text-left">
+        <p class="text-caption font-semibold text-ink-2">เลือกงานของคุณ</p>
+        <button
+          v-for="ev in myEvents"
+          :key="ev.slug"
+          type="button"
+          class="w-full rounded-card border border-line bg-surface p-4 text-left transition-colors hover:border-brand"
+          @click="router.replace('/e/' + ev.slug)"
+        >
+          <div class="font-semibold text-ink-1">{{ ev.name }}</div>
+          <div class="mt-0.5 text-caption text-ink-2">
+            <span v-if="ev.row_label">แถว {{ ev.row_label }} · ที่นั่ง {{ ev.seat_label }}</span>
+            <span v-if="ev.event_date"> · {{ ev.event_date }}</span>
+          </div>
+        </button>
+      </div>
+
+      <!-- ไม่มีรายชื่อ -->
+      <template v-else-if="myEvents && myEvents.length === 0">
+        <p class="mt-4 max-w-xs text-body text-ink-2">
+          ยังไม่มีรายชื่อที่นั่งแปรอักษรของคุณในระบบ
+        </p>
+        <p class="mt-1 text-caption text-ink-3">
+          ถ้าคิดว่าน่าจะมีชื่อ กรุณาติดต่อผู้ดูแลงานแปรอักษร
+        </p>
+      </template>
+
+      <!-- เปิดลิงก์/QR ตรง ๆ (fallback) -->
+      <form class="mt-6 flex w-full gap-2" @submit.prevent="openSlug">
         <input
           v-model="slugInput"
           placeholder="รหัสงาน เช่น sport69"

@@ -36,6 +36,7 @@ RUN echo 'server { \
         try_files $uri =404; \
     } \
     location / { \
+        add_header Content-Security-Policy "frame-ancestors 'self' https://www.pirivoice.com https://prsc-test.pirivoice.com"; \
         try_files $uri /index.html; \
     } \
 }' > /etc/nginx/conf.d/default.conf
