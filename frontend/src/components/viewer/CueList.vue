@@ -34,7 +34,7 @@ function savedAtText(ts: number | null): string {
 </script>
 
 <template>
-  <div class="mx-auto w-full max-w-2xl px-4 pb-28 pt-5">
+  <div class="mx-auto w-full max-w-2xl px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-5">
     <!-- หัว: ของฉัน -->
     <header class="rounded-card border border-line bg-surface p-4">
       <div class="flex items-start justify-between gap-3">
@@ -59,6 +59,16 @@ function savedAtText(ts: number | null): string {
         </div>
       </div>
     </header>
+
+    <!-- ปุ่ม inline (ไม่ใช่แถบ fixed ล่าง — กัน bar ค้างกลางจอตอน overscroll บนมือถือ) -->
+    <button
+      type="button"
+      class="mt-4 h-12 w-full rounded-control bg-brand text-body font-bold text-white disabled:opacity-50"
+      :disabled="cues.length === 0"
+      @click="emit('focus', 0)"
+    >
+      เปิดโหมดโฟกัส
+    </button>
 
     <p v-if="cues.length === 0" class="mt-6 rounded-card border border-line bg-surface p-6 text-center text-body text-ink-2">
       ยังไม่มีฉากที่เผยแพร่ — รอผู้ดูแลงานเผยแพร่ก่อน
@@ -110,18 +120,5 @@ function savedAtText(ts: number | null): string {
       </li>
     </ol>
 
-    <!-- แถบลอย: เปิดโหมดโฟกัส -->
-    <div class="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-surface/95 px-4 py-3 backdrop-blur">
-      <div class="mx-auto flex max-w-2xl items-center gap-3">
-        <button
-          type="button"
-          class="h-12 flex-1 rounded-control bg-brand text-body font-bold text-white disabled:opacity-50"
-          :disabled="cues.length === 0"
-          @click="emit('focus', 0)"
-        >
-          เปิดโหมดโฟกัส
-        </button>
-      </div>
-    </div>
   </div>
 </template>
