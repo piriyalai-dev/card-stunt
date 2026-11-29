@@ -366,6 +366,20 @@ const seatsCount = computed(() => form.rows * form.cols - blockedDraft.value.len
 
 /** กัน canvas ผังใหญ่เกินเป็นร้อยล้านพิกเซล — ผังจริงงานโรงเรียนอยู่ราว 4,000 ที่นั่ง */
 const seatMapTooLarge = computed(() => form.rows * form.cols > 20000)
+
+// ── โหมดผังที่นั่ง: มาร์ก vs เลื่อน + ขยายเต็มจอ ──────────────────
+const seatMapMode = ref<'mark' | 'pan'>('mark')
+const seatMapFullscreen = ref(false)
+
+/** ช่องที่มาร์กต่างจากที่บันทึกไว้แล้ว — ใช้ไฮไลต์ปุ่ม "บันทึกช่องที่บล็อก" */
+const blockedDirty = computed(() => {
+  if (!selected.value) return false
+  const saved = new Set(selected.value.blocked_seats.map((s) => `${s.row},${s.col}`))
+  const draft = new Set(blockedDraft.value.map((s) => `${s.row},${s.col}`))
+  if (saved.size !== draft.size) return true
+  for (const k of saved) if (!draft.has(k)) return true
+  return false
+})
 </script>
 
 <template>
@@ -405,20 +419,32 @@ const seatMapTooLarge = computed(() => form.rows * form.cols > 20000)
 
       <!-- ฟอร์ม (สร้าง/แก้ไข ใช้ร่วมกัน) -->
       <AppCard :padded="true">
-        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h3 class="font-display text-title-m font-bold">
-            {{ mode === 'create' ? 'สร้างแสตนใหม่' : `ตั้งค่า: ${selected?.name ?? ''}` }}
-          </h3>
-          <span class="text-caption text-ink-2">
-            กริด {{ size.width }} × {{ size.height }} = {{ formatNumber(totalCells) }} ช่อง
-          </span>
-        </div>
+        <h3 class="mb-3 font-display text-title-m font-bold">
+          {{ mode === 'create' ? 'สร้างแสตนใหม่' : `ตั้งค่า: ${selected?.name ?? ''}` }}
+        </h3>
 
-        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div class="sm:col-span-2">
+        <div class="grid grid-cols-2 gap-3">
+          <div class="col-span-2">
             <label class="block text-caption font-semibold text-ink-2 mb-1">ชื่อแสตน</label>
             <input v-model="form.name" class="field" />
           </div>
+
+          <!-- ขนาดแสตน + ปุ่มปรับขนาด (ติดกับช่องขนาด) -->
+          <div class="col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-control border border-line bg-canvas px-3 py-2">
+            <div class="min-w-0">
+              <div class="text-sm font-semibold">
+                ขนาดแสตน {{ size.width }} × {{ size.height }} = {{ formatNumber(totalCells) }} ช่อง
+              </div>
+              <div v-if="mode === 'view'" class="text-caption text-ink-2">
+                จำนวนแถว/ที่นั่งล็อกไว้ — กดปรับขนาดเพื่อแก้
+              </div>
+            </div>
+            <AppButton v-if="mode === 'view'" variant="secondary" size="sm" @click="openResize">
+              <template #icon><i class="bi bi-unlock" aria-hidden="true" /></template>
+              ปรับขนาด
+            </AppButton>
+          </div>
+
           <div>
             <label class="block text-caption font-semibold text-ink-2 mb-1">จำนวนแถว</label>
             <input v-model.number="form.rows" type="number" min="1" class="field" :disabled="mode === 'view'" />
@@ -435,7 +461,7 @@ const seatMapTooLarge = computed(() => form.rows * form.cols > 20000)
             <label class="block text-caption font-semibold text-ink-2 mb-1">ช่องย่อย/ที่นั่ง</label>
             <input v-model.number="form.subCols" type="number" min="1" max="16" class="field" :disabled="mode === 'view'" />
           </div>
-          <div>
+          <div class="col-span-2">
             <label class="block text-caption font-semibold text-ink-2 mb-1">สัดส่วนเพลท</label>
             <input v-model.number="form.aspect" type="number" step="0.1" min="0.4" max="2.5" class="field" />
           </div>
@@ -484,10 +510,7 @@ const seatMapTooLarge = computed(() => form.rows * form.cols > 20000)
 
         <div class="mt-3 flex flex-wrap gap-2">
           <AppButton v-if="mode === 'create'" :loading="saving" @click="createStand">สร้างแสตน</AppButton>
-          <template v-else>
-            <AppButton :loading="saving" @click="saveMetadata">บันทึกการตั้งค่า</AppButton>
-            <AppButton variant="secondary" @click="openResize">ปรับขนาดแสตน</AppButton>
-          </template>
+          <AppButton v-else :loading="saving" @click="saveMetadata">บันทึกการตั้งค่า</AppButton>
         </div>
       </AppCard>
 
@@ -532,11 +555,60 @@ const seatMapTooLarge = computed(() => form.rows * form.cols > 20000)
           <h3 class="font-display text-title-m font-bold">ผังที่นั่ง</h3>
           <div class="flex gap-2">
             <AppButton variant="secondary" size="sm" @click="clearBlocked">ล้างช่องทั้งหมด</AppButton>
-            <AppButton v-if="mode === 'view'" size="sm" :loading="saving" @click="saveBlocked">
+            <AppButton
+              v-if="mode === 'view'"
+              size="sm"
+              :variant="blockedDirty ? 'primary' : 'secondary'"
+              :loading="saving"
+              @click="saveBlocked"
+            >
               บันทึกช่องที่บล็อก
             </AppButton>
           </div>
         </div>
+
+        <!-- Legend + โหมดมาร์ก/เลื่อน + ขยายเต็มจอ -->
+        <div class="mb-2 flex flex-wrap items-center gap-3 text-caption text-ink-2">
+          <span class="inline-flex items-center gap-1.5">
+            <span class="inline-block h-3.5 w-3.5 rounded-sm border border-line bg-white" aria-hidden="true" />
+            ที่นั่งปกติ
+          </span>
+          <span class="inline-flex items-center gap-1.5">
+            <span class="inline-block h-3.5 w-3.5 rounded-sm bg-ink-3" aria-hidden="true" />
+            ช่องบันได/บล็อก
+          </span>
+          <div class="ml-auto inline-flex rounded-control border border-line p-0.5">
+            <button
+              type="button"
+              class="flex min-h-8 items-center gap-1 rounded-md px-2.5 py-1.5 text-[12px] font-semibold transition-colors"
+              :class="seatMapMode === 'mark' ? 'bg-brand-tint text-brand' : 'text-ink-2 hover:text-ink-1'"
+              @click="seatMapMode = 'mark'"
+            >
+              <i class="bi bi-pencil" aria-hidden="true" /> มาร์ก
+            </button>
+            <button
+              type="button"
+              class="flex min-h-8 items-center gap-1 rounded-md px-2.5 py-1.5 text-[12px] font-semibold transition-colors"
+              :class="seatMapMode === 'pan' ? 'bg-brand-tint text-brand' : 'text-ink-2 hover:text-ink-1'"
+              @click="seatMapMode = 'pan'"
+            >
+              <i class="bi bi-arrows-move" aria-hidden="true" /> เลื่อน
+            </button>
+          </div>
+          <button
+            type="button"
+            class="grid h-9 w-9 place-items-center rounded-control border border-line text-ink-2 hover:bg-canvas hover:text-ink-1"
+            aria-label="ขยายผังเต็มจอ"
+            @click="seatMapFullscreen = true"
+          >
+            <i class="bi bi-arrows-fullscreen" aria-hidden="true" />
+          </button>
+        </div>
+
+        <p v-if="seatMapMode === 'pan'" class="mb-2 text-caption text-ink-3">
+          โหมดเลื่อน: ลากเพื่อเลื่อนดูผัง (สลับเป็น "มาร์ก" เพื่อมาร์กช่อง)
+        </p>
+
         <p
           v-if="seatMapTooLarge"
           class="rounded-control border border-warn/30 bg-warn-soft px-3 py-2 text-caption text-warn"
@@ -555,11 +627,67 @@ const seatMapTooLarge = computed(() => form.rows * form.cols > 20000)
           :col-label-style="form.colLabelStyle"
           :row-prefix="form.rowPrefix"
           :col-prefix="form.colPrefix"
+          :pan-mode="seatMapMode === 'pan'"
         />
         <p v-if="mode === 'create'" class="mt-2 text-caption text-ink-3">
           ช่องที่มาร์กจะถูกบันทึกพร้อมการสร้างแสตน
         </p>
       </AppCard>
+
+      <!-- ขยายผังเต็มจอ (มาร์กนิ้วบนมือถือ) -->
+      <Teleport to="body">
+        <div
+          v-if="seatMapFullscreen && !seatMapTooLarge"
+          class="fixed inset-0 z-[70] flex flex-col bg-surface"
+        >
+          <div class="flex h-14 shrink-0 items-center gap-3 border-b border-line px-4">
+            <span class="truncate font-display text-title-m font-bold">ผังที่นั่ง</span>
+            <span class="shrink-0 text-caption text-ink-2">{{ blockedDraft.length }} ช่องที่บล็อก</span>
+            <div class="ml-auto flex items-center gap-2">
+              <div class="inline-flex rounded-control border border-line p-0.5">
+                <button
+                  type="button"
+                  class="flex min-h-8 items-center gap-1 rounded-md px-2.5 py-1.5 text-[12px] font-semibold transition-colors"
+                  :class="seatMapMode === 'mark' ? 'bg-brand-tint text-brand' : 'text-ink-2'"
+                  @click="seatMapMode = 'mark'"
+                >
+                  <i class="bi bi-pencil" aria-hidden="true" /> มาร์ก
+                </button>
+                <button
+                  type="button"
+                  class="flex min-h-8 items-center gap-1 rounded-md px-2.5 py-1.5 text-[12px] font-semibold transition-colors"
+                  :class="seatMapMode === 'pan' ? 'bg-brand-tint text-brand' : 'text-ink-2'"
+                  @click="seatMapMode = 'pan'"
+                >
+                  <i class="bi bi-arrows-move" aria-hidden="true" /> เลื่อน
+                </button>
+              </div>
+              <button
+                type="button"
+                class="grid h-11 w-11 place-items-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1"
+                aria-label="ปิด"
+                @click="seatMapFullscreen = false"
+              >
+                <i class="bi bi-x-lg text-xl" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+          <div class="min-h-0 flex-1 overflow-auto p-4">
+            <SeatMapEditor
+              v-model:blocked="blockedDraft"
+              :rows="form.rows"
+              :cols="form.cols"
+              :row-direction="form.rowDirection"
+              :col-direction="form.colDirection"
+              :row-label-style="form.rowLabelStyle"
+              :col-label-style="form.colLabelStyle"
+              :row-prefix="form.rowPrefix"
+              :col-prefix="form.colPrefix"
+              :pan-mode="seatMapMode === 'pan'"
+            />
+          </div>
+        </div>
+      </Teleport>
     </template>
   </div>
 </template>

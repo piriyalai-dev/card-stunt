@@ -25,8 +25,10 @@ const props = withDefaults(
     colPrefix: string
     blocked: Array<{ row: number; col: number }>
     disabled?: boolean
+    /** เลื่อนผัง (ไม่มาร์ก) — สำหรับมือถือที่อยากเลื่อนดูผังโดยไม่เผลอมาร์กช่อง */
+    panMode?: boolean
   }>(),
-  { disabled: false },
+  { disabled: false, panMode: false },
 )
 
 const emit = defineEmits<{
@@ -181,7 +183,7 @@ function emitBlocked() {
 }
 
 function onPointerDown(event: PointerEvent) {
-  if (props.disabled) return
+  if (props.disabled || props.panMode) return
   const seat = cellAt(event)
   if (!seat) return
   const isBlocked = blockedSet.has(`${seat.seatRow},${seat.seatCol}`)
@@ -242,8 +244,9 @@ const hoverBlocked = computed(() =>
     <div class="max-w-full overflow-auto rounded-control border border-line bg-surface p-1">
       <canvas
         ref="canvas"
-        class="block touch-none select-none"
-        :class="disabled ? 'cursor-not-allowed opacity-60' : 'cursor-crosshair'"
+        class="block select-none"
+        :style="panMode ? { touchAction: 'pan-x pan-y' } : { touchAction: 'none' }"
+        :class="disabled ? 'cursor-not-allowed opacity-60' : panMode ? 'cursor-grab' : 'cursor-crosshair'"
         @pointerdown="onPointerDown"
         @pointermove="onPointerMove"
         @pointerleave="onPointerLeave"

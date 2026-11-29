@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import QrCode from '@/components/QrCode.vue'
 import { useEventContext } from '@/composables/eventContext'
-import { EVENT_STATUS } from '@/constants/status'
-import { errorMessage, formatDateTime, formatNumber, toDateInputValue } from '@/lib/format'
+import { errorMessage, formatDate, formatDateTime, formatNumber } from '@/lib/format'
 import * as eventsService from '@/services/events'
 import * as palettesService from '@/services/palettes'
 import * as standsService from '@/services/stands'
@@ -14,7 +13,7 @@ import * as stuntsService from '@/services/stunts'
 import * as membersService from '@/services/eventMembers'
 import PirivoiceUserSearchInput from '@/components/PirivoiceUserSearchInput.vue'
 import { useAuthStore } from '@/stores/auth'
-import type { EventStatus, PaletteOut, StandOut, StuntOut, PirivoiceUserSearchItem } from '@/types/domain'
+import type { PaletteOut, StandOut, StuntOut, PirivoiceUserSearchItem } from '@/types/domain'
 import type { EventMember } from '@/services/eventMembers'
 
 const authStore = useAuthStore()
@@ -35,6 +34,10 @@ const members = ref<EventMember[]>([])
 const memberRole = ref<'designer' | 'staff'>('staff')
 
 const canManageEvent = computed(() => authStore.hasPermission('MANAGE_EVENTS'))
+const canPublish = computed(() => authStore.hasPermission('PUBLISH_STUNTS'))
+const canStands = computed(() => authStore.hasPermission('MANAGE_STANDS'))
+const canPalettes = computed(() => authStore.hasPermission('MANAGE_PALETTES'))
+const canStunts = computed(() => authStore.hasPermission('MANAGE_STUNTS'))
 
 // ── ลิงก์ผู้ชม + QR ────────────────────────────────────────────────
 const viewerUrl = computed(() => {
@@ -56,10 +59,6 @@ async function copyViewerUrl(): Promise<void> {
 function openViewer(): void {
   if (viewerUrl.value) window.open(viewerUrl.value, '_blank')
 }
-const canPublish = computed(() => authStore.hasPermission('PUBLISH_STUNTS'))
-const canStands = computed(() => authStore.hasPermission('MANAGE_STANDS'))
-const canPalettes = computed(() => authStore.hasPermission('MANAGE_PALETTES'))
-const canStunts = computed(() => authStore.hasPermission('MANAGE_STUNTS'))
 
 const stats = computed(() => {
   const seats = stands.value.reduce((sum, s) => sum + s.rows * s.cols - s.blocked_seats.length, 0)
@@ -73,6 +72,39 @@ const stats = computed(() => {
     publishedStunts: stunts.value.filter((s) => s.status === 'published').length,
   }
 })
+
+// ── ขั้นตอนเตรียมงาน (stepper) ────────────────────────────────────
+const steps = computed(() => [
+  {
+    name: 'event-stands',
+    title: 'ตั้งค่าแสตน',
+    done: stats.value.stands > 0,
+    can: canStands.value,
+    desc:
+      stats.value.stands > 0
+        ? `${stats.value.stands} แสตน · ${stats.value.seats} ที่นั่ง`
+        : 'ยังไม่มีแสตน — กดเพื่อตั้งค่า',
+  },
+  {
+    name: 'event-palettes',
+    title: 'สร้างชุดสี',
+    done: stats.value.colorSets > 0,
+    can: canPalettes.value,
+    desc:
+      stats.value.colorSets > 0
+        ? `${stats.value.colorSets} ชุด · ${stats.value.colors} สี`
+        : 'ยังไม่มีชุดสี — กดเพื่อตั้งค่า',
+  },
+  {
+    name: 'event-stunts',
+    title: 'สร้างฉาก',
+    done: stats.value.stunts > 0,
+    can: canStunts.value,
+    desc: stats.value.stunts > 0 ? `${stats.value.stunts} ฉาก` : 'ยังไม่มีฉาก — สร้างหรือแปลงรูป',
+  },
+])
+
+const doneCount = computed(() => steps.value.filter((s) => s.done).length)
 
 async function load() {
   if (!event?.value) return
@@ -130,56 +162,6 @@ onMounted(() => {
   void loadMembers()
 })
 
-// ── ตั้งค่างาน ────────────────────────────────────────────────────
-const settings = reactive({
-  name: '',
-  description: '',
-  event_date: '',
-  status: 'draft' as EventStatus,
-  public_access_enabled: false,
-  palette_a_id: null as number | null,
-  palette_b_id: null as number | null,
-})
-const saving = ref(false)
-const settingsError = ref('')
-
-function syncSettings() {
-  if (!event?.value) return
-  settings.name = event.value.name
-  settings.description = event.value.description ?? ''
-  settings.event_date = toDateInputValue(event.value.event_date)
-  settings.status = event.value.status
-  settings.public_access_enabled = event.value.public_access_enabled
-  settings.palette_a_id = event.value.palette_a_id
-  settings.palette_b_id = event.value.palette_b_id
-}
-
-onMounted(syncSettings)
-
-async function saveSettings() {
-  if (!event?.value) return
-  saving.value = true
-  settingsError.value = ''
-  try {
-    await eventsService.updateEvent(event.value.id, {
-      name: settings.name.trim(),
-      description: settings.description.trim() || undefined,
-      event_date: settings.event_date || undefined,
-      status: settings.status,
-      public_access_enabled: settings.public_access_enabled,
-      palette_a_id: settings.palette_a_id,
-      palette_b_id: settings.palette_b_id,
-    })
-    await ctx?.reload()
-    syncSettings()
-    actionMessage.value = 'บันทึกการตั้งค่าแล้ว'
-  } catch (e) {
-    settingsError.value = errorMessage(e)
-  } finally {
-    saving.value = false
-  }
-}
-
 // ── เผยแพร่ ───────────────────────────────────────────────────────
 const publishing = ref(false)
 
@@ -205,11 +187,6 @@ async function publish() {
   }
 }
 
-const statusOptions = (Object.keys(EVENT_STATUS) as EventStatus[]).map((key) => ({
-  key,
-  ...EVENT_STATUS[key],
-}))
-
 function go(name: string) {
   if (!event?.value) return
   router.push({ name, params: { eventId: event.value.id } })
@@ -234,43 +211,20 @@ function go(name: string) {
       {{ actionMessage }}
     </p>
 
-    <!-- สถิติ -->
-    <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      <AppCard class="!p-4">
-        <div class="font-display text-title-l font-extrabold tabular-nums">
-          {{ formatNumber(stats.stunts) }}
-        </div>
-        <div class="mt-1 text-caption text-ink-2">ฉาก · เผยแพร่ {{ stats.publishedStunts }}</div>
-      </AppCard>
-      <AppCard class="!p-4">
-        <div class="font-display text-title-l font-extrabold tabular-nums">
-          {{ formatNumber(stats.colorSets) }}
-        </div>
-        <div class="mt-1 text-caption text-ink-2">ชุดสี · {{ stats.colors }} สีรวม</div>
-      </AppCard>
-      <AppCard class="!p-4">
-        <div class="font-display text-title-l font-extrabold tabular-nums">
-          {{ formatNumber(stats.seats) }}
-        </div>
-        <div class="mt-1 text-caption text-ink-2">ที่นั่ง · {{ stats.stands }} แสตน</div>
-      </AppCard>
-      <AppCard class="!p-4">
-        <div class="font-display text-title-l font-extrabold tabular-nums">
-          v.{{ event.published_version || 0 }}
-        </div>
-        <div class="mt-1 text-caption text-ink-2">
-          อัปเดตล่าสุด {{ formatDateTime(event.updated_at) }}
-        </div>
-      </AppCard>
-    </div>
-
-    <!-- ทางลัด -->
+    <!-- สถานะเผยแพร่ (เด่นที่สุด) -->
     <AppCard :padded="true">
-      <div class="flex items-center justify-between mb-3">
-        <h3 class="font-display text-title-m font-bold">ขั้นตอนทำงาน</h3>
+      <div class="flex flex-wrap items-center gap-3">
+        <div class="min-w-0 flex-1">
+          <div class="text-sm font-semibold">
+            <span v-if="event.published_version > 0" class="text-ok-strong">
+              เผยแพร่แล้ว v.{{ event.published_version }}
+            </span>
+            <span v-else>สถานะเผยแพร่: ยังไม่เผยแพร่</span>
+          </div>
+          <div class="mt-0.5 text-caption text-ink-2">อัปเดตล่าสุด {{ formatDateTime(event.updated_at) }}</div>
+        </div>
         <AppButton
           v-if="canPublish"
-          size="sm"
           :loading="publishing"
           :disabled="stats.stunts === 0"
           @click="publish"
@@ -279,53 +233,77 @@ function go(name: string) {
           เผยแพร่ทุกฉาก
         </AppButton>
       </div>
-      <div class="grid gap-2 sm:grid-cols-3">
-        <button
-          v-if="canStands"
-          type="button"
-          class="rounded-control border border-line p-3 text-left hover:border-brand/40"
-          @click="go('event-stands')"
-        >
-          <div class="flex items-center gap-2 font-semibold text-sm">
-            <i class="bi bi-grid-3x3-gap text-brand" aria-hidden="true" /> ตั้งค่าแสตน
-            <span v-if="stats.stands === 0" class="text-[11px] font-bold text-warn">ยังไม่มี</span>
+    </AppCard>
+
+    <!-- สถิติ (2×2 compact) -->
+    <div class="grid grid-cols-2 gap-3">
+      <AppCard class="!p-4">
+        <div class="text-xl font-bold tabular-nums">{{ formatNumber(stats.stunts) }}</div>
+        <div class="mt-0.5 text-caption text-ink-2">ฉาก · เผยแพร่แล้ว {{ stats.publishedStunts }}</div>
+      </AppCard>
+      <AppCard class="!p-4">
+        <div class="text-xl font-bold tabular-nums">{{ formatNumber(stats.colorSets) }}</div>
+        <div class="mt-0.5 text-caption text-ink-2">ชุดสี · {{ stats.colors }} สีรวม</div>
+      </AppCard>
+      <AppCard class="!p-4">
+        <div class="text-xl font-bold tabular-nums">{{ formatNumber(stats.seats) }}</div>
+        <div class="mt-0.5 text-caption text-ink-2">ที่นั่ง · {{ stats.stands }} แสตน</div>
+      </AppCard>
+      <AppCard class="!p-4">
+        <div class="truncate text-lg font-bold">{{ formatDate(event.event_date) }}</div>
+        <div class="mt-0.5 text-caption text-ink-2">วันจัดงาน</div>
+      </AppCard>
+    </div>
+
+    <!-- ขั้นตอนเตรียมงาน (stepper) -->
+    <AppCard :padded="true">
+      <h3 class="mb-3 font-display text-title-m font-bold">
+        ขั้นตอนเตรียมงาน
+        <span class="ml-1 text-caption font-normal text-ink-2">({{ doneCount }}/3 เสร็จแล้ว)</span>
+      </h3>
+      <div class="space-y-2">
+        <template v-for="(step, i) in steps" :key="step.name">
+          <button
+            v-if="step.can"
+            type="button"
+            class="flex w-full items-center gap-3 rounded-control border border-line p-3 text-left transition-colors hover:border-brand/40"
+            @click="go(step.name)"
+          >
+            <span
+              class="grid h-7 w-7 shrink-0 place-items-center rounded-full text-sm font-bold"
+              :class="step.done ? 'bg-ok-tint text-ok-strong' : 'bg-canvas text-ink-2'"
+            >
+              <i v-if="step.done" class="bi bi-check-lg" aria-hidden="true" />
+              <template v-else>{{ i + 1 }}</template>
+            </span>
+            <span class="min-w-0 flex-1">
+              <span class="block text-sm font-semibold">{{ step.title }}</span>
+              <span class="block truncate text-caption text-ink-2">{{ step.desc }}</span>
+            </span>
+            <i class="bi bi-chevron-right shrink-0 text-ink-3" aria-hidden="true" />
+          </button>
+          <div v-else class="flex items-center gap-3 rounded-control border border-line p-3 opacity-60">
+            <span
+              class="grid h-7 w-7 shrink-0 place-items-center rounded-full text-sm font-bold"
+              :class="step.done ? 'bg-ok-tint text-ok-strong' : 'bg-canvas text-ink-2'"
+            >
+              <i v-if="step.done" class="bi bi-check-lg" aria-hidden="true" />
+              <template v-else>{{ i + 1 }}</template>
+            </span>
+            <span class="min-w-0 flex-1">
+              <span class="block text-sm font-semibold">{{ step.title }}</span>
+              <span class="block truncate text-caption text-ink-2">{{ step.desc }}</span>
+            </span>
+            <i class="bi bi-lock shrink-0 text-ink-3" aria-hidden="true" />
           </div>
-          <p class="mt-1 text-caption text-ink-2">แถว/ที่นั่ง · ทิศทาง · ช่องบันได</p>
-        </button>
-        <button
-          v-if="canPalettes"
-          type="button"
-          class="rounded-control border border-line p-3 text-left hover:border-brand/40"
-          @click="go('event-palettes')"
-        >
-          <div class="flex items-center gap-2 font-semibold text-sm">
-            <i class="bi bi-palette text-brand" aria-hidden="true" /> ชุดสี
-            <span v-if="stats.colors === 0" class="text-[11px] font-bold text-warn">ยังไม่มี</span>
-          </div>
-          <p class="mt-1 text-caption text-ink-2">รหัสสี · สีตัวอักษร · นำเข้า preset</p>
-        </button>
-        <button
-          v-if="canStunts"
-          type="button"
-          class="rounded-control border border-line p-3 text-left hover:border-brand/40"
-          @click="go('event-stunts')"
-        >
-          <div class="flex items-center gap-2 font-semibold text-sm">
-            <i class="bi bi-easel2 text-brand" aria-hidden="true" /> ฉาก
-            <span v-if="stats.stunts === 0" class="text-[11px] font-bold text-warn">ยังไม่มี</span>
-          </div>
-          <p class="mt-1 text-caption text-ink-2">สร้าง/เรียงฉาก · แปลงรูป · วาดพิกเซล</p>
-        </button>
+        </template>
       </div>
-      <p v-if="!canStands && !canPalettes && !canStunts" class="text-caption text-ink-2">
-        บทบาทของคุณยังไม่มีสิทธิ์แก้ไขงานนี้ — ติดต่อแอดมิน
-      </p>
     </AppCard>
 
     <!-- ลิงก์ผู้ชม -->
     <AppCard v-if="event.public_access_enabled && event.published_version > 0" :padded="true">
-      <h3 class="font-display text-title-m font-bold mb-1">ลิงก์แจกผู้ชม</h3>
-      <p class="text-caption text-ink-2 mb-3">นักเรียนเปิดลิงก์นี้บนมือถือเพื่อดูโพยของตัวเอง</p>
+      <h3 class="mb-1 font-display text-title-m font-bold">ลิงก์แจกผู้ชม</h3>
+      <p class="mb-3 text-caption text-ink-2">นักเรียนเปิดลิงก์นี้บนมือถือเพื่อดูโพยของตัวเอง</p>
       <div class="flex flex-wrap items-center gap-4">
         <QrCode :value="viewerUrl" :size="160" />
         <div class="min-w-0 flex-1">
@@ -345,61 +323,10 @@ function go(name: string) {
       </div>
     </AppCard>
 
-    <!-- ตั้งค่างาน (admin) -->
-    <AppCard v-if="canManageEvent" :padded="true">
-      <h3 class="font-display text-title-m font-bold mb-3">ตั้งค่างาน</h3>
-      <form class="grid gap-3 sm:grid-cols-2" @submit.prevent="saveSettings">
-        <div class="sm:col-span-2">
-          <label class="block text-caption font-semibold text-ink-2 mb-1" for="set-name">ชื่องาน</label>
-          <input id="set-name" v-model="settings.name" class="field" required />
-        </div>
-        <div>
-          <label class="block text-caption font-semibold text-ink-2 mb-1" for="set-date">วันที่จัดงาน</label>
-          <input id="set-date" v-model="settings.event_date" type="date" class="field" />
-        </div>
-        <div>
-          <label class="block text-caption font-semibold text-ink-2 mb-1" for="set-status">สถานะ</label>
-          <select id="set-status" v-model="settings.status" class="field">
-            <option v-for="opt in statusOptions" :key="opt.key" :value="opt.key">{{ opt.label }}</option>
-          </select>
-        </div>
-        <div class="sm:col-span-2">
-          <label class="block text-caption font-semibold text-ink-2 mb-1" for="set-desc">รายละเอียด</label>
-          <textarea id="set-desc" v-model="settings.description" class="field" rows="2" />
-        </div>
-        <label class="flex items-center gap-2 text-sm">
-          <input v-model="settings.public_access_enabled" type="checkbox" class="h-4 w-4" />
-          เปิดให้ผู้ชมเข้าดู
-        </label>
-        <div>
-          <label class="block text-caption font-semibold text-ink-2 mb-1" for="set-palette-a">ชุดสี ด้าน A</label>
-          <select id="set-palette-a" v-model.number="settings.palette_a_id" class="field">
-            <option :value="null">— ไม่ระบุ —</option>
-            <option v-for="palette in palettes" :key="palette.id" :value="palette.id">
-              {{ palette.name }} ({{ palette.colors.length }} สี)
-            </option>
-          </select>
-        </div>
-        <div>
-          <label class="block text-caption font-semibold text-ink-2 mb-1" for="set-palette-b">ชุดสี ด้าน B</label>
-          <select id="set-palette-b" v-model.number="settings.palette_b_id" class="field">
-            <option :value="null">— ไม่ระบุ —</option>
-            <option v-for="palette in palettes" :key="palette.id" :value="palette.id">
-              {{ palette.name }} ({{ palette.colors.length }} สี)
-            </option>
-          </select>
-        </div>
-        <p v-if="settingsError" class="sm:col-span-2 text-caption text-danger">{{ settingsError }}</p>
-        <div class="sm:col-span-2">
-          <AppButton type="submit" :loading="saving">บันทึก</AppButton>
-        </div>
-      </form>
-    </AppCard>
-
     <!-- ทีมงานประจำงาน (admin) -->
     <AppCard v-if="canManageEvent" :padded="true">
-      <h3 class="font-display text-title-m font-bold mb-1">ทีมงานประจำงาน</h3>
-      <p class="text-caption text-ink-2 mb-3">ค้นชื่อครู/สภา/เจ้าหน้าที่จาก PIRIvoice แล้วตั้ง role (designer / staff)</p>
+      <h3 class="mb-1 font-display text-title-m font-bold">ทีมงานประจำงาน</h3>
+      <p class="mb-3 text-caption text-ink-2">ค้นชื่อครู/สภา/เจ้าหน้าที่จาก PIRIvoice แล้วตั้ง role (designer / staff)</p>
 
       <div class="mb-3 flex gap-2">
         <select v-model="memberRole" class="field !w-40">

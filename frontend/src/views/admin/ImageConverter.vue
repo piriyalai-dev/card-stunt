@@ -533,7 +533,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div class="space-y-4 px-4 py-4 sm:px-6">
     <div class="flex flex-wrap items-center gap-2">
       <AppButton variant="secondary" size="sm" @click="backToStunts">
         <template #icon><i class="bi bi-arrow-left" aria-hidden="true" /></template>

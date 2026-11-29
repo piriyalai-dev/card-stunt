@@ -9,6 +9,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
+import IconButton from '@/components/ui/IconButton.vue'
 import { useEventContext } from '@/composables/eventContext'
 import { errorMessage, formatDateTime, formatNumber } from '@/lib/format'
 import * as exportsService from '@/services/exports'
@@ -307,31 +308,63 @@ onUnmounted(stopPolling)
       <p v-else-if="filteredRosters.length === 0" class="mt-3 text-caption text-ink-2">
         ยังไม่มีรายชื่อที่ตรงเงื่อนไข — อัปโหลดไฟล์ด้านบน
       </p>
-      <div v-else class="mt-3 overflow-x-auto">
-        <table class="w-full text-sm">
-          <thead class="text-left text-caption text-ink-2">
-            <tr class="border-b border-line">
-              <th class="py-2 pr-3 font-semibold">ที่นั่ง</th>
-              <th class="py-2 pr-3 font-semibold">รหัส</th>
-              <th class="py-2 pr-3 font-semibold">ชื่อ</th>
-              <th class="py-2 pr-3 font-semibold">แสตน</th>
-              <th class="py-2 font-semibold" />
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="r in filteredRosters" :key="r.id" class="border-b border-line/70">
-              <td class="py-1.5 pr-3 font-semibold">{{ r.row_label }} · {{ r.seat_label }}</td>
-              <td class="py-1.5 pr-3 font-mono text-[12px]">{{ r.student_code || '—' }}</td>
-              <td class="py-1.5 pr-3">{{ r.student_name }}</td>
-              <td class="py-1.5 pr-3 text-ink-2">{{ standName(r.stand_id) }}</td>
-              <td class="py-1.5 text-right">
-                <button class="text-caption text-danger hover:underline" @click="removeRoster(r)">ลบ</button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+      <template v-else>
+        <!-- ตารางรายชื่อ (desktop) -->
+        <div class="mt-3 hidden overflow-x-auto md:block">
+          <table class="w-full min-w-[560px] text-sm">
+            <thead class="text-left text-caption text-ink-2">
+              <tr class="border-b border-line">
+                <th class="py-2 pr-3 font-semibold">ที่นั่ง</th>
+                <th class="py-2 pr-3 font-semibold">รหัส</th>
+                <th class="py-2 pr-3 font-semibold">ชื่อ</th>
+                <th class="py-2 pr-3 font-semibold">แสตน</th>
+                <th class="py-2 font-semibold" />
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="r in filteredRosters" :key="r.id" class="border-b border-line/70">
+                <td class="py-1.5 pr-3 font-semibold">{{ r.row_label }} · {{ r.seat_label }}</td>
+                <td class="py-1.5 pr-3 font-mono text-[12px]">{{ r.student_code || '—' }}</td>
+                <td class="py-1.5 pr-3">{{ r.student_name }}</td>
+                <td class="py-1.5 pr-3 text-ink-2">{{ standName(r.stand_id) }}</td>
+                <td class="py-1.5 text-right">
+                  <IconButton
+                    icon="bi-trash3"
+                    danger
+                    :label="`ลบ ${r.student_name} ออกจากที่นั่ง`"
+                    @click="removeRoster(r)"
+                  />
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- รายชื่อ (มือถือ — card list) -->
+        <div class="mt-3 md:hidden">
+          <div
+            v-for="r in filteredRosters"
+            :key="r.id"
+            class="flex items-center gap-2 border-b border-line py-2.5 last:border-0"
+          >
+            <div class="min-w-0 flex-1">
+              <div class="flex items-baseline gap-2">
+                <span class="font-semibold text-sm">{{ r.row_label }} · {{ r.seat_label }}</span>
+                <span class="font-mono text-[12px] text-ink-2">{{ r.student_code || '—' }}</span>
+              </div>
+              <div class="truncate text-sm">{{ r.student_name }}</div>
+              <div class="text-caption text-ink-3">{{ standName(r.stand_id) }}</div>
+            </div>
+            <IconButton
+              icon="bi-trash3"
+              danger
+              :label="`ลบ ${r.student_name} ออกจากที่นั่ง`"
+              @click="removeRoster(r)"
+            />
+          </div>
+        </div>
         <p v-if="rosters.length > 200" class="mt-2 text-caption text-ink-3">แสดง 200 แถวแรก — ใช้ตัวกรองเพื่อค้นหา</p>
-      </div>
+      </template>
     </AppCard>
 
     <!-- 3) export -->
@@ -367,51 +400,84 @@ onUnmounted(stopPolling)
     <AppCard>
       <h3 class="font-display text-title-m font-bold">ประวัติการ export</h3>
       <p v-if="jobs.length === 0" class="mt-2 text-caption text-ink-2">ยังไม่มีงาน export</p>
-      <div v-else class="mt-3 overflow-x-auto">
-        <table class="w-full text-sm">
-          <thead class="text-left text-caption text-ink-2">
-            <tr class="border-b border-line">
-              <th class="py-2 pr-3 font-semibold">#</th>
-              <th class="py-2 pr-3 font-semibold">รูปแบบ</th>
-              <th class="py-2 pr-3 font-semibold">ขอบเขต</th>
-              <th class="py-2 pr-3 font-semibold">สถานะ</th>
-              <th class="py-2 pr-3 font-semibold">เวลา</th>
-              <th class="py-2 font-semibold" />
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="job in jobs" :key="job.id" class="border-b border-line/70 align-top">
-              <td class="py-2 pr-3 font-mono text-[12px]">{{ job.id }}</td>
-              <td class="py-2 pr-3">{{ job.format.toUpperCase() }}</td>
-              <td class="py-2 pr-3 text-ink-2">{{ standName(job.stand_id) }}</td>
-              <td class="py-2 pr-3">
+      <template v-else>
+        <!-- ตารางประวัติ (desktop) -->
+        <div class="mt-3 hidden overflow-x-auto md:block">
+          <table class="w-full min-w-[560px] text-sm">
+            <thead class="text-left text-caption text-ink-2">
+              <tr class="border-b border-line">
+                <th class="py-2 pr-3 font-semibold">#</th>
+                <th class="py-2 pr-3 font-semibold">รูปแบบ</th>
+                <th class="py-2 pr-3 font-semibold">ขอบเขต</th>
+                <th class="py-2 pr-3 font-semibold">สถานะ</th>
+                <th class="py-2 pr-3 font-semibold">เวลา</th>
+                <th class="py-2 font-semibold" />
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="job in jobs" :key="job.id" class="border-b border-line/70 align-top">
+                <td class="py-2 pr-3 font-mono text-[12px]">{{ job.id }}</td>
+                <td class="py-2 pr-3">{{ job.format.toUpperCase() }}</td>
+                <td class="py-2 pr-3 text-ink-2">{{ standName(job.stand_id) }}</td>
+                <td class="py-2 pr-3">
+                  <span class="inline-block rounded-full border px-2 py-0.5 text-[11px] font-semibold" :class="STATUS_META[job.status].className">
+                    {{ STATUS_META[job.status].label }}
+                  </span>
+                  <p v-if="job.error" class="mt-1 max-w-xs text-[11px] text-danger">{{ job.error }}</p>
+                </td>
+                <td class="py-2 pr-3 text-[12px] text-ink-3">{{ formatDateTime(job.created_at) }}</td>
+                <td class="py-2 text-right">
+                  <button
+                    v-if="job.status === 'done'"
+                    class="text-caption font-semibold text-brand hover:underline"
+                    @click="download(job)"
+                  >
+                    ดาวน์โหลด
+                  </button>
+                  <button
+                    v-else-if="job.status === 'failed'"
+                    class="text-caption font-semibold text-brand hover:underline"
+                    @click="retry(job)"
+                  >
+                    ลองใหม่
+                  </button>
+                  <span v-else class="text-caption text-ink-3">…</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- ประวัติ export (มือถือ — card list) -->
+        <div class="mt-3 md:hidden">
+          <div
+            v-for="job in jobs"
+            :key="job.id"
+            class="flex items-center gap-2 border-b border-line py-2.5 last:border-0"
+          >
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="font-mono text-[12px] text-ink-3">#{{ job.id }}</span>
+                <span class="font-semibold text-sm">{{ job.format.toUpperCase() }}</span>
                 <span class="inline-block rounded-full border px-2 py-0.5 text-[11px] font-semibold" :class="STATUS_META[job.status].className">
                   {{ STATUS_META[job.status].label }}
                 </span>
-                <p v-if="job.error" class="mt-1 max-w-xs text-[11px] text-danger">{{ job.error }}</p>
-              </td>
-              <td class="py-2 pr-3 text-[12px] text-ink-3">{{ formatDateTime(job.created_at) }}</td>
-              <td class="py-2 text-right">
-                <button
-                  v-if="job.status === 'done'"
-                  class="text-caption font-semibold text-brand hover:underline"
-                  @click="download(job)"
-                >
-                  ดาวน์โหลด
-                </button>
-                <button
-                  v-else-if="job.status === 'failed'"
-                  class="text-caption font-semibold text-brand hover:underline"
-                  @click="retry(job)"
-                >
-                  ลองใหม่
-                </button>
-                <span v-else class="text-caption text-ink-3">…</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+              </div>
+              <p class="mt-0.5 text-caption text-ink-2">
+                {{ standName(job.stand_id) }} · {{ formatDateTime(job.created_at) }}
+              </p>
+              <p v-if="job.error" class="mt-0.5 text-[11px] text-danger">{{ job.error }}</p>
+            </div>
+            <AppButton v-if="job.status === 'done'" variant="secondary" size="sm" @click="download(job)">
+              ดาวน์โหลด
+            </AppButton>
+            <AppButton v-else-if="job.status === 'failed'" variant="secondary" size="sm" @click="retry(job)">
+              ลองใหม่
+            </AppButton>
+            <span v-else class="text-caption text-ink-3">…</span>
+          </div>
+        </div>
+      </template>
     </AppCard>
   </div>
 </template>

@@ -25,6 +25,8 @@ const props = defineProps<{
   blocked: ReadonlySet<string>
   showGrid: boolean
   distanceMode: boolean
+  /** โหมดเลื่อนผัง (ไม่วาด) — สำหรับมือถือที่อยากเลื่อนดูผังโดยไม่เผลอวาด */
+  panMode?: boolean
   reference: CanvasImageSource | null
   showReference: boolean
   referenceOpacity: number
@@ -296,7 +298,7 @@ function updateHover(event: PointerEvent) {
 }
 
 function onPointerDown(event: PointerEvent) {
-  if (event.button === 1 || spacePressed.value) {
+  if (props.panMode || event.button === 1 || spacePressed.value) {
     panning.value = true
     lastPointer = { x: event.clientX, y: event.clientY }
     canvas.value?.setPointerCapture(event.pointerId)
@@ -449,7 +451,7 @@ onBeforeUnmount(() => {
   <div
     ref="wrap"
     class="relative h-full min-h-[320px] w-full overflow-hidden bg-canvas"
-    :class="spacePressed ? 'cursor-grab' : 'cursor-crosshair'"
+    :class="spacePressed || panMode ? 'cursor-grab' : 'cursor-crosshair'"
   >
     <canvas
       ref="canvas"
@@ -460,9 +462,9 @@ onBeforeUnmount(() => {
       @pointerleave="onPointerLeave"
       @wheel="onWheel"
     />
-    <div class="pointer-events-none absolute left-2 top-2 rounded bg-surface/90 px-2 py-1 text-[11px] text-ink-2">
+    <div class="pointer-events-none absolute bottom-2 left-2 rounded bg-surface/90 px-2 py-1 text-[11px] text-ink-2">
       {{ Math.round(cellSize * 10) / 10 }} px/ช่อง
-      <span v-if="spacePressed"> · ลากเพื่อเลื่อน</span>
+      <span v-if="spacePressed || panMode"> · ลากเพื่อเลื่อน</span>
     </div>
   </div>
 </template>
