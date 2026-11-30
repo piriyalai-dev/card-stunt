@@ -10,6 +10,7 @@
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import AppCredits from '@/components/AppCredits.vue'
 import CueList from '@/components/viewer/CueList.vue'
 import FocusMode from '@/components/viewer/FocusMode.vue'
 import StagingBanner from '@/components/StagingBanner.vue'
@@ -350,6 +351,9 @@ onUnmounted(() => {
           ตรวจอีกครั้ง
         </button>
       </div>
+
+      <!-- เครดิตท้ายหน้าแรก — ดันลงล่างสุดด้วย mt-auto เมื่อเนื้อหาสั้น -->
+      <AppCredits class="mt-auto border-t border-line pt-8" />
     </div>
 
     <!-- กำลังโหลด -->
