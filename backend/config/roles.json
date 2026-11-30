@@ -1,5 +1,5 @@
 {
-  "_comment": "4 บทบาทของ Pixel Stand — admin ⊃ designer/staff (scoped ตาม event_members) ⊃ student (ดูโพยตัวเอง)",
+  "_comment": "4 บทบาทของ Pixel Stand — admin ⊃ designer/staff (เห็นทุกงานตามสิทธิ์ role) ⊃ student (ดูโพยตัวเอง)",
   "roles": {
     "admin": {
       "label": "แอดมิน",

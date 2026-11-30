@@ -10,9 +10,6 @@ EVENT_COLUMNS = (
     " created_at, updated_at"
 )
 
-# ต้อง qualify ด้วย `e.` เมื่อ JOIN event_members (มี created_at ซ้ำกัน)
-EVENT_COLUMNS_QUALIFIED = ", ".join(f"e.{c.strip()}" for c in EVENT_COLUMNS.split(","))
-
 
 async def _bump_version(conn: asyncpg.Connection, event_id: int) -> int:
     """bump events.version (ใน transaction เดียวกับ mutation) — ขับ cache/ETag."""
@@ -46,22 +43,15 @@ async def list_events(pool: asyncpg.Pool, user_id: int | None = None) -> list:
             )
             return [dict(r) for r in rows]
 
-        # RBAC (per-event): admin/super → ทั้งหมด · designer/staff → event_members · student → 403
+        # RBAC ตาม role: admin/super/designer/staff → เห็นทุกงาน · student → 403
         from core.config import settings
         is_super = bool(settings.SUPER_ADMIN_ID and int(user_id) == int(settings.SUPER_ADMIN_ID))
         role = await get_user_role(conn, user_id)
         if role is None:
             raise ForbiddenError("Access Denied: ไม่พบผู้ใช้")
-        if is_super or get_role_info(role)["is_admin"]:
+        if is_super or get_role_info(role)["is_admin"] or role in ("designer", "staff"):
             rows = await conn.fetch(
                 f"SELECT {EVENT_COLUMNS} FROM events WHERE deleted_at IS NULL ORDER BY id DESC"
-            )
-        elif role in ("designer", "staff"):
-            rows = await conn.fetch(
-                f"SELECT {EVENT_COLUMNS_QUALIFIED} FROM events e"
-                " JOIN event_members m ON m.event_id = e.id"
-                " WHERE m.user_id = $1 AND e.deleted_at IS NULL ORDER BY e.id DESC",
-                user_id,
             )
         else:
             raise ForbiddenError("Access Denied: นักเรียนเข้าถึงส่วนจัดการไม่ได้")

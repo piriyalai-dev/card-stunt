@@ -21,9 +21,7 @@ async def _can_search_students(conn: asyncpg.Connection, user_id: int) -> bool:
     if "MANAGE_USERS" in perms:
         return True
     if "MANAGE_ROSTERS" in perms:
-        member = await conn.fetchval("SELECT 1 FROM event_members WHERE user_id = $1 LIMIT 1", user_id)
-        if member:
-            return True
+        return True
     raise ForbiddenError("Access Denied: คุณไม่มีสิทธิ์ค้นผู้ใช้")
 
 

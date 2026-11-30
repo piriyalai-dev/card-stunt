@@ -1,22 +1,9 @@
-"""RBAC matrix — admin ⊃ designer ⊃ staff (per-event)."""
+"""RBAC matrix — admin ⊃ designer ⊃ staff (ตาม role ทุกงาน)."""
 import pytest
 
 
-async def _add_member(pool, event_id, user_id, role):
-    async with pool.acquire() as conn:
-        await conn.execute(
-            "INSERT INTO event_members (event_id, user_id, role) VALUES ($1,$2,$3)"
-            " ON CONFLICT (event_id, user_id) DO NOTHING",
-            event_id, user_id, role,
-        )
-
-
 @pytest.mark.asyncio
-async def test_rbac_matrix(client, admin, designer, staff, event_row, stand_row, palette_row, db_pool):
-    # เพิ่ม designer/staff เข้า event_members ก่อน (สิทธิ์เป็น per-event แล้ว)
-    await _add_member(db_pool, event_row["id"], designer["id"], "designer")
-    await _add_member(db_pool, event_row["id"], staff["id"], "staff")
-
+async def test_rbac_matrix(client, admin, designer, staff, event_row, stand_row, palette_row):
     # admin ทำได้ทุกอย่าง
     assert client.post("/api/v1/events", json={"name": "e2", "slug": "e2"},
                        headers={"Authorization": f"Bearer {admin['token']}"}).status_code == 200

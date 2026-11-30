@@ -40,15 +40,8 @@ async def test_search_all_returns_items(client, monkeypatch, admin):
 
 
 @pytest.mark.asyncio
-async def test_search_students_staff_needs_event(client, staff, db_pool, event_row):
-    # staff (MANAGE_ROSTERS) แต่ยังไม่เป็น member ของ event ใด → 403
-    assert client.get("/api/v1/pirivoice-users/search", params={"q": "ab", "scope": "students"},
-                      headers=_auth(staff["token"])).status_code == 403
-    async with db_pool.acquire() as conn:
-        await conn.execute(
-            "INSERT INTO event_members (event_id, user_id, role) VALUES ($1,$2,'staff')"
-            " ON CONFLICT DO NOTHING", event_row["id"], staff["id"],
-        )
-    # เป็น member แล้ว → 200 (SSO ปิด → search_users คืน [] โดยไม่ยิง network)
+async def test_search_students_staff_allowed_by_role(client, staff):
+    # staff (MANAGE_ROSTERS) → ค้นนักเรียนได้ทั้งระบบ ไม่ต้องเป็น member ของงานใด
+    # (SSO ปิด → search_users คืน [] โดยไม่ยิง network)
     assert client.get("/api/v1/pirivoice-users/search", params={"q": "ab", "scope": "students"},
                       headers=_auth(staff["token"])).status_code == 200

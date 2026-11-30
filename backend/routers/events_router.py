@@ -10,15 +10,10 @@ from models.palette_schemas import PaletteCreate, PaletteOut
 from models.stunt_schemas import StuntCreate, StuntOut, ReorderRequest
 from models.roster_schemas import RosterCreate, RosterOut
 from models.export_schemas import ExportCreate, ExportOut
-from services import events_service, stands_service, palettes_service, stunts_service, rosters_service, exports_service, event_members_service
+from services import events_service, stands_service, palettes_service, stunts_service, rosters_service, exports_service
 from routers._common import map_err, ensure_user, require_event_view
 
 router = APIRouter(prefix="/events", tags=["Events"])
-
-
-class MemberCreate(BaseModel):
-    pirivoice_user_id: int = Field(..., description="pirivoice_user_id ของผู้ใช้ใน PIRIvoice")
-    role: str = Field(..., pattern="^(designer|staff)$")
 
 
 class SeatAssignRequest(BaseModel):
@@ -88,36 +83,6 @@ async def publish_event(event_id: int, user_ctx: dict = Depends(get_current_user
     uid = ensure_user(user_ctx)
     try:
         return await events_service.publish_event(pool, uid, event_id)
-    except Exception as e:
-        raise map_err(e)
-
-
-# ── event members (designer/staff ประจำ Event) ─────────────────────
-
-@router.get("/{event_id}/members")
-async def list_members(event_id: int, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
-    uid = ensure_user(user_ctx)
-    try:
-        return await event_members_service.list_members(pool, uid, event_id)
-    except Exception as e:
-        raise map_err(e)
-
-
-@router.post("/{event_id}/members")
-async def add_member(event_id: int, req: MemberCreate, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
-    uid = ensure_user(user_ctx)
-    try:
-        return await event_members_service.add_member(pool, uid, event_id, req.pirivoice_user_id, req.role)
-    except Exception as e:
-        raise map_err(e)
-
-
-@router.delete("/{event_id}/members/{user_id}", response_model=dict)
-async def remove_member(event_id: int, user_id: int, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
-    uid = ensure_user(user_ctx)
-    try:
-        await event_members_service.remove_member(pool, uid, event_id, user_id)
-        return {"status": "ok"}
     except Exception as e:
         raise map_err(e)
 
