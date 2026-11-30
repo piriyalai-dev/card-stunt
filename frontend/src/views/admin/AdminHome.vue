@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
+import AppCredits from '@/components/AppCredits.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import AppChip from '@/components/ui/AppChip.vue'
@@ -239,6 +240,11 @@ function openEvent(event: EventOut) {
         </div>
         <i class="bi bi-chevron-right shrink-0 text-xl text-ink-3" aria-hidden="true" />
       </button>
+    </div>
+
+    <!-- เครดิตท้ายหน้า (แบบย่อของ footer Landing PIRIvoice) -->
+    <div class="mt-10 border-t border-line pt-8">
+      <AppCredits />
     </div>
   </div>
 </template>
