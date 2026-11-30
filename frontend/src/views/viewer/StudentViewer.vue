@@ -284,15 +284,15 @@ onUnmounted(() => {
     <!-- ไม่มี slug: แสดงทุกงานที่มีชื่อของเรา — กดงานเดียวเข้าไปดูโพยของตัวเอง -->
     <div v-if="!hasEvent" class="mx-auto flex min-h-full w-full max-w-md flex-col px-5 py-8">
       <div class="flex items-center gap-3">
-        <div class="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-brand font-display text-2xl font-extrabold text-white">P</div>
+        <div class="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-brand font-display text-lg font-extrabold text-white">P</div>
         <div class="min-w-0 flex-1">
-          <h1 class="font-display text-title-l font-bold text-ink-1">Pixel Stand</h1>
+          <h1 class="font-display text-title-l font-bold whitespace-nowrap text-ink-1">Pixel Stand</h1>
           <p class="truncate text-caption text-ink-2">แปรอักษร · โพยของฉัน</p>
         </div>
-        <!-- ออกจาก Pixel — เฉพาะหน้าแรก (เหมือนปุ่มฝั่ง admin) -->
+        <!-- ออกจาก Pixel — เฉพาะหน้าแรก (เหมือนปุ่มฝั่ง admin) · h-11 = touch target 44px -->
         <button
           type="button"
-          class="ml-auto flex h-11 shrink-0 items-center gap-1.5 self-start rounded-control border border-line bg-surface px-3 text-[13px] font-semibold text-ink-2 transition-colors hover:border-brand hover:text-brand"
+          class="ml-auto flex h-11 shrink-0 items-center gap-1.5 rounded-control border border-line bg-surface px-3 text-xs font-semibold text-ink-2 transition-colors hover:border-brand hover:text-brand"
           @click="exitToPirivoice"
         >
           <i class="bi bi-box-arrow-right" aria-hidden="true" />
@@ -353,7 +353,7 @@ onUnmounted(() => {
       </div>
 
       <!-- เครดิตท้ายหน้าแรก — ดันลงล่างสุดด้วย mt-auto เมื่อเนื้อหาสั้น -->
-      <AppCredits class="mt-auto border-t border-line pt-8" />
+      <AppCredits class="mt-auto pt-8 pb-5" />
     </div>
 
     <!-- กำลังโหลด -->

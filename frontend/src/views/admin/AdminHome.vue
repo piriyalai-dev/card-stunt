@@ -97,7 +97,12 @@ function openEvent(event: EventOut) {
 </script>
 
 <template>
-  <div>
+  <!--
+    🔻 ดันเครดิตท้ายหน้าให้ติดขอบล่างเสมอ แม้ตอนยังไม่มีงาน (empty state)
+    `6rem` = top bar 56px + `py-5` ของ DashboardLayout (40px) · `lg:` ไม่มี top bar ⇒ 2.5rem
+    ⚠️ ค่าพวกนี้ต้องขยับตามถ้า DashboardLayout เปลี่ยนความสูง top bar / padding
+  -->
+  <div class="flex min-h-[calc(100dvh-6rem)] flex-col lg:min-h-[calc(100dvh-2.5rem)]">
     <StagingBanner />
 
     <!-- Header: ชื่อหน้า + CTA บรรทัดเดียวกัน -->
@@ -242,8 +247,8 @@ function openEvent(event: EventOut) {
       </button>
     </div>
 
-    <!-- เครดิตท้ายหน้า (แบบย่อของ footer Landing PIRIvoice) -->
-    <div class="mt-10 border-t border-line pt-8">
+    <!-- เครดิตท้ายหน้าแบบมินิมอล — `mt-auto` ดันลงขอบล่างเมื่อเนื้อหาสั้น -->
+    <div class="mt-auto pt-8 pb-5">
       <AppCredits />
     </div>
   </div>
