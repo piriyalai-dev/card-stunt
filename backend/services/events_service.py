@@ -10,6 +10,9 @@ EVENT_COLUMNS = (
     " created_at, updated_at"
 )
 
+# ต้อง qualify ด้วย `e.` เมื่อ JOIN event_members (มี created_at ซ้ำกัน)
+EVENT_COLUMNS_QUALIFIED = ", ".join(f"e.{c.strip()}" for c in EVENT_COLUMNS.split(","))
+
 
 async def _bump_version(conn: asyncpg.Connection, event_id: int) -> int:
     """bump events.version (ใน transaction เดียวกับ mutation) — ขับ cache/ETag."""
@@ -55,7 +58,7 @@ async def list_events(pool: asyncpg.Pool, user_id: int | None = None) -> list:
             )
         elif role in ("designer", "staff"):
             rows = await conn.fetch(
-                f"SELECT {EVENT_COLUMNS} FROM events e"
+                f"SELECT {EVENT_COLUMNS_QUALIFIED} FROM events e"
                 " JOIN event_members m ON m.event_id = e.id"
                 " WHERE m.user_id = $1 AND e.deleted_at IS NULL ORDER BY e.id DESC",
                 user_id,
