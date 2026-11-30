@@ -353,7 +353,7 @@ onUnmounted(() => {
       </div>
 
       <!-- เครดิตท้ายหน้าแรก — ดันลงล่างสุดด้วย mt-auto เมื่อเนื้อหาสั้น -->
-      <AppCredits class="mt-auto pt-8 pb-5" />
+      <AppCredits inline-contact class="mt-auto pt-8 pb-5" />
     </div>
 
     <!-- กำลังโหลด -->
