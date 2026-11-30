@@ -19,9 +19,9 @@ AVAILABLE_PERMISSIONS = [
     "MANAGE_ROSTERS",    # staff: import รายชื่อที่นั่ง
     "EXPORT",            # staff: export PDF/CSV/ZIP
     "VIEW_AUDIT_LOG",    # admin: ดูบันทึกการใช้งาน
-    "VIEW_EVENTS",       # designer/staff: อ่านข้อมูลงาน (scoped ตาม event_members)
-    "VIEW_STUNTS",       # designer/staff: อ่านภาพ/ฉาก (scoped ตาม event_members)
-    "VIEW_ROSTERS",      # staff: อ่านรายชื่อที่นั่ง (scoped ตาม event_members)
+    "VIEW_EVENTS",       # designer/staff: อ่านข้อมูลงานทุกงาน
+    "VIEW_STUNTS",       # designer/staff: อ่านภาพ/ฉากทุกงาน
+    "VIEW_ROSTERS",      # staff: อ่านรายชื่อที่นั่งทุกงาน
 ]
 
 
@@ -52,11 +52,11 @@ async def require_permission(conn: asyncpg.Connection, user_id: int, required_pe
 async def require_event_permission(
     conn: asyncpg.Connection, user_id: int, event_id: int, required_permission: str,
 ):
-    """RBAC แบบ per-event (designer/staff ต้องอยู่ใน `event_members` ของงานนั้น · student ห้ามเข้า).
+    """RBAC ตาม role (เห็นทุกงานตามสิทธิ์ · ไม่ต้องเป็น member รายงาน · student ห้ามเข้า).
 
     - SUPER_ADMIN_ID / admin (is_admin) → global bypass
     - student → 403 เสมอ (นักเรียนใช้ได้แค่ /viewer/*)
-    - designer/staff → ต้องมีแถว event_members(event_id, user_id) + มี permission นั้น
+    - designer/staff → ผ่านถ้า role มี permission นั้น (ทุก event)
     """
     if settings.SUPER_ADMIN_ID and int(user_id) == int(settings.SUPER_ADMIN_ID):
         return True
@@ -69,13 +69,6 @@ async def require_event_permission(
         return True
     if role == "student":
         raise ForbiddenError("Access Denied: นักเรียนเข้าถึงส่วนจัดการไม่ได้")
-
-    member = await conn.fetchval(
-        "SELECT 1 FROM event_members WHERE event_id = $1 AND user_id = $2",
-        int(event_id), int(user_id),
-    )
-    if not member:
-        raise ForbiddenError("Access Denied: คุณไม่มีสิทธิ์ในงานนี้")
 
     if required_permission not in info["permissions"]:
         raise ForbiddenError(f"Access Denied: คุณไม่มีสิทธิ์ '{required_permission}'")

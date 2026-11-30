@@ -132,16 +132,6 @@ async def _create_user(pool, username, role="admin", display_name="T", student_c
         )
 
 
-async def _add_member(pool, event_id, user_id, role="staff"):
-    """เพิ่ม user เข้า event_members ตรง ๆ (ใช้แทน members endpoint ที่ต้องยิง PIRIvoice)."""
-    async with pool.acquire() as conn:
-        await conn.execute(
-            "INSERT INTO event_members (event_id, user_id, role) VALUES ($1,$2,$3)"
-            " ON CONFLICT (event_id, user_id) DO NOTHING",
-            event_id, user_id, role,
-        )
-
-
 def _auth(token):
     return {"Authorization": f"Bearer {token}"}
 

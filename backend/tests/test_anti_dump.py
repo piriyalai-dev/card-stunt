@@ -1,19 +1,10 @@
-"""Anti-Dump — student 403 ทุกทาง · /public/* 404 · search 403 · cross-event 403 · viewer gate."""
+"""Anti-Dump — student 403 ทุกทาง · /public/* 404 · search 403 · designer/staff เข้าได้ทุกงานตาม role · viewer gate."""
 import pytest
 import pytest_asyncio
 
 
 def _auth(token):
     return {"Authorization": f"Bearer {token}"}
-
-
-async def _add_member(pool, event_id, user_id, role="staff"):
-    async with pool.acquire() as conn:
-        await conn.execute(
-            "INSERT INTO event_members (event_id, user_id, role) VALUES ($1,$2,$3)"
-            " ON CONFLICT (event_id, user_id) DO NOTHING",
-            event_id, user_id, role,
-        )
 
 
 @pytest_asyncio.fixture
@@ -82,34 +73,30 @@ async def test_student_cannot_search_pirivoice(client, student):
     assert r.status_code == 403
 
 
-# ── designer/staff ไม่ได้อยู่ใน event_members → 403 ─────────────────
+# ── designer/staff เข้าได้ทุกงานตาม role (ไม่ต้องเป็น member รายงาน) ──
 
 @pytest.mark.asyncio
-async def test_designer_cannot_access_other_event(client, designer, event_row):
+async def test_designer_can_access_event(client, designer, event_row):
     r = client.get(f"/api/v1/events/{event_row['id']}", headers=_auth(designer["token"]))
-    assert r.status_code == 403
+    assert r.status_code == 200, r.text
 
 
 @pytest.mark.asyncio
-async def test_staff_cannot_mutate_other_event(client, staff, event_row):
-    # staff ไม่ได้อยู่ใน event_members ของ event_row → แก้ roster ไม่ได้
+async def test_staff_can_mutate_event(client, staff, event_row, stand_row):
     r = client.post(f"/api/v1/events/{event_row['id']}/rosters",
-                    json={"stand_id": 1, "row_index": 0, "col_index": 0, "student_name": "X"},
+                    json={"stand_id": stand_row["id"], "row_index": 0, "col_index": 0,
+                          "student_name": "X"},
                     headers=_auth(staff["token"]))
-    assert r.status_code == 403
+    assert r.status_code == 200, r.text
 
 
 @pytest.mark.asyncio
-async def test_designer_cannot_read_other_event(client, db_pool, designer, admin, event_row):
-    # designer เป็น member ของ event A → อ่าน event B ต้อง 403
+async def test_designer_can_read_any_event(client, designer, admin, event_row):
     other = client.post("/api/v1/events", json={"name": "อีกงาน", "slug": "other"},
                         headers=_auth(admin["token"]))
     assert other.status_code == 200, other.text
-    await _add_member(db_pool, event_row["id"], designer["id"], "designer")
-    # อ่าน event ของตัวเอง (member) → 200
     assert client.get(f"/api/v1/events/{event_row['id']}", headers=_auth(designer["token"])).status_code == 200
-    # อ่าน event อื่น → 403
-    assert client.get(f"/api/v1/events/{other.json()['id']}", headers=_auth(designer["token"])).status_code == 403
+    assert client.get(f"/api/v1/events/{other.json()['id']}", headers=_auth(designer["token"])).status_code == 200
 
 
 # ── student ไม่มีชื่อใน roster → my-seat 403 ───────────────────────
