@@ -23,7 +23,7 @@ const year = computed(() => new Date().getFullYear())
       class="mb-1.5 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[11px] text-ink-3"
     >
       <a
-        href="mailto:contact@piriyalai.ac.th"
+        href="mailto:singto1597@gmail.com"
         class="transition-colors hover:text-ink-2 focus-visible:ring-2 focus-visible:ring-brand focus-visible:outline-none"
       >ติดต่อผู้ดูแล</a>
     </div>
@@ -35,7 +35,13 @@ const year = computed(() => new Date().getFullYear())
       <span class="whitespace-nowrap">© {{ year }} Pixel Stand</span>
       <span class="hidden text-line sm:inline" aria-hidden="true">·</span>
       <span class="whitespace-nowrap">
-        พัฒนาโดย <span class="font-medium text-ink-3">นายพัฒนพล สุธรรม</span>
+        พัฒนาโดย
+        <a
+          href="https://www.singto1597.xyz/"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="font-medium text-ink-3 underline-offset-2 transition-colors hover:text-ink-2 hover:underline focus-visible:ring-2 focus-visible:ring-brand focus-visible:outline-none"
+        >นายพัฒนพล สุธรรม</a>
       </span>
     </div>
   </div>
