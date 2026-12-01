@@ -38,6 +38,17 @@ const message = ref('')
 const assignTarget = ref<{ row: number; col: number; seatLabel: string } | null>(null)
 const assigning = ref(false)
 
+// เมนู 3 จุดของที่นั่งที่จ่ายชื่อแล้ว (แตะง่ายกว่าปุ่ม "ถอด" เล็กๆ)
+const seatMenuRow = ref<number | null>(null)
+
+function toggleSeatMenu(row: number): void {
+  seatMenuRow.value = seatMenuRow.value === row ? null : row
+}
+
+function closeSeatMenu(): void {
+  seatMenuRow.value = null
+}
+
 // conflict modal (409)
 const conflict = ref<{
   pirivoice_user_id: number
@@ -100,6 +111,7 @@ function selectStand(id: number): void {
 }
 
 function selectCol(index: number): void {
+  closeSeatMenu()
   selectedCol.value = index
   void loadCol()
 }
@@ -163,6 +175,7 @@ function cancelConflict(): void {
 }
 
 async function removeSeat(row: number, col: number): Promise<void> {
+  closeSeatMenu()
   if (!selectedEventId.value || !selectedStandId.value) return
   await unassignSeat(selectedEventId.value, selectedStandId.value, row, col)
   await reloadAll()
@@ -285,7 +298,45 @@ watch(selectedStandId, () => {
             <div class="truncate text-sm font-semibold text-ink-1">{{ seat.roster.student_name }}</div>
             <div v-if="seat.roster.student_code" class="text-[11px] text-ink-3">{{ seat.roster.student_code }}</div>
           </div>
-          <button type="button" class="h-8 shrink-0 rounded-md px-3 text-[11px] font-semibold text-danger hover:bg-danger/5" @click="removeSeat(seat.row_index, selectedCol)">ถอด</button>
+
+          <!-- เมนู 3 จุด -->
+          <div class="relative shrink-0">
+            <button
+              type="button"
+              class="flex h-11 w-11 items-center justify-center rounded-control text-ink-2 transition-colors hover:bg-surface active:bg-surface"
+              :aria-expanded="seatMenuRow === seat.row_index"
+              aria-haspopup="menu"
+              :aria-label="`ตัวเลือกที่นั่ง ${seat.seat_label}`"
+              @click="toggleSeatMenu(seat.row_index)"
+            >
+              <i class="bi bi-three-dots-vertical" aria-hidden="true" />
+            </button>
+
+            <template v-if="seatMenuRow === seat.row_index">
+              <!-- พื้นหลังโปร่งใสสำหรับปิดเมนูเมื่อแตะที่อื่น -->
+              <button
+                type="button"
+                class="fixed inset-0 z-40 cursor-default"
+                tabindex="-1"
+                aria-hidden="true"
+                @click="closeSeatMenu"
+              />
+              <div
+                class="absolute right-0 top-full z-50 mt-1 w-44 overflow-hidden rounded-control border border-line bg-surface shadow-lg"
+                role="menu"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="flex w-full items-center gap-2 px-3 py-3 text-left text-sm font-semibold text-danger hover:bg-danger/5"
+                  @click="removeSeat(seat.row_index, selectedCol)"
+                >
+                  <i class="bi bi-person-dash" aria-hidden="true" />
+                  ถอดออกจากที่นั่ง
+                </button>
+              </div>
+            </template>
+          </div>
         </div>
         <button
           v-else
