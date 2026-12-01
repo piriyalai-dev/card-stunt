@@ -277,11 +277,24 @@ function scheduleCompute() {
 }
 
 let quantizeWorker: Worker | null = null
+let quantizeReqId = 0
+const quantizePending = new Map<number, { resolve: (grid: Grid) => void; reject: (err: Error) => void }>()
 
 function getQuantizeWorker(): Worker {
   if (!quantizeWorker) {
     quantizeWorker = new Worker(new URL('../../workers/quantize.worker.ts', import.meta.url), {
       type: 'module',
+    })
+    // worker ตัวเดียวรับหลายคำขอ (palette A + B พร้อมกัน) — ต้องแยกคำตอบด้วย id
+    quantizeWorker.addEventListener('message', (event: MessageEvent<{ id?: number; grid?: Grid; error?: string }>) => {
+      const { id, grid, error } = event.data ?? {}
+      if (id == null) return
+      const pending = quantizePending.get(id)
+      if (!pending) return
+      quantizePending.delete(id)
+      if (error) pending.reject(new Error(error))
+      else if (grid) pending.resolve(grid)
+      else pending.reject(new Error('quantize worker ตอบกลับไม่สมบูรณ์'))
     })
   }
   return quantizeWorker
@@ -290,15 +303,11 @@ function getQuantizeWorker(): Worker {
 function runQuantizeFor(data: Uint8ClampedArray, gw: number, gh: number, colors: ColorOut[]): Promise<Grid> {
   return new Promise((resolve, reject) => {
     const worker = getQuantizeWorker()
-    const onMessage = (event: MessageEvent<{ grid?: Grid; error?: string }>) => {
-      worker.removeEventListener('message', onMessage)
-      if (event.data?.error) reject(new Error(event.data.error))
-      else if (event.data?.grid) resolve(event.data.grid)
-      else reject(new Error('quantize worker ตอบกลับไม่สมบูรณ์'))
-    }
-    worker.addEventListener('message', onMessage)
+    const id = ++quantizeReqId
+    quantizePending.set(id, { resolve, reject })
     worker.postMessage(
       {
+        id,
         data,
         gw,
         gh,
@@ -486,6 +495,8 @@ onBeforeUnmount(() => {
   if (computeTimer) window.clearTimeout(computeTimer)
   quantizeWorker?.terminate()
   quantizeWorker = null
+  for (const pending of quantizePending.values()) pending.reject(new Error('ยกเลิกแล้ว'))
+  quantizePending.clear()
 })
 </script>
 
