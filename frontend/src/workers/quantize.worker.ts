@@ -9,6 +9,8 @@ import { applyAdjustments, quantizeImage, type QuantColor, type QuantizeOptions 
 import { GridEditor, despeckle, type Grid } from '../lib/grid'
 
 interface QuantizeRequest {
+  /** id ที่ผู้เรียกตั้งมา เพื่อให้ตอบกลับตรงใบ (worker ตัวเดียวรับได้หลายคำขอ) */
+  id: number
   data: Uint8ClampedArray
   gw: number
   gh: number
@@ -19,12 +21,13 @@ interface QuantizeRequest {
 }
 
 interface QuantizeResult {
+  id: number
   grid?: Grid
   error?: string
 }
 
 self.onmessage = (event: MessageEvent<QuantizeRequest>) => {
-  const { data, gw, gh, adjust, colors, options, despeckleOn } = event.data
+  const { id, data, gw, gh, adjust, colors, options, despeckleOn } = event.data
   try {
     applyAdjustments(data, gw, gh, adjust)
 
@@ -36,10 +39,10 @@ self.onmessage = (event: MessageEvent<QuantizeRequest>) => {
       editor.commit()
     }
 
-    const result: QuantizeResult = { grid }
+    const result: QuantizeResult = { id, grid }
     ;(self as unknown as Worker).postMessage(result, { transfer: [grid.buffer] })
   } catch (err) {
-    const result: QuantizeResult = { error: err instanceof Error ? err.message : String(err) }
+    const result: QuantizeResult = { id, error: err instanceof Error ? err.message : String(err) }
     ;(self as unknown as Worker).postMessage(result)
   }
 }
