@@ -6,6 +6,8 @@
 export type EventStatus = 'draft' | 'active' | 'archived'
 export type StuntStatus = 'draft' | 'ready' | 'published'
 export type Side = 'A' | 'B'
+export type ProjectMode = 'card_stunt' | 'cheering_stand'
+export type HouseRole = 'head' | 'designer' | 'staff' | 'student'
 
 export interface EventOut {
   id: number
@@ -14,9 +16,16 @@ export interface EventOut {
   description: string | null
   event_date: string | null
   status: EventStatus
+  project_mode: ProjectMode
+  house_id: number | null
   version: number
   published_version: number
   public_access_enabled: boolean
+  watermark_enabled: boolean
+  viewer_locked: boolean
+  viewer_access_start: string | null
+  viewer_access_end: string | null
+  showcase_enabled: boolean
   palette_a_id: number | null
   palette_b_id: number | null
   live_stunt_id: number | null
@@ -30,6 +39,8 @@ export interface EventCreate {
   slug?: string | null
   description?: string | null
   event_date?: string | null
+  project_mode?: ProjectMode
+  house_id?: number | null
 }
 
 export interface EventUpdate {
@@ -39,13 +50,282 @@ export interface EventUpdate {
   event_date?: string | null
   status?: EventStatus
   public_access_enabled?: boolean
+  watermark_enabled?: boolean
+  viewer_locked?: boolean
+  viewer_access_start?: string | null
+  viewer_access_end?: string | null
+  showcase_enabled?: boolean
+  clear_access_window?: boolean
   palette_a_id?: number | null
   palette_b_id?: number | null
+  project_mode?: ProjectMode
+  house_id?: number | null
+}
+
+export interface House {
+  id: number
+  slug: string
+  name: string
+  color_hex: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface HouseMember {
+  house_id: number
+  user_id: number
+  role: HouseRole
+  username: string | null
+  display_name: string | null
+  student_code: string | null
+}
+
+// ── Cheering: sections (ใบเพลง) ────────────────────────────────────
+export type SectionKind = 'grid_timeline' | 'choreography' | 'transition'
+export type SectionStatus = 'draft' | 'staff' | 'published'
+export type SlotMode = 'single' | 'dual'
+
+export interface SectionOut {
+  id: number
+  event_id: number
+  stand_id: number
+  order_index: number
+  kind: SectionKind
+  code: string
+  title: string
+  status: SectionStatus
+  bpm: number
+  default_beats: number
+  time_signature: string
+  slot_mode: SlotMode
+  audio_path: string | null
+  notes: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface SectionCreate {
+  code: string
+  title: string
+  kind?: SectionKind
+  stand_id?: number | null
+  order_index?: number
+  bpm?: number
+  default_beats?: number
+  time_signature?: string
+  slot_mode?: SlotMode
+  notes?: string | null
+}
+
+export interface SectionUpdate {
+  code?: string
+  title?: string
+  kind?: SectionKind
+  order_index?: number
+  status?: SectionStatus
+  bpm?: number
+  default_beats?: number
+  time_signature?: string
+  slot_mode?: SlotMode
+  audio_path?: string | null
+  notes?: string | null
+}
+
+// ── Cheering: props (คลังอุปกรณ์) ──────────────────────────────────
+export type PropKind = 'glove' | 'pompom' | 'placard' | 'flag' | 'hand' | 'other'
+
+export interface Prop {
+  id: number
+  event_id: number
+  name: string
+  short: string | null
+  color_hex: string | null
+  icon: string | null
+  kind: PropKind
+  is_default: boolean
+  order_index: number
+  created_at: string
+  updated_at: string
+}
+
+export interface PropCreate {
+  name: string
+  short?: string | null
+  color_hex?: string | null
+  icon?: string | null
+  kind?: PropKind
+  is_default?: boolean
+  order_index?: number
+}
+
+export type PropUpdate = Partial<PropCreate>
+
+// ── Cheering: actions (คลังท่าทาง) ─────────────────────────────────
+export interface Action {
+  id: number
+  event_id: number
+  name: string
+  icon: string | null
+  description: string | null
+  order_index: number
+  created_at: string
+  updated_at: string
+}
+
+export interface ActionCreate {
+  name: string
+  icon?: string | null
+  description?: string | null
+  order_index?: number
+}
+
+export type ActionUpdate = Partial<ActionCreate>
+
+// ── Cheering: timeline (frames + tracks/clips + lyrics) ───────────
+export interface Frame {
+  id: number
+  section_id: number
+  order_index: number
+  code: string | null
+  name: string | null
+  cue: string | null
+  insight: string | null
+  beats: number | null
+  lyric_line: number | null
+  lyric_highlight: string | null
+  grid_data: Array<number | null> | null
+  grid_l: Array<number | null> | null
+  grid_r: Array<number | null> | null
+  notes: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface FrameCreate {
+  code?: string | null
+  name?: string | null
+  cue?: string | null
+  insight?: string | null
+  beats?: number | null
+  lyric_line?: number | null
+  lyric_highlight?: string | null
+  order_index?: number
+  grid_data?: Array<number | null> | null
+  grid_l?: Array<number | null> | null
+  grid_r?: Array<number | null> | null
+  notes?: string | null
+}
+
+export type FrameUpdate = Partial<FrameCreate>
+
+export interface ActionTrack {
+  id: number
+  section_id: number
+  name: string
+  order_index: number
+}
+
+export type ClipTargetType = 'global' | 'zone' | 'individual'
+
+export interface ActionClip {
+  id: number
+  track_id: number
+  action_id: number
+  target_type: ClipTargetType
+  target: Record<string, unknown>
+  start_ms: number
+  duration_ms: number
+}
+
+export interface ActionClipCreate {
+  action_id: number
+  target_type?: ClipTargetType
+  target?: Record<string, unknown>
+  start_ms?: number
+  duration_ms?: number
+}
+
+export type ActionClipUpdate = Partial<ActionClipCreate>
+
+export type LyricKind = 'lyric' | 'count' | 'drum_cue'
+
+export interface LyricClip {
+  id: number
+  section_id: number
+  text: string
+  kind: LyricKind
+  start_ms: number
+  duration_ms: number
+  order_index: number
+}
+
+// ── Cheering: analytics (วิเคราะห์ & โลจิสติกส์) ────────────────────
+export interface PropInventoryItem {
+  id: number
+  name: string
+  color_hex: string | null
+  total_uses: number
+  max_simultaneous: number
+  suggested_order: number
+}
+
+export interface SeatComplexity {
+  stand_id: number
+  row: number
+  col: number
+  label: string
+  changes: number
+}
+
+export interface ImpossibleSwap {
+  stand_id: number
+  row: number
+  col: number
+  label: string
+  from: number[]
+  to: number[]
+  duration_ms: number
+}
+
+export interface SeatPacking {
+  stand_id: number
+  row: number
+  col: number
+  label: string
+  props: number[]
+}
+
+export interface CheeringLiveState {
+  mode: 'cheering'
+  section_id: number | null
+  frame_index: number
+  is_active: boolean
+  published_version: number
+}
+
+export interface EventAnalytics {
+  event_id: number
+  event_name: string
+  props: PropInventoryItem[]
+  seat_complexity: SeatComplexity[]
+  impossible_swaps: ImpossibleSwap[]
+  seat_packing: SeatPacking[]
+  readiness: { total_seats: number; assigned: number; percent: number }
 }
 
 export type RowDirection = 'bottom_to_top' | 'top_to_bottom'
 export type ColDirection = 'left_to_right' | 'right_to_left'
 export type LabelStyle = 'numeric' | 'alpha'
+
+export interface SeatCell {
+  row: number
+  col: number
+}
+
+export interface StandZone {
+  name: string
+  cells: SeatCell[]
+}
 
 export interface StandOut {
   id: number
@@ -63,6 +343,7 @@ export interface StandOut {
   row_label_prefix: string
   col_label_prefix: string
   blocked_seats: Array<{ row: number; col: number }>
+  zones: StandZone[]
   grid_width: number
   grid_height: number
   created_at: string
@@ -83,6 +364,7 @@ export interface StandCreate {
   row_label_prefix?: string
   col_label_prefix?: string
   blocked_seats?: Array<{ row: number; col: number }>
+  zones?: StandZone[]
 }
 
 export type StandUpdate = Partial<

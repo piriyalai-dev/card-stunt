@@ -44,6 +44,13 @@ export const NAV_GROUPS: NavGroup[] = [
         permission: 'VIEW_ROSTERS',
       },
       {
+        key: 'houses',
+        label: 'จัดการคณะสี',
+        icon: 'bi-flag',
+        to: { name: 'admin-houses' },
+        permission: 'MANAGE_EVENTS',
+      },
+      {
         key: 'audit',
         label: 'บันทึกการใช้งาน',
         icon: 'bi-clock-history',
@@ -62,6 +69,12 @@ export const routeTitles: Record<string, string> = {
   'event-stands': 'ตั้งค่าแสตน',
   'event-palettes': 'ชุดสี',
   'event-stunts': 'ฉาก (Stunts)',
+  'event-sections': 'ใบเพลง (Sections)',
+  'event-props': 'คลังอุปกรณ์ (Props)',
+  'event-actions': 'คลังท่าทาง (Actions)',
+  'event-analytics': 'วิเคราะห์ & โลจิสติกส์',
+  'event-conductor': 'คุมแสตน (Conductor)',
+  'section-studio': 'Timeline Studio',
   'event-live': 'คิวสดวันแข่ง',
   'event-exports': 'รายชื่อ & Export',
   'event-settings': 'ตั้งค่างาน',
@@ -69,4 +82,5 @@ export const routeTitles: Record<string, string> = {
   'stunt-convert': 'แปลงรูปเป็นพิกเซล',
   'admin-users': 'จัดการผู้ใช้',
   'admin-audit': 'บันทึกการใช้งาน',
+  'admin-houses': 'จัดการคณะสี',
 }

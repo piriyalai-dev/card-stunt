@@ -13,15 +13,18 @@ import { useRoute, useRouter } from 'vue-router'
 import AppCredits from '@/components/AppCredits.vue'
 import CueList from '@/components/viewer/CueList.vue'
 import FocusMode from '@/components/viewer/FocusMode.vue'
+import CheeringPractice from '@/components/viewer/CheeringPractice.vue'
+import WatermarkOverlay from '@/components/viewer/WatermarkOverlay.vue'
 import StagingBanner from '@/components/StagingBanner.vue'
 import { PIRIVOICE_WEB_ORIGIN } from '@/constants/pirivoice'
 import { roleLabel } from '@/constants/roles'
 import { errorMessage } from '@/lib/format'
 import { sendToParent } from '@/services/hostBridge'
 import { setLastSlug, cacheKeys } from '@/services/publicCache'
-import { checkVersion, loadMySeat, subscribeLive, fetchMyEvents } from '@/services/publicApi'
+import { checkVersion, loadMySeat, loadMyCues, subscribeLive, subscribeCheeringLive, fetchMyEvents } from '@/services/publicApi'
 import { useAuthStore } from '@/stores/auth'
-import type { MyEvent, PublicSeat, ViewerMeta } from '@/types/public'
+import type { CheeringLiveState } from '@/types/domain'
+import type { MyCues, MyEvent, PublicSeat, ViewerMeta } from '@/types/public'
 
 const route = useRoute()
 const router = useRouter()
@@ -33,6 +36,7 @@ const scrollEl = ref<HTMLElement | null>(null)
 // `/e` = หน้าเลือกงาน (แสดงทุกงานที่เรามีชื่อ) · `/e/:slug` = เปิดโพยเลย (ลิงก์/QR ตรง)
 const slug = ref(String(route.params.slug ?? '').trim())
 const seat = ref<PublicSeat | null>(null)
+const cues = ref<MyCues | null>(null)
 const loading = ref(true)
 const error = ref('')
 const seatError = ref('')
@@ -45,11 +49,13 @@ const liveActive = ref(false)
 const liveConnected = ref(false)
 const notice = ref('')
 const followLive = ref(true)
+const cheeringLive = ref<CheeringLiveState | null>(null)
 
 // 🏠 Smart Landing — เมื่อไม่มี slug (next=/ จาก PIRIvoice) ให้เลือกงานจาก my-events
 const myEvents = ref<MyEvent[] | null>(null)
 
 let closeLive: (() => void) | null = null
+let closeCheeringLive: (() => void) | null = null
 let versionTimer: number | null = null
 let noticeTimer: number | null = null
 let onlineHandler: (() => void) | null = null
@@ -62,12 +68,28 @@ const viewerMeta = computed<ViewerMeta | null>(() =>
   seat.value ? { name: seat.value.name, published_version: seat.value.published_version } : null,
 )
 
+// 🔒 ลายน้ำไดนามิก — ใช้ข้อมูลจาก my-seat หรือ my-cues (อันไหนมาก่อน)
+const watermarkText = computed<string | null>(() => {
+  const wm = cues.value?.watermark ?? seat.value?.watermark
+  if (!wm || !wm.enabled) return null
+  return [wm.seat_label, wm.student_code, wm.student_name].filter(Boolean).join(' · ')
+})
+
 // แปลง error ของ my-seat เป็นข้อความที่นักเรียนเข้าใจ (raw จาก API เป็นรหัส/อังกฤษ)
 const seatErrorText = computed(() => {
   const raw = seatError.value
   if (!raw) return ''
   if (raw.includes('NOT_IN_ROSTER')) {
     return 'บัญชีนี้ยังไม่มีชื่อในรายชื่อที่นั่งของงานนี้ — หรือผู้ดูแลยังไม่เพิ่มชื่อ / ยังไม่เผยแพร่งาน'
+  }
+  if (raw.includes('VIEWER_LOCKED')) {
+    return 'ผู้ดูแลปิดการเข้าดูงานนี้ชั่วคราว — ลองใหม่ภายหลัง'
+  }
+  if (raw.includes('VIEWER_NOT_OPEN')) {
+    return 'ยังไม่ถึงเวลาที่เปิดให้เข้าดูงานนี้'
+  }
+  if (raw.includes('VIEWER_CLOSED')) {
+    return 'ปิดการเข้าดูงานนี้แล้ว (หมดช่วงเวลาที่กำหนด)'
   }
   if (raw.includes('ยังไม่เผยแพร่') || raw.toLowerCase().includes('not published')) {
     return 'งานนี้ยังไม่เปิดให้ผู้ชม — ผู้ดูแลต้องกด “เผยแพร่” และเปิดให้ผู้ชมเข้าดูก่อน'
@@ -93,6 +115,27 @@ function savedAtText(ts: number | null): string {
     hour: '2-digit',
     minute: '2-digit',
   })
+}
+
+/** พยายามโหลดคิว cheering ก่อน — ถ้า 404 (ไม่ใช่โหมดแสตนเชียร์) ค่อยไปโพย card-stunt */
+async function loadContent(): Promise<void> {
+  seatError.value = ''
+  try {
+    const result = await loadMyCues(slug.value)
+    cues.value = result.data
+    offline.value = offline.value || result.offline
+    savedAt.value = result.saved_at
+    scrollEl.value?.scrollTo({ top: 0 })
+    return
+  } catch (e) {
+    const status = (e as { status?: number }).status
+    // 404 = ไม่ใช่ cheering · network = ลองโพยแบบ card-stunt (อาจมี cache)
+    if (status !== 404 && status !== undefined) {
+      seatError.value = errorMessage(e)
+      return
+    }
+  }
+  await loadSeat()
 }
 
 async function loadSeat(): Promise<void> {
@@ -121,12 +164,19 @@ function closeFocus(): void {
 function stopLive(): void {
   closeLive?.()
   closeLive = null
+  closeCheeringLive?.()
+  closeCheeringLive = null
   liveConnected.value = false
 }
 
 function startLive(): void {
   stopLive()
   if (!slug.value || !followLive.value) return
+  closeCheeringLive = subscribeCheeringLive(slug.value, {
+    onState(state) {
+      if (state.is_active) cheeringLive.value = state
+    },
+  })
   closeLive = subscribeLive(slug.value, {
     onState(state) {
       liveConnected.value = true
@@ -170,9 +220,9 @@ watch(
 async function refreshData(reason?: string): Promise<void> {
   if (!slug.value) return
   try {
-    const previousVersion = seat.value?.published_version ?? 0
-    await loadSeat()
-    const newVersion = seat.value?.published_version ?? 0
+    const previousVersion = seat.value?.published_version ?? cues.value?.published_version ?? 0
+    await loadContent()
+    const newVersion = seat.value?.published_version ?? cues.value?.published_version ?? 0
     if (reason) showNotice(reason)
     else if (newVersion > previousVersion && previousVersion > 0) {
       showNotice(`มีอัปเดตใหม่ v.${newVersion}`)
@@ -192,7 +242,7 @@ async function init(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    await loadSeat()
+    await loadContent()
     startLive()
   } catch (e) {
     error.value = errorMessage(e)
@@ -224,9 +274,10 @@ function exitToPirivoice(): void {
 }
 
 async function tickVersion(): Promise<void> {
-  if (!slug.value || !seat.value) return
+  if (!slug.value || (!seat.value && !cues.value)) return
+  const current = seat.value?.published_version ?? cues.value?.published_version ?? 0
   const version = await checkVersion(slug.value)
-  if (version !== null && version > seat.value.published_version) {
+  if (version !== null && version > current) {
     await refreshData()
   }
 }
@@ -242,6 +293,8 @@ watch(
 
 watch(slug, () => {
   seat.value = null
+  cues.value = null
+  cheeringLive.value = null
   seatError.value = ''
   myEvents.value = null
   view.value = 'list'
@@ -277,6 +330,8 @@ onUnmounted(() => {
     ⚠️ อย่าเปลี่ยนกลับไป `min-h-[100dvh]` ที่ root — นั่นคือสาเหตุเดิมที่ document เลื่อนได้
   -->
   <div class="flex h-[100dvh] flex-col overflow-hidden overscroll-none bg-canvas">
+    <!-- 🔒 ลายน้ำไดนามิก — ครอบทุกสถานะที่มีข้อมูลที่นั่ง (Phase 5.1) -->
+    <WatermarkOverlay :text="watermarkText ?? ''" :enabled="!!watermarkText" />
     <!-- ⚠️ แถบเตือน Staging — เฉพาะหน้าแรก (ไม่มี slug) ไม่ทับโหมดดูโพย -->
     <StagingBanner v-if="!hasEvent" class="shrink-0" />
 
@@ -362,6 +417,16 @@ onUnmounted(() => {
       <div class="mt-4 h-64 rounded-card border border-line bg-surface skeleton-shimmer" />
       <p class="mt-3 text-center text-caption text-ink-3">กำลังโหลดโพย…</p>
     </div>
+
+    <!-- 🎬 cheering: ศูนย์ฝึกซ้อมเฉพาะที่นั่ง -->
+    <CheeringPractice
+      v-else-if="cues"
+      :cues="cues"
+      :offline="offline"
+      :saved-at="savedAt"
+      :live="cheeringLive"
+      @back="router.replace('/e')"
+    />
 
     <!-- ⚠️ ไม่มี seat (403 NOT_IN_ROSTER / 404 ยังไม่เผยแพร่ / network) — ต้องมี branch นี้ ไม่งั้นจอขาว -->
     <div v-else-if="!seat" class="mx-auto flex min-h-full max-w-md flex-col items-center justify-center px-5 text-center">

@@ -5,7 +5,8 @@
  * ⇒ ใช้ fetch ตรง ๆ กับ endpoint viewer (ต้องล็อกอินด้วย Bearer) เพื่อคุม offline fallback
  *    เอง ไม่ให้ interceptor เด้งผู้ชมออกกลางสนาม
  */
-import type { LiveState, MyEvent, PublicSeat, PublicVersion } from '@/types/public'
+import type { CheeringLiveState } from '@/types/domain'
+import type { LiveState, MyCues, MyEvent, PublicSeat, PublicVersion, Showcase } from '@/types/public'
 import { accessToken } from './token'
 import {
   cacheKeys,
@@ -126,6 +127,16 @@ export function fetchMyEvents(signal?: AbortSignal): Promise<MyEvent[]> {
   return getJson('/api/v1/viewer/my-events', signal)
 }
 
+/** คิวเฉพาะที่นั่ง (โหมดแสตนเชียร์) — seat-scoped, เฉพาะ section ที่เผยแพร่ */
+export function fetchMyCues(slug: string, signal?: AbortSignal): Promise<MyCues> {
+  return getJson(`/api/v1/viewer/events/${encodeURIComponent(slug)}/my-cues`, signal)
+}
+
+/** แกลเลอรี/แอนิเมชันรวมหลังจบงาน — เปิดเมื่อผู้ดูแลตั้ง showcase_enabled */
+export function fetchShowcase(slug: string, signal?: AbortSignal): Promise<Showcase> {
+  return getJson(`/api/v1/viewer/events/${encodeURIComponent(slug)}/showcase`, signal)
+}
+
 /** published_version ของ event (viewer) — ใช้ polling แบบเงียบ ๆ */
 export function fetchVersion(slug: string, signal?: AbortSignal): Promise<PublicVersion> {
   return getJson(`/api/v1/viewer/events/${encodeURIComponent(slug)}/version`, signal)
@@ -137,6 +148,24 @@ export interface LoadResult<T> {
   data: T
   offline: boolean
   saved_at: number
+}
+
+/** คิวเฉพาะที่นั่ง (cheering) — offline-first: cache เมื่อโหลดสำเร็จ, fallback cache ตอนออฟไลน์ */
+export async function loadMyCues(slug: string, signal?: AbortSignal): Promise<LoadResult<MyCues>> {
+  const key = cacheKeys.myCues(slug)
+  try {
+    const data = await fetchMyCues(slug, signal)
+    const entry = writeCache(key, data)
+    return { data, offline: false, saved_at: entry.saved_at }
+  } catch (error) {
+    if (error instanceof PublicApiError && error.status === 403) {
+      removeCache(key)
+      throw error
+    }
+    const cached = readCache<MyCues>(key)
+    if (cached) return { data: cached.data, offline: true, saved_at: cached.saved_at }
+    throw error
+  }
 }
 
 export async function loadMySeat(slug: string, signal?: AbortSignal): Promise<LoadResult<PublicSeat>> {
@@ -173,6 +202,102 @@ export interface LiveHandlers {
   onState: (state: LiveState) => void
   onOpen?: () => void
   onError?: () => void
+}
+
+export interface CheeringLiveHandlers {
+  onState: (state: CheeringLiveState) => void
+  onOpen?: () => void
+  onError?: () => void
+}
+
+function parseCheeringFrame(frame: string, handlers: CheeringLiveHandlers): void {
+  const dataLines: string[] = []
+  for (const raw of frame.split('\n')) {
+    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw
+    if (line.startsWith(':')) continue
+    if (line.startsWith('data:')) dataLines.push(line.slice(5).replace(/^ /, ''))
+  }
+  if (!dataLines.length) return
+  try {
+    handlers.onState(JSON.parse(dataLines.join('\n')) as CheeringLiveState)
+  } catch {
+    /* ignore */
+  }
+}
+
+/** SSE คุมซ้อม cheering — สตาฟเปลี่ยน section/frame แล้ว viewer กระโดดตาม */
+export function subscribeCheeringLive(slug: string, handlers: CheeringLiveHandlers): () => void {
+  if (typeof window === 'undefined') return () => {}
+  const controller = new AbortController()
+  let stopped = false
+  let retry = 0
+  let timer: number | null = null
+
+  async function connect(): Promise<void> {
+    const t = accessToken.value
+    if (!t) {
+      scheduleRetry()
+      return
+    }
+    try {
+      const res = await fetch(`${apiBase()}/api/v1/viewer/events/${encodeURIComponent(slug)}/cheering-live`, {
+        method: 'GET',
+        headers: { Accept: 'text/event-stream', Authorization: `Bearer ${t}` },
+        signal: controller.signal,
+        cache: 'no-store',
+      })
+      if (res.status === 401) {
+        const ok = await tryRefreshToken()
+        if (ok) {
+          scheduleRetry()
+          return
+        }
+        stopped = true
+        handlers.onError?.()
+        return
+      }
+      if (!res.ok || !res.body) {
+        scheduleRetry()
+        return
+      }
+      retry = 0
+      handlers.onOpen?.()
+      const reader = res.body.getReader()
+      const decoder = new TextDecoder('utf-8')
+      let buf = ''
+      while (!stopped) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buf += decoder.decode(value, { stream: true })
+        let idx: number
+        while ((idx = buf.indexOf('\n\n')) !== -1) {
+          const frame = buf.slice(0, idx)
+          buf = buf.slice(idx + 2)
+          parseCheeringFrame(frame, handlers)
+        }
+      }
+      scheduleRetry()
+    } catch {
+      if (stopped || controller.signal.aborted) return
+      scheduleRetry()
+    }
+  }
+
+  function scheduleRetry(): void {
+    if (stopped) return
+    const base = Math.min(BACKOFF_MIN * 2 ** retry, BACKOFF_MAX)
+    const jitter = Math.random() * 3000
+    const delay = Math.max(BACKOFF_MIN, Math.min(BACKOFF_MAX, base + jitter))
+    retry += 1
+    timer = window.setTimeout(() => void connect(), delay)
+  }
+
+  void connect()
+  return () => {
+    stopped = true
+    if (timer) window.clearTimeout(timer)
+    controller.abort()
+  }
 }
 
 function parseSseFrame(frame: string, handlers: LiveHandlers): void {

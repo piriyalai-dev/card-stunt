@@ -65,6 +65,12 @@ const router = createRouter({
           component: () => import('@/views/admin/AuditLogView.vue'),
           meta: { requiresAuth: true, requiresPermission: 'VIEW_AUDIT_LOG' },
         },
+        {
+          path: 'houses',
+          name: 'admin-houses',
+          component: () => import('@/views/admin/HouseManager.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'MANAGE_EVENTS' },
+        },
       ],
     },
     {
@@ -96,6 +102,41 @@ const router = createRouter({
           name: 'event-stunts',
           component: () => import('@/views/admin/StuntManager.vue'),
           meta: { requiresAuth: true, requiresPermission: 'MANAGE_STUNTS' },
+        },
+        {
+          // 🎵 ใบเพลง (sections) — เฉพาะงานโหมดแสตนเชียร์
+          path: 'sections',
+          name: 'event-sections',
+          component: () => import('@/views/admin/SectionManager.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'MANAGE_SECTIONS' },
+        },
+        {
+          // 🧤 คลังอุปกรณ์ (props) — เฉพาะงานโหมดแสตนเชียร์
+          path: 'props',
+          name: 'event-props',
+          component: () => import('@/views/admin/PropManager.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'MANAGE_PROPS' },
+        },
+        {
+          // 🤸 คลังท่าทาง (actions) — เฉพาะงานโหมดแสตนเชียร์
+          path: 'actions',
+          name: 'event-actions',
+          component: () => import('@/views/admin/ActionManager.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'MANAGE_ACTIONS' },
+        },
+        {
+          // 📊 วิเคราะห์ & โลจิสติกส์ — cheering
+          path: 'analytics',
+          name: 'event-analytics',
+          component: () => import('@/views/admin/EventAnalyticsView.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'VIEW_STUNTS' },
+        },
+        {
+          // 🎤 คนคุมหน้าแสตน (Conductor) — cheering
+          path: 'conductor',
+          name: 'event-conductor',
+          component: () => import('@/views/staff/ConductorView.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'CONTROL_LIVE' },
         },
         {
           path: 'live',
@@ -138,10 +179,31 @@ const router = createRouter({
       ],
     },
     {
+      // 🎬 cheering timeline studio — เต็มหน้าจอ
+      path: '/admin/sections/:sectionId',
+      component: StudioFullscreenLayout,
+      meta: { requiresAuth: true, requiresPermission: 'MANAGE_SECTIONS' },
+      children: [
+        {
+          path: 'studio',
+          name: 'section-studio',
+          component: () => import('@/views/admin/TimelineStudio.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'MANAGE_SECTIONS' },
+        },
+      ],
+    },
+    {
       // โหมดนักเรียน — slug เป็น optional เพื่อให้เปิด `/e` แล้วกลับไปงานล่าสุดจาก localStorage
       path: '/e/:slug?',
       name: 'viewer',
       component: () => import('@/views/viewer/StudentViewer.vue'),
+      meta: { requiresAuth: false },
+    },
+    {
+      // แกลเลอรีหลังจบงาน (Phase 5.3) — เปิดเมื่อผู้ดูแลตั้ง showcase_enabled
+      path: '/showcase/:slug',
+      name: 'showcase',
+      component: () => import('@/views/viewer/ShowcaseView.vue'),
       meta: { requiresAuth: false },
     },
     { path: '/', redirect: '/admin' },
@@ -163,7 +225,7 @@ router.beforeEach(async (to) => {
   const authStore = useAuthStore()
 
   // 📱 viewer (student) — ต้องล็อกอินผ่าน SSO (PIRIvoice) ไม่ใช่ local login
-  if (to.name === 'viewer' && !authStore.isAuthenticated) {
+  if ((to.name === 'viewer' || to.name === 'showcase') && !authStore.isAuthenticated) {
     try {
       await authStore.bootstrap()
     } catch (e) {

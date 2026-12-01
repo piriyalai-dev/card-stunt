@@ -85,6 +85,8 @@ class Settings(BaseSettings):
     MEDIA_MAX_DIMENSION: int = 10000
     MEDIA_THUMB_DIMENSION: int = 480
     MEDIA_SIGNED_TTL_SECONDS: int = 300
+    # cheering: ไฟล์เสียงเพลง/กลอง (อัปโหลดเข้า section)
+    AUDIO_MAX_UPLOAD_MB: int = 30
 
     # Export — ไฟล์ PDF/CSV/ZIP ที่ ARQ worker สร้าง (relative path เก็บใน export_jobs.file_path)
     EXPORT_STORAGE_DIR: str = "/data/exports"

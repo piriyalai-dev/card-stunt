@@ -6,7 +6,7 @@ import asyncpg
 from core.config import settings
 from core.exceptions import ForbiddenError
 
-# สิทธิ์ทั้งหมดของ Pixel Stand (4 roles → ~14 perms — ตาม design report §3)
+# สิทธิ์ทั้งหมดของ Pixel Stand (4 roles → ~17 perms)
 AVAILABLE_PERMISSIONS = [
     "MANAGE_USERS",      # admin: จัดการ user/role
     "MANAGE_EVENTS",     # admin: event CRUD + duplicate + publish
@@ -22,7 +22,28 @@ AVAILABLE_PERMISSIONS = [
     "VIEW_EVENTS",       # designer/staff: อ่านข้อมูลงานทุกงาน
     "VIEW_STUNTS",       # designer/staff: อ่านภาพ/ฉากทุกงาน
     "VIEW_ROSTERS",      # staff: อ่านรายชื่อที่นั่งทุกงาน
+    "MANAGE_SECTIONS",   # cheering: ใบเพลง/เซกชัน + เฟรม
+    "MANAGE_PROPS",      # cheering: คลังอุปกรณ์
+    "MANAGE_ACTIONS",    # cheering: คลังท่าทาง
 ]
+
+# ── บทบาทภายในคณะสี (house_members.role) → ชุดสิทธิ์ (tenant-scoped) ──
+# ใช้เฉพาะ event โหมด cheering_stand — card_stunt ยังใช้ role ระดับ global ตามเดิม
+_HOUSE_DESIGN = {
+    "VIEW_EVENTS", "VIEW_STUNTS",
+    "MANAGE_STANDS", "MANAGE_SECTIONS", "MANAGE_PROPS", "MANAGE_ACTIONS",
+    "MANAGE_REVISIONS", "PUBLISH_STUNTS",
+}
+_HOUSE_STAFF = {
+    "VIEW_EVENTS", "VIEW_STUNTS", "VIEW_ROSTERS",
+    "MANAGE_ROSTERS", "CONTROL_LIVE", "EXPORT",
+}
+HOUSE_ROLE_PERMISSIONS = {
+    "head": _HOUSE_DESIGN | _HOUSE_STAFF | {"MANAGE_EVENTS"},
+    "designer": _HOUSE_DESIGN,
+    "staff": _HOUSE_STAFF,
+    "student": set(),
+}
 
 
 async def get_user_role(conn: asyncpg.Connection, user_id: int):
@@ -49,14 +70,23 @@ async def require_permission(conn: asyncpg.Connection, user_id: int, required_pe
     return True
 
 
+async def member_house_ids(conn: asyncpg.Connection, user_id: int) -> list[int]:
+    """house_id ทั้งหมดที่ user เป็นสมาชิก — ใช้กรอง event cheering แบบ tenant isolation."""
+    rows = await conn.fetch("SELECT house_id FROM house_members WHERE user_id = $1", int(user_id))
+    return [r["house_id"] for r in rows]
+
+
 async def require_event_permission(
     conn: asyncpg.Connection, user_id: int, event_id: int, required_permission: str,
 ):
-    """RBAC ตาม role (เห็นทุกงานตามสิทธิ์ · ไม่ต้องเป็น member รายงาน · student ห้ามเข้า).
+    """RBAC แบบ multi-tenant.
 
     - SUPER_ADMIN_ID / admin (is_admin) → global bypass
-    - student → 403 เสมอ (นักเรียนใช้ได้แค่ /viewer/*)
-    - designer/staff → ผ่านถ้า role มี permission นั้น (ทุก event)
+    - event โหมด **cheering_stand** (house_id ไม่ว่าง):
+        ต้องเป็นสมาชิกคณะสีนั้น → สิทธิ์มาจาก house_members.role (ไม่ใช่ role global)
+        ⇒ designer คณะ A แตะ event คณะ B ไม่ได้ · student ในคณะ → 403 เสมอ
+    - event โหมด card_stunt (หรือไม่พบ event) → ตาม role global ระดับเดิม
+    - student (global) → 403 ทุกกรณี (นักเรียนใช้ได้แค่ /viewer/*)
     """
     if settings.SUPER_ADMIN_ID and int(user_id) == int(settings.SUPER_ADMIN_ID):
         return True
@@ -67,9 +97,31 @@ async def require_event_permission(
     info = get_role_info(role)
     if info["is_admin"]:
         return True
+
+    ev = await conn.fetchrow(
+        "SELECT project_mode, house_id FROM events WHERE id = $1 AND deleted_at IS NULL", event_id,
+    )
+
+    # ── โหมดแสตนเชียร์: tenant-scoped RBAC ตาม house membership ──
+    if ev is not None and ev["project_mode"] == "cheering_stand":
+        if role == "student":
+            raise ForbiddenError("Access Denied: นักเรียนเข้าถึงส่วนจัดการไม่ได้")
+        house_id = ev["house_id"]
+        if house_id is None:
+            raise ForbiddenError("Access Denied: event แสตนเชียร์ไม่มีคณะสีผูกอยู่")
+        house_role = await conn.fetchval(
+            "SELECT role FROM house_members WHERE house_id = $1 AND user_id = $2",
+            house_id, int(user_id),
+        )
+        if house_role is None:
+            raise ForbiddenError("Access Denied: คุณไม่ใช่สมาชิกของคณะสีนี้")
+        if required_permission not in HOUSE_ROLE_PERMISSIONS.get(house_role, set()):
+            raise ForbiddenError(f"Access Denied: บทบาท '{house_role}' ไม่มีสิทธิ์ '{required_permission}'")
+        return True
+
+    # ── โหมดแปรอักษร / ของเดิม: role global ──
     if role == "student":
         raise ForbiddenError("Access Denied: นักเรียนเข้าถึงส่วนจัดการไม่ได้")
-
     if required_permission not in info["permissions"]:
         raise ForbiddenError(f"Access Denied: คุณไม่มีสิทธิ์ '{required_permission}'")
     return True

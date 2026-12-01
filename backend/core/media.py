@@ -144,6 +144,42 @@ def verify_signed_path(rel_path: str, expires_at: int, sig: str) -> str:
     return resolve_relative(rel_path)
 
 
+ALLOWED_AUDIO_EXT = {
+    "mp3": "audio/mpeg", "wav": "audio/wav", "m4a": "audio/mp4",
+    "aac": "audio/aac", "ogg": "audio/ogg", "webm": "audio/webm",
+}
+
+
+def _safe_section_path(section_id: int, name: str) -> str:
+    root = _root()
+    path = os.path.abspath(os.path.join(root, "sections", str(int(section_id)), name))
+    if not path.startswith(root + os.sep):
+        raise ValidationError("path ออกจาก media root")
+    return path
+
+
+def save_section_audio(section_id: int, content: bytes, filename: str) -> str:
+    """บันทึกไฟล์เสียงเข้า `sections/<id>/audio.<ext>` — คืน relative path."""
+    ext = _ext(filename)
+    if ext not in ALLOWED_AUDIO_EXT:
+        raise ValidationError("ไฟล์เสียงต้องเป็น mp3/wav/m4a/aac/ogg/webm")
+    max_bytes = settings.AUDIO_MAX_UPLOAD_MB * 1024 * 1024
+    if len(content) > max_bytes:
+        raise PayloadTooLargeError(f"ไฟล์เสียงเกิน {settings.AUDIO_MAX_UPLOAD_MB} MB")
+    if not content:
+        raise ValidationError("ไฟล์เสียงว่าง")
+    path = _safe_section_path(section_id, f"audio.{ext}")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    _atomic_write(path, content)
+    return _relative(path)
+
+
+def delete_section_audio(section_id: int) -> None:
+    import shutil
+    d = os.path.dirname(_safe_section_path(section_id, "x"))
+    shutil.rmtree(d, ignore_errors=True)
+
+
 def delete_stunt_files(stunt_id: int) -> None:
     """ลบไฟล์ reference/thumb ของ stunt (best-effort)."""
     import shutil

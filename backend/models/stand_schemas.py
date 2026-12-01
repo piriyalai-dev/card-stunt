@@ -43,6 +43,10 @@ class BlockedSeatsUpdate(BaseModel):
     blocked_seats: List[dict]
 
 
+class ZonesUpdate(BaseModel):
+    zones: List[dict]
+
+
 class StandOut(BaseModel):
     id: int
     event_id: int
@@ -59,6 +63,7 @@ class StandOut(BaseModel):
     row_label_prefix: str
     col_label_prefix: str
     blocked_seats: list
+    zones: list = []
     grid_width: int
     grid_height: int
     created_at: datetime

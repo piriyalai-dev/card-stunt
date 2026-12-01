@@ -1,5 +1,5 @@
 import api from './api'
-import type { StandCreate, StandOut, StandResize, StandUpdate } from '@/types/domain'
+import type { StandCreate, StandOut, StandResize, StandUpdate, StandZone } from '@/types/domain'
 
 export async function listStands(eventId: number): Promise<StandOut[]> {
   return (await api.get(`/api/v1/events/${eventId}/stands`)) as unknown as StandOut[]
@@ -35,4 +35,8 @@ export async function setBlockedSeats(
   return (await api.patch(`/api/v1/stands/${standId}/blocked-seats`, {
     blocked_seats: blockedSeats,
   })) as unknown as StandOut
+}
+
+export async function setZones(standId: number, zones: StandZone[]): Promise<StandOut> {
+  return (await api.patch(`/api/v1/stands/${standId}/zones`, { zones })) as unknown as StandOut
 }

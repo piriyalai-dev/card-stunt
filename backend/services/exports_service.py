@@ -9,6 +9,7 @@ import os
 import shutil
 import time
 import uuid
+from datetime import datetime
 
 import asyncpg
 
@@ -131,6 +132,11 @@ async def download_export(pool: asyncpg.Pool, actor_id: int, job_id: int) -> tup
         if not row:
             raise NotFoundError("ไม่พบ export job")
         await require_event_permission(conn, actor_id, row["event_id"], "EXPORT")
+        await AuditLogger("exports").log(
+            conn, "DOWNLOAD_EXPORT", str(actor_id), "web",
+            user_id=actor_id, entity_type="export_job", entity_id=str(job_id),
+            new_values={"format": row["format"]},
+        )
     if row["status"] != "done" or not row["file_path"]:
         raise ConflictError("export ยังไม่เสร็จ — ลองใหม่เมื่อสถานะเป็น done")
 
@@ -269,6 +275,12 @@ async def _render(job: dict, data: dict) -> tuple[bytes, str]:
     stunts = data["stunts"]
     rosters = data["rosters"]
 
+    # 🔒 ลายน้ำไดนามิก (Phase 5.1): ผู้ออกไฟล์ + เวลาที่สร้าง — ติดใน PDF/ZIP ทุกไฟล์
+    watermark = None
+    if event.get("watermark_enabled", True):
+        stamp = datetime.now().strftime("%d/%m/%Y %H:%M")
+        watermark = f"{event.get('requester') or 'Pixel Stand'} · {stamp}"
+
     records = export_builders.seat_records(event, stands, palettes, stunts, rosters)
 
     if job["format"] == "pdf":
@@ -277,26 +289,33 @@ async def _render(job: dict, data: dict) -> tuple[bytes, str]:
                 f"ที่นั่ง {len(records)} เกินเพดาน PDF {settings.EXPORT_MAX_SEATS_PDF}"
                 " — เลือก export เฉพาะ stand"
             )
-        return export_builders.build_pdf(event, records, palettes), "pdf"
+        return export_builders.build_pdf(event, records, palettes, watermark), "pdf"
     if job["format"] == "csv":
         return export_builders.build_csv(records, palettes), "csv"
     if job["format"] == "zip":
-        return export_builders.build_zip(event, stands, palettes, stunts, records), "zip"
+        return export_builders.build_zip(event, stands, palettes, stunts, records, watermark), "zip"
     if job["format"] == "sheet":
-        return await export_sheet.build_sheet(event, stands, palettes, stunts), "pdf"
+        return await export_sheet.build_sheet(event, stands, palettes, stunts, watermark), "pdf"
     raise ValidationError(f"ไม่รู้จัก format: {job['format']}")
 
 
 async def _load_data(pool: asyncpg.Pool, job: dict) -> dict:
     async with pool.acquire() as conn:
         event = await conn.fetchrow(
-            "SELECT id, slug, name, event_date FROM events WHERE id = $1 AND deleted_at IS NULL",
+            "SELECT id, slug, name, event_date, watermark_enabled FROM events"
+            " WHERE id = $1 AND deleted_at IS NULL",
             job["event_id"],
         )
         if not event:
             raise NotFoundError("ไม่พบ event")
         event = dict(event)
         event["event_date"] = event["event_date"].isoformat() if event["event_date"] else None
+        if job.get("requested_by"):
+            requester = await conn.fetchrow(
+                "SELECT display_name, username FROM users WHERE id = $1", job["requested_by"],
+            )
+            if requester:
+                event["requester"] = requester["display_name"] or requester["username"]
 
         if job.get("stand_id"):
             stand_rows = await conn.fetch(

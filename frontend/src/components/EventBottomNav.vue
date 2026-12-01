@@ -12,23 +12,27 @@ import { useAuthStore } from '@/stores/auth'
  *    (ตั้ง `--event-nav-h` ที่ `EventWorkspaceLayout`) ⇒ ไม่ทับเนื้อหา และแถบไม่หาย
  *    ระหว่างเลื่อน
  */
-const props = defineProps<{ eventId: number }>()
+const props = defineProps<{ eventId: number; mode?: 'card_stunt' | 'cheering_stand' }>()
 
 const route = useRoute()
 const authStore = useAuthStore()
 
 // 5 แท็บหลัก — "รายชื่อ & ส่งออก" ย้ายไปเมนู ⋮ (top bar) แล้ว
-const ITEMS = [
-  { name: 'event-overview', label: 'ภาพรวม', icon: 'bi-house-door', permission: null },
-  { name: 'event-stands', label: 'แสตน', icon: 'bi-grid-3x3-gap', permission: 'MANAGE_STANDS' },
-  { name: 'event-palettes', label: 'ชุดสี', icon: 'bi-palette', permission: 'MANAGE_PALETTES' },
-  { name: 'event-stunts', label: 'ฉาก', icon: 'bi-easel2', permission: 'MANAGE_STUNTS' },
-  { name: 'event-live', label: 'คิวสด', icon: 'bi-broadcast', permission: 'CONTROL_LIVE' },
-] as const
-
-const items = computed(() =>
-  ITEMS.filter((i) => !i.permission || authStore.hasPermission(i.permission)),
-)
+// โหมดแสตนเชียร์: แท็บ "ฉาก" → "ใบเพลง" (sections)
+const items = computed(() => {
+  const contentTab =
+    props.mode === 'cheering_stand'
+      ? { name: 'event-sections', label: 'ใบเพลง', icon: 'bi-music-note-list', permission: 'MANAGE_SECTIONS' }
+      : { name: 'event-stunts', label: 'ฉาก', icon: 'bi-easel2', permission: 'MANAGE_STUNTS' }
+  const base = [
+    { name: 'event-overview', label: 'ภาพรวม', icon: 'bi-house-door', permission: null as string | null },
+    { name: 'event-stands', label: 'แสตน', icon: 'bi-grid-3x3-gap', permission: 'MANAGE_STANDS' as string | null },
+    { name: 'event-palettes', label: 'ชุดสี', icon: 'bi-palette', permission: 'MANAGE_PALETTES' as string | null },
+    contentTab,
+    { name: 'event-live', label: 'คิวสด', icon: 'bi-broadcast', permission: 'CONTROL_LIVE' as string | null },
+  ]
+  return base.filter((i) => !i.permission || authStore.hasPermission(i.permission))
+})
 </script>
 
 <template>

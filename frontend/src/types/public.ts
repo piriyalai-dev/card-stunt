@@ -38,6 +38,7 @@ export interface PublicSeat {
   row_label: string
   seat_label: string
   student: { student_code: string | null; student_name: string } | null
+  watermark?: WatermarkInfo
   palettes: PublicPalette[]
   stunts: PublicSeatStunt[]
 }
@@ -67,8 +68,120 @@ export interface LiveState {
   is_active: boolean
 }
 
+/** ลายน้ำไดนามิก (Phase 5.1) — client เติมเวลาปัจจุบันของเครื่องผู้ชมเอง */
+export interface WatermarkInfo {
+  enabled: boolean
+  seat_label?: string
+  student_code?: string | null
+  student_name?: string | null
+}
+
 /** meta ย่อที่ CueList/FocusMode ใช้โชว์หัว (มาจาก my-seat) */
 export interface ViewerMeta {
   name: string
   published_version: number
+}
+
+// ── cheering: คิวเฉพาะที่นั่ง (GET /viewer/events/{slug}/my-cues) ──────
+
+export interface MyCueProp {
+  id: number
+  name: string
+  short: string | null
+  color_hex: string | null
+}
+
+export interface MyCueFrame {
+  code: string | null
+  name: string | null
+  cue: string | null
+  beats: number
+  start_ms: number
+  duration_ms: number
+  /** slot_mode=single */
+  prop?: number | null
+  /** slot_mode=dual — mirror เป็นมุมนักเรียนแล้ว (left/right ของเด็ก) */
+  prop_student_left?: number | null
+  prop_student_right?: number | null
+  /** เพื่อนที่นั่งติดกัน (ซ้าย/ขวา) — prop id หรือ null */
+  neighbor_left?: number | null
+  neighbor_right?: number | null
+  actions: string[]
+  lyrics: string[]
+}
+
+export interface MyCueSection {
+  id: number
+  code: string
+  title: string
+  kind: 'grid_timeline' | 'choreography' | 'transition'
+  slot_mode: 'single' | 'dual'
+  bpm: number
+  default_beats: number
+  frames: MyCueFrame[]
+  props_used: MyCueProp[]
+}
+
+export interface MyCues {
+  slug: string
+  name: string
+  published_version: number
+  row_index: number
+  col_index: number
+  row_label: string
+  seat_label: string
+  student: { student_code: string | null; student_name: string } | null
+  watermark?: WatermarkInfo
+  sections: MyCueSection[]
+}
+
+// ── showcase (GET /viewer/events/{slug}/showcase) ────────────────────
+
+export interface ShowcaseProp {
+  id: number
+  name: string
+  short: string | null
+  color_hex: string | null
+  icon: string | null
+  kind: string
+  order_index: number
+}
+
+export interface ShowcaseFrame {
+  id: number
+  name: string | null
+  code: string | null
+  cue: string | null
+  beats: number
+  start_ms: number
+  duration_ms: number
+  grid_data: (number | null)[] | null
+  grid_l: (number | null)[] | null
+  grid_r: (number | null)[] | null
+  lyric_line: string | null
+  lyric_highlight: string | null
+}
+
+export interface ShowcaseSection {
+  id: number
+  code: string
+  title: string
+  kind: 'grid_timeline' | 'choreography' | 'transition'
+  bpm: number
+  default_beats: number
+  slot_mode: 'single' | 'dual'
+  rows: number
+  cols: number
+  frames: ShowcaseFrame[]
+  lyrics: { id: number; text: string; kind: string; start_ms: number; duration_ms: number }[]
+}
+
+export interface Showcase {
+  slug: string
+  name: string
+  event_date: string | null
+  published_version: number
+  watermark: { enabled: boolean }
+  props: ShowcaseProp[]
+  sections: ShowcaseSection[]
 }

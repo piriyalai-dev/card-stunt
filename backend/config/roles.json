@@ -15,7 +15,8 @@
       "is_admin": false,
       "permissions": [
         "VIEW_EVENTS", "VIEW_STUNTS",
-        "MANAGE_PALETTES", "MANAGE_STUNTS", "MANAGE_REVISIONS", "PUBLISH_STUNTS"
+        "MANAGE_PALETTES", "MANAGE_STUNTS", "MANAGE_REVISIONS", "PUBLISH_STUNTS",
+        "MANAGE_SECTIONS", "MANAGE_PROPS", "MANAGE_ACTIONS"
       ]
     },
     "staff": {

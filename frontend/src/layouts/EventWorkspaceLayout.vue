@@ -41,19 +41,37 @@ const publicPath = computed(() =>
 const displayName = computed(() => authStore.displayName || '—')
 const roleText = computed(() => roleLabel(authStore.role))
 
-// เมนูงาน 7 หน้า — แสดงใน sidebar เดสก์ท็อป (มือถือใช้ Bottom Nav 5 แท็บ + ⋮)
-const NAV_ITEMS = [
+// เมนูงาน — แสดงใน sidebar เดสก์ท็อป (มือถือใช้ Bottom Nav 5 แท็บ + ⋮)
+interface EventNavItem {
+  name: string
+  label: string
+  icon: string
+  permission: string | null
+  /** แสดงเฉพาะงานโหมดนี้ (ไม่ระบุ = ทุกโหมด) */
+  mode?: 'cheering_stand' | 'card_stunt'
+}
+
+const NAV_ITEMS: EventNavItem[] = [
   { name: 'event-overview', label: 'ภาพรวม', icon: 'bi-house-door', permission: null },
   { name: 'event-stands', label: 'ตั้งค่าแสตน', icon: 'bi-grid-3x3-gap', permission: 'MANAGE_STANDS' },
   { name: 'event-palettes', label: 'ชุดสี', icon: 'bi-palette', permission: 'MANAGE_PALETTES' },
   { name: 'event-stunts', label: 'ฉาก', icon: 'bi-easel2', permission: 'MANAGE_STUNTS' },
+  { name: 'event-sections', label: 'ใบเพลง', icon: 'bi-music-note-list', permission: 'MANAGE_SECTIONS', mode: 'cheering_stand' },
+  { name: 'event-props', label: 'อุปกรณ์', icon: 'bi-hand-index-thumb', permission: 'MANAGE_PROPS', mode: 'cheering_stand' },
+  { name: 'event-actions', label: 'ท่าทาง', icon: 'bi-person-arms-up', permission: 'MANAGE_ACTIONS', mode: 'cheering_stand' },
+  { name: 'event-analytics', label: 'วิเคราะห์', icon: 'bi-graph-up-arrow', permission: 'VIEW_STUNTS', mode: 'cheering_stand' },
+  { name: 'event-conductor', label: 'คุมแสตน', icon: 'bi-megaphone', permission: 'CONTROL_LIVE', mode: 'cheering_stand' },
   { name: 'event-live', label: 'คิวสด', icon: 'bi-broadcast', permission: 'CONTROL_LIVE' },
   { name: 'event-exports', label: 'รายชื่อ & ส่งออก', icon: 'bi-file-earmark-arrow-down', permission: 'EXPORT' },
   { name: 'event-settings', label: 'ตั้งค่างาน', icon: 'bi-gear', permission: 'MANAGE_EVENTS' },
-] as const
+]
 
 const navItems = computed(() =>
-  NAV_ITEMS.filter((i) => !i.permission || authStore.hasPermission(i.permission)),
+  NAV_ITEMS.filter(
+    (i) =>
+      (!i.permission || authStore.hasPermission(i.permission)) &&
+      (!i.mode || event.value?.project_mode === i.mode),
+  ),
 )
 
 async function reload() {
@@ -247,6 +265,6 @@ const menuItems = computed<DropdownItem[]>(() => {
     </div>
 
     <!-- 📱 Bottom nav (มือถือ) — fixed อยู่ล่าง · <main> จองพื้นที่แล้ว -->
-    <EventBottomNav v-if="event" :event-id="event.id" />
+    <EventBottomNav v-if="event" :event-id="event.id" :mode="event.project_mode" />
   </div>
 </template>
