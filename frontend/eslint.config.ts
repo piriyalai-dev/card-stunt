@@ -37,6 +37,33 @@ export default defineConfigWithVueTs(
     files: ['src/**/__tests__/*'],
   },
 
+  // 🎭 Boundary: หน้า/คอมโพเนนต์ stand ต้องไม่ import UI ของ Pixel (SEP-5)
+  //    ⚠️ `components/stand/SeatMapEditor.vue` เป็นของ Pixel (ชื่อ folder ชนกัน) — ยกเว้นไว้
+  {
+    name: 'stand/import-boundary',
+    files: [
+      'src/views/stand/**/*.{vue,ts}',
+      'src/components/stand/**/*.{vue,ts}',
+      'src/layouts/stand/**/*.{vue,ts}',
+      'src/services/stand/**/*.ts',
+      'src/router/stand.ts',
+    ],
+    ignores: ['src/components/stand/SeatMapEditor.vue'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            { group: ['@/views/admin/*', '@/views/admin/**'], message: 'stand ห้าม import หน้า admin ของ Pixel' },
+            { group: ['@/components/ui/*', '@/components/ui/**'], message: 'stand ต้องใช้ components/stand ของตัวเอง' },
+            { group: ['@/layouts/DashboardLayout.vue'], message: 'stand ต้องใช้ StandShell' },
+            { group: ['@/layouts/EventWorkspaceLayout.vue'], message: 'stand ต้องใช้ StandShell' },
+          ],
+        },
+      ],
+    },
+  },
+
   ...pluginOxlint.buildFromOxlintConfigFile('.oxlintrc.json'),
 
   skipFormatting,

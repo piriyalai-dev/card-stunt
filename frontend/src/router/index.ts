@@ -3,12 +3,15 @@ import { useAuthStore } from '@/stores/auth'
 import { PIRIVOICE_WEB_ORIGIN } from '@/constants/pirivoice'
 import { shouldBounceTopLevel, bounceUrl } from '@/lib/hostGuard'
 import { sendToParent, notifyReady } from '@/services/hostBridge'
+import { getAppChoice } from '@/lib/appChoice'
+import { standRoutes } from '@/router/stand'
 import DashboardLayout from '@/layouts/DashboardLayout.vue'
 import EventWorkspaceLayout from '@/layouts/EventWorkspaceLayout.vue'
 import StudioFullscreenLayout from '@/layouts/StudioFullscreenLayout.vue'
 
 function getHomeRoute(): { name: string } {
-  return { name: 'admin-home' }
+  // ให้ /app-entry เป็นผู้ตัดสิน (จำ choice / ครั้งแรก → launcher)
+  return { name: 'app-entry' }
 }
 
 const router = createRouter({
@@ -25,7 +28,7 @@ const router = createRouter({
       path: '/admin',
       component: DashboardLayout,
       meta: { requiresAuth: true },
-      redirect: () => getHomeRoute(),
+      redirect: { name: 'admin-home' },
       children: [
         {
           path: 'home',
@@ -186,6 +189,22 @@ const router = createRouter({
         },
       ],
     },
+    // 🎭 ระบบแสตนเชียร์ — namespace /stand/** แยกจาก Pixel โดยสิ้นเชิง
+    ...standRoutes,
+    {
+      // 🚪 ทางเข้า — เข้าฝั่งที่จำไว้ หรือ launcher ครั้งแรก
+      path: '/',
+      name: 'app-entry',
+      component: () => import('@/views/AppEntry.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
+      // 🧭 App picker (Pixel / Stand) — เปิดได้ตลอดจากเมนู
+      path: '/launcher',
+      name: 'launcher',
+      component: () => import('@/views/launcher/AppLauncher.vue'),
+      meta: { requiresAuth: true },
+    },
     {
       // โหมดนักเรียน — slug เป็น optional เพื่อให้เปิด `/e` แล้วกลับไปงานล่าสุดจาก localStorage
       path: '/e/:slug?',
@@ -200,7 +219,6 @@ const router = createRouter({
       component: () => import('@/views/viewer/ShowcaseView.vue'),
       meta: { requiresAuth: false },
     },
-    { path: '/', redirect: '/admin' },
     {
       path: '/:pathMatch(.*)*',
       name: 'not-found',
@@ -264,8 +282,21 @@ router.beforeEach(async (to) => {
   }
 
   // 🏠 Smart Landing — student ไม่เข้าฝั่ง admin → ไป viewer (โพยตัวเอง) เสมอ
-  if (authStore.isAuthenticated && authStore.role === 'student' && to.name !== 'viewer') {
+  // (Phase 5: route ที่ meta.standViewer จะผ่านได้เมื่อ stand viewer พร้อม)
+  const isViewerRoute =
+    to.name === 'viewer' || to.name === 'showcase' || to.meta.standViewer === true
+  if (authStore.isAuthenticated && authStore.role === 'student' && !isViewerRoute) {
     return { name: 'viewer' }
+  }
+
+  // 🧭 ครั้งแรกที่ยังไม่เคยเลือกแอป — หน้า home ของ Pixel/Stand ให้ไปหน้าเลือกก่อน
+  if (
+    authStore.isAuthenticated &&
+    authStore.role !== 'student' &&
+    (to.name === 'admin-home' || to.name === 'stand-home') &&
+    getAppChoice(authStore.user?.id) === null
+  ) {
+    return { name: 'launcher' }
   }
 
   const needPermission = to.meta.requiresPermission as string | undefined

@@ -16,11 +16,13 @@
 ## Phase 1 — Skeleton & foundation
 
 **ส่งมอบ**
-- migrations `022_stand_core` … `025_stand_ops` (schema `stand` + ตารางครบตาม `DATA-MODEL.md`)
+- migrations `023_stand_core` … `026_stand_roster` (schema `stand` + ตารางครบตาม `DATA-MODEL.md`)
+  — ⚠️ 022 ถูกใช้โดย `022_remove_houses` แล้ว; ops (import/export) ต้องมาก่อน roster เพราะ FK
 - `core/stand/{constants,grid,timing,rbac}.py`, `models/stand/*`, `config/stand_roles.json`
 - `routers/stand/{projects,layouts,props,actions}.py` + services
 - ลงทะเบียน `stand_router` ใต้ `/api/v1/stand` (ไม่แตะ router เดิม)
 - frontend: `router/stand.ts`, `StandShell`, `ProjectHome`, `styles/stand.css` (tokens §2), layout 5 แท็บ (placeholder)
+- app launcher Pixel/Stand สำหรับ non-student ครั้งแรก (จำ choice ต่อผู้ใช้ + สลับได้จากเมนู)
 - `test_stand_boundary.py` + `test_stand_projects.py`
 
 **Exit criteria**

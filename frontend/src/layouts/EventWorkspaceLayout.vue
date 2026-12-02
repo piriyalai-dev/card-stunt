@@ -9,6 +9,7 @@ import * as eventsService from '@/services/events'
 import { useAuthStore } from '@/stores/auth'
 import { PIRIVOICE_WEB_ORIGIN } from '@/constants/pirivoice'
 import { sendToParent } from '@/services/hostBridge'
+import { setAppChoice } from '@/lib/appChoice'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppDropdown from '@/components/ui/AppDropdown.vue'
 import EventBottomNav from '@/components/EventBottomNav.vue'
@@ -101,6 +102,11 @@ function handleLogout() {
   authStore.logout()
 }
 
+function switchToStand() {
+  setAppChoice('stand', authStore.user?.id)
+  void router.push({ name: 'stand-home' })
+}
+
 function goBackToPirivoice() {
   if (sendToParent({ type: 'PIXEL_EXIT' })) return
   window.location.href = `${PIRIVOICE_WEB_ORIGIN}/app/home`
@@ -150,6 +156,7 @@ const menuItems = computed<DropdownItem[]>(() => {
   if (publicPath.value) {
     items.push({ label: 'เปิดหน้าผู้ชม', icon: 'bi-box-arrow-up-right', onClick: openPublic })
   }
+  items.push({ label: 'ไประบบแสตน', icon: 'bi-music-note-beamed', onClick: switchToStand })
   items.push({ label: 'กลับ PIRIvoice', icon: 'bi-arrow-left', onClick: goBackToPirivoice })
   items.push({ label: 'ออกจากระบบ', icon: 'bi-box-arrow-right', danger: true, onClick: handleLogout })
   return items
@@ -222,6 +229,7 @@ const menuItems = computed<DropdownItem[]>(() => {
       <div class="border-t border-line px-5 py-4">
         <div class="text-sm font-semibold">{{ displayName }}</div>
         <div class="text-caption text-ink-2">{{ roleText }}</div>
+        <button type="button" class="mt-2 block text-sm text-ink-2 hover:text-brand" @click="switchToStand">ไประบบแสตน →</button>
         <button type="button" class="mt-2 block text-sm text-ink-2 hover:text-brand" @click="goBackToPirivoice">← กลับ PIRIvoice</button>
         <button type="button" class="mt-2 block text-sm text-ink-2 hover:text-brand" @click="handleLogout">ออกจากระบบ</button>
       </div>

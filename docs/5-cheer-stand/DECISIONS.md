@@ -28,7 +28,7 @@
 - FK ภายใน schema `stand` เท่านั้น
 - อ้าง `public.users(id)` ได้เฉพาะคอลัมน์ identity เช่น `created_by`, `members.user_id` (ไม่ join ตารางโดเมนอื่นของ Pixel)
 - ห้าม FK ไป `public.events`, `public.stands`, `public.sections`, `public.frames`, ฯลฯ
-- migration ใหม่ใช้ runner เดิม เริ่มที่ `022_stand_*.py`
+- migration ใหม่ใช้ runner เดิม เริ่มที่ `023_stand_*.py` (022 ถูกใช้โดย Pixel แล้ว)
 - queries ใช้ชื่อ qualified `stand.<table>` เสมอ
 
 **Consequences.** ลบ/ย้ายระบบทีหลังทำได้ด้วย `DROP SCHEMA stand CASCADE` · ต้องแก้ `init_db.py`/runner ให้สร้าง schema ก่อนตาราง · backup/restore ยังเป็น DB เดียว

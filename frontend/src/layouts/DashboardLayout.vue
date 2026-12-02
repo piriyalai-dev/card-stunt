@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { RouterLink, RouterView, useRoute } from 'vue-router'
+import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import type { RouteLocationRaw } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { NAV_GROUPS } from '@/constants/nav'
 import { roleLabel } from '@/constants/roles'
 import { PIRIVOICE_WEB_ORIGIN } from '@/constants/pirivoice'
 import { sendToParent } from '@/services/hostBridge'
+import { setAppChoice } from '@/lib/appChoice'
 import AppDropdown from '@/components/ui/AppDropdown.vue'
 import type { DropdownItem } from '@/components/ui/types'
 
@@ -15,6 +16,7 @@ import type { DropdownItem } from '@/components/ui/types'
  * เดสก์ท็อป = sidebar ซ้าย · มือถือ = top bar + เมนู ⋮ (surface หน้าระบบที่ไม่มี sidebar)
  */
 const route = useRoute()
+const router = useRouter()
 const authStore = useAuthStore()
 
 const groups = computed(() =>
@@ -31,6 +33,12 @@ function handleLogout() {
   authStore.logout()
 }
 
+// 🧭 สลับไประบบแสตน — จำ choice ต่อผู้ใช้
+function switchToStand() {
+  setAppChoice('stand', authStore.user?.id)
+  void router.push({ name: 'stand-home' })
+}
+
 // 🔗 "← กลับ PIRIvoice" — ถ้าอยู่ใน iframe ส่ง postMessage ให้ parent จัดการ (ไม่ navigate ตัว iframe)
 function goBackToPirivoice() {
   if (sendToParent({ type: 'PIXEL_EXIT' })) return
@@ -44,6 +52,7 @@ const menuItems = computed<DropdownItem[]>(() => {
     .map((i) => ({ label: i.label, icon: i.icon, to: i.to as RouteLocationRaw }))
   return [
     ...system,
+    { label: 'ไประบบแสตน', icon: 'bi-music-note-beamed', onClick: switchToStand },
     { label: 'กลับ PIRIvoice', icon: 'bi-arrow-left', onClick: goBackToPirivoice },
     { label: 'ออกจากระบบ', icon: 'bi-box-arrow-right', danger: true, onClick: handleLogout },
   ]
@@ -78,6 +87,7 @@ const menuItems = computed<DropdownItem[]>(() => {
       <div class="border-t border-line px-5 py-4">
         <div class="text-sm font-semibold">{{ displayName }}</div>
         <div class="text-caption text-ink-2">{{ roleText }}</div>
+        <button type="button" class="mt-2 block text-sm text-ink-2 hover:text-brand" @click="switchToStand">ไประบบแสตน →</button>
         <button type="button" class="mt-2 block text-sm text-ink-2 hover:text-brand" @click="goBackToPirivoice">← กลับ PIRIvoice</button>
         <button class="mt-2 text-sm text-ink-2 hover:text-brand" @click="handleLogout">ออกจากระบบ</button>
       </div>

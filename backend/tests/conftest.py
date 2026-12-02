@@ -29,11 +29,20 @@ settings.MEDIA_STORAGE_DIR = tempfile.mkdtemp(prefix="pixel_media_test_")
 # export ลง temp dir — กันเขียนลง /data/exports ของ container
 settings.EXPORT_STORAGE_DIR = tempfile.mkdtemp(prefix="pixel_export_test_")
 
-_TABLES = (
+_PUBLIC_TABLES = (
     "users", "events", "stands", "palettes", "palette_colors", "stunts",
     "stunt_revisions", "seat_rosters", "export_jobs", "audit_logs", "live_queue",
     "event_members", "sections", "props", "actions",
     "frames", "action_tracks", "action_clips", "lyric_clips", "cheering_live",
+)
+
+# 🎭 stand tables อยู่ใน schema แยก (สร้างโดย migrations 023–026)
+_STAND_TABLES = (
+    "projects", "members", "layouts", "zones",
+    "props", "actions", "songs", "patterns", "frames",
+    "action_tracks", "action_clips", "lyric_lines", "lyric_clips",
+    "import_batches", "import_rows", "export_jobs",
+    "roster_members", "swap_batches", "seat_assignments", "live_state",
 )
 
 
@@ -61,8 +70,17 @@ async def test_db_url():
                 r["tablename"]
                 for r in await temp_pool.fetch("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
             }
-            missing = [t for t in _TABLES if t not in existing]
+            missing = [t for t in _PUBLIC_TABLES if t not in existing]
             assert not missing, f"init_db สร้าง schema ไม่ครบ — ขาดตาราง: {', '.join(missing)}"
+
+            stand_existing = {
+                r["tablename"]
+                for r in await temp_pool.fetch("SELECT tablename FROM pg_tables WHERE schemaname = 'stand'")
+            }
+            stand_missing = [t for t in _STAND_TABLES if t not in stand_existing]
+            assert not stand_missing, (
+                f"init_db สร้าง schema stand ไม่ครบ — ขาดตาราง: {', '.join(stand_missing)}"
+            )
         finally:
             await temp_pool.close()
     finally:
@@ -91,7 +109,8 @@ async def db_pool(test_db_url):
 @pytest_asyncio.fixture(scope="function", autouse=True)
 async def clean_database(db_pool):
     async with db_pool.acquire() as conn:
-        await conn.execute(f"TRUNCATE TABLE {', '.join(_TABLES)} RESTART IDENTITY CASCADE")
+        truncate = list(_PUBLIC_TABLES) + [f"stand.{t}" for t in _STAND_TABLES]
+        await conn.execute(f"TRUNCATE TABLE {', '.join(truncate)} RESTART IDENTITY CASCADE")
     try:
         from core import cache
         await cache.flush_test_db()

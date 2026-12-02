@@ -1,0 +1,37 @@
+{
+  "_comment": "Membership roles ของระบบแสตน (stand.members.role) — แยกจาก Pixel config/roles.json โดยเด็ดขาด (ADR-009)",
+  "roles": {
+    "head": {
+      "label": "หัวหน้า",
+      "permissions": [
+        "STAND_VIEW",
+        "STAND_DESIGN",
+        "STAND_ROSTER",
+        "STAND_LIVE",
+        "STAND_EXPORT",
+        "STAND_ADMIN"
+      ]
+    },
+    "designer": {
+      "label": "นักออกแบบ",
+      "permissions": [
+        "STAND_VIEW",
+        "STAND_DESIGN",
+        "STAND_ROSTER",
+        "STAND_EXPORT"
+      ]
+    },
+    "staff": {
+      "label": "สตาฟ",
+      "permissions": [
+        "STAND_VIEW",
+        "STAND_LIVE",
+        "STAND_EXPORT"
+      ]
+    },
+    "student": {
+      "label": "นักเรียน",
+      "permissions": []
+    }
+  }
+}

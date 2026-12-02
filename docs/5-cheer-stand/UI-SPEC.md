@@ -119,6 +119,7 @@
 
 | path | หน้า | ใคร |
 |---|---|---|
+| `/launcher` | App picker (Pixel / Stand) | non-student — ครั้งแรก + เปิดจากเมนูได้ตลอด |
 | `/stand` | ProjectHome (งานของฉัน) | ทุกคนที่ล็อกอิน |
 | `/stand/:projectId/stand` | StandView (แท็บ 1) | membership |
 | `/stand/:projectId/songs` | SongbookView (แท็บ 2) | membership |
@@ -131,6 +132,10 @@
 | `/stand/:projectId/cinema` | CinemaPlayer (fullscreen) | membership |
 | `/stand/e/:slug` | StudentStandView (3 แท็บ) | student |
 | `/stand/showcase/:slug` | ShowcaseView | student (lifecycle showcase) |
+
+> **App picker:** ผู้ใช้ admin/designer/staff เห็นหน้าเลือก Pixel vs Stand ครั้งแรกหลังล็อกอิน
+> จำ choice ต่อบัญชีใน localStorage (ครั้งแรกครั้งเดียว) และสลับได้จากเมนูของทั้งสองฝั่ง
+> `/` จะพาไปฝั่งที่จำไว้ · `/admin` และ `/stand` เข้าฝั่งนั้นตรง ๆ ได้
 
 ### 3.4 Lifecycle badge (ทุกหน้า)
 

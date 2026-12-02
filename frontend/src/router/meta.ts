@@ -5,6 +5,10 @@ export interface AppRouteMeta {
   requiresPermission?: string
   headerBack?: RouteLocationRaw | false
   headerTitle?: string
+  /** route ของระบบแสตน (namespace /stand/**) */
+  stand?: boolean
+  /** route viewer ของ stand — student ผ่านได้ (Phase 5) */
+  standViewer?: boolean
 }
 
 declare module 'vue-router' {
