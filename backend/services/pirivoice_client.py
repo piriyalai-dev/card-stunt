@@ -15,6 +15,7 @@ from __future__ import annotations
 import httpx
 
 from core.config import settings
+from core.exceptions import ServiceUnavailableError
 
 
 class PirivoiceClient:
@@ -113,6 +114,64 @@ class PirivoiceClient:
             return resp.json()
         except ValueError:
             return None
+
+    # ── strict variants (roster) ───────────────────────────────────
+    # ต่างจาก get_user/search_users เดิม: error → raise (ไม่คืน None/[]) เพื่อให้ UI
+    # แยก "PIRIvoice ล่ม" ออกจาก "ไม่มีข้อมูล" ได้จริง
+
+    async def _strict_get_json(self, path: str, params: dict | None = None) -> dict:
+        if not self.enabled:
+            raise ServiceUnavailableError(
+                "PIRIVOICE ไม่พร้อมใช้งาน (ยังไม่ได้ตั้งค่า internal URL/secret)"
+            )
+        try:
+            resp = await self._get_client().get(
+                f"{self.base_url}{path}", params=params, headers=self._headers(),
+            )
+        except httpx.HTTPError as exc:
+            raise ServiceUnavailableError("เชื่อมต่อ PIRIVOICE ไม่ได้") from exc
+        if resp.status_code != 200:
+            raise ServiceUnavailableError(f"PIRIVOICE ตอบสถานะ {resp.status_code}")
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise ServiceUnavailableError("PIRIVOICE ตอบข้อมูลไม่ถูกต้อง") from exc
+        if not isinstance(data, dict):
+            raise ServiceUnavailableError("PIRIVOICE ตอบข้อมูลไม่ถูกต้อง")
+        return data
+
+    async def get_levels(self) -> dict:
+        """GET /api/internal/roster/levels → {"levels": [...]} (raise ถ้าใช้ไม่ได้)"""
+        return await self._strict_get_json("/api/internal/roster/levels")
+
+    async def get_grade(self, level: str) -> dict:
+        """GET /api/internal/roster/grade?level=... → {"level","rooms"} (raise ถ้าใช้ไม่ได้)"""
+        return await self._strict_get_json(
+            "/api/internal/roster/grade", params={"level": level},
+        )
+
+    async def get_user_strict(self, pirivoice_user_id: int) -> dict | None:
+        """identity ของผู้ใช้คนเดียว · None = 404 (ไม่พบ) · error อื่น → raise"""
+        if not self.enabled:
+            raise ServiceUnavailableError(
+                "PIRIVOICE ไม่พร้อมใช้งาน (ยังไม่ได้ตั้งค่า internal URL/secret)"
+            )
+        try:
+            resp = await self._get_client().get(
+                f"{self.base_url}/api/internal/sso/users/{int(pirivoice_user_id)}",
+                headers=self._headers(),
+            )
+        except httpx.HTTPError as exc:
+            raise ServiceUnavailableError("เชื่อมต่อ PIRIVOICE ไม่ได้") from exc
+        if resp.status_code == 404:
+            return None
+        if resp.status_code != 200:
+            raise ServiceUnavailableError(f"PIRIVOICE ตอบสถานะ {resp.status_code}")
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise ServiceUnavailableError("PIRIVOICE ตอบข้อมูลไม่ถูกต้อง") from exc
+        return data if isinstance(data, dict) else None
 
 
 # singleton ระดับโมดูล — main.py open()/close() (เทสต์ monkeypatch ได้)

@@ -366,3 +366,89 @@ export interface AuditLogOptions {
   entity_types: string[]
   service_names: string[]
 }
+
+// ── Positions / roster (Pixel data management) ─────────────────────
+
+export interface PositionOut {
+  id: number
+  name: string
+  system_key: string | null
+  is_system: boolean
+  color: string | null
+  sort_order: number
+  note: string | null
+  created_at: string
+  updated_at: string
+  member_count?: number
+}
+
+export interface PositionCreate {
+  name: string
+  color?: string | null
+  sort_order?: number
+  note?: string | null
+}
+
+export type PositionUpdate = Partial<PositionCreate>
+
+export interface PositionMemberOut {
+  pirivoice_user_id: number | null
+  student_code: string | null
+  student_name: string
+  nickname: string | null
+  classroom: string | null
+  note: string | null
+  seat_label: string | null
+}
+
+export interface PositionStateAssignment {
+  pirivoice_user_id: number
+  position_id: number
+}
+
+export interface PositionStateSeated {
+  pirivoice_user_id: number | null
+  student_code: string | null
+  seat_label: string | null
+  classroom: string | null
+}
+
+export interface PositionStateOut {
+  assignments: PositionStateAssignment[]
+  seated: PositionStateSeated[]
+}
+
+export interface PirivoiceRosterStudent {
+  pirivoice_user_id: number | null
+  has_account: boolean
+  student_id: string | null
+  student_no: number | null
+  prefix: string | null
+  first_name: string | null
+  last_name: string | null
+  full_name: string | null
+  nickname: string | null
+  room_code: string | null
+  level: string | null
+  class_role: string | null
+}
+
+export interface PirivoiceRosterRoom {
+  room_code: string
+  room_name: string | null
+  level: string | null
+  room_number: number | null
+  students: PirivoiceRosterStudent[]
+}
+
+export interface PirivoiceGrade {
+  level: string
+  rooms: PirivoiceRosterRoom[]
+}
+
+export interface PositionSwapResult {
+  event_id: number
+  seat_label: string | null
+  seated_user_id: number
+  reserve_user_id: number
+}

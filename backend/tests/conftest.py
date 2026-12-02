@@ -34,6 +34,7 @@ _PUBLIC_TABLES = (
     "stunt_revisions", "seat_rosters", "export_jobs", "audit_logs", "live_queue",
     "event_members", "sections", "props", "actions",
     "frames", "action_tracks", "action_clips", "lyric_clips", "cheering_live",
+    "positions", "position_assignments",
 )
 
 # 🎭 stand tables อยู่ใน schema แยก (สร้างโดย migrations 023–026)
@@ -111,6 +112,9 @@ async def clean_database(db_pool):
     async with db_pool.acquire() as conn:
         truncate = list(_PUBLIC_TABLES) + [f"stand.{t}" for t in _STAND_TABLES]
         await conn.execute(f"TRUNCATE TABLE {', '.join(truncate)} RESTART IDENTITY CASCADE")
+        # 🌟 TRUNCATE ลบ seed positions (ขึ้นนั่ง/สำรอง) — ปลูกกลับทุกเทสต์
+        from core.seed_positions import ensure_system_positions
+        await ensure_system_positions(conn)
     try:
         from core import cache
         await cache.flush_test_db()

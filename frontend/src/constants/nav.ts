@@ -44,6 +44,27 @@ export const NAV_GROUPS: NavGroup[] = [
         permission: 'VIEW_ROSTERS',
       },
       {
+        key: 'students',
+        label: 'จัดการนักเรียน',
+        icon: 'bi-person-lines-fill',
+        to: { name: 'admin-students' },
+        permission: 'VIEW_ROSTERS',
+      },
+      {
+        key: 'positions',
+        label: 'จัดการตำแหน่ง',
+        icon: 'bi-tags',
+        to: { name: 'admin-positions' },
+        permission: 'VIEW_ROSTERS',
+      },
+      {
+        key: 'positions-export',
+        label: 'Export ตำแหน่ง',
+        icon: 'bi-file-earmark-excel',
+        to: { name: 'admin-positions-export' },
+        permission: 'EXPORT',
+      },
+      {
         key: 'audit',
         label: 'บันทึกการใช้งาน',
         icon: 'bi-clock-history',
@@ -58,6 +79,9 @@ export const NAV_GROUPS: NavGroup[] = [
 export const routeTitles: Record<string, string> = {
   'admin-home': 'แดชบอร์ด',
   'staff-seats': 'จัดการที่นั่งแสตน',
+  'admin-students': 'จัดการนักเรียน',
+  'admin-positions': 'จัดการตำแหน่ง',
+  'admin-positions-export': 'Export ตำแหน่ง',
   'event-overview': 'ภาพรวมงาน',
   'event-stands': 'ตั้งค่าแสตน',
   'event-palettes': 'ชุดสี',

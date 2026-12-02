@@ -50,6 +50,27 @@ const router = createRouter({
           meta: { requiresAuth: true, requiresPermission: 'VIEW_ROSTERS' },
         },
         {
+          // 👨‍🎓 จัดการนักเรียนรายห้อง — เลือกชั้น/ห้อง แล้วกำหนดตำแหน่งรายคน
+          path: 'students',
+          name: 'admin-students',
+          component: () => import('@/views/admin/StudentRoomManager.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'VIEW_ROSTERS' },
+        },
+        {
+          // 📗 ฟอร์ม Export ตำแหน่ง/ฝ่าย (เลือกคอลัมน์) — ต้องอยู่ก่อน 'positions'
+          path: 'positions/export',
+          name: 'admin-positions-export',
+          component: () => import('@/views/admin/PositionExportView.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'EXPORT' },
+        },
+        {
+          // 📍 จัดการตำแหน่ง/ฝ่าย + สมาชิกรายงาน
+          path: 'positions',
+          name: 'admin-positions',
+          component: () => import('@/views/admin/PositionManager.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'VIEW_ROSTERS' },
+        },
+        {
           path: 'users',
           name: 'admin-users',
           component: () => import('@/views/admin/UserManagement.vue'),
