@@ -22,9 +22,6 @@ AVAILABLE_PERMISSIONS = [
     "VIEW_EVENTS",       # designer/staff: อ่านข้อมูลงานทุกงาน
     "VIEW_STUNTS",       # designer/staff: อ่านภาพ/ฉากทุกงาน
     "VIEW_ROSTERS",      # staff: อ่านรายชื่อที่นั่งทุกงาน
-    "MANAGE_SECTIONS",   # cheering: ใบเพลง/เซกชัน + เฟรม
-    "MANAGE_PROPS",      # cheering: คลังอุปกรณ์
-    "MANAGE_ACTIONS",    # cheering: คลังท่าทาง
 ]
 
 async def get_user_role(conn: asyncpg.Connection, user_id: int):

@@ -12,7 +12,6 @@ import asyncpg
 from core.exceptions import ForbiddenError, NotFoundError
 from core.grid import StandGeometry, is_blocked, seat_labels, extract_plate
 from core.logger import AuditLogger
-from services import timeline_service
 
 
 # ── identity matching ──────────────────────────────────────────────
@@ -51,7 +50,8 @@ async def _assert_in_roster(conn, event_id, pvid, sc) -> None:
 
 async def _get_public_event(conn: asyncpg.Connection, slug: str):
     row = await conn.fetchrow(
-        "SELECT * FROM events WHERE slug = $1 AND deleted_at IS NULL", slug,
+        "SELECT * FROM events"
+        " WHERE slug = $1 AND deleted_at IS NULL AND project_mode = 'card_stunt'", slug,
     )
     if not row:
         raise NotFoundError("ไม่พบ event")
@@ -183,6 +183,7 @@ async def my_events(pool: asyncpg.Pool, user_id: int) -> list:
             JOIN events e ON e.id = r.event_id
             WHERE r.deleted_at IS NULL
               AND e.deleted_at IS NULL AND e.status != 'archived'
+              AND e.project_mode = 'card_stunt'
               AND {_match_condition()}
             ORDER BY e.id, r.id
             """,
@@ -265,79 +266,3 @@ async def event_id_for_member(pool: asyncpg.Pool, user_id: int, slug: str) -> in
         return ev["id"]
 
 
-async def my_cues(pool: asyncpg.Pool, user_id: int, slug: str) -> dict:
-    """คิวเฉพาะที่นั่ง (โหมดแสตนเชียร์) — ส่งข้อมูลเฉพาะที่นั่งของ user เท่านั้น (seat-scoped).
-
-    - ต้องเป็นสมาชิก roster ของ event · event ต้องเป็น cheering_stand
-    - รวมเฉพาะ section ที่ status='published' (progressive unlock)
-    - ต่อ section: frames ที่ผ่านการ resolve สำหรับที่นั่งนี้ (mirror มุมนักเรียน) + actions + lyrics
-    """
-    async with pool.acquire() as conn:
-        pvid, sc = await _user_identity(conn, user_id)
-        ev = await conn.fetchrow("SELECT * FROM events WHERE slug = $1 AND deleted_at IS NULL", slug)
-        if not ev:
-            raise NotFoundError("ไม่พบ event")
-        if ev["project_mode"] != "cheering_stand":
-            raise NotFoundError("งานนี้ไม่ใช่โหมดแสตนเชียร์")
-        await assert_viewer_window(conn, ev, user_id)
-        roster = await conn.fetchrow(
-            f"SELECT stand_id, row_index, col_index, student_code, student_name FROM seat_rosters r"
-            f" WHERE r.event_id = $3 AND r.deleted_at IS NULL AND {_match_condition()}"
-            f" ORDER BY r.id LIMIT 1",
-            pvid, sc, ev["id"],
-        )
-        if not roster:
-            raise ForbiddenError("NOT_IN_ROSTER")
-        stand = await conn.fetchrow(
-            "SELECT * FROM stands WHERE id = $1 AND event_id = $2 AND deleted_at IS NULL",
-            roster["stand_id"], ev["id"],
-        )
-        if not stand:
-            raise NotFoundError("ไม่พบ stand ของที่นั่งนี้")
-        r0, c0 = roster["row_index"], roster["col_index"]
-        if is_blocked(r0, c0, _jsonb(stand["blocked_seats"])):
-            raise NotFoundError("ที่นั่งนี้เป็นช่องปิด")
-        g = StandGeometry(rows=stand["rows"], cols=stand["cols"], sub_rows=stand["sub_rows"],
-                          sub_cols=stand["sub_cols"], row_direction=stand["row_direction"],
-                          col_direction=stand["col_direction"])
-        rl, sl = seat_labels(r0, c0, g, stand["row_label_style"], stand["col_label_style"],
-                             stand["row_label_prefix"], stand["col_label_prefix"])
-
-        sections_out = []
-        secs = await conn.fetch(
-            "SELECT id FROM sections WHERE event_id = $1 AND stand_id = $2"
-            " AND status = 'published' AND deleted_at IS NULL ORDER BY order_index, id",
-            ev["id"], stand["id"],
-        )
-        for s in secs:
-            ctx = await timeline_service._section_ctx(conn, s["id"])
-            compiled = await timeline_service.compile_section(conn, ctx)
-            cues = timeline_service.seat_cues(ctx, compiled, r0, c0)
-            # neighbor context (เพื่อนซ้าย/ขวา) — แสดงสีอ้างอิงตอนซ้อมบนแสตนจริง
-            cols = ctx["cols"]
-            left = timeline_service.seat_cues(ctx, compiled, r0, c0 - 1)["frames"] if c0 > 0 else None
-            right = (timeline_service.seat_cues(ctx, compiled, r0, c0 + 1)["frames"]
-                     if c0 + 1 < cols else None)
-
-            def _rep(fr):
-                return fr.get("prop") if "prop" in fr else fr.get("prop_student_left")
-
-            for i, f in enumerate(cues["frames"]):
-                f["neighbor_left"] = _rep(left[i]) if left and i < len(left) else None
-                f["neighbor_right"] = _rep(right[i]) if right and i < len(right) else None
-            sections_out.append({
-                "id": s["id"], "code": ctx["code"], "title": ctx["title"], "kind": ctx["kind"],
-                "slot_mode": ctx["slot_mode"], "bpm": ctx["bpm"],
-                "default_beats": ctx["default_beats"],
-                "frames": cues["frames"], "props_used": cues["props_used"],
-            })
-
-        await _audit_view(conn, "VIEW_CUES", user_id, ev["id"])
-        return {
-            "slug": ev["slug"], "name": ev["name"],
-            "published_version": ev["published_version"],
-            "row_index": r0, "col_index": c0, "row_label": rl, "seat_label": sl,
-            "student": {"student_code": roster["student_code"], "student_name": roster["student_name"]},
-            "watermark": _watermark_payload(ev, rl, sl, roster),
-            "sections": sections_out,
-        }

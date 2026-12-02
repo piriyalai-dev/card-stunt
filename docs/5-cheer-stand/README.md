@@ -102,6 +102,10 @@
 | `backend/services/viewer_service.py`, `backend/core/cheering.py` | พฤติกรรม seat-scoped/dual-hand ที่ต้องรักษา |
 | `frontend/src/views/admin/TimelineStudio.vue`, `views/viewer/*` | ฟีเจอร์แก้ไข/viewer เดิมที่ต้องเขียนใหม่ |
 
+> **อัปเดต 2026-12-02 (ADR-014):** legacy cheering ถูกถอดออกจาก **UI/API ของ Pixel** แล้ว
+> (สร้างไม่ได้/แสดงไม่ได้/เรียนไม่ได้) แต่ **คงตารางและข้อมูลใน `public.*` ไว้** เพื่อรอ importer
+> ใน Phase 7 · ห้าม drop โดยไม่มี backup
+
 ## 7. Non-goals ของ v1
 
 - ไม่แยก process/DB/stack ใหม่ (ตาม ADR-001)

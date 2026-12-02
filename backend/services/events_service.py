@@ -7,7 +7,7 @@ from core.logger import AuditLogger
 from core.rbac import require_permission, require_event_permission, get_user_role, get_role_info
 
 EVENT_COLUMNS = (
-    "id, slug, name, description, event_date, status, project_mode,"
+    "id, slug, name, description, event_date, status,"
     " version, published_version, public_access_enabled, watermark_enabled, viewer_locked,"
     " viewer_access_start, viewer_access_end, showcase_enabled, palette_a_id, palette_b_id,"
     " live_stunt_id, live_is_active, created_at, updated_at"
@@ -42,7 +42,7 @@ async def list_events(pool: asyncpg.Pool, user_id: int | None = None) -> list:
     async with pool.acquire() as conn:
         if user_id is None:
             rows = await conn.fetch(
-                f"SELECT {EVENT_COLUMNS} FROM events WHERE deleted_at IS NULL ORDER BY id DESC"
+                f"SELECT {EVENT_COLUMNS} FROM events WHERE deleted_at IS NULL AND project_mode = 'card_stunt' ORDER BY id DESC"
             )
             return [dict(r) for r in rows]
 
@@ -54,7 +54,7 @@ async def list_events(pool: asyncpg.Pool, user_id: int | None = None) -> list:
             raise ForbiddenError("Access Denied: ไม่พบผู้ใช้")
         if is_super or get_role_info(role)["is_admin"] or role in ("designer", "staff"):
             rows = await conn.fetch(
-                f"SELECT {EVENT_COLUMNS} FROM events WHERE deleted_at IS NULL ORDER BY id DESC"
+                f"SELECT {EVENT_COLUMNS} FROM events WHERE deleted_at IS NULL AND project_mode = 'card_stunt' ORDER BY id DESC"
             )
         else:
             raise ForbiddenError("Access Denied: นักเรียนเข้าถึงส่วนจัดการไม่ได้")
@@ -64,7 +64,8 @@ async def list_events(pool: asyncpg.Pool, user_id: int | None = None) -> list:
 async def get_event(pool: asyncpg.Pool, event_id: int):
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            f"SELECT {EVENT_COLUMNS} FROM events WHERE id = $1 AND deleted_at IS NULL", event_id,
+            f"SELECT {EVENT_COLUMNS} FROM events"
+            " WHERE id = $1 AND deleted_at IS NULL AND project_mode = 'card_stunt'", event_id,
         )
         if not row:
             raise NotFoundError("ไม่พบ event")
@@ -75,14 +76,13 @@ async def create_event(pool: asyncpg.Pool, actor_id: int, data: dict):
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_permission(conn, actor_id, "MANAGE_EVENTS")
-            project_mode = data.get("project_mode", "card_stunt")
             slug = data.get("slug") or await _gen_slug(conn, _slugify(data["name"]))
             try:
                 eid = await conn.fetchval(
                     "INSERT INTO events (slug, name, description, event_date, project_mode, created_by, updated_by)"
-                    " VALUES ($1, $2, $3, $4, $5, $6, $6) RETURNING id",
+                    " VALUES ($1, $2, $3, $4, 'card_stunt', $5, $5) RETURNING id",
                     slug, data["name"], data.get("description"), data.get("event_date"),
-                    project_mode, actor_id,
+                    actor_id,
                 )
             except asyncpg.UniqueViolationError:
                 raise ConflictError("slug นี้ถูกใช้แล้ว")
@@ -101,7 +101,9 @@ async def update_event(pool: asyncpg.Pool, actor_id: int, event_id: int, data: d
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_EVENTS")
             row = await conn.fetchrow(
-                "SELECT id, project_mode FROM events WHERE id = $1 AND deleted_at IS NULL", event_id,
+                "SELECT id FROM events"
+                " WHERE id = $1 AND deleted_at IS NULL AND project_mode = 'card_stunt'",
+                event_id,
             )
             if not row:
                 raise NotFoundError("ไม่พบ event")
@@ -120,8 +122,7 @@ async def update_event(pool: asyncpg.Pool, actor_id: int, event_id: int, data: d
             params = []
             for col in ("name", "description", "event_date", "status",
                         "public_access_enabled", "palette_a_id", "palette_b_id",
-                        "project_mode",
-                        "watermark_enabled", "viewer_locked", "showcase_enabled"):
+                        "watermark_enabled", "viewer_locked"):
                 if data.get(col) is not None:
                     params.append(data[col])
                     assignments[col] = f"${len(params)}"
@@ -158,31 +159,12 @@ async def delete_event(pool: asyncpg.Pool, actor_id: int, event_id: int):
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_EVENTS")
             row = await conn.fetchrow(
-                "SELECT id FROM events WHERE id = $1 AND deleted_at IS NULL", event_id,
+                "SELECT id FROM events"
+                " WHERE id = $1 AND deleted_at IS NULL AND project_mode = 'card_stunt'",
+                event_id,
             )
             if not row:
                 raise NotFoundError("ไม่พบ event")
-            # cheering children — clips/tracks/lyrics/live ไม่มี deleted_at → hard delete
-            await conn.execute(
-                "DELETE FROM action_clips c USING action_tracks t, sections s"
-                " WHERE c.track_id = t.id AND t.section_id = s.id AND s.event_id = $1", event_id,
-            )
-            await conn.execute(
-                "DELETE FROM action_tracks t USING sections s"
-                " WHERE t.section_id = s.id AND s.event_id = $1", event_id,
-            )
-            await conn.execute(
-                "DELETE FROM lyric_clips l USING sections s"
-                " WHERE l.section_id = s.id AND s.event_id = $1", event_id,
-            )
-            await conn.execute(
-                "UPDATE frames f SET deleted_at = NOW() FROM sections s"
-                " WHERE f.section_id = s.id AND s.event_id = $1 AND f.deleted_at IS NULL", event_id,
-            )
-            await conn.execute("UPDATE sections SET deleted_at = NOW() WHERE event_id = $1 AND deleted_at IS NULL", event_id)
-            await conn.execute("UPDATE props SET deleted_at = NOW() WHERE event_id = $1 AND deleted_at IS NULL", event_id)
-            await conn.execute("UPDATE actions SET deleted_at = NOW() WHERE event_id = $1 AND deleted_at IS NULL", event_id)
-            await conn.execute("DELETE FROM cheering_live WHERE event_id = $1", event_id)
             await conn.execute("UPDATE stunts SET deleted_at = NOW() WHERE event_id = $1 AND deleted_at IS NULL", event_id)
             await conn.execute("UPDATE seat_rosters SET deleted_at = NOW() WHERE event_id = $1 AND deleted_at IS NULL", event_id)
             await conn.execute("UPDATE stands SET deleted_at = NOW() WHERE event_id = $1 AND deleted_at IS NULL", event_id)
@@ -202,7 +184,9 @@ async def duplicate_event(pool: asyncpg.Pool, actor_id: int, event_id: int, data
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_EVENTS")
             src = await conn.fetchrow(
-                "SELECT id, project_mode FROM events WHERE id = $1 AND deleted_at IS NULL", event_id,
+                "SELECT id FROM events"
+                " WHERE id = $1 AND deleted_at IS NULL AND project_mode = 'card_stunt'",
+                event_id,
             )
             if not src:
                 raise NotFoundError("ไม่พบ event")
@@ -210,8 +194,8 @@ async def duplicate_event(pool: asyncpg.Pool, actor_id: int, event_id: int, data
             try:
                 new_id = await conn.fetchval(
                     "INSERT INTO events (slug, name, description, event_date, project_mode, created_by, updated_by)"
-                    " VALUES ($1, $2, $3, $4, $5, $6, $6) RETURNING id",
-                    slug, data["name"], None, None, src["project_mode"], actor_id,
+                    " VALUES ($1, $2, $3, $4, 'card_stunt', $5, $5) RETURNING id",
+                    slug, data["name"], None, None, actor_id,
                 )
             except asyncpg.UniqueViolationError:
                 raise ConflictError("slug นี้ถูกใช้แล้ว")
@@ -436,37 +420,20 @@ async def publish_event(pool: asyncpg.Pool, actor_id: int, event_id: int):
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "PUBLISH_STUNTS")
             row = await conn.fetchrow(
-                "SELECT id, project_mode FROM events WHERE id = $1 AND deleted_at IS NULL", event_id,
+                "SELECT id FROM events"
+                " WHERE id = $1 AND deleted_at IS NULL AND project_mode = 'card_stunt'",
+                event_id,
             )
             if not row:
                 raise NotFoundError("ไม่พบ event")
-            project_mode = row["project_mode"]
             has_stand = await conn.fetchval(
                 "SELECT 1 FROM stands WHERE event_id = $1 AND deleted_at IS NULL LIMIT 1", event_id,
             )
             has_stunt = await conn.fetchval(
                 "SELECT 1 FROM stunts WHERE event_id = $1 AND deleted_at IS NULL LIMIT 1", event_id,
             )
-            has_section = await conn.fetchval(
-                "SELECT 1 FROM sections WHERE event_id = $1 AND deleted_at IS NULL LIMIT 1", event_id,
-            )
-            if not has_stand or not (has_stunt or has_section):
-                raise ValidationError("ต้องมี stand และ (stunt หรือ section) อย่างน้อยหนึ่งรายการก่อน publish")
-
-            if project_mode == "cheering_stand":
-                # cheering: เปิดให้ผู้ชมงาน (section คุมการมองเห็นเองผ่าน status)
-                await conn.execute(
-                    "UPDATE events SET published_version = version, published_at = NOW(),"
-                    " public_access_enabled = TRUE, live_stunt_id = NULL, live_is_active = FALSE,"
-                    " live_updated_at = NOW(), live_updated_by = $2, updated_at = NOW() WHERE id = $1",
-                    event_id, actor_id,
-                )
-                await _bump_version(conn, event_id)
-                await AuditLogger("events").log(
-                    conn, "PUBLISH_EVENT", str(actor_id), "web",
-                    user_id=actor_id, entity_type="event", entity_id=str(event_id),
-                )
-                return dict(await conn.fetchrow(f"SELECT {EVENT_COLUMNS} FROM events WHERE id = $1", event_id))
+            if not has_stand or not has_stunt:
+                raise ValidationError("ต้องมี stand และ stunt อย่างน้อยหนึ่งรายการก่อน publish")
 
             # seed live_queue จาก stunts (ถ้ายังว่าง) — คิวเริ่มต้น = ลำดับ order_index
             queue_empty = not await conn.fetchval(

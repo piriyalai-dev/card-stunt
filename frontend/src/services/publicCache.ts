@@ -45,7 +45,6 @@ function safeRemove(key: string): void {
 export const cacheKeys = {
   meta: (slug: string) => `${PREFIX}:event:${slug}:meta`,
   mySeat: (slug: string) => `${PREFIX}:my-seat:${slug}`,
-  myCues: (slug: string) => `${PREFIX}:my-cues:${slug}`,
   lastSlug: () => `${PREFIX}:last-slug`,
   followLive: () => `${PREFIX}:follow-live`,
 }

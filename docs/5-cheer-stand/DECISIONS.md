@@ -218,3 +218,24 @@
 
 **Consequences.** UI-SPEC §2 (Dark Stage tokens) เป็น reference เดิม ไม่ใช้กับ implementation
 · หน้า stand ดูกลมกลืนกับ Pixel แต่ยังแยก route/API/schema/entry โดยสมบูรณ์
+
+---
+
+## ADR-014 — ถอด cheering เดิมออกจาก Pixel (เก็บตาราง/ข้อมูลไว้)
+
+**Date.** 2026-12-02 · **Status.** Accepted (เจ้าของสั่ง)
+
+**Context.** หลังแยก Stand ใหม่แล้ว Pixel ยังมี creation option (`project_mode='cheering_stand'`),
+route/หน้า/endpoint/viewer ของ cheering เดิมค้างอยู่ ทำให้ผู้ใช้สับสนว่าเป็นระบบเดียวกัน
+
+**Decision.**
+- Pixel สร้าง/อ่าน/แก้ event เฉพาะ `project_mode='card_stunt'` (filter ที่ service)
+- ลบ route/หน้า/nav/service/endpoint/test ของ cheering ออกจาก Pixel
+  (`event-sections/props/actions/analytics/conductor`, `section-studio`,
+  viewer `my-cues`/`showcase`/`cheering-live`)
+- **ไม่ drop** ตาราง `public.*` ของ cheering และไม่ลบข้อมูล — รอ importer ใน Phase 7
+- generic viewer security (watermark/kill switch/access window) คงไว้กับ Pixel viewer
+- `events.project_mode` คงใน DB เพื่อให้ข้อมูลเก่าระบุได้ แต่ API ไม่รับ/ไม่ส่งค่านี้
+
+**Consequences.** Pixel เป็น Pixel-only; ข้อมูล cheering เก่าเข้าถึงผ่าน UI/API ไม่ได้ชั่วคราว
+· ถ้าจะ drop ตารางในอนาคตต้อง `pg_dump` + สำรองไฟล์เสียงก่อน · importer ต้องอ่านจาก `public.*` ตรง ๆ

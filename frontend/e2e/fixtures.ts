@@ -57,7 +57,6 @@ export const authUser = {
   permissions: [
     'MANAGE_USERS', 'MANAGE_EVENTS', 'MANAGE_STANDS', 'MANAGE_PALETTES', 'MANAGE_STUNTS',
     'MANAGE_REVISIONS', 'PUBLISH_STUNTS', 'CONTROL_LIVE', 'MANAGE_ROSTERS', 'EXPORT', 'VIEW_AUDIT_LOG',
-    'MANAGE_SECTIONS', 'MANAGE_PROPS', 'MANAGE_ACTIONS',
   ],
   must_change_password: false,
 }
@@ -69,7 +68,6 @@ export const eventAdmin = {
   description: null,
   event_date: '2026-11-27',
   status: 'active',
-  project_mode: 'card_stunt',
   version: 4,
   published_version: 3,
   public_access_enabled: true,
@@ -77,7 +75,6 @@ export const eventAdmin = {
   viewer_locked: false,
   viewer_access_start: null,
   viewer_access_end: null,
-  showcase_enabled: false,
   palette_a_id: 5,
   palette_b_id: 5,
   live_stunt_id: 101,

@@ -18,8 +18,7 @@ from routers import (
     auth_router, users_router, events_router, stands_router, palettes_router,
     stunts_router, rosters_router, exports_router, live_router,
     audit_router, version_router, media_router, queue_router, viewer_router,
-    pirivoice_users_router, sections_router, props_router, actions_router,
-    timeline_router,
+    pirivoice_users_router,
 )
 from routers.stand import stand_router
 
@@ -126,10 +125,6 @@ app.include_router(pirivoice_users_router.router, prefix="/api/v1")
 app.include_router(media_router.router, prefix="/api/v1")
 app.include_router(audit_router.router, prefix="/api/v1")
 app.include_router(version_router.router, prefix="/api/v1")
-app.include_router(sections_router.router, prefix="/api/v1")
-app.include_router(props_router.router, prefix="/api/v1")
-app.include_router(actions_router.router, prefix="/api/v1")
-app.include_router(timeline_router.router, prefix="/api/v1")
 # 🎭 ระบบแสตนเชียร์ — module แยก namespace `/api/v1/stand` (ADR-009)
 app.include_router(stand_router, prefix="/api/v1")
 

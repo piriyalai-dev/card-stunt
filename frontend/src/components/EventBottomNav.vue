@@ -12,32 +12,21 @@ import { useAuthStore } from '@/stores/auth'
  *    (ตั้ง `--event-nav-h` ที่ `EventWorkspaceLayout`) ⇒ ไม่ทับเนื้อหา และแถบไม่หาย
  *    ระหว่างเลื่อน
  */
-const props = defineProps<{ eventId: number; mode?: 'card_stunt' | 'cheering_stand' }>()
+const props = defineProps<{ eventId: number }>()
 
 const route = useRoute()
 const authStore = useAuthStore()
 
 // 5 แท็บหลัก — "รายชื่อ & ส่งออก" ย้ายไปเมนู ⋮ (top bar) แล้ว
-// โหมดแสตนเชียร์ใช้ชุดเมนูของตัวเอง (palettes/live queue เป็นของแปรอักษร)
-const items = computed(() => {
-  const base =
-    props.mode === 'cheering_stand'
-      ? [
-          { name: 'event-overview', label: 'ภาพรวม', icon: 'bi-house-door', permission: null as string | null },
-          { name: 'event-stands', label: 'แสตน', icon: 'bi-grid-3x3-gap', permission: 'MANAGE_STANDS' as string | null },
-          { name: 'event-sections', label: 'ใบเพลง', icon: 'bi-music-note-list', permission: 'MANAGE_SECTIONS' as string | null },
-          { name: 'event-props', label: 'อุปกรณ์', icon: 'bi-hand-index-thumb', permission: 'MANAGE_PROPS' as string | null },
-          { name: 'event-conductor', label: 'คุมแสตน', icon: 'bi-megaphone', permission: 'CONTROL_LIVE' as string | null },
-        ]
-      : [
-          { name: 'event-overview', label: 'ภาพรวม', icon: 'bi-house-door', permission: null as string | null },
-          { name: 'event-stands', label: 'แสตน', icon: 'bi-grid-3x3-gap', permission: 'MANAGE_STANDS' as string | null },
-          { name: 'event-palettes', label: 'ชุดสี', icon: 'bi-palette', permission: 'MANAGE_PALETTES' as string | null },
-          { name: 'event-stunts', label: 'ฉาก', icon: 'bi-easel2', permission: 'MANAGE_STUNTS' as string | null },
-          { name: 'event-live', label: 'คิวสด', icon: 'bi-broadcast', permission: 'CONTROL_LIVE' as string | null },
-        ]
-  return base.filter((i) => !i.permission || authStore.hasPermission(i.permission))
-})
+const items = computed(() =>
+  [
+    { name: 'event-overview', label: 'ภาพรวม', icon: 'bi-house-door', permission: null as string | null },
+    { name: 'event-stands', label: 'แสตน', icon: 'bi-grid-3x3-gap', permission: 'MANAGE_STANDS' as string | null },
+    { name: 'event-palettes', label: 'ชุดสี', icon: 'bi-palette', permission: 'MANAGE_PALETTES' as string | null },
+    { name: 'event-stunts', label: 'ฉาก', icon: 'bi-easel2', permission: 'MANAGE_STUNTS' as string | null },
+    { name: 'event-live', label: 'คิวสด', icon: 'bi-broadcast', permission: 'CONTROL_LIVE' as string | null },
+  ].filter((item) => !item.permission || authStore.hasPermission(item.permission)),
+)
 </script>
 
 <template>
