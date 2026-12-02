@@ -29,8 +29,8 @@ onMounted(() => {
       display: grid;
       min-height: 100dvh;
       place-items: center;
-      background: #09090b;
-      color: #f4f4f5;
+      background: #f7f7f8;
+      color: #1f2328;
       font-family: 'Noto Sans Thai', sans-serif;
     "
   >

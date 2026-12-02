@@ -76,8 +76,8 @@ onMounted(() => {
   display: grid;
   min-height: 100dvh;
   place-items: center;
-  background: #09090b;
-  color: #f4f4f5;
+  background: #f7f7f8;
+  color: #1f2328;
   font-family: 'Noto Sans Thai', sans-serif;
   padding: 24px;
 }
@@ -114,7 +114,7 @@ onMounted(() => {
 
 .launcher-head p {
   margin: 2px 0 0;
-  color: #a1a1aa;
+  color: #5f6368;
   font-size: 14px;
 }
 
@@ -136,33 +136,16 @@ onMounted(() => {
   border-radius: 14px;
   padding: 22px;
   text-align: left;
-  border: 1px solid transparent;
+  border: 1px solid #e7e7ea;
+  background: #ffffff;
+  color: #1f2328;
   cursor: pointer;
   transition: transform 140ms ease, border-color 140ms ease;
 }
 
 .app-card:hover {
   transform: translateY(-2px);
-}
-
-.app-card--pixel {
-  background: #f7f7f8;
-  color: #1f2328;
-  border-color: #e7e7ea;
-}
-
-.app-card--pixel:hover {
   border-color: #b91c1c;
-}
-
-.app-card--stand {
-  background: #121214;
-  color: #f4f4f5;
-  border-color: #27272a;
-}
-
-.app-card--stand:hover {
-  border-color: #548235;
 }
 
 .app-icon {
@@ -181,8 +164,8 @@ onMounted(() => {
 }
 
 .app-icon--stand {
-  background: rgba(84, 130, 53, 0.18);
-  color: #548235;
+  background: #fef2f2;
+  color: #b91c1c;
 }
 
 .app-body {
@@ -199,18 +182,18 @@ onMounted(() => {
 }
 
 .app-desc {
+  color: #5f6368;
   font-size: 14px;
-  opacity: 0.85;
 }
 
 .app-tags {
+  color: #6b6f76;
   font-size: 12px;
-  opacity: 0.6;
 }
 
 .app-arrow {
+  color: #6b6f76;
   font-size: 18px;
-  opacity: 0.5;
 }
 
 .launcher-foot {
@@ -219,19 +202,19 @@ onMounted(() => {
   justify-content: space-between;
   gap: 12px;
   margin-top: 28px;
-  color: #71717a;
+  color: #6b6f76;
   font-size: 13px;
 }
 
 .launcher-foot button {
   background: none;
   border: 0;
-  color: #a1a1aa;
+  color: #5f6368;
   cursor: pointer;
   font: inherit;
 }
 
 .launcher-foot button:hover {
-  color: #f4f4f5;
+  color: #1f2328;
 }
 </style>

@@ -198,3 +198,23 @@
 - ฟอนต์ fallback: `system-ui, sans-serif` / `ui-monospace, monospace`
 
 **Consequences.** หน้า stand มี visual identity ของตัวเอง · ต้องโหลดฟอนต์จาก origin ตัวเอง (ออฟไลน์ได้) · ห้ามใช้ `bg-brand`/`ink-*` ของ Pixel ใน stand
+
+---
+
+## ADR-013 — ธีม stand ใช้ชุดเดียวกับ Pixel (supersedes ADR-012 ส่วนธีม)
+
+**Date.** 2026-12-02 · **Status.** Accepted (เจ้าของสั่ง)
+
+**Context.** เจ้าของต้องการให้สองระบบ "มีธีมเดียวกัน แค่แยกกันเข้าคนละระบบ"
+ไม่ต้องมี visual identity คนละชุด (Dark Stage) — ใช้หน้าตาขาวของ Pixel ทั้งคู่
+
+**Decision.**
+- `styles/stand.css` ใช้ค่า token ชุดเดียวกับ `tailwind.config.js`:
+  `canvas #F7F7F8`, `surface #FFF`, `line #E7E7EA`, `ink-1/2/3`, `brand #B91C1C`
+- ฟอนต์ UI ใช้ `Noto Sans Thai` ของระบบ · `JetBrains Mono` เก็บไว้เฉพาะตัวเลข/รหัส (mono)
+- ยังคง **แยก component/layout** ของ stand (SEP-5) — ไม่ import `views/admin/**`,
+  `components/ui/**`, `DashboardLayout`, `EventWorkspaceLayout`
+- App launcher (`/launcher`) และทางเข้า (`/`) ก็ใช้ธีมขาว
+
+**Consequences.** UI-SPEC §2 (Dark Stage tokens) เป็น reference เดิม ไม่ใช้กับ implementation
+· หน้า stand ดูกลมกลืนกับ Pixel แต่ยังแยก route/API/schema/entry โดยสมบูรณ์

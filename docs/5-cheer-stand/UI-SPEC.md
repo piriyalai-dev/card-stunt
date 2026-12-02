@@ -1,8 +1,13 @@
-# UI-SPEC — Dark Stage (ระบบแสตนเชียร์)
+# UI-SPEC — ระบบแสตนเชียร์
 
+> ⚠️ **อัปเดต 2026-12-02 (เจ้าของสั่ง):** implementation จริงใช้ **ธีมขาวชุดเดียวกับ Pixel**
+> (token `canvas/surface/line/ink-*/brand`) ตาม ADR-013 — ตาราง "Dark Stage" ด้านล่างเป็นสเปกเดิม
+> ที่ถูก supersede แล้ว เก็บไว้เป็น reference · ยังแยก component/layout ของ stand ตาม SEP-5
+>
 > **เป้าหมาย:** หน้าจอต้อง "เหมือนระบบแสตน" ไม่ใช่หน้าฟอร์มแอดมินของ Pixel Stand
-> ยึดภาษาภาพจาก `stand-green.singto1597.xyz` (zinc dark, แบนเรียบ, hairline, mono metadata)
-> **ขอบเขต:** หน้าใหม่ทั้งหมดใต้ `/stand/**` — ห้ามใช้ layout/component/ธีมของ Pixel (SEP-5/6)
+> ยึดภาษาภาพเดิมจาก `stand-green.singto1597.xyz` (zinc dark, แบนเรียบ, hairline, mono metadata)
+> **ขอบเขต:** หน้าใหม่ทั้งหมดใต้ `/stand/**` — ห้ามใช้ layout/component ของ Pixel (SEP-5)
+> (ธีมสี/ฟอนต์ใช้ชุดเดียวกับ Pixel ได้ตาม ADR-013)
 
 ---
 

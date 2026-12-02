@@ -21,7 +21,7 @@
 
 ┌──────────────────────────── Vue app เดิม (frontend/) ────────────────────────────────┐
 │  routes เดิม /admin, /e ...          │  routes ใหม่ /stand/** (StandShell/Fullscreen) │
-│  layouts/ธีม light เดิม              │  หน้าใหม่ทั้งหมด + styles/stand.css (dark)      │
+│  layouts/ธีม light เดิม              │  หน้าใหม่ทั้งหมด + styles/stand.css (light)     │
 │  stores/auth (ใช้ร่วม)               │  components/stand/** (ใหม่ ไม่ใช้ของ Pixel)     │
 └─────────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -96,7 +96,7 @@ frontend/src/
   lib/
     appChoice.ts        # ความจำ Pixel/Stand ต่อผู้ใช้ (localStorage)
   layouts/stand/
-    StandShell.vue      # shell ของ 5 แท็บ (sidebar/bottom nav, dark)
+    StandShell.vue      # shell ของ 5 แท็บ (sidebar/bottom nav, ธีมขาวเหมือน Pixel)
     StandFullscreen.vue # Studio/Conductor/Cinema เต็มจอ
   views/stand/
     ProjectHome.vue     # รายการงานของฉัน
@@ -187,7 +187,9 @@ Conductor (PUT /stand/projects/{id}/layouts/{layout}/live)
 
 ## 6. Frontend integration
 
-- **ธีม**: `.stand-root` ห่อทุกหน้า stand; CSS variables ใน `styles/stand.css`; **ห้าม** ตั้ง global `body`/Tailwind ของ Pixel
+- **ธีม**: `.stand-root` ห่อทุกหน้า stand; CSS variables ใน `styles/stand.css`
+  ใช้ **ค่า token ชุดเดียวกับ Pixel** (canvas/surface/line/ink-*/brand) ตาม ADR-013
+  · ยังห้ามตั้ง global `body` แต่ใช้สี/ฟอนต์ระบบเดียวกับ Pixel ได้
 - **ฟอนต์**: self-host Prompt/JetBrains Mono (ADR-012); `@font-face` ใต้ stand.css
 - **UI primitives**: สร้างใหม่ใน `components/stand/**` — ห้าม import `components/ui/**`, `layouts/DashboardLayout.vue`, `EventWorkspaceLayout.vue`, `views/admin/**`
 - **State**: ใช้ `stores/auth` เดิม; state อื่นของ stand อยู่ใน component/composable ของ stand (ไม่ต้องเพิ่ม Pinia store ใน v1)
