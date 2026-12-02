@@ -236,7 +236,8 @@ def build_positions_xlsx(
             ws.cell(row=row, column=col).fill = SECTION_FILL
 
     def kv(row: int, label: str, value) -> None:
-        ws.cell(row=row, column=1, value=label).font = BOLD
+        # label อาจเป็นชื่อตำแหน่ง (user-controlled) ⇒ ต้องผ่าน _safe ด้วย
+        ws.cell(row=row, column=1, value=_safe(label)).font = BOLD
         ws.cell(row=row, column=2, value=_safe(value))
 
     section(4, "ภาพรวม")

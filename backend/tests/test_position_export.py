@@ -160,6 +160,36 @@ async def test_export_rejects_unknown_field(admin, client, event_row):
 
 
 @pytest.mark.asyncio
+async def test_export_sanitizes_formula_in_position_name(admin, client, event_row, monkeypatch):
+    headers = _auth(admin)
+    evil = '=HYPERLINK("http://evil","x")'
+    res = client.post("/api/v1/positions", json={"name": evil}, headers=headers)
+    assert res.status_code == 201, res.text
+
+    async def fake_get_grade(level: str):
+        return {"level": level, "rooms": []}
+
+    monkeypatch.setattr(pirivoice_client.client, "get_grade", fake_get_grade)
+    res = client.post(
+        f"/api/v1/events/{event_row['id']}/positions/export",
+        json={"level": "ม.4", "fields": ["full_name"]}, headers=headers,
+    )
+    assert res.status_code == 200, res.text
+
+    wb = load_workbook(io.BytesIO(res.content))
+    summary = wb["สรุป"]
+    evil_cells = [
+        cell
+        for row in summary.iter_rows(min_col=1, max_col=1)
+        for cell in row
+        if isinstance(cell.value, str) and "HYPERLINK" in cell.value
+    ]
+    assert evil_cells, "position name should appear in summary"
+    assert all(cell.data_type != "f" for cell in evil_cells), "must not become a formula"
+    assert all(cell.value.startswith(" ") for cell in evil_cells), "should be space-prefixed"
+
+
+@pytest.mark.asyncio
 async def test_export_503_when_pirivoice_down(admin, client, event_row, monkeypatch):
     async def fake_get_grade(level: str):
         raise ServiceUnavailableError("PIRIVOICE ล่ม")

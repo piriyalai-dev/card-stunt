@@ -90,34 +90,42 @@ async function load(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    const [evs, lvls, pos] = await Promise.all([
+    // แยกผลรายตัว — API ตัวเดียวล่มไม่ควรทำให้ทั้งหน้าเหมือน "ไม่มีข้อมูล"
+    const [evsR, lvlsR, posR] = await Promise.allSettled([
       listEvents(),
       listLevels(),
       listPositions(),
     ])
-    events.value = evs
-    levels.value = lvls
-    positions.value = pos
+    if (evsR.status === 'fulfilled') events.value = evsR.value
+    if (posR.status === 'fulfilled') positions.value = posR.value
 
-    // ค่าเริ่มต้น: เพิ่มคอลัมน์ "สำรอง" ให้ด้วย (ตำแหน่งพิเศษที่ผู้ใช้เน้น)
-    const reserve = pos.find((p) => p.system_key === 'reserve')
-    if (reserve) {
-      const reserveField = `pos:${reserve.id}`
-      if (!selectedFields.value.includes(reserveField)) {
-        selectedFields.value = [...selectedFields.value, reserveField]
+    if (posR.status === 'fulfilled') {
+      // ค่าเริ่มต้น: เพิ่มคอลัมน์ "สำรอง" ให้ด้วย (ตำแหน่งพิเศษที่ผู้ใช้เน้น)
+      const reserve = positions.value.find((p) => p.system_key === 'reserve')
+      if (reserve) {
+        const reserveField = `pos:${reserve.id}`
+        if (!selectedFields.value.includes(reserveField)) {
+          selectedFields.value = [...selectedFields.value, reserveField]
+        }
       }
     }
 
-    const qEvent = typeof route.query.event === 'string' ? Number(route.query.event) : NaN
-    const qLevel = typeof route.query.level === 'string' ? route.query.level : ''
-    selectedEventId.value =
-      (Number.isFinite(qEvent) && evs.some((e) => e.id === qEvent) ? qEvent : null) ??
-      defaultEvent()?.id ??
-      null
-    selectedLevel.value =
-      (qLevel && lvls.includes(qLevel) ? qLevel : null) ?? lvls[0] ?? null
-  } catch (e) {
-    error.value = errorMessage(e)
+    if (lvlsR.status === 'fulfilled') {
+      levels.value = lvlsR.value
+      const qEvent = typeof route.query.event === 'string' ? Number(route.query.event) : NaN
+      const qLevel = typeof route.query.level === 'string' ? route.query.level : ''
+      selectedEventId.value =
+        (Number.isFinite(qEvent) && events.value.some((e) => e.id === qEvent) ? qEvent : null) ??
+        defaultEvent()?.id ??
+        null
+      selectedLevel.value =
+        (qLevel && levels.value.includes(qLevel) ? qLevel : null) ?? levels.value[0] ?? null
+    } else {
+      error.value = errorMessage(lvlsR.reason)
+    }
+
+    if (evsR.status === 'rejected' && !error.value) error.value = errorMessage(evsR.reason)
+    if (posR.status === 'rejected' && !error.value) error.value = errorMessage(posR.reason)
   } finally {
     loading.value = false
   }
@@ -171,7 +179,16 @@ onMounted(load)
       </AppButton>
     </header>
 
-    <p v-if="error" class="mb-3 rounded-control bg-danger-soft px-3 py-2 text-sm text-danger">{{ error }}</p>
+    <div v-if="error" class="mb-3 flex items-center justify-between gap-3 rounded-control bg-danger-soft px-3 py-2 text-sm text-danger">
+      <span>{{ error }}</span>
+      <button
+        type="button"
+        class="shrink-0 rounded-control border border-danger px-2 py-1 text-caption font-semibold"
+        @click="load"
+      >
+        ลองใหม่
+      </button>
+    </div>
     <p v-if="actionError" class="mb-3 rounded-control bg-danger-soft px-3 py-2 text-sm text-danger">{{ actionError }}</p>
     <p v-if="message" class="mb-3 rounded-control border border-ok-line bg-ok-soft px-3 py-2 text-sm font-semibold text-ok-strong">{{ message }}</p>
 
@@ -192,7 +209,7 @@ onMounted(load)
         </label>
       </div>
 
-      <div v-if="levels.length === 0">
+      <div v-if="!error && levels.length === 0">
         <AppEmptyState icon="bi-cloud-slash" title="ยังไม่มีข้อมูลระดับชั้น" description="PIRIvoice ไม่พร้อมหรือยังไม่มีนักเรียน active ในปีนี้" />
       </div>
       <div v-else class="grid items-start gap-4 xl:grid-cols-12">

@@ -64,6 +64,15 @@ async def _get_system_position(conn, system_key: str):
     return row
 
 
+async def _ensure_event(conn, event_id: int) -> None:
+    """event ต้องมีจริงและไม่ถูกลบ — กัน FK violation กลายเป็น 500"""
+    ok = await conn.fetchval(
+        "SELECT 1 FROM events WHERE id = $1 AND deleted_at IS NULL", event_id,
+    )
+    if not ok:
+        raise NotFoundError("ไม่พบ event")
+
+
 def _snapshot(identity: dict, user_id: int) -> dict:
     student_code = sso_service.normalize_student_code(
         identity.get("student_id") or identity.get("username")
@@ -114,28 +123,31 @@ async def list_positions(pool: asyncpg.Pool, actor_id: int, event_id: int | None
             )
             return [{**_out(r), "member_count": 0} for r in rows]
 
-        rows = await conn.fetch(
-            f"""
-            SELECT p.id, p.name, p.system_key, p.color, p.sort_order, p.note,
-                   p.created_at, p.updated_at,
-                   COALESCE(a.cnt, 0)::int AS member_count
-            FROM positions p
-            LEFT JOIN (
-                SELECT position_id, COUNT(*)::int AS cnt
-                FROM position_assignments
-                WHERE event_id = $1 AND deleted_at IS NULL
-                GROUP BY position_id
-            ) a ON a.position_id = p.id
-            WHERE p.deleted_at IS NULL
-            ORDER BY p.sort_order, p.id
-            """,
-            event_id,
-        )
-        seated_count = await conn.fetchval(
-            "SELECT COUNT(*)::int FROM seat_rosters"
-            " WHERE event_id = $1 AND deleted_at IS NULL",
-            event_id,
-        )
+        await _ensure_event(conn, event_id)
+        # repeatable read — counts/ที่นั่งต้องเห็น snapshot เดียวกัน (กัน swap commit คั่นกลาง)
+        async with conn.transaction(isolation="repeatable_read", readonly=True):
+            rows = await conn.fetch(
+                f"""
+                SELECT p.id, p.name, p.system_key, p.color, p.sort_order, p.note,
+                       p.created_at, p.updated_at,
+                       COALESCE(a.cnt, 0)::int AS member_count
+                FROM positions p
+                LEFT JOIN (
+                    SELECT position_id, COUNT(*)::int AS cnt
+                    FROM position_assignments
+                    WHERE event_id = $1 AND deleted_at IS NULL
+                    GROUP BY position_id
+                ) a ON a.position_id = p.id
+                WHERE p.deleted_at IS NULL
+                ORDER BY p.sort_order, p.id
+                """,
+                event_id,
+            )
+            seated_count = await conn.fetchval(
+                "SELECT COUNT(*)::int FROM seat_rosters"
+                " WHERE event_id = $1 AND deleted_at IS NULL",
+                event_id,
+            )
         out = []
         for r in rows:
             item = {**_out(r), "member_count": r["member_count"]}
@@ -149,11 +161,14 @@ async def create_position(pool: asyncpg.Pool, actor_id: int, data: dict) -> dict
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_permission(conn, actor_id, "MANAGE_ROSTERS")
+            name = data["name"].strip()
+            if not name:
+                raise ValidationError("ชื่อตำแหน่งห้ามว่าง")
             try:
                 pid = await conn.fetchval(
                     "INSERT INTO positions (name, color, sort_order, note)"
                     " VALUES ($1,$2,$3,$4) RETURNING id",
-                    data["name"].strip(), data.get("color"),
+                    name, data.get("color"),
                     data.get("sort_order", 0), data.get("note"),
                 )
             except asyncpg.UniqueViolationError:
@@ -181,8 +196,12 @@ async def update_position(pool: asyncpg.Pool, actor_id: int, position_id: int, d
             for col in ("name", "color", "sort_order", "note"):
                 if col in data:
                     value = data[col]
+                    if col in ("name", "sort_order") and value is None:
+                        raise ValidationError(f"{col} ห้ามว่าง")
                     if col == "name":
                         value = value.strip()
+                        if not value:
+                            raise ValidationError("ชื่อตำแหน่งห้ามว่าง")
                     params.append(value)
                     sets.append(f"{col} = ${len(params)}")
             if sets:
@@ -230,18 +249,20 @@ async def delete_position(pool: asyncpg.Pool, actor_id: int, position_id: int) -
 async def get_state(pool: asyncpg.Pool, actor_id: int, event_id: int) -> dict:
     async with pool.acquire() as conn:
         await require_event_permission(conn, actor_id, event_id, "VIEW_ROSTERS")
-        assignments = await conn.fetch(
-            "SELECT pa.pirivoice_user_id, pa.position_id"
-            " FROM position_assignments pa"
-            " JOIN positions p ON p.id = pa.position_id AND p.deleted_at IS NULL"
-            " WHERE pa.event_id = $1 AND pa.deleted_at IS NULL",
-            event_id,
-        )
-        seated = await conn.fetch(
-            "SELECT pirivoice_user_id, student_code, seat_label, classroom"
-            " FROM seat_rosters WHERE event_id = $1 AND deleted_at IS NULL",
-            event_id,
-        )
+        await _ensure_event(conn, event_id)
+        async with conn.transaction(isolation="repeatable_read", readonly=True):
+            assignments = await conn.fetch(
+                "SELECT pa.pirivoice_user_id, pa.position_id"
+                " FROM position_assignments pa"
+                " JOIN positions p ON p.id = pa.position_id AND p.deleted_at IS NULL"
+                " WHERE pa.event_id = $1 AND pa.deleted_at IS NULL",
+                event_id,
+            )
+            seated = await conn.fetch(
+                "SELECT pirivoice_user_id, student_code, seat_label, classroom"
+                " FROM seat_rosters WHERE event_id = $1 AND deleted_at IS NULL",
+                event_id,
+            )
     return {
         "assignments": [dict(r) for r in assignments],
         "seated": [dict(r) for r in seated],
@@ -253,6 +274,7 @@ async def list_members(
 ) -> list:
     async with pool.acquire() as conn:
         await require_event_permission(conn, actor_id, event_id, "VIEW_ROSTERS")
+        await _ensure_event(conn, event_id)
         position = await _get_position(conn, position_id)
 
         params: list = [event_id]
@@ -295,13 +317,27 @@ async def list_members(
 async def add_member(
     pool: asyncpg.Pool, actor_id: int, event_id: int, position_id: int, user_id: int,
 ) -> dict:
+    # 🔒 เช็คสิทธิ์ก่อนยิง PIRIvoice — กัน user-existence oracle / external IO จากคนไม่มีสิทธิ์
+    async with pool.acquire() as conn:
+        await require_event_permission(conn, actor_id, event_id, "MANAGE_ROSTERS")
+
     snapped = await _identity_or_404(user_id)
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_ROSTERS")
+            await _ensure_event(conn, event_id)
             position = await _get_position(conn, position_id)
             if position["system_key"] == SEATED_KEY:
                 raise ValidationError("ตำแหน่งขึ้นนั่งแก้ไขจากระบบที่นั่งเท่านั้น")
+            if position["system_key"] == RESERVE_KEY:
+                seated = await conn.fetchval(
+                    "SELECT 1 FROM seat_rosters WHERE event_id = $1 AND deleted_at IS NULL"
+                    " AND (pirivoice_user_id = $2"
+                    "      OR (student_code IS NOT NULL AND student_code = $3))",
+                    event_id, user_id, snapped["student_code"],
+                )
+                if seated:
+                    raise ValidationError("คนนี้ขึ้นนั่งอยู่ — ใช้ปุ่มสลับกับคนขึ้นนั่ง")
 
             await conn.execute(
                 """
@@ -357,11 +393,16 @@ async def set_student_positions(
 ) -> dict:
     """replace ตำแหน่งที่ไม่ใช่ seated ทั้งชุด (1 คนมีหลายตำแหน่งได้)"""
     desired = sorted(set(int(pid) for pid in position_ids))
+    # 🔒 เช็คสิทธิ์ก่อนยิง PIRIvoice — กัน user-existence oracle / external IO จากคนไม่มีสิทธิ์
+    async with pool.acquire() as conn:
+        await require_event_permission(conn, actor_id, event_id, "MANAGE_ROSTERS")
+
     snapped = await _identity_or_404(user_id)
 
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_ROSTERS")
+            await _ensure_event(conn, event_id)
 
             if desired:
                 rows = await conn.fetch(
@@ -375,6 +416,15 @@ async def set_student_positions(
                     raise ValidationError(f"ไม่พบตำแหน่ง: {missing}")
                 if any(key == SEATED_KEY for key in found.values()):
                     raise ValidationError("ตำแหน่งขึ้นนั่งแก้ไขจากระบบที่นั่งเท่านั้น")
+                if any(key == RESERVE_KEY for key in found.values()):
+                    seated = await conn.fetchval(
+                        "SELECT 1 FROM seat_rosters WHERE event_id = $1 AND deleted_at IS NULL"
+                        " AND (pirivoice_user_id = $2"
+                        "      OR (student_code IS NOT NULL AND student_code = $3))",
+                        event_id, user_id, snapped["student_code"],
+                    )
+                    if seated:
+                        raise ValidationError("คนนี้ขึ้นนั่งอยู่ — ใช้ปุ่มสลับกับคนขึ้นนั่ง")
 
             existing_rows = await conn.fetch(
                 "SELECT position_id FROM position_assignments"
@@ -438,11 +488,12 @@ async def swap_reserve_seated(
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_ROSTERS")
+            await _ensure_event(conn, event_id)
             reserve_position = await _get_system_position(conn, RESERVE_KEY)
 
             seat = await conn.fetchrow(
                 "SELECT id, pirivoice_user_id, student_code, student_name, classroom,"
-                " seat_label FROM seat_rosters"
+                " seat_label, note FROM seat_rosters"
                 " WHERE event_id = $1 AND pirivoice_user_id = $2 AND deleted_at IS NULL"
                 " FOR UPDATE",
                 event_id, seated_user_id,
@@ -451,8 +502,8 @@ async def swap_reserve_seated(
                 raise NotFoundError("คนที่เลือกยังไม่ได้ขึ้นนั่ง")
 
             reserve_assign = await conn.fetchrow(
-                "SELECT id, pirivoice_user_id, student_code, student_name, nickname, classroom"
-                " FROM position_assignments"
+                "SELECT id, pirivoice_user_id, student_code, student_name, nickname,"
+                " classroom, note FROM position_assignments"
                 " WHERE event_id = $1 AND position_id = $2 AND pirivoice_user_id = $3"
                 " AND deleted_at IS NULL FOR UPDATE",
                 event_id, reserve_position["id"], reserve_user_id,
@@ -460,22 +511,31 @@ async def swap_reserve_seated(
             if not reserve_assign:
                 raise ValidationError("คนที่เลือกไม่ได้อยู่ตำแหน่งสำรอง")
 
+            # ตรวจทั้ง user id และ student_code — seat_rosters จาก import มี pirivoice_user_id = NULL
             already_seated = await conn.fetchval(
                 "SELECT 1 FROM seat_rosters"
-                " WHERE event_id = $1 AND pirivoice_user_id = $2 AND deleted_at IS NULL",
-                event_id, reserve_user_id,
+                " WHERE event_id = $1 AND deleted_at IS NULL"
+                " AND (pirivoice_user_id = $2"
+                "      OR (student_code IS NOT NULL AND student_code = $3))",
+                event_id, reserve_user_id, reserve_assign["student_code"],
             )
             if already_seated:
                 raise ValidationError("คนสำรองคนนี้ขึ้นนั่งอยู่แล้ว")
 
-            # 1) คนสำรองได้ที่นั่งเดิม
-            await conn.execute(
-                "UPDATE seat_rosters SET pirivoice_user_id = $1, student_code = $2,"
-                " student_name = $3, classroom = $4, note = NULL, updated_at = NOW()"
-                " WHERE id = $5",
-                reserve_user_id, reserve_assign["student_code"],
-                reserve_assign["student_name"], reserve_assign["classroom"], seat["id"],
-            )
+            # 1) คนสำรองได้ที่นั่งเดิม (note ของคนสำรองติดไปกับที่นั่ง)
+            try:
+                await conn.execute(
+                    "UPDATE seat_rosters SET pirivoice_user_id = $1, student_code = $2,"
+                    " student_name = $3, classroom = $4, note = $5, updated_at = NOW()"
+                    " WHERE id = $6",
+                    reserve_user_id, reserve_assign["student_code"],
+                    reserve_assign["student_name"], reserve_assign["classroom"],
+                    reserve_assign["note"], seat["id"],
+                )
+            except asyncpg.UniqueViolationError:
+                raise ConflictError(
+                    "รหัสนักเรียนซ้ำกับที่นั่งอื่น — ตรวจสอบรายชื่อที่ import"
+                )
             # 2) คนเดิมย้ายไปสำรอง (snapshot จากแถวที่นั่งเดิม)
             await conn.execute(
                 "UPDATE position_assignments SET deleted_at = NOW(), updated_at = NOW()"
@@ -486,18 +546,20 @@ async def swap_reserve_seated(
                 """
                 INSERT INTO position_assignments
                     (event_id, position_id, pirivoice_user_id, student_code,
-                     student_name, nickname, classroom)
-                VALUES ($1,$2,$3,$4,$5,$6,$7)
+                     student_name, nickname, classroom, note)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
                 ON CONFLICT (event_id, position_id, pirivoice_user_id)
                     WHERE deleted_at IS NULL
                 DO UPDATE SET student_code = EXCLUDED.student_code,
                               student_name = EXCLUDED.student_name,
                               nickname = EXCLUDED.nickname,
                               classroom = EXCLUDED.classroom,
+                              note = EXCLUDED.note,
                               deleted_at = NULL, updated_at = NOW()
                 """,
                 event_id, reserve_position["id"], seated_user_id,
-                seat["student_code"], seat["student_name"], None, seat["classroom"],
+                seat["student_code"], seat["student_name"], None,
+                seat["classroom"], seat["note"],
             )
             await _bump_version(conn, event_id)
             await AuditLogger("positions").log(
@@ -535,31 +597,32 @@ async def export_positions(
         await require_event_permission(conn, actor_id, event_id, "EXPORT")
         await ensure_system_positions(conn)
 
-        event = await conn.fetchrow(
-            "SELECT id, slug, name FROM events WHERE id = $1 AND deleted_at IS NULL",
-            event_id,
-        )
-        if not event:
-            raise NotFoundError("ไม่พบ event")
-
-        positions = [
-            dict(r) for r in await conn.fetch(
-                "SELECT id, name, system_key FROM positions"
-                " WHERE deleted_at IS NULL ORDER BY sort_order, id"
+        async with conn.transaction(isolation="repeatable_read", readonly=True):
+            event = await conn.fetchrow(
+                "SELECT id, slug, name FROM events WHERE id = $1 AND deleted_at IS NULL",
+                event_id,
             )
-        ]
-        assignment_rows = await conn.fetch(
-            "SELECT pa.pirivoice_user_id, pa.position_id"
-            " FROM position_assignments pa"
-            " JOIN positions p ON p.id = pa.position_id AND p.deleted_at IS NULL"
-            " WHERE pa.event_id = $1 AND pa.deleted_at IS NULL",
-            event_id,
-        )
-        seated_rows = await conn.fetch(
-            "SELECT pirivoice_user_id, student_code, seat_label"
-            " FROM seat_rosters WHERE event_id = $1 AND deleted_at IS NULL",
-            event_id,
-        )
+            if not event:
+                raise NotFoundError("ไม่พบ event")
+
+            positions = [
+                dict(r) for r in await conn.fetch(
+                    "SELECT id, name, system_key FROM positions"
+                    " WHERE deleted_at IS NULL ORDER BY sort_order, id"
+                )
+            ]
+            assignment_rows = await conn.fetch(
+                "SELECT pa.pirivoice_user_id, pa.position_id"
+                " FROM position_assignments pa"
+                " JOIN positions p ON p.id = pa.position_id AND p.deleted_at IS NULL"
+                " WHERE pa.event_id = $1 AND pa.deleted_at IS NULL",
+                event_id,
+            )
+            seated_rows = await conn.fetch(
+                "SELECT pirivoice_user_id, student_code, seat_label"
+                " FROM seat_rosters WHERE event_id = $1 AND deleted_at IS NULL",
+                event_id,
+            )
 
     # validate คอลัมน์ก่อนยิง PIRIvoice (fail-fast 400)
     resolved_fields = position_export.resolve_fields(fields, positions)

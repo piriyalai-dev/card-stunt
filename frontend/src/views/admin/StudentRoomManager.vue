@@ -48,6 +48,8 @@ const grade = ref<PirivoiceGrade | null>(null)
 const selectedRoomCode = ref<string | null>(null)
 const positions = ref<PositionOut[]>([])
 const state = ref<PositionStateOut>({ assignments: [], seated: [] })
+/** event ที่ state ปัจจุบันโหลดสำเร็จแล้ว — กันติ๊กตอน state ยังไม่ตรงงาน */
+const stateEventId = ref<number | null>(null)
 const search = ref('')
 const loading = ref(false)
 const gradeLoading = ref(false)
@@ -89,6 +91,9 @@ const filteredStudents = computed(() => {
 const seatedCount = computed(
   () => students.value.filter((s) => resolveSeat(s, seatedIndex.value)).length,
 )
+const stateReady = computed(
+  () => !stateLoading.value && stateEventId.value === selectedEventId.value,
+)
 const filteredReserveCandidates = computed(() => {
   const q = reserveSearch.value.trim().toLowerCase()
   if (!q) return reserveCandidates.value
@@ -106,7 +111,12 @@ function isAssigned(student: PirivoiceRosterStudent, positionId: number): boolea
 }
 
 function canToggle(student: PirivoiceRosterStudent): boolean {
-  return canEdit.value && student.pirivoice_user_id !== null && student.has_account
+  return (
+    canEdit.value &&
+    stateReady.value &&
+    student.pirivoice_user_id !== null &&
+    student.has_account
+  )
 }
 
 function defaultEvent(): EventOut | null {
@@ -115,32 +125,47 @@ function defaultEvent(): EventOut | null {
 
 async function loadPositionsAndState(): Promise<void> {
   if (!selectedEventId.value) return
+  const eventId = selectedEventId.value
   stateLoading.value = true
+  // 🔒 ล้าง state งานเก่าทันที + ห้ามติ๊กจนกว่าจะโหลดงานใหม่สำเร็จ
+  stateEventId.value = null
+  state.value = { assignments: [], seated: [] }
   try {
     const [pos, st] = await Promise.all([
-      listEventPositions(selectedEventId.value),
-      fetchPositionState(selectedEventId.value),
+      listEventPositions(eventId),
+      fetchPositionState(eventId),
     ])
+    if (selectedEventId.value !== eventId) return // ผู้ใช้สลับงานไปแล้ว — ทิ้งผลเก่า
     positions.value = pos
     state.value = st
+    stateEventId.value = eventId
   } catch (e) {
-    actionError.value = errorMessage(e)
+    if (selectedEventId.value === eventId) actionError.value = errorMessage(e)
   } finally {
-    stateLoading.value = false
+    if (selectedEventId.value === eventId) stateLoading.value = false
   }
 }
 
 async function loadGrade(level: string): Promise<void> {
+  const requested = level
   gradeLoading.value = true
   error.value = ''
+  // เคลียร์ของเก่าทันที — response ของชั้นก่อนหน้าต้องไม่ทับชั้นที่เลือกใหม่
+  grade.value = null
+  selectedRoomCode.value = null
   try {
-    grade.value = await listGrade(level)
-    const first = grade.value.rooms[0]?.room_code ?? null
-    selectedRoomCode.value = first
+    const result = await listGrade(requested)
+    if (selectedLevel.value !== requested) return
+    grade.value = result
+    selectedRoomCode.value = result.rooms[0]?.room_code ?? null
   } catch (e) {
-    error.value = errorMessage(e)
+    if (selectedLevel.value === requested) {
+      grade.value = null
+      selectedRoomCode.value = null
+      error.value = errorMessage(e)
+    }
   } finally {
-    gradeLoading.value = false
+    if (selectedLevel.value === requested) gradeLoading.value = false
   }
 }
 
@@ -409,19 +434,27 @@ onMounted(async () => {
                           type="checkbox"
                           class="h-3.5 w-3.5 accent-brand"
                           :checked="isAssigned(s, p.id)"
-                          :disabled="!canToggle(s) || savingUserId === s.pirivoice_user_id"
+                          :disabled="!canToggle(s) || savingUserId !== null"
                           @change="onToggle(s, p, $event)"
                         />
                         {{ p.name }}
                       </label>
                     </div>
                     <div v-if="!canToggle(s)" class="mt-1 text-[11px] text-ink-3">
-                      {{ !s.has_account ? 'ไม่มีบัญชี PIRIvoice — ดูได้อย่างเดียว' : 'ไม่มีสิทธิ์แก้ไข' }}
+                      {{
+                        stateLoading
+                          ? 'กำลังโหลดสถานะตำแหน่ง…'
+                          : stateEventId !== selectedEventId
+                            ? 'โหลดสถานะตำแหน่งไม่สำเร็จ — ลองเลือกงานใหม่'
+                            : !s.has_account
+                              ? 'ไม่มีบัญชี PIRIvoice — ดูได้อย่างเดียว'
+                              : 'ไม่มีสิทธิ์แก้ไข'
+                      }}
                     </div>
                   </td>
                   <td class="w-28 px-3 py-3 text-right">
                     <button
-                      v-if="studentSeat(s) && canEdit && reservePosition"
+                      v-if="studentSeat(s) && canEdit && reservePosition && s.pirivoice_user_id !== null"
                       type="button"
                       class="rounded-control border border-line px-2 py-1 text-caption font-semibold text-ink-2 hover:border-brand"
                       @click="openSwap(s)"
@@ -465,14 +498,14 @@ onMounted(async () => {
                     type="checkbox"
                     class="h-3.5 w-3.5 accent-brand"
                     :checked="isAssigned(s, p.id)"
-                    :disabled="!canToggle(s) || savingUserId === s.pirivoice_user_id"
+                    :disabled="!canToggle(s) || savingUserId !== null"
                     @change="onToggle(s, p, $event)"
                   />
                   {{ p.name }}
                 </label>
               </div>
               <button
-                v-if="studentSeat(s) && canEdit && reservePosition"
+                v-if="studentSeat(s) && canEdit && reservePosition && s.pirivoice_user_id !== null"
                 type="button"
                 class="mt-2 h-9 w-full rounded-control border border-line text-caption font-semibold text-ink-2"
                 @click="openSwap(s)"
@@ -525,7 +558,7 @@ onMounted(async () => {
             :key="m.pirivoice_user_id ?? m.student_code ?? m.student_name"
             type="button"
             class="flex w-full items-center gap-2 rounded-control px-3 py-2.5 text-left text-body hover:bg-brand-tint disabled:opacity-50"
-            :disabled="swapping"
+            :disabled="swapping || m.pirivoice_user_id === null"
             @click="confirmSwap(m)"
           >
             <i class="bi bi-arrow-left-right text-ink-3" aria-hidden="true" />

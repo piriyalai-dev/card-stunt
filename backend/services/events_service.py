@@ -281,6 +281,16 @@ async def duplicate_event(pool: asyncpg.Pool, actor_id: int, event_id: int, data
                     r["seat_label"], r["student_code"], r["student_name"], r["note"],
                 )
 
+            # position assignments — positions เป็น global ⇒ copy position_id ตรง ๆ
+            await conn.execute(
+                "INSERT INTO position_assignments (event_id, position_id, pirivoice_user_id,"
+                " student_code, student_name, nickname, classroom, note)"
+                " SELECT $1, position_id, pirivoice_user_id, student_code, student_name,"
+                " nickname, classroom, note FROM position_assignments"
+                " WHERE event_id = $2 AND deleted_at IS NULL",
+                new_id, event_id,
+            )
+
             # live_queue (remap stunt_id)
             for q in await conn.fetch(
                 "SELECT position, stunt_id FROM live_queue WHERE event_id = $1 ORDER BY position", event_id,

@@ -24,7 +24,12 @@ def _patch_identities(monkeypatch, identities: dict[int, dict]) -> None:
     async def fake_get_user_strict(uid: int):
         return identities.get(int(uid))
 
+    async def fake_get_user(uid: int):
+        return identities.get(int(uid))
+
     monkeypatch.setattr(pirivoice_client.client, "get_user_strict", fake_get_user_strict)
+    # assign_seat (ระบบที่นั่งเดิม) ใช้ get_user — patch ให้เทสต์ seat→reserve cleanup ได้
+    monkeypatch.setattr(pirivoice_client.client, "get_user", fake_get_user)
 
 
 def _positions(client, headers, event_id: int | None = None) -> dict:
@@ -164,6 +169,20 @@ async def test_swap_reserve_seated(admin, client, db_pool, event_row, stand_row,
     )
     assert res.status_code == 201, res.text
 
+    # notes: ของคนขึ้นนั่ง ↔ ของคนสำรอง ต้องย้ายตามคน (ไม่หาย)
+    async with db_pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE seat_rosters SET note = 'ลาป่วย'"
+            " WHERE event_id = $1 AND pirivoice_user_id = 1001 AND deleted_at IS NULL",
+            event_id,
+        )
+        await conn.execute(
+            "UPDATE position_assignments SET note = 'พร้อมสำรอง'"
+            " WHERE event_id = $1 AND position_id = $2 AND pirivoice_user_id = 1002"
+            " AND deleted_at IS NULL",
+            event_id, reserve_id,
+        )
+
     # 1001 มีฝ่ายดนตรีด้วย (ต้องคงอยู่หลัง swap)
     res = client.put(
         f"/api/v1/events/{event_id}/students/1001/positions",
@@ -179,7 +198,7 @@ async def test_swap_reserve_seated(admin, client, db_pool, event_row, stand_row,
 
     async with db_pool.acquire() as conn:
         seat = await conn.fetchrow(
-            "SELECT pirivoice_user_id, student_code, student_name, seat_label"
+            "SELECT pirivoice_user_id, student_code, student_name, seat_label, note"
             " FROM seat_rosters WHERE event_id = $1 AND deleted_at IS NULL",
             event_id,
         )
@@ -187,13 +206,15 @@ async def test_swap_reserve_seated(admin, client, db_pool, event_row, stand_row,
         assert seat["student_code"] == "1002"
         assert seat["student_name"] == "คนสำรอง"
         assert seat["seat_label"] == "A1"
+        assert seat["note"] == "พร้อมสำรอง"  # note ของคนสำรองย้ายไปที่นั่ง
 
         reserve_rows = await conn.fetch(
-            "SELECT pirivoice_user_id FROM position_assignments"
+            "SELECT pirivoice_user_id, note FROM position_assignments"
             " WHERE event_id = $1 AND position_id = $2 AND deleted_at IS NULL",
             event_id, reserve_id,
         )
         assert {r["pirivoice_user_id"] for r in reserve_rows} == {1001}
+        assert {r["note"] for r in reserve_rows} == {"ลาป่วย"}  # note ของคนขึ้นนั่งย้ายไปสำรอง
 
         music_rows = await conn.fetch(
             "SELECT pirivoice_user_id FROM position_assignments"
@@ -202,7 +223,7 @@ async def test_swap_reserve_seated(admin, client, db_pool, event_row, stand_row,
         )
         assert {r["pirivoice_user_id"] for r in music_rows} == {1001}
 
-        # 1002 ยังไม่ขึ้นนั่งหลัง swap (ไม่มี seat row อีกแถว)
+        # 1002 มี seat row เดียว (ที่นั่งเดิมของ 1001)
         count = await conn.fetchval(
             "SELECT COUNT(*) FROM seat_rosters"
             " WHERE event_id = $1 AND pirivoice_user_id = 1002 AND deleted_at IS NULL",
@@ -214,6 +235,13 @@ async def test_swap_reserve_seated(admin, client, db_pool, event_row, stand_row,
     assert counts["seated"] == 1
     assert counts["reserve"] == 1
 
+    # คนที่ขึ้นนั่งแล้ว เพิ่มเข้าสำรองไม่ได้ (ต้องใช้ปุ่มสลับ)
+    res = client.post(
+        f"/api/v1/events/{event_id}/positions/{reserve_id}/members",
+        json={"pirivoice_user_id": 1002}, headers=headers,
+    )
+    assert res.status_code == 400
+
     # สลับกลับได้ (ตอนนี้ 1002 ขึ้นนั่ง, 1001 สำรอง)
     res = client.post(
         f"/api/v1/events/{event_id}/positions/swap",
@@ -221,10 +249,130 @@ async def test_swap_reserve_seated(admin, client, db_pool, event_row, stand_row,
     )
     assert res.status_code == 200, res.text
 
+    # ขึ้นนั่งผ่านระบบที่นั่ง → ต้องหลุดจากสำรองอัตโนมัติ (ตอนนี้ 1002 เป็นสำรอง)
+    res = client.put(
+        f"/api/v1/events/{event_id}/stands/{stand_row['id']}/seats/0/1",
+        json={"pirivoice_user_id": 1002}, headers=headers,
+    )
+    assert res.status_code == 200, res.text
+    async with db_pool.acquire() as conn:
+        left = await conn.fetchval(
+            "SELECT COUNT(*) FROM position_assignments"
+            " WHERE event_id = $1 AND position_id = $2 AND pirivoice_user_id = 1002"
+            " AND deleted_at IS NULL",
+            event_id, reserve_id,
+        )
+        assert left == 0
+
 
 @pytest.mark.asyncio
-async def test_positions_permissions(student, staff, client):
+async def test_swap_rejects_code_only_seated_reserve(
+    admin, client, db_pool, event_row, stand_row, monkeypatch,
+):
+    """seat_rosters จาก import (pirivoice_user_id NULL, มี student_code) ต้องไม่ทำให้ swap 500"""
+    headers = _auth(admin)
+    event_id = event_row["id"]
+    reserve_id = _positions(client, headers, event_id)["reserve"]["id"]
+    _patch_identities(monkeypatch, {
+        1001: _identity(1001, "คนขึ้นนั่ง", code="1001"),
+        1002: _identity(1002, "คนสำรอง", code="1002"),
+    })
+
+    await _seat(db_pool, event_id=event_id, stand_id=stand_row["id"],
+                uid=1001, code="1001", name="คนขึ้นนั่ง", seat="A1")
+    # 1002 มีที่นั่งแบบ import (ไม่มี user id)
+    await _seat(db_pool, event_id=event_id, stand_id=stand_row["id"],
+                uid=None, code="1002", name="คนสำรอง", seat="A2", row=0, col=1)
+    # จำลอง assignment สำรองที่มีอยู่ก่อน (insert ตรง — API guard จะปฏิเสธเพราะขึ้นนั่งแล้ว)
+    async with db_pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO position_assignments (event_id, position_id, pirivoice_user_id,"
+            " student_code, student_name, classroom) VALUES ($1,$2,$3,$4,$5,$6)",
+            event_id, reserve_id, 1002, "1002", "คนสำรอง", "ม.4/1",
+        )
+
+    res = client.post(
+        f"/api/v1/events/{event_id}/positions/swap",
+        json={"seated_user_id": 1001, "reserve_user_id": 1002}, headers=headers,
+    )
+    assert res.status_code == 400, res.text
+    assert "ขึ้นนั่งอยู่แล้ว" in res.text
+
+
+@pytest.mark.asyncio
+async def test_duplicate_event_copies_position_assignments(admin, client, event_row, monkeypatch):
+    headers = _auth(admin)
+    event_id = event_row["id"]
+    pid = client.post(
+        "/api/v1/positions", json={"name": "ฝ่ายกีฬา"}, headers=headers,
+    ).json()["id"]
+    _patch_identities(monkeypatch, {1001: _identity(1001, "สมชาย ใจดี", code="1001")})
+    res = client.put(
+        f"/api/v1/events/{event_id}/students/1001/positions",
+        json={"position_ids": [pid]}, headers=headers,
+    )
+    assert res.status_code == 200, res.text
+
+    res = client.post(
+        f"/api/v1/events/{event_id}/duplicate",
+        json={"name": "กีฬาสี 70", "slug": "sport70"}, headers=headers,
+    )
+    assert res.status_code == 200, res.text
+    new_id = res.json()["id"]
+    state = client.get(f"/api/v1/events/{new_id}/positions/state", headers=headers).json()
+    assert {"pirivoice_user_id": 1001, "position_id": pid} in state["assignments"]
+
+
+@pytest.mark.asyncio
+async def test_position_name_validation(admin, client):
+    headers = _auth(admin)
+    assert client.post("/api/v1/positions", json={"name": "   "}, headers=headers).status_code == 400
+
+    pid = client.post(
+        "/api/v1/positions", json={"name": "ฝ่ายทดสอบ"}, headers=headers,
+    ).json()["id"]
+    assert client.patch(
+        f"/api/v1/positions/{pid}", json={"name": None}, headers=headers,
+    ).status_code == 400
+    assert client.patch(
+        f"/api/v1/positions/{pid}", json={"sort_order": None}, headers=headers,
+    ).status_code == 400
+    assert client.patch(
+        f"/api/v1/positions/{pid}", json={"name": "   "}, headers=headers,
+    ).status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_positions_permissions(admin, student, staff, client, event_row, monkeypatch):
     assert client.get("/api/v1/positions", headers=_auth(student)).status_code == 403
 
     res = client.post("/api/v1/positions", json={"name": "ฝ่ายสวัสดิการ"}, headers=_auth(staff))
     assert res.status_code == 201, res.text
+
+    headers_admin = _auth(admin)
+    event_id = event_row["id"]
+    reserve_id = _positions(client, headers_admin, event_id)["reserve"]["id"]
+
+    # student: mutation ทุกตัวต้อง 403 และ **ห้าม** ไปเรียก PIRIvoice ก่อนเช็คสิทธิ์
+    async def boom(uid: int):
+        raise AssertionError("PIRIvoice must not be called before permission check")
+
+    monkeypatch.setattr(pirivoice_client.client, "get_user_strict", boom)
+    headers_student = _auth(student)
+
+    assert client.post(
+        f"/api/v1/events/{event_id}/positions/{reserve_id}/members",
+        json={"pirivoice_user_id": 1001}, headers=headers_student,
+    ).status_code == 403
+    assert client.put(
+        f"/api/v1/events/{event_id}/students/1001/positions",
+        json={"position_ids": []}, headers=headers_student,
+    ).status_code == 403
+    assert client.post(
+        f"/api/v1/events/{event_id}/positions/swap",
+        json={"seated_user_id": 1001, "reserve_user_id": 1002}, headers=headers_student,
+    ).status_code == 403
+    assert client.post(
+        f"/api/v1/events/{event_id}/positions/export",
+        json={"level": "ม.4", "fields": ["full_name"]}, headers=headers_student,
+    ).status_code == 403

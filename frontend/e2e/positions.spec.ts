@@ -15,6 +15,8 @@ const positions = [
   position(3, 'ฝ่ายดนตรี', null, 0),
 ]
 
+const eventTwo = { ...eventAdmin, id: 2, slug: 'sport70', name: 'กีฬาสี 70 — โซนเหนือ' }
+
 const student = (uid: number, no: number, name: string, nickname: string) => ({
   pirivoice_user_id: uid,
   has_account: true,
@@ -67,7 +69,7 @@ async function mockPositionsApi(page: Page): Promise<void> {
       return json(route, { access_token: 'e2e-token', user: authUser })
     }
     if (method === 'GET' && path === '/api/v1/auth/me') return json(route, authUser)
-    if (method === 'GET' && path === '/api/v1/events') return json(route, [eventAdmin])
+    if (method === 'GET' && path === '/api/v1/events') return json(route, [eventAdmin, eventTwo])
     if (method === 'GET' && path === '/api/v1/pirivoice-users/levels') {
       return json(route, { levels: ['ม.4'] })
     }
@@ -76,6 +78,10 @@ async function mockPositionsApi(page: Page): Promise<void> {
     }
     if (method === 'GET' && path === '/api/v1/positions') return json(route, positions)
     if (method === 'GET' && path === '/api/v1/events/1/positions') return json(route, positions)
+    if (method === 'GET' && path === '/api/v1/events/2/positions') return json(route, positions)
+    if (method === 'GET' && path === '/api/v1/events/2/positions/state') {
+      return json(route, { detail: 'state boom' }, 500)
+    }
     if (method === 'GET' && path === '/api/v1/events/1/positions/state') {
       return json(route, {
         assignments,
@@ -126,8 +132,26 @@ test('students: เห็นรายชื่อ + เลขที่นั่�
     .getByRole('checkbox', { name: 'ฝ่ายดนตรี' })
     .filter({ visible: true })
     .first()
+  const putReq = page.waitForRequest(
+    (r) => r.method() === 'PUT' && r.url().includes('/students/1001/positions'),
+  )
   await musicCheckbox.check()
+  const putBody = (await putReq).postDataJSON() as { position_ids: number[] }
+  expect(putBody.position_ids).toContain(3)
   await expect(page.getByText(/อัปเดตตำแหน่งของ สมชาย ใจดี แล้ว/)).toBeVisible()
+})
+
+test('students: สลับงานแล้ว state โหลดไม่สำเร็จ → ติ๊กตำแหน่งไม่ได้', async ({ page }) => {
+  await mockPositionsApi(page)
+  await page.goto('/admin/students')
+
+  await expect(page.getByText('สมชาย ใจดี').filter({ visible: true })).toBeVisible()
+  const music = page.getByRole('checkbox', { name: 'ฝ่ายดนตรี' }).filter({ visible: true }).first()
+  await expect(music).toBeEnabled()
+
+  // สลับไปงาน 2 (mock state ตอบ 500) — ต้องไม่มี state งานเก่าค้างให้ติ๊ก
+  await page.locator('select').first().selectOption({ label: 'กีฬาสี 70 — โซนเหนือ' })
+  await expect(music).toBeDisabled()
 })
 
 test('export form: เลือกคอลัมน์แล้วกดสร้างไฟล์ Excel', async ({ page }) => {
@@ -139,7 +163,14 @@ test('export form: เลือกคอลัมน์แล้วกดสร�
   // ค่าเริ่มต้นมี "ขึ้นนั่ง (เลขที่นั่ง)" ในคอลัมน์ที่เลือก
   await expect(page.getByText('ขึ้นนั่ง (เลขที่นั่ง)').first()).toBeVisible()
 
+  const exportReq = page.waitForRequest(
+    (r) => r.method() === 'POST' && r.url().endsWith('/positions/export'),
+  )
   await page.getByRole('button', { name: /สร้างไฟล์ Excel/ }).click()
+  const exportBody = (await exportReq).postDataJSON() as { level: string; fields: string[] }
+  expect(exportBody.level).toBe('ม.4')
+  expect(exportBody.fields).toContain('seat_label')
+  expect(exportBody.fields).toContain('pos:2') // สำรองถูกเพิ่มเป็นค่าเริ่มต้น
   await expect(page.getByText('สร้างไฟล์ Excel แล้ว')).toBeVisible()
 })
 

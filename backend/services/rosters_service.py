@@ -529,6 +529,16 @@ async def assign_seat(
                         new_values={"pirivoice_user_id": pirivoice_user_id, "swapped_with": occupant["id"] if occupant else None},
                     )
 
+            # คนที่ขึ้นนั่งแล้วไม่ควรค้างในตำแหน่ง "สำรอง" (ใช้สลับกับคนขึ้นนั่ง)
+            await conn.execute(
+                "UPDATE position_assignments pa SET deleted_at = NOW(), updated_at = NOW()"
+                " FROM positions p"
+                " WHERE pa.position_id = p.id AND p.system_key = 'reserve'"
+                " AND pa.event_id = $1 AND pa.pirivoice_user_id = $2"
+                " AND pa.deleted_at IS NULL",
+                event_id, pirivoice_user_id,
+            )
+
             row = await conn.fetchrow(
                 f"SELECT {_ROSTER_VIEW_COLS} FROM seat_rosters"
                 " WHERE event_id = $1 AND stand_id = $2 AND row_index = $3 AND col_index = $4 AND deleted_at IS NULL",

@@ -23,6 +23,11 @@ async def init_db(pool: asyncpg.Pool):
     """
     async with pool.acquire() as conn:
         async with conn.transaction():
+            # 🔒 advisory lock ตัวเดียวกับ migration runner — กัน replica หลายตัว CREATE TABLE พร้อมกัน
+            # ตอนบูตครั้งแรกของ schema ใหม่ (backend replicas=2)
+            await conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtext('pixelstand_schema_migrations'))"
+            )
             # ── 1. users ────────────────────────────────────────────
             await conn.execute("""
                 CREATE TABLE IF NOT EXISTS users (

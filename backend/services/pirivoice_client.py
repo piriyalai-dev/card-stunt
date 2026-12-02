@@ -164,6 +164,19 @@ class PirivoiceClient:
         except httpx.HTTPError as exc:
             raise ServiceUnavailableError("เชื่อมต่อ PIRIVOICE ไม่ได้") from exc
         if resp.status_code == 404:
+            # 404 เกิดได้ 2 กรณี: ไม่พบผู้ใช้จริง vs internal API ถูกปิด (secret ไม่ได้ตั้ง)
+            # ⇒ อ่าน detail เพื่อไม่ให้ misconfig กลายเป็น "ไม่พบผู้ใช้" เงียบ ๆ
+            detail = ""
+            try:
+                data = resp.json()
+                if isinstance(data, dict):
+                    detail = str(data.get("detail", ""))
+            except ValueError:
+                pass
+            if "ไม่ได้เปิดใช้งาน" in detail:
+                raise ServiceUnavailableError(
+                    "PIRIVOICE ปิด internal API (SSO secret ยังไม่ได้ตั้ง)"
+                )
             return None
         if resp.status_code != 200:
             raise ServiceUnavailableError(f"PIRIVOICE ตอบสถานะ {resp.status_code}")

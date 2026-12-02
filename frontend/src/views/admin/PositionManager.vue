@@ -98,16 +98,23 @@ async function loadMembers(): Promise<void> {
     members.value = []
     return
   }
+  const eventId = selectedEventId.value
+  const positionId = selectedPositionId.value
   memberLoading.value = true
+  // เคลียร์ของเก่าก่อน — response ของตำแหน่ง/งานก่อนหน้าต้องไม่ทับ selection ใหม่
+  members.value = []
   try {
-    members.value = await listPositionMembers(
-      selectedEventId.value,
-      selectedPositionId.value,
-    )
+    const result = await listPositionMembers(eventId, positionId)
+    if (selectedEventId.value !== eventId || selectedPositionId.value !== positionId) return
+    members.value = result
   } catch (e) {
-    actionError.value = errorMessage(e)
+    if (selectedEventId.value === eventId && selectedPositionId.value === positionId) {
+      actionError.value = errorMessage(e)
+    }
   } finally {
-    memberLoading.value = false
+    if (selectedEventId.value === eventId && selectedPositionId.value === positionId) {
+      memberLoading.value = false
+    }
   }
 }
 
@@ -502,7 +509,7 @@ onMounted(async () => {
             :key="m.pirivoice_user_id ?? m.student_code ?? m.student_name"
             type="button"
             class="flex w-full items-center gap-2 rounded-control px-3 py-2.5 text-left text-body hover:bg-brand-tint disabled:opacity-50"
-            :disabled="swapping"
+            :disabled="swapping || m.pirivoice_user_id === null"
             @click="confirmSwap(m)"
           >
             <i class="bi bi-arrow-left-right text-ink-3" aria-hidden="true" />
