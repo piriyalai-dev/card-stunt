@@ -70,7 +70,6 @@ export const eventAdmin = {
   event_date: '2026-11-27',
   status: 'active',
   project_mode: 'card_stunt',
-  house_id: null,
   version: 4,
   published_version: 3,
   public_access_enabled: true,

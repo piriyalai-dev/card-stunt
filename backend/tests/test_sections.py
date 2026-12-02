@@ -7,17 +7,13 @@ def _h(token):
 
 
 async def _cheering_event(client, admin, designer=None):
-    h = client.post("/api/v1/houses", json={"name": "เขียว"}, headers=_h(admin["token"])).json()
     ev = client.post("/api/v1/events",
-                     json={"name": "แสตน 70", "project_mode": "cheering_stand", "house_id": h["id"]},
+                     json={"name": "แสตน 70", "project_mode": "cheering_stand"},
                      headers=_h(admin["token"])).json()
-    if designer is not None:
-        client.post(f"/api/v1/houses/{h['id']}/members",
-                    json={"user_id": designer["id"], "role": "designer"}, headers=_h(admin["token"]))
     stand = client.post(f"/api/v1/events/{ev['id']}/stands",
                         json={"name": "แสตน", "rows": 10, "cols": 15},
                         headers=_h(admin["token"])).json()
-    return h, ev, stand
+    return None, ev, stand
 
 
 @pytest.mark.asyncio
@@ -89,16 +85,16 @@ async def test_delete_section(client, admin):
 
 
 @pytest.mark.asyncio
-async def test_house_designer_manages_sections(client, admin, designer):
-    _, ev, _ = await _cheering_event(client, admin, designer)
+async def test_designer_manages_sections(client, admin, designer):
+    _, ev, _ = await _cheering_event(client, admin)
     r = client.post(f"/api/v1/events/{ev['id']}/sections", json={"code": "01", "title": "A"},
                     headers=_h(designer["token"]))
     assert r.status_code == 200, r.text
 
 
 @pytest.mark.asyncio
-async def test_non_member_denied_sections(client, admin, designer):
-    _, ev, _ = await _cheering_event(client, admin)  # designer ไม่ได้เป็น member
+async def test_student_denied_sections(client, admin, student):
+    _, ev, _ = await _cheering_event(client, admin)
     r = client.post(f"/api/v1/events/{ev['id']}/sections", json={"code": "01", "title": "A"},
-                    headers=_h(designer["token"]))
+                    headers=_h(student["token"]))
     assert r.status_code == 403

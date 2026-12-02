@@ -1,8 +1,10 @@
 import asyncpg
 
+from core.cheering import assert_cheering_event
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.logger import AuditLogger
 from core.rbac import require_event_permission
+from services.events_service import _bump_version
 
 ACTION_COLS = "id, event_id, name, icon, description, order_index, created_at, updated_at"
 
@@ -30,6 +32,7 @@ async def create_action(pool: asyncpg.Pool, actor_id: int, event_id: int, data: 
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_ACTIONS")
+            await assert_cheering_event(conn, event_id)
             try:
                 aid = await conn.fetchval(
                     "INSERT INTO actions (event_id, name, icon, description, order_index)"
@@ -44,6 +47,7 @@ async def create_action(pool: asyncpg.Pool, actor_id: int, event_id: int, data: 
                 user_id=actor_id, entity_type="action", entity_id=str(aid),
                 new_values={"event_id": event_id, "name": data["name"]},
             )
+            await _bump_version(conn, event_id)
             return dict(await conn.fetchrow(f"SELECT {ACTION_COLS} FROM actions WHERE id = $1", aid))
 
 
@@ -56,6 +60,7 @@ async def update_action(pool: asyncpg.Pool, actor_id: int, action_id: int, data:
             if not row:
                 raise NotFoundError("ไม่พบท่าทาง")
             await require_event_permission(conn, actor_id, row["event_id"], "MANAGE_ACTIONS")
+            await assert_cheering_event(conn, row["event_id"])
             sets, params = [], []
             for col in ("name", "icon", "description", "order_index"):
                 if data.get(col) is not None:
@@ -73,6 +78,7 @@ async def update_action(pool: asyncpg.Pool, actor_id: int, action_id: int, data:
                 user_id=actor_id, entity_type="action", entity_id=str(action_id),
                 new_values=data,
             )
+            await _bump_version(conn, row["event_id"])
             return dict(await conn.fetchrow(f"SELECT {ACTION_COLS} FROM actions WHERE id = $1", action_id))
 
 
@@ -85,17 +91,20 @@ async def delete_action(pool: asyncpg.Pool, actor_id: int, action_id: int) -> No
             if not row:
                 raise NotFoundError("ไม่พบท่าทาง")
             await require_event_permission(conn, actor_id, row["event_id"], "MANAGE_ACTIONS")
+            await assert_cheering_event(conn, row["event_id"])
             await conn.execute("UPDATE actions SET deleted_at = NOW() WHERE id = $1", action_id)
             await AuditLogger("actions").log(
                 conn, "DELETE_ACTION", str(actor_id), "web",
                 user_id=actor_id, entity_type="action", entity_id=str(action_id),
             )
+            await _bump_version(conn, row["event_id"])
 
 
 async def reorder_actions(pool: asyncpg.Pool, actor_id: int, event_id: int, order: list) -> None:
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_ACTIONS")
+            await assert_cheering_event(conn, event_id)
             existing = {
                 r["id"] for r in await conn.fetch(
                     "SELECT id FROM actions WHERE event_id = $1 AND deleted_at IS NULL", event_id,
@@ -112,3 +121,4 @@ async def reorder_actions(pool: asyncpg.Pool, actor_id: int, event_id: int, orde
                 user_id=actor_id, entity_type="event", entity_id=str(event_id),
                 new_values={"order": order},
             )
+            await _bump_version(conn, event_id)

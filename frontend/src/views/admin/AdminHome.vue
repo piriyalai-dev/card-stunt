@@ -10,9 +10,8 @@ import StagingBanner from '@/components/StagingBanner.vue'
 import { EVENT_STATUS } from '@/constants/status'
 import { errorMessage, formatDate, formatNumber } from '@/lib/format'
 import * as eventsService from '@/services/events'
-import * as housesService from '@/services/houses'
 import { useAuthStore } from '@/stores/auth'
-import type { EventCreate, EventOut, EventStatus, House } from '@/types/domain'
+import type { EventCreate, EventOut, EventStatus } from '@/types/domain'
 
 const authStore = useAuthStore()
 const router = useRouter()
@@ -52,20 +51,8 @@ async function load() {
   }
 }
 
-const houses = ref<House[]>([])
-
-async function loadHouses() {
-  if (!canManage.value) return
-  try {
-    houses.value = await housesService.listHouses()
-  } catch {
-    houses.value = []
-  }
-}
-
 onMounted(() => {
   load()
-  loadHouses()
 })
 
 // ── สร้างงานใหม่ ──────────────────────────────────────────────────
@@ -78,7 +65,6 @@ const form = reactive<EventCreate>({
   description: '',
   event_date: '',
   project_mode: 'card_stunt',
-  house_id: null,
 })
 
 function openCreate() {
@@ -87,19 +73,13 @@ function openCreate() {
   form.description = ''
   form.event_date = ''
   form.project_mode = 'card_stunt'
-  form.house_id = null
   formError.value = ''
   showCreate.value = true
-  loadHouses()
 }
 
 async function submitCreate() {
   if (!form.name.trim()) {
     formError.value = 'ต้องใส่ชื่องาน'
-    return
-  }
-  if (form.project_mode === 'cheering_stand' && !form.house_id) {
-    formError.value = 'โหมดแสตนเชียร์ต้องเลือกคณะสี'
     return
   }
   saving.value = true
@@ -111,7 +91,6 @@ async function submitCreate() {
       description: form.description?.trim() || null,
       event_date: form.event_date || null,
       project_mode: form.project_mode,
-      house_id: form.project_mode === 'cheering_stand' ? form.house_id : null,
     })
     showCreate.value = false
     await router.push({ name: 'event-overview', params: { eventId: created.id } })
@@ -217,16 +196,6 @@ function openEvent(event: EventOut) {
             <option value="card_stunt">แปรอักษร (Card Stunt)</option>
             <option value="cheering_stand">แสตนเชียร์ (Cheering Stand)</option>
           </select>
-        </div>
-        <div v-if="form.project_mode === 'cheering_stand'" class="sm:col-span-2">
-          <label class="mb-1 block text-caption font-semibold text-ink-2" for="event-house">คณะสี</label>
-          <select id="event-house" v-model="form.house_id" class="field">
-            <option :value="null" disabled>เลือกคณะสี…</option>
-            <option v-for="h in houses" :key="h.id" :value="h.id">{{ h.name }}</option>
-          </select>
-          <p v-if="houses.length === 0" class="mt-1 text-caption text-ink-3">
-            ยังไม่มีคณะสี — สร้างคณะสีก่อนที่หน้า "จัดการคณะสี"
-          </p>
         </div>
         <div>
           <label class="mb-1 block text-caption font-semibold text-ink-2" for="event-slug">slug (ไม่บังคับ)</label>

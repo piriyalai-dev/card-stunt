@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import AppEmptyState from '@/components/ui/AppEmptyState.vue'
+import AppSheet from '@/components/ui/AppSheet.vue'
 import { useEventContext } from '@/composables/eventContext'
 import { errorMessage } from '@/lib/format'
 import * as propsService from '@/services/props'
@@ -121,13 +122,37 @@ async function move(index: number, dir: -1 | 1) {
   }
 }
 
-async function remove(p: Prop) {
-  if (!window.confirm(`ลบอุปกรณ์ "${p.name}"?`)) return
+// ── ลบ + เลือกอุปกรณ์แทน (กรณีถูกใช้ในเฟรม) ────────────────────────
+const deleteTarget = ref<Prop | null>(null)
+const replacementId = ref<number | null>(null)
+const deleting = ref(false)
+const deleteError = ref('')
+const replacementOptions = computed(() =>
+  propList.value.filter((p) => p.id !== deleteTarget.value?.id),
+)
+
+function remove(p: Prop) {
+  deleteTarget.value = p
+  replacementId.value = replacementOptions.value[0]?.id ?? null
+  deleteError.value = ''
+}
+
+function closeDeleteSheet(value: boolean) {
+  if (!value) deleteTarget.value = null
+}
+
+async function confirmDelete() {
+  if (!deleteTarget.value) return
+  deleting.value = true
+  deleteError.value = ''
   try {
-    await propsService.deleteProp(p.id)
+    await propsService.deleteProp(deleteTarget.value.id, replacementId.value)
+    deleteTarget.value = null
     await load()
   } catch (e) {
-    error.value = errorMessage(e)
+    deleteError.value = errorMessage(e)
+  } finally {
+    deleting.value = false
   }
 }
 </script>
@@ -227,5 +252,41 @@ async function remove(p: Prop) {
         </div>
       </AppCard>
     </div>
+
+    <AppSheet
+      :model-value="deleteTarget !== null"
+      title="ลบอุปกรณ์"
+      :description="
+        deleteTarget ? `“${deleteTarget.name}” อาจถูกใช้ในเฟรม — เลือกอุปกรณ์ที่จะใช้แทน` : ''
+      "
+      @update:model-value="closeDeleteSheet"
+    >
+      <div class="space-y-3">
+        <div v-if="replacementOptions.length === 0" class="text-caption text-ink-2">
+          ไม่มีอุปกรณ์อื่นให้ใช้แทน — ลบได้เลยถ้ายังไม่ถูกใช้ในเฟรม
+        </div>
+        <div v-else class="space-y-1">
+          <span class="block text-caption font-semibold text-ink-2">อุปกรณ์แทน</span>
+          <label
+            v-for="p in replacementOptions"
+            :key="p.id"
+            class="flex items-center gap-2 rounded-control border p-2"
+            :class="replacementId === p.id ? 'border-brand' : 'border-line'"
+          >
+            <input v-model="replacementId" type="radio" :value="p.id" />
+            <span
+              class="h-4 w-4 rounded-full border border-line"
+              :style="p.color_hex ? { backgroundColor: p.color_hex } : {}"
+            />
+            <span class="truncate text-sm">{{ p.name }}</span>
+          </label>
+        </div>
+        <p v-if="deleteError" class="text-caption text-danger">{{ deleteError }}</p>
+        <div class="flex gap-2">
+          <AppButton :loading="deleting" @click="confirmDelete">ลบอุปกรณ์</AppButton>
+          <AppButton variant="secondary" @click="deleteTarget = null">ยกเลิก</AppButton>
+        </div>
+      </div>
+    </AppSheet>
   </div>
 </template>

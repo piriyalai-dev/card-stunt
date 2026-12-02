@@ -14,9 +14,8 @@ def _iso(delta_hours: float) -> str:
 
 async def _setup(client, admin):
     """cheering event 2×2 + 1 prop/section/frame · roster student (0,0) · publish แล้ว."""
-    h = client.post("/api/v1/houses", json={"name": "เขียว"}, headers=_h(admin["token"])).json()
     ev = client.post("/api/v1/events",
-                     json={"name": "แสตน 70", "project_mode": "cheering_stand", "house_id": h["id"]},
+                     json={"name": "แสตน 70", "project_mode": "cheering_stand"},
                      headers=_h(admin["token"])).json()
     stand = client.post(f"/api/v1/events/{ev['id']}/stands",
                         json={"name": "ส", "rows": 2, "cols": 2},

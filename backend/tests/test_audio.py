@@ -7,9 +7,8 @@ def _h(token):
 
 
 async def _section(client, admin, designer=None):
-    h = client.post("/api/v1/houses", json={"name": "เขียว"}, headers=_h(admin["token"])).json()
     ev = client.post("/api/v1/events",
-                     json={"name": "แสตน 70", "project_mode": "cheering_stand", "house_id": h["id"]},
+                     json={"name": "แสตน 70", "project_mode": "cheering_stand"},
                      headers=_h(admin["token"])).json()
     client.post(f"/api/v1/events/{ev['id']}/stands", json={"name": "s", "rows": 3, "cols": 4},
                 headers=_h(admin["token"]))
@@ -39,8 +38,12 @@ async def test_upload_rejects_non_audio(client, admin):
 
 
 @pytest.mark.asyncio
-async def test_upload_requires_permission(client, admin, designer):
-    _, sec = await _section(client, admin)  # designer ไม่ได้เป็น member ของคณะสี
+async def test_upload_requires_permission(client, admin, designer, staff):
+    _, sec = await _section(client, admin)
     files = {"file": ("song.mp3", b"ID3fake", "audio/mpeg")}
-    r = client.post(f"/api/v1/sections/{sec['id']}/audio", files=files, headers=_h(designer["token"]))
+    # designer มี MANAGE_SECTIONS → อัปโหลดได้
+    ok = client.post(f"/api/v1/sections/{sec['id']}/audio", files=files, headers=_h(designer["token"]))
+    assert ok.status_code == 200, ok.text
+    # staff ไม่มีสิทธิ์แก้เนื้อหาใบเพลง
+    r = client.post(f"/api/v1/sections/{sec['id']}/audio", files=files, headers=_h(staff["token"]))
     assert r.status_code == 403

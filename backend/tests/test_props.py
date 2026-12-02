@@ -7,11 +7,10 @@ def _h(token):
 
 
 async def _cheering_event(client, admin):
-    h = client.post("/api/v1/houses", json={"name": "เขียว"}, headers=_h(admin["token"])).json()
     ev = client.post("/api/v1/events",
-                     json={"name": "แสตน 70", "project_mode": "cheering_stand", "house_id": h["id"]},
+                     json={"name": "แสตน 70", "project_mode": "cheering_stand"},
                      headers=_h(admin["token"])).json()
-    return h, ev
+    return None, ev
 
 
 @pytest.mark.asyncio
@@ -72,7 +71,14 @@ async def test_delete_unused(client, admin):
 
 
 @pytest.mark.asyncio
-async def test_non_member_denied_props(client, admin, designer):
+async def test_designer_manages_props(client, admin, designer):
     _, ev = await _cheering_event(client, admin)
     r = client.post(f"/api/v1/events/{ev['id']}/props", json={"name": "A"}, headers=_h(designer["token"]))
+    assert r.status_code == 200, r.text
+
+
+@pytest.mark.asyncio
+async def test_student_denied_props(client, admin, student):
+    _, ev = await _cheering_event(client, admin)
+    r = client.post(f"/api/v1/events/{ev['id']}/props", json={"name": "A"}, headers=_h(student["token"]))
     assert r.status_code == 403

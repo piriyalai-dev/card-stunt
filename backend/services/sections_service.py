@@ -1,6 +1,7 @@
 import asyncpg
 
 from core import media
+from core.cheering import assert_cheering_event
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.logger import AuditLogger
 from core.rbac import require_event_permission
@@ -12,13 +13,7 @@ SECTION_COLS = (
 
 
 async def _assert_cheering_event(conn: asyncpg.Connection, event_id: int) -> None:
-    mode = await conn.fetchval(
-        "SELECT project_mode FROM events WHERE id = $1 AND deleted_at IS NULL", event_id,
-    )
-    if mode is None:
-        raise NotFoundError("ไม่พบ event")
-    if mode != "cheering_stand":
-        raise ValidationError("sections ใช้ได้เฉพาะโหมดแสตนเชียร์ (cheering_stand)")
+    await assert_cheering_event(conn, event_id)
 
 
 async def list_sections(pool: asyncpg.Pool, event_id: int) -> list:
@@ -92,6 +87,7 @@ async def update_section(pool: asyncpg.Pool, actor_id: int, section_id: int, dat
             if not row:
                 raise NotFoundError("ไม่พบ section")
             await require_event_permission(conn, actor_id, row["event_id"], "MANAGE_SECTIONS")
+            await _assert_cheering_event(conn, row["event_id"])
             sets, params = [], []
             for col in ("code", "title", "kind", "order_index", "status", "bpm", "default_beats",
                         "time_signature", "slot_mode", "audio_path", "notes"):
@@ -128,6 +124,7 @@ async def delete_section(pool: asyncpg.Pool, actor_id: int, section_id: int) -> 
             if not row:
                 raise NotFoundError("ไม่พบ section")
             await require_event_permission(conn, actor_id, row["event_id"], "MANAGE_SECTIONS")
+            await _assert_cheering_event(conn, row["event_id"])
             from services.events_service import _bump_version
             await _bump_version(conn, row["event_id"])
             await conn.execute("UPDATE sections SET deleted_at = NOW() WHERE id = $1", section_id)
@@ -147,11 +144,14 @@ async def upload_audio(pool: asyncpg.Pool, actor_id: int, section_id: int, conte
             if not row:
                 raise NotFoundError("ไม่พบ section")
             await require_event_permission(conn, actor_id, row["event_id"], "MANAGE_SECTIONS")
+            await _assert_cheering_event(conn, row["event_id"])
             rel = media.save_section_audio(section_id, content, filename)
             await conn.execute(
                 "UPDATE sections SET audio_path = $1, updated_by = $2, updated_at = NOW() WHERE id = $3",
                 rel, actor_id, section_id,
             )
+            from services.events_service import _bump_version
+            await _bump_version(conn, row["event_id"])
             await AuditLogger("sections").log(
                 conn, "UPLOAD_AUDIO", str(actor_id), "web",
                 user_id=actor_id, entity_type="section", entity_id=str(section_id),
@@ -174,6 +174,7 @@ async def reorder_sections(pool: asyncpg.Pool, actor_id: int, event_id: int, ord
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_SECTIONS")
+            await _assert_cheering_event(conn, event_id)
             existing = {
                 r["id"] for r in await conn.fetch(
                     "SELECT id FROM sections WHERE event_id = $1 AND deleted_at IS NULL", event_id,
@@ -190,3 +191,5 @@ async def reorder_sections(pool: asyncpg.Pool, actor_id: int, event_id: int, ord
                 user_id=actor_id, entity_type="event", entity_id=str(event_id),
                 new_values={"order": order},
             )
+            from services.events_service import _bump_version
+            await _bump_version(conn, event_id)

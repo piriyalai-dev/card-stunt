@@ -7,9 +7,8 @@ def _h(token):
 
 
 async def _setup(client, admin):
-    h = client.post("/api/v1/houses", json={"name": "เขียว"}, headers=_h(admin["token"])).json()
     ev = client.post("/api/v1/events",
-                     json={"name": "แสตน 70", "project_mode": "cheering_stand", "house_id": h["id"]},
+                     json={"name": "แสตน 70", "project_mode": "cheering_stand"},
                      headers=_h(admin["token"])).json()
     stand = client.post(f"/api/v1/events/{ev['id']}/stands",
                         json={"name": "s", "rows": 2, "cols": 2}, headers=_h(admin["token"])).json()
@@ -82,7 +81,9 @@ async def test_import_frames_csv(client, admin):
 
 
 @pytest.mark.asyncio
-async def test_analytics_requires_view(client, admin, designer):
-    s = await _setup(client, admin)  # designer ไม่ได้เป็น member
+async def test_designer_can_view_analytics(client, admin, designer, student):
+    s = await _setup(client, admin)
     r = client.get(f"/api/v1/events/{s['event']['id']}/analytics", headers=_h(designer["token"]))
-    assert r.status_code == 403
+    assert r.status_code == 200, r.text
+    denied = client.get(f"/api/v1/events/{s['event']['id']}/analytics", headers=_h(student["token"]))
+    assert denied.status_code == 403

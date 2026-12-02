@@ -7,7 +7,6 @@ export type EventStatus = 'draft' | 'active' | 'archived'
 export type StuntStatus = 'draft' | 'ready' | 'published'
 export type Side = 'A' | 'B'
 export type ProjectMode = 'card_stunt' | 'cheering_stand'
-export type HouseRole = 'head' | 'designer' | 'staff' | 'student'
 
 export interface EventOut {
   id: number
@@ -17,7 +16,6 @@ export interface EventOut {
   event_date: string | null
   status: EventStatus
   project_mode: ProjectMode
-  house_id: number | null
   version: number
   published_version: number
   public_access_enabled: boolean
@@ -40,7 +38,6 @@ export interface EventCreate {
   description?: string | null
   event_date?: string | null
   project_mode?: ProjectMode
-  house_id?: number | null
 }
 
 export interface EventUpdate {
@@ -59,25 +56,6 @@ export interface EventUpdate {
   palette_a_id?: number | null
   palette_b_id?: number | null
   project_mode?: ProjectMode
-  house_id?: number | null
-}
-
-export interface House {
-  id: number
-  slug: string
-  name: string
-  color_hex: string | null
-  created_at: string
-  updated_at: string
-}
-
-export interface HouseMember {
-  house_id: number
-  user_id: number
-  role: HouseRole
-  username: string | null
-  display_name: string | null
-  student_code: string | null
 }
 
 // ── Cheering: sections (ใบเพลง) ────────────────────────────────────

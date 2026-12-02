@@ -41,33 +41,6 @@ async def init_db(pool: asyncpg.Pool):
                 );
             """)
 
-            # ── 1.5 houses (คณะสี = tenant สำหรับโหมดแสตนเชียร์) ──
-            await conn.execute("""
-                CREATE TABLE IF NOT EXISTS houses (
-                    id SERIAL PRIMARY KEY,
-                    slug TEXT NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9][a-z0-9-]{0,79}$'),
-                    name TEXT NOT NULL,
-                    color_hex TEXT CHECK (color_hex IS NULL OR color_hex ~ '^#[0-9A-Fa-f]{6}$'),
-                    created_by INT REFERENCES users(id) ON DELETE SET NULL,
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    deleted_at TIMESTAMPTZ
-                );
-            """)
-
-            # ── 1.6 house_members (user ↔ คณะสี + บทบาทภายใน house) ──
-            await conn.execute("""
-                CREATE TABLE IF NOT EXISTS house_members (
-                    house_id INT NOT NULL REFERENCES houses(id) ON DELETE CASCADE,
-                    user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                    role TEXT NOT NULL DEFAULT 'student' CHECK (role IN ('head','designer','staff','student')),
-                    assigned_by INT REFERENCES users(id) ON DELETE SET NULL,
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    PRIMARY KEY (house_id, user_id)
-                );
-            """)
-
             # ── 2. events ───────────────────────────────────────────
             #   version = bump ทุก mutation ของ subtree (ขับ cache/ETag)
             #   live_stunt_id ตั้งใจ **ไม่มี FK** (circular กับ stunts) — service validate
@@ -82,7 +55,6 @@ async def init_db(pool: asyncpg.Pool):
                     event_date DATE,
                     status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','active','archived')),
                     project_mode TEXT NOT NULL DEFAULT 'card_stunt' CHECK (project_mode IN ('card_stunt','cheering_stand')),
-                    house_id INT REFERENCES houses(id) ON DELETE SET NULL,
                     version INT NOT NULL DEFAULT 1,
                     published_version INT NOT NULL DEFAULT 0,
                     published_at TIMESTAMPTZ,

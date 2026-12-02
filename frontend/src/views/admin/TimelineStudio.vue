@@ -96,6 +96,18 @@ function seatLabel(r: number, c: number): string {
   return `${l.row}${l.col}`
 }
 
+/** ทุกที่นั่งของแสตน — ใช้เลือก target แบบรายที่นั่ง */
+const seatCells = computed(() => {
+  if (!stand.value) return [] as { row: number; col: number; label: string }[]
+  const out: { row: number; col: number; label: string }[] = []
+  for (let r = 0; r < stand.value.rows; r += 1) {
+    for (let c = 0; c < stand.value.cols; c += 1) {
+      out.push({ row: r, col: c, label: seatLabel(r, c) })
+    }
+  }
+  return out
+})
+
 function frameDurationMs(f: Frame | null): number {
   if (!section.value || !f) return 0
   const beats = f.beats || section.value.default_beats
@@ -413,6 +425,27 @@ async function deleteFrame(f: Frame) {
   }
 }
 
+async function moveFrame(index: number, dir: -1 | 1) {
+  if (!section.value) return
+  const target = index + dir
+  if (target < 0 || target >= frames.value.length) return
+  const ids = frames.value.map((f) => f.id)
+  const [moved] = ids.splice(index, 1)
+  if (moved == null) return
+  ids.splice(target, 0, moved)
+  const currentId = frames.value[currentIndex.value]?.id
+  try {
+    await timelineService.reorderFrames(section.value.id, ids)
+    const byId = new Map(frames.value.map((f) => [f.id, f]))
+    frames.value = ids.map((id) => byId.get(id)!)
+    const newIdx = currentId != null ? frames.value.findIndex((f) => f.id === currentId) : -1
+    currentIndex.value = newIdx >= 0 ? newIdx : Math.min(target, frames.value.length - 1)
+  } catch (e) {
+    error.value = errorMessage(e)
+    await load()
+  }
+}
+
 async function rippleAfter(fromMs: number, delta: number) {
   for (const row of tracks.value) {
     const shifted = rippleShift(row.clips, fromMs, delta)
@@ -529,19 +562,38 @@ async function deleteTrack(trackId: number) {
 }
 
 const addingTrackId = ref<number | null>(null)
-const clipForm = reactive<{ actionId: number | null; targetType: ClipTargetType; zone: string; start: number; duration: number }>({
+const clipForm = reactive<{
+  actionId: number | null
+  targetType: ClipTargetType
+  zone: string
+  seats: Array<{ row: number; col: number }>
+  start: number
+  duration: number
+}>({
   actionId: null,
   targetType: 'global',
   zone: '',
+  seats: [],
   start: 0,
   duration: 2000,
 })
+
+function toggleSeat(r: number, c: number) {
+  const i = clipForm.seats.findIndex((s) => s.row === r && s.col === c)
+  if (i >= 0) clipForm.seats.splice(i, 1)
+  else clipForm.seats.push({ row: r, col: c })
+}
+
+function seatSelected(r: number, c: number): boolean {
+  return clipForm.seats.some((s) => s.row === r && s.col === c)
+}
 
 function openAddClip(trackId: number) {
   addingTrackId.value = trackId
   clipForm.actionId = actionList.value[0]?.id ?? null
   clipForm.targetType = 'global'
   clipForm.zone = zoneNames.value[0] ?? ''
+  clipForm.seats = []
   clipForm.start = snapStart(Math.round(globalElapsedMs.value))
   clipForm.duration = frameDurationMs(currentFrame.value) || 2000
 }
@@ -552,7 +604,16 @@ async function submitClip(trackId: number) {
     error.value = 'ต้องเลือกโซนสำหรับ target แบบ zone'
     return
   }
-  const target = clipForm.targetType === 'zone' ? { zone: clipForm.zone } : {}
+  if (clipForm.targetType === 'individual' && clipForm.seats.length === 0) {
+    error.value = 'ต้องเลือกอย่างน้อย 1 ที่นั่งสำหรับ target รายที่นั่ง'
+    return
+  }
+  const target =
+    clipForm.targetType === 'zone'
+      ? { zone: clipForm.zone }
+      : clipForm.targetType === 'individual'
+        ? { seats: clipForm.seats.map((s) => ({ row: s.row, col: s.col })) }
+        : {}
   try {
     const clip = await timelineService.createClip(trackId, {
       action_id: clipForm.actionId,
@@ -896,6 +957,24 @@ const progressPct = computed(() => {
               @click.stop
               @change="setBeats(f, Number(($event.target as HTMLInputElement).value))"
             />
+            <button
+              type="button"
+              class="text-ink-3 hover:text-brand disabled:opacity-30"
+              title="เลื่อนขึ้น"
+              :disabled="i === 0"
+              @click.stop="moveFrame(i, -1)"
+            >
+              <i class="bi bi-chevron-up" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              class="text-ink-3 hover:text-brand disabled:opacity-30"
+              title="เลื่อนลง"
+              :disabled="i === frames.length - 1"
+              @click.stop="moveFrame(i, 1)"
+            >
+              <i class="bi bi-chevron-down" aria-hidden="true" />
+            </button>
             <button type="button" class="text-ink-3 hover:text-brand" title="ทำสำเนาเฟรม" @click.stop="cloneFrame(f)">
               <i class="bi bi-copy" aria-hidden="true" />
             </button>
@@ -1031,12 +1110,41 @@ const progressPct = computed(() => {
               <select v-model="clipForm.targetType" class="field">
                 <option value="global">ทั้งแสตน</option>
                 <option value="zone">โซน</option>
+                <option value="individual">รายที่นั่ง</option>
               </select>
               <select v-if="clipForm.targetType === 'zone'" v-model="clipForm.zone" class="field">
                 <option v-for="z in zoneNames" :key="z" :value="z">{{ z }}</option>
               </select>
-              <div v-else class="text-caption text-ink-3 self-center">
+              <div v-else-if="clipForm.targetType !== 'individual'" class="text-caption text-ink-3 self-center">
                 {{ zoneNames.length ? 'หรือเลือกโซนได้' : 'ยังไม่มีโซนในแสตน' }}
+              </div>
+              <div v-if="clipForm.targetType === 'individual'" class="col-span-2">
+                <div class="mb-1 flex items-center justify-between text-caption text-ink-2">
+                  <span>เลือกที่นั่ง ({{ clipForm.seats.length }})</span>
+                  <button type="button" class="text-ink-3 hover:text-danger" @click="clipForm.seats = []">
+                    ล้าง
+                  </button>
+                </div>
+                <div
+                  class="grid max-h-40 gap-1 overflow-auto rounded-control border border-line p-1"
+                  :style="{ gridTemplateColumns: `repeat(${stand?.cols ?? 1}, minmax(0, 1fr))` }"
+                >
+                  <button
+                    v-for="seat in seatCells"
+                    :key="`${seat.row}:${seat.col}`"
+                    type="button"
+                    class="rounded border px-0.5 py-0.5 text-[10px] leading-none"
+                    :class="
+                      seatSelected(seat.row, seat.col)
+                        ? 'border-brand bg-brand text-white'
+                        : 'border-line text-ink-2 hover:bg-canvas'
+                    "
+                    :title="`แถว ${seat.row + 1} หลัก ${seat.col + 1}`"
+                    @click="toggleSeat(seat.row, seat.col)"
+                  >
+                    {{ seat.label }}
+                  </button>
+                </div>
               </div>
               <div class="flex gap-1">
                 <input v-model.number="clipForm.start" type="number" min="0" class="field !py-1" title="start ms" />

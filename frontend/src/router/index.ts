@@ -65,12 +65,6 @@ const router = createRouter({
           component: () => import('@/views/admin/AuditLogView.vue'),
           meta: { requiresAuth: true, requiresPermission: 'VIEW_AUDIT_LOG' },
         },
-        {
-          path: 'houses',
-          name: 'admin-houses',
-          component: () => import('@/views/admin/HouseManager.vue'),
-          meta: { requiresAuth: true, requiresPermission: 'MANAGE_EVENTS' },
-        },
       ],
     },
     {

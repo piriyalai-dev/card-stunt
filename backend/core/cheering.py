@@ -11,7 +11,18 @@
 """
 from typing import List, Optional
 
-from core.exceptions import ValidationError
+from core.exceptions import NotFoundError, ValidationError
+
+
+async def assert_cheering_event(conn, event_id: int) -> None:
+    """ฟีเจอร์แสตนเชียร์ใช้ได้เฉพาะ event โหมด cheering_stand — ไม่งั้น 400 (และ 404 ถ้าไม่พบ)."""
+    mode = await conn.fetchval(
+        "SELECT project_mode FROM events WHERE id = $1 AND deleted_at IS NULL", int(event_id),
+    )
+    if mode is None:
+        raise NotFoundError("ไม่พบ event")
+    if mode != "cheering_stand":
+        raise ValidationError("ฟีเจอร์นี้ใช้ได้เฉพาะโหมดแสตนเชียร์ (cheering_stand)")
 
 
 def seat_count(rows: int, cols: int) -> int:

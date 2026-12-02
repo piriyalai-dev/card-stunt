@@ -17,7 +17,7 @@ export const CREATABLE_ROLES: UserRole[] = ['admin', 'designer', 'staff']
 /** คำอธิบายสิทธิ์ 1 บรรทัด — ใช้กับ Radio Card ตอนเพิ่มผู้ใช้ */
 export const ROLE_DESCRIPTIONS: Record<UserRole, string> = {
   admin: 'จัดการทุกงาน ผู้ใช้ และระบบ',
-  designer: 'สร้างฉาก/ชุดสี · จัดการรายชื่อ/ที่นั่ง · คุมคิว · ส่งออก',
+  designer: 'สร้าง/แก้ไขแสตน ฉาก ชุดสี ใบเพลง · จัดการรายชื่อ/ที่นั่ง · คุมคิว · ส่งออก',
   staff: 'จัดการรายชื่อ/ที่นั่ง คุมคิวสด และส่งออก',
 }
 

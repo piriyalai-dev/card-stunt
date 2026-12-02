@@ -33,14 +33,23 @@ def _frame_out(row) -> dict:
 async def _section_ctx(conn, section_id: int):
     row = await conn.fetchrow(
         "SELECT s.id, s.event_id, s.stand_id, s.slot_mode, s.bpm, s.default_beats, s.status,"
-        " s.code, s.title, s.kind, st.rows, st.cols, st.zones"
+        " s.code, s.title, s.kind, st.rows, st.cols, st.zones, e.project_mode"
         " FROM sections s JOIN stands st ON st.id = s.stand_id"
+        " JOIN events e ON e.id = s.event_id"
         " WHERE s.id = $1 AND s.deleted_at IS NULL",
         section_id,
     )
     if not row:
         raise NotFoundError("ไม่พบ section")
+    if row["project_mode"] != "cheering_stand":
+        raise ValidationError("ฟีเจอร์นี้ใช้ได้เฉพาะโหมดแสตนเชียร์ (cheering_stand)")
     return row
+
+
+async def _bump(conn, ctx) -> None:
+    """bump events.version ให้ viewer/ETag เห็นการเปลี่ยนแปลง."""
+    from services.events_service import _bump_version
+    await _bump_version(conn, ctx["event_id"])
 
 
 async def _allowed_prop_ids(conn, event_id: int) -> set:
@@ -107,6 +116,7 @@ async def create_frame(pool: asyncpg.Pool, actor_id: int, section_id: int, data:
                 user_id=actor_id, entity_type="frame", entity_id=str(fid),
                 new_values={"section_id": section_id},
             )
+            await _bump(conn, ctx)
             return _frame_out(await conn.fetchrow(f"SELECT {FRAME_COLS} FROM frames WHERE id = $1", fid))
 
 
@@ -142,6 +152,7 @@ async def update_frame(pool: asyncpg.Pool, actor_id: int, frame_id: int, data: d
                 conn, "UPDATE_FRAME", str(actor_id), "web",
                 user_id=actor_id, entity_type="frame", entity_id=str(frame_id),
             )
+            await _bump(conn, ctx)
             return _frame_out(await conn.fetchrow(f"SELECT {FRAME_COLS} FROM frames WHERE id = $1", frame_id))
 
 
@@ -156,6 +167,7 @@ async def delete_frame(pool: asyncpg.Pool, actor_id: int, frame_id: int) -> None
             ctx = await _section_ctx(conn, row["section_id"])
             await require_event_permission(conn, actor_id, ctx["event_id"], "MANAGE_SECTIONS")
             await conn.execute("UPDATE frames SET deleted_at = NOW() WHERE id = $1", frame_id)
+            await _bump(conn, ctx)
 
 
 async def reorder_frames(pool: asyncpg.Pool, actor_id: int, section_id: int, order: list) -> None:
@@ -172,6 +184,7 @@ async def reorder_frames(pool: asyncpg.Pool, actor_id: int, section_id: int, ord
                 raise ValidationError("order ต้องครอบคลุมทุกเฟรมใน section นี้แบบไม่ซ้ำ")
             for i, fid in enumerate(order):
                 await conn.execute("UPDATE frames SET order_index = $1, updated_at = NOW() WHERE id = $2", i, fid)
+            await _bump(conn, ctx)
 
 
 async def import_frames(pool: asyncpg.Pool, actor_id: int, section_id: int, content: bytes, filename: str) -> dict:
@@ -228,6 +241,7 @@ async def create_track(pool: asyncpg.Pool, actor_id: int, section_id: int, data:
                 "INSERT INTO action_tracks (section_id, name, order_index) VALUES ($1,$2,$3) RETURNING id",
                 section_id, data["name"], data.get("order_index", 0),
             )
+            await _bump(conn, ctx)
             return dict(await conn.fetchrow(
                 "SELECT id, section_id, name, order_index FROM action_tracks WHERE id = $1", tid,
             ))
@@ -250,6 +264,7 @@ async def update_track(pool: asyncpg.Pool, actor_id: int, track_id: int, data: d
                 sets.append("updated_at = NOW()")
                 params.append(track_id)
                 await conn.execute(f"UPDATE action_tracks SET {', '.join(sets)} WHERE id = ${len(params)}", *params)
+            await _bump(conn, ctx)
             return dict(await conn.fetchrow(
                 "SELECT id, section_id, name, order_index FROM action_tracks WHERE id = $1", track_id,
             ))
@@ -264,6 +279,7 @@ async def delete_track(pool: asyncpg.Pool, actor_id: int, track_id: int) -> None
             ctx = await _section_ctx(conn, row["section_id"])
             await require_event_permission(conn, actor_id, ctx["event_id"], "MANAGE_SECTIONS")
             await conn.execute("DELETE FROM action_tracks WHERE id = $1", track_id)
+            await _bump(conn, ctx)
 
 
 def _normalize_target(ctx, target_type: str, target) -> dict:
@@ -294,13 +310,16 @@ def _normalize_target(ctx, target_type: str, target) -> dict:
 
 async def _track_ctx(conn, track_id: int):
     row = await conn.fetchrow(
-        "SELECT t.section_id, s.event_id, s.stand_id, st.rows, st.cols, st.zones"
+        "SELECT t.section_id, s.event_id, s.stand_id, st.rows, st.cols, st.zones, e.project_mode"
         " FROM action_tracks t JOIN sections s ON s.id = t.section_id"
-        " JOIN stands st ON st.id = s.stand_id WHERE t.id = $1",
+        " JOIN stands st ON st.id = s.stand_id"
+        " JOIN events e ON e.id = s.event_id WHERE t.id = $1",
         track_id,
     )
     if not row:
         raise NotFoundError("ไม่พบแทร็กท่า")
+    if row["project_mode"] != "cheering_stand":
+        raise ValidationError("ฟีเจอร์นี้ใช้ได้เฉพาะโหมดแสตนเชียร์ (cheering_stand)")
     return row
 
 
@@ -331,6 +350,7 @@ async def create_clip(pool: asyncpg.Pool, actor_id: int, track_id: int, data: di
                 track_id, data["action_id"], data["target_type"], json.dumps(target),
                 data["start_ms"], data["duration_ms"],
             )
+            await _bump(conn, ctx)
             r = await conn.fetchrow(
                 "SELECT id, track_id, action_id, target_type, target, start_ms, duration_ms"
                 " FROM action_clips WHERE id = $1", cid,
@@ -373,6 +393,7 @@ async def update_clip(pool: asyncpg.Pool, actor_id: int, clip_id: int, data: dic
                 sets.append("updated_at = NOW()")
                 params.append(clip_id)
                 await conn.execute(f"UPDATE action_clips SET {', '.join(sets)} WHERE id = ${len(params)}", *params)
+            await _bump(conn, ctx)
             r = await conn.fetchrow(
                 "SELECT id, track_id, action_id, target_type, target, start_ms, duration_ms"
                 " FROM action_clips WHERE id = $1", clip_id,
@@ -389,6 +410,7 @@ async def delete_clip(pool: asyncpg.Pool, actor_id: int, clip_id: int) -> None:
             ctx = await _track_ctx(conn, row["track_id"])
             await require_event_permission(conn, actor_id, ctx["event_id"], "MANAGE_SECTIONS")
             await conn.execute("DELETE FROM action_clips WHERE id = $1", clip_id)
+            await _bump(conn, ctx)
 
 
 # ── lyric clips ────────────────────────────────────────────────────
@@ -413,6 +435,7 @@ async def create_lyric(pool: asyncpg.Pool, actor_id: int, section_id: int, data:
                 section_id, data["text"], data["kind"], data["start_ms"], data["duration_ms"],
                 data.get("order_index", 0),
             )
+            await _bump(conn, ctx)
             return dict(await conn.fetchrow(
                 "SELECT id, section_id, text, kind, start_ms, duration_ms, order_index"
                 " FROM lyric_clips WHERE id = $1", lid,
@@ -436,6 +459,7 @@ async def update_lyric(pool: asyncpg.Pool, actor_id: int, lyric_id: int, data: d
                 sets.append("updated_at = NOW()")
                 params.append(lyric_id)
                 await conn.execute(f"UPDATE lyric_clips SET {', '.join(sets)} WHERE id = ${len(params)}", *params)
+            await _bump(conn, ctx)
             return dict(await conn.fetchrow(
                 "SELECT id, section_id, text, kind, start_ms, duration_ms, order_index"
                 " FROM lyric_clips WHERE id = $1", lyric_id,
@@ -451,6 +475,7 @@ async def delete_lyric(pool: asyncpg.Pool, actor_id: int, lyric_id: int) -> None
             ctx = await _section_ctx(conn, row["section_id"])
             await require_event_permission(conn, actor_id, ctx["event_id"], "MANAGE_SECTIONS")
             await conn.execute("DELETE FROM lyric_clips WHERE id = $1", lyric_id)
+            await _bump(conn, ctx)
 
 
 # ── compile + resolve ──────────────────────────────────────────────

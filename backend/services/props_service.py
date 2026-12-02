@@ -1,8 +1,10 @@
 import asyncpg
 
+from core.cheering import assert_cheering_event
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.logger import AuditLogger
 from core.rbac import require_event_permission
+from services.events_service import _bump_version
 
 PROP_COLS = (
     "id, event_id, name, short, color_hex, icon, kind, is_default, order_index,"
@@ -45,6 +47,7 @@ async def create_prop(pool: asyncpg.Pool, actor_id: int, event_id: int, data: di
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_PROPS")
+            await assert_cheering_event(conn, event_id)
             if data.get("is_default"):
                 await _clear_default(conn, event_id)
             try:
@@ -62,6 +65,7 @@ async def create_prop(pool: asyncpg.Pool, actor_id: int, event_id: int, data: di
                 user_id=actor_id, entity_type="prop", entity_id=str(pid),
                 new_values={"event_id": event_id, "name": data["name"]},
             )
+            await _bump_version(conn, event_id)
             return dict(await conn.fetchrow(f"SELECT {PROP_COLS} FROM props WHERE id = $1", pid))
 
 
@@ -74,6 +78,7 @@ async def update_prop(pool: asyncpg.Pool, actor_id: int, prop_id: int, data: dic
             if not row:
                 raise NotFoundError("ไม่พบอุปกรณ์")
             await require_event_permission(conn, actor_id, row["event_id"], "MANAGE_PROPS")
+            await assert_cheering_event(conn, row["event_id"])
             if data.get("is_default"):
                 await _clear_default(conn, row["event_id"], except_id=prop_id)
             sets, params = [], []
@@ -93,6 +98,7 @@ async def update_prop(pool: asyncpg.Pool, actor_id: int, prop_id: int, data: dic
                 user_id=actor_id, entity_type="prop", entity_id=str(prop_id),
                 new_values=data,
             )
+            await _bump_version(conn, row["event_id"])
             return dict(await conn.fetchrow(f"SELECT {PROP_COLS} FROM props WHERE id = $1", prop_id))
 
 
@@ -107,6 +113,16 @@ async def delete_prop(pool: asyncpg.Pool, actor_id: int, prop_id: int, replaceme
             if not row:
                 raise NotFoundError("ไม่พบอุปกรณ์")
             await require_event_permission(conn, actor_id, row["event_id"], "MANAGE_PROPS")
+            await assert_cheering_event(conn, row["event_id"])
+            if replacement_prop_id is not None:
+                if int(replacement_prop_id) == int(prop_id):
+                    raise ValidationError("replacement ต้องเป็นอุปกรณ์อื่น")
+                ok = await conn.fetchval(
+                    "SELECT 1 FROM props WHERE id = $1 AND event_id = $2 AND deleted_at IS NULL",
+                    int(replacement_prop_id), row["event_id"],
+                )
+                if not ok:
+                    raise ValidationError("replacement ไม่ใช่อุปกรณ์ของ event นี้")
             # เช็คการใช้งานใน frames.grid_data/grid_l/grid_r (ถ้าตาราง frames มีแล้ว)
             has_frames = await conn.fetchval(
                 "SELECT to_regclass('public.frames') IS NOT NULL"
@@ -115,7 +131,8 @@ async def delete_prop(pool: asyncpg.Pool, actor_id: int, prop_id: int, replaceme
             if has_frames:
                 rows = await conn.fetch(
                     "SELECT id, grid_data, grid_l, grid_r FROM frames WHERE section_id IN"
-                    " (SELECT id FROM sections WHERE event_id = $1) AND deleted_at IS NULL",
+                    " (SELECT id FROM sections WHERE event_id = $1 AND deleted_at IS NULL)"
+                    " AND deleted_at IS NULL",
                     row["event_id"],
                 )
                 def _has(v):
@@ -151,12 +168,14 @@ async def delete_prop(pool: asyncpg.Pool, actor_id: int, prop_id: int, replaceme
                 user_id=actor_id, entity_type="prop", entity_id=str(prop_id),
                 new_values={"replacement_prop_id": replacement_prop_id, "affected_frames": affected},
             )
+            await _bump_version(conn, row["event_id"])
 
 
 async def reorder_props(pool: asyncpg.Pool, actor_id: int, event_id: int, order: list) -> None:
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_PROPS")
+            await assert_cheering_event(conn, event_id)
             existing = {
                 r["id"] for r in await conn.fetch(
                     "SELECT id FROM props WHERE event_id = $1 AND deleted_at IS NULL", event_id,
@@ -173,3 +192,4 @@ async def reorder_props(pool: asyncpg.Pool, actor_id: int, event_id: int, order:
                 user_id=actor_id, entity_type="event", entity_id=str(event_id),
                 new_values={"order": order},
             )
+            await _bump_version(conn, event_id)

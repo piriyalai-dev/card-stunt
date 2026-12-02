@@ -1,6 +1,7 @@
 """🎤 Cheering live — สตาฟเลือก section/frame ระหว่างซ้อม → broadcast ให้ viewer (SSE)."""
 import asyncpg
 
+from core.cheering import assert_cheering_event
 from core.exceptions import NotFoundError, ValidationError
 from core.live_stream import hub
 from core.rbac import require_event_permission
@@ -21,6 +22,7 @@ async def set_state(pool: asyncpg.Pool, actor_id: int, event_id: int,
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "CONTROL_LIVE")
+            await assert_cheering_event(conn, event_id)
             if section_id is not None:
                 ok = await conn.fetchval(
                     "SELECT 1 FROM sections WHERE id = $1 AND event_id = $2 AND deleted_at IS NULL",

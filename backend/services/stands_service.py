@@ -102,6 +102,8 @@ async def update_stand(pool: asyncpg.Pool, actor_id: int, stand_id: int, data: d
                     params.append(data[col])
                     sets.append(f"{col} = ${len(params)}")
             if sets:
+                from services.events_service import _bump_version
+                await _bump_version(conn, row["event_id"])
                 sets.append("updated_at = NOW()")
                 params.append(stand_id)
                 await conn.execute(f"UPDATE stands SET {', '.join(sets)} WHERE id = ${len(params)}", *params)
@@ -192,6 +194,8 @@ async def set_blocked(pool: asyncpg.Pool, actor_id: int, stand_id: int, blocked:
                 )
                 if occupied:
                     raise ConflictError(f"ช่อง ({r},{c}) มีนักเรียนนั่งอยู่แล้ว — ถอดก่อน")
+            from services.events_service import _bump_version
+            await _bump_version(conn, row["event_id"])
             await conn.execute(
                 "UPDATE stands SET blocked_seats = $1::jsonb, updated_at = NOW() WHERE id = $2",
                 json.dumps([{"row": r, "col": c} for r, c in norm]), stand_id,
@@ -217,6 +221,8 @@ async def set_zones(pool: asyncpg.Pool, actor_id: int, stand_id: int, zones: lis
             g = _geometry(row)
             blocked = json.loads(row["blocked_seats"]) if isinstance(row["blocked_seats"], str) else (row["blocked_seats"] or [])
             norm = normalize_zones(zones, g, blocked)
+            from services.events_service import _bump_version
+            await _bump_version(conn, row["event_id"])
             await conn.execute(
                 "UPDATE stands SET zones = $1::jsonb, updated_at = NOW() WHERE id = $2",
                 json.dumps(norm), stand_id,

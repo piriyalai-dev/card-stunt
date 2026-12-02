@@ -1,7 +1,7 @@
 import { expect, test, type Page, type Route } from '@playwright/test'
 import { authUser, eventAdmin } from './fixtures'
 
-const cheeringEvent = { ...eventAdmin, project_mode: 'cheering_stand', house_id: 3 }
+const cheeringEvent = { ...eventAdmin, project_mode: 'cheering_stand' }
 
 const showcase = {
   slug: 'sport69',

@@ -10,7 +10,6 @@ class EventCreate(BaseModel):
     description: Optional[str] = None
     event_date: Optional[date] = None
     project_mode: str = Field("card_stunt", pattern="^(card_stunt|cheering_stand)$")
-    house_id: Optional[int] = None
 
 
 class EventUpdate(BaseModel):
@@ -30,7 +29,6 @@ class EventUpdate(BaseModel):
     palette_a_id: Optional[int] = None
     palette_b_id: Optional[int] = None
     project_mode: Optional[str] = Field(None, pattern="^(card_stunt|cheering_stand)$")
-    house_id: Optional[int] = None
 
 
 class EventOut(BaseModel):
@@ -41,7 +39,6 @@ class EventOut(BaseModel):
     event_date: Optional[date] = None
     status: str
     project_mode: str = "card_stunt"
-    house_id: Optional[int] = None
     version: int
     published_version: int
     public_access_enabled: bool

@@ -1,3 +1,5 @@
+import json
+
 import asyncpg
 
 from core.exceptions import ConflictError, NotFoundError, ValidationError, ForbiddenError
@@ -5,7 +7,7 @@ from core.logger import AuditLogger
 from core.rbac import require_permission, require_event_permission, get_user_role, get_role_info
 
 EVENT_COLUMNS = (
-    "id, slug, name, description, event_date, status, project_mode, house_id,"
+    "id, slug, name, description, event_date, status, project_mode,"
     " version, published_version, public_access_enabled, watermark_enabled, viewer_locked,"
     " viewer_access_start, viewer_access_end, showcase_enabled, palette_a_id, palette_b_id,"
     " live_stunt_id, live_is_active, created_at, updated_at"
@@ -44,27 +46,15 @@ async def list_events(pool: asyncpg.Pool, user_id: int | None = None) -> list:
             )
             return [dict(r) for r in rows]
 
-        # RBAC ตาม role: admin/super → เห็นทุกงาน · designer/staff → เห็นงาน card_stunt ทั้งหมด
-        # + งาน cheering เฉพาะคณะสีที่ตัวเองเป็นสมาชิก (tenant isolation) · student → 403
+        # RBAC ตาม role: admin/super/designer/staff → เห็นทุกงาน · student → 403
         from core.config import settings
-        from core.rbac import member_house_ids
         is_super = bool(settings.SUPER_ADMIN_ID and int(user_id) == int(settings.SUPER_ADMIN_ID))
         role = await get_user_role(conn, user_id)
         if role is None:
             raise ForbiddenError("Access Denied: ไม่พบผู้ใช้")
-        if is_super or get_role_info(role)["is_admin"]:
+        if is_super or get_role_info(role)["is_admin"] or role in ("designer", "staff"):
             rows = await conn.fetch(
                 f"SELECT {EVENT_COLUMNS} FROM events WHERE deleted_at IS NULL ORDER BY id DESC"
-            )
-        elif role in ("designer", "staff"):
-            house_ids = await member_house_ids(conn, user_id)
-            rows = await conn.fetch(
-                f"SELECT {EVENT_COLUMNS} FROM events"
-                " WHERE deleted_at IS NULL AND ("
-                "   project_mode <> 'cheering_stand'"
-                "   OR house_id = ANY($1::int[])"
-                " ) ORDER BY id DESC",
-                house_ids,
             )
         else:
             raise ForbiddenError("Access Denied: นักเรียนเข้าถึงส่วนจัดการไม่ได้")
@@ -86,20 +76,13 @@ async def create_event(pool: asyncpg.Pool, actor_id: int, data: dict):
         async with conn.transaction():
             await require_permission(conn, actor_id, "MANAGE_EVENTS")
             project_mode = data.get("project_mode", "card_stunt")
-            house_id = data.get("house_id")
-            if project_mode == "cheering_stand" and not house_id:
-                raise ValidationError("โหมดแสตนเชียร์ต้องระบุ house_id (คณะสี)")
-            if house_id is not None:
-                ok = await conn.fetchval("SELECT 1 FROM houses WHERE id = $1 AND deleted_at IS NULL", house_id)
-                if not ok:
-                    raise ValidationError("ไม่พบคณะสี (house_id)")
             slug = data.get("slug") or await _gen_slug(conn, _slugify(data["name"]))
             try:
                 eid = await conn.fetchval(
-                    "INSERT INTO events (slug, name, description, event_date, project_mode, house_id, created_by, updated_by)"
-                    " VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING id",
+                    "INSERT INTO events (slug, name, description, event_date, project_mode, created_by, updated_by)"
+                    " VALUES ($1, $2, $3, $4, $5, $6, $6) RETURNING id",
                     slug, data["name"], data.get("description"), data.get("event_date"),
-                    project_mode, house_id, actor_id,
+                    project_mode, actor_id,
                 )
             except asyncpg.UniqueViolationError:
                 raise ConflictError("slug นี้ถูกใช้แล้ว")
@@ -118,21 +101,10 @@ async def update_event(pool: asyncpg.Pool, actor_id: int, event_id: int, data: d
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_EVENTS")
             row = await conn.fetchrow(
-                "SELECT id, project_mode, house_id FROM events WHERE id = $1 AND deleted_at IS NULL", event_id,
+                "SELECT id, project_mode FROM events WHERE id = $1 AND deleted_at IS NULL", event_id,
             )
             if not row:
                 raise NotFoundError("ไม่พบ event")
-            # ตรวจ combo project_mode/house_id (โหมดแสตนเชียร์ต้องมีคณะสี)
-            eff_mode = data.get("project_mode", row["project_mode"])
-            eff_house = data.get("house_id", row["house_id"])
-            if eff_mode == "cheering_stand" and eff_house is None:
-                raise ValidationError("โหมดแสตนเชียร์ต้องมี house_id (คณะสี)")
-            if data.get("house_id") is not None:
-                ok = await conn.fetchval(
-                    "SELECT 1 FROM houses WHERE id = $1 AND deleted_at IS NULL", data["house_id"],
-                )
-                if not ok:
-                    raise ValidationError("ไม่พบคณะสี (house_id)")
             # palette A/B ต้องเป็นของ event นี้ (หรือ global)
             for pid in (data.get("palette_a_id"), data.get("palette_b_id")):
                 if pid is not None:
@@ -148,7 +120,7 @@ async def update_event(pool: asyncpg.Pool, actor_id: int, event_id: int, data: d
             params = []
             for col in ("name", "description", "event_date", "status",
                         "public_access_enabled", "palette_a_id", "palette_b_id",
-                        "project_mode", "house_id",
+                        "project_mode",
                         "watermark_enabled", "viewer_locked", "showcase_enabled"):
                 if data.get(col) is not None:
                     params.append(data[col])
@@ -190,6 +162,27 @@ async def delete_event(pool: asyncpg.Pool, actor_id: int, event_id: int):
             )
             if not row:
                 raise NotFoundError("ไม่พบ event")
+            # cheering children — clips/tracks/lyrics/live ไม่มี deleted_at → hard delete
+            await conn.execute(
+                "DELETE FROM action_clips c USING action_tracks t, sections s"
+                " WHERE c.track_id = t.id AND t.section_id = s.id AND s.event_id = $1", event_id,
+            )
+            await conn.execute(
+                "DELETE FROM action_tracks t USING sections s"
+                " WHERE t.section_id = s.id AND s.event_id = $1", event_id,
+            )
+            await conn.execute(
+                "DELETE FROM lyric_clips l USING sections s"
+                " WHERE l.section_id = s.id AND s.event_id = $1", event_id,
+            )
+            await conn.execute(
+                "UPDATE frames f SET deleted_at = NOW() FROM sections s"
+                " WHERE f.section_id = s.id AND s.event_id = $1 AND f.deleted_at IS NULL", event_id,
+            )
+            await conn.execute("UPDATE sections SET deleted_at = NOW() WHERE event_id = $1 AND deleted_at IS NULL", event_id)
+            await conn.execute("UPDATE props SET deleted_at = NOW() WHERE event_id = $1 AND deleted_at IS NULL", event_id)
+            await conn.execute("UPDATE actions SET deleted_at = NOW() WHERE event_id = $1 AND deleted_at IS NULL", event_id)
+            await conn.execute("DELETE FROM cheering_live WHERE event_id = $1", event_id)
             await conn.execute("UPDATE stunts SET deleted_at = NOW() WHERE event_id = $1 AND deleted_at IS NULL", event_id)
             await conn.execute("UPDATE seat_rosters SET deleted_at = NOW() WHERE event_id = $1 AND deleted_at IS NULL", event_id)
             await conn.execute("UPDATE stands SET deleted_at = NOW() WHERE event_id = $1 AND deleted_at IS NULL", event_id)
@@ -209,16 +202,16 @@ async def duplicate_event(pool: asyncpg.Pool, actor_id: int, event_id: int, data
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_EVENTS")
             src = await conn.fetchrow(
-                "SELECT id, project_mode, house_id FROM events WHERE id = $1 AND deleted_at IS NULL", event_id,
+                "SELECT id, project_mode FROM events WHERE id = $1 AND deleted_at IS NULL", event_id,
             )
             if not src:
                 raise NotFoundError("ไม่พบ event")
             slug = data.get("slug") or await _gen_slug(conn, _slugify(data["name"]))
             try:
                 new_id = await conn.fetchval(
-                    "INSERT INTO events (slug, name, description, event_date, project_mode, house_id, created_by, updated_by)"
-                    " VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING id",
-                    slug, data["name"], None, None, src["project_mode"], src["house_id"], actor_id,
+                    "INSERT INTO events (slug, name, description, event_date, project_mode, created_by, updated_by)"
+                    " VALUES ($1, $2, $3, $4, $5, $6, $6) RETURNING id",
+                    slug, data["name"], None, None, src["project_mode"], actor_id,
                 )
             except asyncpg.UniqueViolationError:
                 raise ConflictError("slug นี้ถูกใช้แล้ว")
@@ -313,6 +306,121 @@ async def duplicate_event(pool: asyncpg.Pool, actor_id: int, event_id: int, data
                         "INSERT INTO live_queue (event_id, position, stunt_id) VALUES ($1,$2,$3)",
                         new_id, q["position"], stunt_map[q["stunt_id"]],
                     )
+
+            # ── cheering content: props → actions → sections → frames → tracks → clips → lyrics ──
+            prop_map = {}
+            for p in await conn.fetch(
+                "SELECT id, name, short, color_hex, icon, kind, is_default, order_index FROM props"
+                " WHERE event_id = $1 AND deleted_at IS NULL ORDER BY order_index, id", event_id,
+            ):
+                pid = await conn.fetchval(
+                    "INSERT INTO props (event_id, name, short, color_hex, icon, kind, is_default, order_index)"
+                    " VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id",
+                    new_id, p["name"], p["short"], p["color_hex"], p["icon"], p["kind"],
+                    p["is_default"], p["order_index"],
+                )
+                prop_map[p["id"]] = pid
+
+            action_map = {}
+            for a in await conn.fetch(
+                "SELECT id, name, icon, description, order_index FROM actions"
+                " WHERE event_id = $1 AND deleted_at IS NULL ORDER BY order_index, id", event_id,
+            ):
+                aid = await conn.fetchval(
+                    "INSERT INTO actions (event_id, name, icon, description, order_index)"
+                    " VALUES ($1,$2,$3,$4,$5) RETURNING id",
+                    new_id, a["name"], a["icon"], a["description"], a["order_index"],
+                )
+                action_map[a["id"]] = aid
+
+            section_map = {}
+            for s in await conn.fetch(
+                "SELECT id, stand_id, order_index, kind, code, title, status, bpm, default_beats,"
+                " time_signature, slot_mode, notes FROM sections"
+                " WHERE event_id = $1 AND deleted_at IS NULL ORDER BY order_index, id", event_id,
+            ):
+                new_stand = stand_map.get(s["stand_id"])
+                if new_stand is None:
+                    continue
+                sec_id = await conn.fetchval(
+                    "INSERT INTO sections (event_id, stand_id, order_index, kind, code, title, status,"
+                    " bpm, default_beats, time_signature, slot_mode, audio_path, notes,"
+                    " created_by, updated_by)"
+                    " VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$14) RETURNING id",
+                    new_id, new_stand, s["order_index"], s["kind"], s["code"], s["title"], s["status"],
+                    s["bpm"], s["default_beats"], s["time_signature"], s["slot_mode"], None,
+                    s["notes"], actor_id,
+                )
+                section_map[s["id"]] = sec_id
+
+            def _remap_grid(v):
+                if v is None:
+                    return None
+                data = json.loads(v) if isinstance(v, str) else v
+                return json.dumps([prop_map.get(x) for x in data])
+
+            for f in await conn.fetch(
+                "SELECT id, section_id, order_index, code, name, cue, insight, beats, lyric_line,"
+                " lyric_highlight, grid_data, grid_l, grid_r, notes FROM frames"
+                " WHERE section_id IN (SELECT id FROM sections WHERE event_id = $1 AND deleted_at IS NULL)"
+                " AND deleted_at IS NULL ORDER BY section_id, order_index, id", event_id,
+            ):
+                if f["section_id"] not in section_map:
+                    continue
+                await conn.execute(
+                    "INSERT INTO frames (section_id, order_index, code, name, cue, insight, beats,"
+                    " lyric_line, lyric_highlight, grid_data, grid_l, grid_r, notes)"
+                    " VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb,$12::jsonb,$13)",
+                    section_map[f["section_id"]], f["order_index"], f["code"], f["name"], f["cue"],
+                    f["insight"], f["beats"], f["lyric_line"], f["lyric_highlight"],
+                    _remap_grid(f["grid_data"]), _remap_grid(f["grid_l"]), _remap_grid(f["grid_r"]),
+                    f["notes"],
+                )
+
+            track_map = {}
+            for t in await conn.fetch(
+                "SELECT t.id, t.section_id, t.name, t.order_index FROM action_tracks t"
+                " JOIN sections s ON s.id = t.section_id WHERE s.event_id = $1 AND s.deleted_at IS NULL"
+                " ORDER BY t.section_id, t.order_index, t.id", event_id,
+            ):
+                if t["section_id"] not in section_map:
+                    continue
+                tid = await conn.fetchval(
+                    "INSERT INTO action_tracks (section_id, name, order_index) VALUES ($1,$2,$3) RETURNING id",
+                    section_map[t["section_id"]], t["name"], t["order_index"],
+                )
+                track_map[t["id"]] = tid
+
+            for c in await conn.fetch(
+                "SELECT c.id, c.track_id, c.action_id, c.target_type, c.target, c.start_ms, c.duration_ms"
+                " FROM action_clips c JOIN action_tracks t ON t.id = c.track_id"
+                " JOIN sections s ON s.id = t.section_id WHERE s.event_id = $1 AND s.deleted_at IS NULL"
+                " ORDER BY c.id", event_id,
+            ):
+                if c["track_id"] not in track_map or c["action_id"] not in action_map:
+                    continue
+                target = c["target"] if isinstance(c["target"], str) else json.dumps(c["target"] or {})
+                await conn.execute(
+                    "INSERT INTO action_clips (track_id, action_id, target_type, target, start_ms, duration_ms)"
+                    " VALUES ($1,$2,$3,$4::jsonb,$5,$6)",
+                    track_map[c["track_id"]], action_map[c["action_id"]], c["target_type"],
+                    target, c["start_ms"], c["duration_ms"],
+                )
+
+            for ly in await conn.fetch(
+                "SELECT l.section_id, l.start_ms, l.duration_ms, l.text, l.kind, l.order_index"
+                " FROM lyric_clips l JOIN sections s ON s.id = l.section_id"
+                " WHERE s.event_id = $1 AND s.deleted_at IS NULL ORDER BY l.start_ms, l.order_index, l.id",
+                event_id,
+            ):
+                if ly["section_id"] not in section_map:
+                    continue
+                await conn.execute(
+                    "INSERT INTO lyric_clips (section_id, start_ms, duration_ms, text, kind, order_index)"
+                    " VALUES ($1,$2,$3,$4,$5,$6)",
+                    section_map[ly["section_id"]], ly["start_ms"], ly["duration_ms"],
+                    ly["text"], ly["kind"], ly["order_index"],
+                )
 
             await AuditLogger("events").log(
                 conn, "DUPLICATE_EVENT", str(actor_id), "web",

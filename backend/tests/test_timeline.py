@@ -8,9 +8,8 @@ def _h(token):
 
 async def _setup(client, admin, student):
     """cheering event + stand 3×4 + props/actions/section/zone/roster/student seat (0,0)."""
-    h = client.post("/api/v1/houses", json={"name": "เขียว"}, headers=_h(admin["token"])).json()
     ev = client.post("/api/v1/events",
-                     json={"name": "แสตน 70", "project_mode": "cheering_stand", "house_id": h["id"]},
+                     json={"name": "แสตน 70", "project_mode": "cheering_stand"},
                      headers=_h(admin["token"])).json()
     stand = client.post(f"/api/v1/events/{ev['id']}/stands",
                         json={"name": "แสตน", "rows": 3, "cols": 4},
