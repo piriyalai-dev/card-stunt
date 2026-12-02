@@ -72,9 +72,9 @@ async def test_queue_rbac(client, admin, designer, staff, event_row, stand_row, 
     # staff (CONTROL_LIVE + member) ทำได้
     assert client.put(f"/api/v1/events/{event_row['id']}/queue",
                       json={"order": ids}, headers=AUTH(staff["token"])).status_code == 200
-    # designer (ไม่มี CONTROL_LIVE) ทำไม่ได้
+    # designer ⊃ staff (มี CONTROL_LIVE) ทำได้
     assert client.put(f"/api/v1/events/{event_row['id']}/queue",
-                      json={"order": ids}, headers=AUTH(designer["token"])).status_code == 403
+                      json={"order": ids}, headers=AUTH(designer["token"])).status_code == 200
 
 
 @pytest.mark.asyncio

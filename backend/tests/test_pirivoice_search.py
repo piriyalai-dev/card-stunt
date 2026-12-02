@@ -40,6 +40,13 @@ async def test_search_all_returns_items(client, monkeypatch, admin):
 
 
 @pytest.mark.asyncio
+async def test_search_students_designer_allowed_by_role(client, designer):
+    # designer ⊃ staff (MANAGE_ROSTERS) → ค้นนักเรียนได้
+    assert client.get("/api/v1/pirivoice-users/search", params={"q": "ab", "scope": "students"},
+                      headers=_auth(designer["token"])).status_code == 200
+
+
+@pytest.mark.asyncio
 async def test_search_students_staff_allowed_by_role(client, staff):
     # staff (MANAGE_ROSTERS) → ค้นนักเรียนได้ทั้งระบบ ไม่ต้องเป็น member ของงานใด
     # (SSO ปิด → search_users คืน [] โดยไม่ยิง network)

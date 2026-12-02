@@ -47,9 +47,9 @@ async def test_advance_rbac(client, admin, designer, staff, event_row, stand_row
     # staff (CONTROL_LIVE + member ของ event) ทำได้
     assert client.post(f"/api/v1/events/{event_row['id']}/live/advance", json={"action": "next"},
                        headers={"Authorization": f"Bearer {staff['token']}"}).status_code == 200
-    # designer (ไม่มี CONTROL_LIVE) ทำไม่ได้
+    # designer ⊃ staff (มี CONTROL_LIVE) ทำได้
     assert client.post(f"/api/v1/events/{event_row['id']}/live/advance", json={"action": "next"},
-                       headers={"Authorization": f"Bearer {designer['token']}"}).status_code == 403
+                       headers={"Authorization": f"Bearer {designer['token']}"}).status_code == 200
 
 
 # ── hub: Redis Pub/Sub multiplexed (in-memory fallback สำหรับ test) ─
