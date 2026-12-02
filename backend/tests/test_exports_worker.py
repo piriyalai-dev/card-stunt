@@ -199,7 +199,7 @@ async def test_sheet_export_dispatch_uses_gotenberg(client, admin, db_pool, even
     """dispatch sheet → export_sheet.build_sheet (แทน Gotenberg จริงในเทสต์)."""
     _prepare_published(client, admin, event_row, stand_row, palette_row)
 
-    async def fake_build_sheet(event, stands, palettes, stunts):
+    async def fake_build_sheet(event, stands, palettes, stunts, watermark=None):
         return b"%PDF-1.4 fake sheet"
 
     monkeypatch.setattr(export_sheet, "build_sheet", fake_build_sheet)

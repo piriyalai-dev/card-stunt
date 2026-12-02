@@ -28,9 +28,23 @@ const settings = reactive({
   event_date: '',
   status: 'draft' as EventStatus,
   public_access_enabled: false,
+  watermark_enabled: true,
+  viewer_locked: false,
+  viewer_access_start: '',
+  viewer_access_end: '',
+  showcase_enabled: false,
   palette_a_id: null as number | null,
   palette_b_id: null as number | null,
 })
+
+/** ISO → ค่า `datetime-local` ตามเขตเวลาของเครื่อง (ค่าว่าง = ไม่จำกัด) */
+function toLocalDateTime(iso: string | null): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
 
 const statusOptions = (Object.keys(EVENT_STATUS) as EventStatus[]).map((key) => ({
   key,
@@ -44,6 +58,11 @@ function syncSettings() {
   settings.event_date = toDateInputValue(event.value.event_date)
   settings.status = event.value.status
   settings.public_access_enabled = event.value.public_access_enabled
+  settings.watermark_enabled = event.value.watermark_enabled
+  settings.viewer_locked = event.value.viewer_locked
+  settings.viewer_access_start = toLocalDateTime(event.value.viewer_access_start)
+  settings.viewer_access_end = toLocalDateTime(event.value.viewer_access_end)
+  settings.showcase_enabled = event.value.showcase_enabled
   settings.palette_a_id = event.value.palette_a_id
   settings.palette_b_id = event.value.palette_b_id
 }
@@ -68,12 +87,24 @@ async function saveSettings() {
   settingsError.value = ''
   saved.value = false
   try {
+    const hadWindow = !!(event.value.viewer_access_start || event.value.viewer_access_end)
+    const hasWindow = !!(settings.viewer_access_start || settings.viewer_access_end)
     await eventsService.updateEvent(event.value.id, {
       name: settings.name.trim(),
       description: settings.description.trim() || undefined,
       event_date: settings.event_date || undefined,
       status: settings.status,
       public_access_enabled: settings.public_access_enabled,
+      watermark_enabled: settings.watermark_enabled,
+      viewer_locked: settings.viewer_locked,
+      showcase_enabled: settings.showcase_enabled,
+      viewer_access_start: settings.viewer_access_start
+        ? new Date(settings.viewer_access_start).toISOString()
+        : null,
+      viewer_access_end: settings.viewer_access_end
+        ? new Date(settings.viewer_access_end).toISOString()
+        : null,
+      clear_access_window: hadWindow && !hasWindow,
       palette_a_id: settings.palette_a_id,
       palette_b_id: settings.palette_b_id,
     })
@@ -158,6 +189,96 @@ async function saveSettings() {
               </option>
             </select>
           </div>
+        </div>
+      </AppCard>
+
+      <AppCard :padded="true" class="mt-4">
+        <h3 class="mb-1 font-display text-title-m font-bold">ความปลอดภัยของผู้ชม</h3>
+        <p class="mb-3 text-caption text-ink-2">
+          ลายน้ำ · ล็อกการเข้าดู · ช่วงเวลาเปิดดู · แกลเลอรีหลังจบงาน
+        </p>
+        <div class="space-y-3">
+          <label class="flex items-center justify-between gap-3 rounded-control border border-line px-3 py-3">
+            <span>
+              <span class="block text-sm font-medium">ลายน้ำไดนามิก</span>
+              <span class="block text-caption text-ink-3">รหัสที่นั่ง · ชื่อ · เวลา บนหน้าจอผู้ชมและไฟล์ export</span>
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-label="ลายน้ำไดนามิก"
+              :aria-checked="settings.watermark_enabled"
+              class="relative h-6 w-11 shrink-0 rounded-full transition-colors"
+              :class="settings.watermark_enabled ? 'bg-brand' : 'bg-line'"
+              @click="settings.watermark_enabled = !settings.watermark_enabled"
+            >
+              <span
+                class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform"
+                :class="settings.watermark_enabled ? 'translate-x-5' : ''"
+              />
+            </button>
+          </label>
+
+          <label class="flex items-center justify-between gap-3 rounded-control border border-danger/40 bg-danger-soft/40 px-3 py-3">
+            <span>
+              <span class="block text-sm font-semibold text-danger">ล็อกการเข้าดูทันที (kill switch)</span>
+              <span class="block text-caption text-ink-3">ปิดผู้ชมทุกคนทันที แม้ยังอยู่ในช่วงเวลา — ใช้เมื่อโค้ดหลุด</span>
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-label="ล็อกการเข้าดูทันที"
+              :aria-checked="settings.viewer_locked"
+              class="relative h-6 w-11 shrink-0 rounded-full transition-colors"
+              :class="settings.viewer_locked ? 'bg-danger' : 'bg-line'"
+              @click="settings.viewer_locked = !settings.viewer_locked"
+            >
+              <span
+                class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform"
+                :class="settings.viewer_locked ? 'translate-x-5' : ''"
+              />
+            </button>
+          </label>
+
+          <div class="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label class="mb-1 block text-caption font-semibold text-ink-2" for="set-access-start">เปิดให้เข้าดูตั้งแต่</label>
+              <input id="set-access-start" v-model="settings.viewer_access_start" type="datetime-local" class="field" />
+            </div>
+            <div>
+              <label class="mb-1 block text-caption font-semibold text-ink-2" for="set-access-end">จนถึง</label>
+              <input id="set-access-end" v-model="settings.viewer_access_end" type="datetime-local" class="field" />
+            </div>
+          </div>
+          <p class="text-caption text-ink-3">เว้นว่าง = ไม่จำกัดเวลา · นอกช่วงเวลา ผู้ชมจะเห็นข้อความแจ้งแทนโพย</p>
+
+          <label class="flex items-center justify-between gap-3 rounded-control border border-line px-3 py-3">
+            <span>
+              <span class="block text-sm font-medium">แกลเลอรีหลังจบงาน (showcase)</span>
+              <span class="block text-caption text-ink-3">เปิดให้ดูแอนิเมชันรวมได้โดยไม่ต้องมีชื่อในรายชื่อ</span>
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-label="แกลเลอรีหลังจบงาน"
+              :aria-checked="settings.showcase_enabled"
+              class="relative h-6 w-11 shrink-0 rounded-full transition-colors"
+              :class="settings.showcase_enabled ? 'bg-brand' : 'bg-line'"
+              @click="settings.showcase_enabled = !settings.showcase_enabled"
+            >
+              <span
+                class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform"
+                :class="settings.showcase_enabled ? 'translate-x-5' : ''"
+              />
+            </button>
+          </label>
+          <RouterLink
+            v-if="settings.showcase_enabled"
+            :to="`/showcase/${event.slug}`"
+            class="inline-flex items-center gap-1 text-caption font-semibold text-brand hover:underline"
+          >
+            <i class="bi bi-box-arrow-up-right" aria-hidden="true" /> เปิดหน้าแกลเลอรี
+          </RouterLink>
         </div>
       </AppCard>
 

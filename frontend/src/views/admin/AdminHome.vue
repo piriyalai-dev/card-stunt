@@ -51,19 +51,28 @@ async function load() {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+})
 
 // ── สร้างงานใหม่ ──────────────────────────────────────────────────
 const showCreate = ref(false)
 const saving = ref(false)
 const formError = ref('')
-const form = reactive<EventCreate>({ name: '', slug: '', description: '', event_date: '' })
+const form = reactive<EventCreate>({
+  name: '',
+  slug: '',
+  description: '',
+  event_date: '',
+  project_mode: 'card_stunt',
+})
 
 function openCreate() {
   form.name = ''
   form.slug = ''
   form.description = ''
   form.event_date = ''
+  form.project_mode = 'card_stunt'
   formError.value = ''
   showCreate.value = true
 }
@@ -81,6 +90,7 @@ async function submitCreate() {
       slug: form.slug?.trim() || null,
       description: form.description?.trim() || null,
       event_date: form.event_date || null,
+      project_mode: form.project_mode,
     })
     showCreate.value = false
     await router.push({ name: 'event-overview', params: { eventId: created.id } })
@@ -179,6 +189,13 @@ function openEvent(event: EventOut) {
         <div class="sm:col-span-2">
           <label class="mb-1 block text-caption font-semibold text-ink-2" for="event-name">ชื่องาน</label>
           <input id="event-name" v-model="form.name" class="field" placeholder="เช่น กีฬาสี 69" required />
+        </div>
+        <div class="sm:col-span-2">
+          <label class="mb-1 block text-caption font-semibold text-ink-2" for="event-mode">ประเภทงาน</label>
+          <select id="event-mode" v-model="form.project_mode" class="field">
+            <option value="card_stunt">แปรอักษร (Card Stunt)</option>
+            <option value="cheering_stand">แสตนเชียร์ (Cheering Stand)</option>
+          </select>
         </div>
         <div>
           <label class="mb-1 block text-caption font-semibold text-ink-2" for="event-slug">slug (ไม่บังคับ)</label>

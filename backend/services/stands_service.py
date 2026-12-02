@@ -5,7 +5,8 @@ import asyncpg
 from core.config import settings
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.grid import (
-    StandGeometry, crop_or_pad_grid, normalize_blocked, validate_blocked_seats, validate_geometry,
+    StandGeometry, crop_or_pad_grid, normalize_blocked, normalize_zones,
+    validate_blocked_seats, validate_geometry,
 )
 from core.logger import AuditLogger
 from core.rbac import require_event_permission
@@ -25,6 +26,8 @@ def _out(row) -> dict:
     out["grid_height"] = g.grid_height
     bs = out.get("blocked_seats")
     out["blocked_seats"] = json.loads(bs) if isinstance(bs, str) else (bs or [])
+    zs = out.get("zones")
+    out["zones"] = json.loads(zs) if isinstance(zs, str) else (zs or [])
     return out
 
 
@@ -99,6 +102,8 @@ async def update_stand(pool: asyncpg.Pool, actor_id: int, stand_id: int, data: d
                     params.append(data[col])
                     sets.append(f"{col} = ${len(params)}")
             if sets:
+                from services.events_service import _bump_version
+                await _bump_version(conn, row["event_id"])
                 sets.append("updated_at = NOW()")
                 params.append(stand_id)
                 await conn.execute(f"UPDATE stands SET {', '.join(sets)} WHERE id = ${len(params)}", *params)
@@ -189,6 +194,8 @@ async def set_blocked(pool: asyncpg.Pool, actor_id: int, stand_id: int, blocked:
                 )
                 if occupied:
                     raise ConflictError(f"ช่อง ({r},{c}) มีนักเรียนนั่งอยู่แล้ว — ถอดก่อน")
+            from services.events_service import _bump_version
+            await _bump_version(conn, row["event_id"])
             await conn.execute(
                 "UPDATE stands SET blocked_seats = $1::jsonb, updated_at = NOW() WHERE id = $2",
                 json.dumps([{"row": r, "col": c} for r, c in norm]), stand_id,
@@ -197,6 +204,33 @@ async def set_blocked(pool: asyncpg.Pool, actor_id: int, stand_id: int, blocked:
                 conn, "SET_BLOCKED", str(actor_id), "web",
                 user_id=actor_id, entity_type="stand", entity_id=str(stand_id),
                 new_values={"blocked_seats": norm},
+            )
+            updated = await conn.fetchrow("SELECT * FROM stands WHERE id = $1", stand_id)
+    return _out(updated)
+
+
+async def set_zones(pool: asyncpg.Pool, actor_id: int, stand_id: int, zones: list) -> dict:
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            row = await conn.fetchrow(
+                "SELECT * FROM stands WHERE id = $1 AND deleted_at IS NULL", stand_id,
+            )
+            if not row:
+                raise NotFoundError("ไม่พบ stand")
+            await require_event_permission(conn, actor_id, row["event_id"], "MANAGE_STANDS")
+            g = _geometry(row)
+            blocked = json.loads(row["blocked_seats"]) if isinstance(row["blocked_seats"], str) else (row["blocked_seats"] or [])
+            norm = normalize_zones(zones, g, blocked)
+            from services.events_service import _bump_version
+            await _bump_version(conn, row["event_id"])
+            await conn.execute(
+                "UPDATE stands SET zones = $1::jsonb, updated_at = NOW() WHERE id = $2",
+                json.dumps(norm), stand_id,
+            )
+            await AuditLogger("stands").log(
+                conn, "SET_ZONES", str(actor_id), "web",
+                user_id=actor_id, entity_type="stand", entity_id=str(stand_id),
+                new_values={"zones": [z["name"] for z in norm]},
             )
             updated = await conn.fetchrow("SELECT * FROM stands WHERE id = $1", stand_id)
     return _out(updated)

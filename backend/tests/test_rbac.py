@@ -7,12 +7,12 @@ async def test_rbac_matrix(client, admin, designer, staff, event_row, stand_row,
     # admin ทำได้ทุกอย่าง
     assert client.post("/api/v1/events", json={"name": "e2", "slug": "e2"},
                        headers={"Authorization": f"Bearer {admin['token']}"}).status_code == 200
-    # designer ⊃ staff: palette/stunt + roster/export ทำได้ แต่ event/stand ยังไม่ได้
+    # designer ⊃ staff: palette/stunt/stand + roster/export ทำได้ แต่สร้าง event ไม่ได้
     assert client.post("/api/v1/events", json={"name": "x", "slug": "x"},
                        headers={"Authorization": f"Bearer {designer['token']}"}).status_code == 403
     assert client.post(f"/api/v1/events/{event_row['id']}/stands",
                        json={"name": "s2", "rows": 9, "cols": 33},
-                       headers={"Authorization": f"Bearer {designer['token']}"}).status_code == 403
+                       headers={"Authorization": f"Bearer {designer['token']}"}).status_code == 200
     assert client.post(f"/api/v1/events/{event_row['id']}/palettes",
                        json={"name": "p2"},
                        headers={"Authorization": f"Bearer {designer['token']}"}).status_code == 200

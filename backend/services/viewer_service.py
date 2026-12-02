@@ -5,11 +5,14 @@
 ⇒ นักเรียนเห็นเฉพาะที่นั่งตัวเองใน event ที่มีชื่ออยู่ใน `seat_rosters` เท่านั้น
 """
 import json
+from datetime import datetime, timezone
 
 import asyncpg
 
 from core.exceptions import ForbiddenError, NotFoundError
 from core.grid import StandGeometry, is_blocked, seat_labels, extract_plate
+from core.logger import AuditLogger
+from services import timeline_service
 
 
 # ── identity matching ──────────────────────────────────────────────
@@ -55,6 +58,47 @@ async def _get_public_event(conn: asyncpg.Connection, slug: str):
     if not row["public_access_enabled"] or row["published_version"] <= 0:
         raise NotFoundError("event ยังไม่เผยแพร่")
     return row
+
+
+async def assert_viewer_window(conn, ev, user_id: int, *, audit: bool = True) -> None:
+    """ล็อก kill switch + หน้าต่างเวลา (Phase 5.2) — raise ForbiddenError พร้อมรหัสเหตุผล.
+
+    รหัส: VIEWER_LOCKED (kill switch) · VIEWER_NOT_OPEN (ยังไม่ถึงเวลา) · VIEWER_CLOSED (หมดเวลา)
+    """
+    now = datetime.now(timezone.utc)
+    reason = None
+    if ev["viewer_locked"]:
+        reason = "VIEWER_LOCKED"
+    elif ev["viewer_access_start"] is not None and now < ev["viewer_access_start"]:
+        reason = "VIEWER_NOT_OPEN"
+    elif ev["viewer_access_end"] is not None and now > ev["viewer_access_end"]:
+        reason = "VIEWER_CLOSED"
+    if reason is None:
+        return
+    if audit:
+        await AuditLogger("viewer").log(
+            conn, "VIEW_DENIED", str(user_id), "web",
+            user_id=user_id, entity_type="event", entity_id=str(ev["id"]),
+            status="error", error_detail=reason,
+        )
+    raise ForbiddenError(reason)
+
+
+def _watermark_payload(ev, row_label: str, seat_label: str, roster) -> dict:
+    """ลายน้ำไดนามิก (Phase 5.1) — client เรนเดอร์ซ้ำพร้อมเวลาปัจจุบันของเครื่องผู้ชม."""
+    return {
+        "enabled": bool(ev["watermark_enabled"]),
+        "seat_label": f"{row_label}{seat_label}",
+        "student_code": roster["student_code"],
+        "student_name": roster["student_name"],
+    }
+
+
+async def _audit_view(conn, action: str, user_id: int, event_id: int, detail: str = "-") -> None:
+    await AuditLogger("viewer").log(
+        conn, action, str(user_id), "web",
+        user_id=user_id, entity_type="event", entity_id=str(event_id), error_detail=detail,
+    )
 
 
 def _jsonb(v):
@@ -133,6 +177,7 @@ async def my_events(pool: asyncpg.Pool, user_id: int) -> list:
             f"""
             SELECT DISTINCT ON (e.id) e.slug, e.name, e.event_date,
                    e.public_access_enabled, e.published_version,
+                   e.viewer_locked, e.viewer_access_start, e.viewer_access_end,
                    r.row_label, r.seat_label
             FROM seat_rosters r
             JOIN events e ON e.id = r.event_id
@@ -143,6 +188,12 @@ async def my_events(pool: asyncpg.Pool, user_id: int) -> list:
             """,
             pvid, sc,
         )
+    now = datetime.now(timezone.utc)
+
+    def _window_open(r) -> bool:
+        start, end = r["viewer_access_start"], r["viewer_access_end"]
+        return (start is None or now >= start) and (end is None or now <= end)
+
     return [
         {
             "slug": r["slug"],
@@ -150,7 +201,10 @@ async def my_events(pool: asyncpg.Pool, user_id: int) -> list:
             "event_date": r["event_date"].isoformat() if r["event_date"] else None,
             "row_label": r["row_label"],
             "seat_label": r["seat_label"],
-            "is_open": bool(r["public_access_enabled"] and r["published_version"] > 0),
+            "is_open": bool(
+                r["public_access_enabled"] and r["published_version"] > 0
+                and not r["viewer_locked"] and _window_open(r)
+            ),
         }
         for r in rows
     ]
@@ -161,6 +215,7 @@ async def my_seat(pool: asyncpg.Pool, user_id: int, slug: str):
     async with pool.acquire() as conn:
         pvid, sc = await _user_identity(conn, user_id)
         ev = await _get_public_event(conn, slug)
+        await assert_viewer_window(conn, ev, user_id)
         roster = await conn.fetchrow(
             f"SELECT stand_id, row_index, col_index, student_code, student_name FROM seat_rosters r"
             f" WHERE r.event_id = $3 AND r.deleted_at IS NULL AND {_match_condition()}"
@@ -181,7 +236,10 @@ async def my_seat(pool: asyncpg.Pool, user_id: int, slug: str):
         r0, c0 = roster["row_index"], roster["col_index"]
         if is_blocked(r0, c0, _jsonb(stand["blocked_seats"])):
             raise NotFoundError("ที่นั่งนี้เป็นช่องปิด")
-        return await _build_seat(conn, ev, stand, g, r0, c0, roster), ev["published_version"]
+        seat = await _build_seat(conn, ev, stand, g, r0, c0, roster)
+        seat["watermark"] = _watermark_payload(ev, seat["row_label"], seat["seat_label"], roster)
+        await _audit_view(conn, "VIEW_SEAT", user_id, ev["id"])
+        return seat, ev["published_version"]
 
 
 async def version(pool: asyncpg.Pool, user_id: int, slug: str) -> dict:
@@ -189,6 +247,7 @@ async def version(pool: asyncpg.Pool, user_id: int, slug: str) -> dict:
     async with pool.acquire() as conn:
         pvid, sc = await _user_identity(conn, user_id)
         ev = await _get_public_event(conn, slug)
+        await assert_viewer_window(conn, ev, user_id, audit=False)
         await _assert_in_roster(conn, ev["id"], pvid, sc)
         return {
             "published_version": ev["published_version"],
@@ -201,5 +260,84 @@ async def event_id_for_member(pool: asyncpg.Pool, user_id: int, slug: str) -> in
     async with pool.acquire() as conn:
         pvid, sc = await _user_identity(conn, user_id)
         ev = await _get_public_event(conn, slug)
+        await assert_viewer_window(conn, ev, user_id)
         await _assert_in_roster(conn, ev["id"], pvid, sc)
         return ev["id"]
+
+
+async def my_cues(pool: asyncpg.Pool, user_id: int, slug: str) -> dict:
+    """คิวเฉพาะที่นั่ง (โหมดแสตนเชียร์) — ส่งข้อมูลเฉพาะที่นั่งของ user เท่านั้น (seat-scoped).
+
+    - ต้องเป็นสมาชิก roster ของ event · event ต้องเป็น cheering_stand
+    - รวมเฉพาะ section ที่ status='published' (progressive unlock)
+    - ต่อ section: frames ที่ผ่านการ resolve สำหรับที่นั่งนี้ (mirror มุมนักเรียน) + actions + lyrics
+    """
+    async with pool.acquire() as conn:
+        pvid, sc = await _user_identity(conn, user_id)
+        ev = await conn.fetchrow("SELECT * FROM events WHERE slug = $1 AND deleted_at IS NULL", slug)
+        if not ev:
+            raise NotFoundError("ไม่พบ event")
+        if ev["project_mode"] != "cheering_stand":
+            raise NotFoundError("งานนี้ไม่ใช่โหมดแสตนเชียร์")
+        await assert_viewer_window(conn, ev, user_id)
+        roster = await conn.fetchrow(
+            f"SELECT stand_id, row_index, col_index, student_code, student_name FROM seat_rosters r"
+            f" WHERE r.event_id = $3 AND r.deleted_at IS NULL AND {_match_condition()}"
+            f" ORDER BY r.id LIMIT 1",
+            pvid, sc, ev["id"],
+        )
+        if not roster:
+            raise ForbiddenError("NOT_IN_ROSTER")
+        stand = await conn.fetchrow(
+            "SELECT * FROM stands WHERE id = $1 AND event_id = $2 AND deleted_at IS NULL",
+            roster["stand_id"], ev["id"],
+        )
+        if not stand:
+            raise NotFoundError("ไม่พบ stand ของที่นั่งนี้")
+        r0, c0 = roster["row_index"], roster["col_index"]
+        if is_blocked(r0, c0, _jsonb(stand["blocked_seats"])):
+            raise NotFoundError("ที่นั่งนี้เป็นช่องปิด")
+        g = StandGeometry(rows=stand["rows"], cols=stand["cols"], sub_rows=stand["sub_rows"],
+                          sub_cols=stand["sub_cols"], row_direction=stand["row_direction"],
+                          col_direction=stand["col_direction"])
+        rl, sl = seat_labels(r0, c0, g, stand["row_label_style"], stand["col_label_style"],
+                             stand["row_label_prefix"], stand["col_label_prefix"])
+
+        sections_out = []
+        secs = await conn.fetch(
+            "SELECT id FROM sections WHERE event_id = $1 AND stand_id = $2"
+            " AND status = 'published' AND deleted_at IS NULL ORDER BY order_index, id",
+            ev["id"], stand["id"],
+        )
+        for s in secs:
+            ctx = await timeline_service._section_ctx(conn, s["id"])
+            compiled = await timeline_service.compile_section(conn, ctx)
+            cues = timeline_service.seat_cues(ctx, compiled, r0, c0)
+            # neighbor context (เพื่อนซ้าย/ขวา) — แสดงสีอ้างอิงตอนซ้อมบนแสตนจริง
+            cols = ctx["cols"]
+            left = timeline_service.seat_cues(ctx, compiled, r0, c0 - 1)["frames"] if c0 > 0 else None
+            right = (timeline_service.seat_cues(ctx, compiled, r0, c0 + 1)["frames"]
+                     if c0 + 1 < cols else None)
+
+            def _rep(fr):
+                return fr.get("prop") if "prop" in fr else fr.get("prop_student_left")
+
+            for i, f in enumerate(cues["frames"]):
+                f["neighbor_left"] = _rep(left[i]) if left and i < len(left) else None
+                f["neighbor_right"] = _rep(right[i]) if right and i < len(right) else None
+            sections_out.append({
+                "id": s["id"], "code": ctx["code"], "title": ctx["title"], "kind": ctx["kind"],
+                "slot_mode": ctx["slot_mode"], "bpm": ctx["bpm"],
+                "default_beats": ctx["default_beats"],
+                "frames": cues["frames"], "props_used": cues["props_used"],
+            })
+
+        await _audit_view(conn, "VIEW_CUES", user_id, ev["id"])
+        return {
+            "slug": ev["slug"], "name": ev["name"],
+            "published_version": ev["published_version"],
+            "row_index": r0, "col_index": c0, "row_label": rl, "seat_label": sl,
+            "student": {"student_code": roster["student_code"], "student_name": roster["student_name"]},
+            "watermark": _watermark_payload(ev, rl, sl, roster),
+            "sections": sections_out,
+        }

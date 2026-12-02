@@ -168,6 +168,33 @@ def is_blocked(seat_row: int, seat_col: int, blocked) -> bool:
     return (seat_row, seat_col) in normalize_blocked(blocked)
 
 
+# ── named zones ─────────────────────────────────────────────────────
+# zone = {"name": str, "cells": [{"row":r,"col":c}]} · ใช้เรียกท่าทาง/มาร์กพื้นที่ในไทม์ไลน์
+
+def normalize_zones(zones, g: StandGeometry, blocked=None) -> List[dict]:
+    """ตรวจ + normalize named zones — ชื่อไม่ซ้ำ, มีอย่างน้อย 1 ช่อง, อยู่ในแสตน, ไม่ทับช่องปิด."""
+    blocked_set = set(normalize_blocked(blocked or []))
+    out: List[dict] = []
+    seen_names = set()
+    for z in zones or []:
+        name = (z.get("name") or "").strip() if isinstance(z, dict) else ""
+        if not name:
+            raise ValidationError("zone ต้องมีชื่อ")
+        if name in seen_names:
+            raise ValidationError(f"ชื่อ zone ซ้ำ: {name}")
+        seen_names.add(name)
+        cells = normalize_blocked((z.get("cells") if isinstance(z, dict) else None) or [])
+        if not cells:
+            raise ValidationError(f"zone '{name}' ต้องมีอย่างน้อย 1 ช่อง")
+        for r, c in cells:
+            if not (0 <= r < g.rows and 0 <= c < g.cols):
+                raise ValidationError(f"ช่อง ({r},{c}) ของ zone '{name}' อยู่นอกแสตน")
+            if (r, c) in blocked_set:
+                raise ValidationError(f"zone '{name}' ทับช่องปิด ({r},{c})")
+        out.append({"name": name, "cells": [{"row": r, "col": c} for r, c in cells]})
+    return out
+
+
 # ── grid validation + resize ────────────────────────────────────────
 
 def validate_grid(grid_data, grid_width: int, grid_height: int,

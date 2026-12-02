@@ -54,10 +54,16 @@ async def init_db(pool: asyncpg.Pool):
                     description TEXT,
                     event_date DATE,
                     status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','active','archived')),
+                    project_mode TEXT NOT NULL DEFAULT 'card_stunt' CHECK (project_mode IN ('card_stunt','cheering_stand')),
                     version INT NOT NULL DEFAULT 1,
                     published_version INT NOT NULL DEFAULT 0,
                     published_at TIMESTAMPTZ,
                     public_access_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+                    watermark_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+                    viewer_locked BOOLEAN NOT NULL DEFAULT FALSE,
+                    viewer_access_start TIMESTAMPTZ,
+                    viewer_access_end TIMESTAMPTZ,
+                    showcase_enabled BOOLEAN NOT NULL DEFAULT FALSE,
                     palette_a_id INT,
                     palette_b_id INT,
                     live_stunt_id INT,
@@ -91,6 +97,7 @@ async def init_db(pool: asyncpg.Pool):
                     row_label_prefix TEXT NOT NULL DEFAULT '',
                     col_label_prefix TEXT NOT NULL DEFAULT '',
                     blocked_seats JSONB NOT NULL DEFAULT '[]',
+                    zones JSONB NOT NULL DEFAULT '[]',
                     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     deleted_at TIMESTAMPTZ,
@@ -249,6 +256,142 @@ async def init_db(pool: asyncpg.Pool):
                     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     CONSTRAINT uq_live_queue_event_position UNIQUE (event_id, position),
                     CONSTRAINT uq_live_queue_event_stunt UNIQUE (event_id, stunt_id)
+                );
+            """)
+
+            # ── 12. sections (ใบเพลง — เฉพาะโหมด cheering_stand) ──
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS sections (
+                    id SERIAL PRIMARY KEY,
+                    event_id INT NOT NULL,
+                    stand_id INT NOT NULL,
+                    order_index INT NOT NULL DEFAULT 0,
+                    kind TEXT NOT NULL DEFAULT 'grid_timeline'
+                        CHECK (kind IN ('grid_timeline','choreography','transition')),
+                    code TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'draft'
+                        CHECK (status IN ('draft','staff','published')),
+                    bpm INT NOT NULL DEFAULT 180 CHECK (bpm BETWEEN 40 AND 240),
+                    default_beats INT NOT NULL DEFAULT 16 CHECK (default_beats BETWEEN 1 AND 128),
+                    time_signature TEXT NOT NULL DEFAULT '4/4',
+                    slot_mode TEXT NOT NULL DEFAULT 'single' CHECK (slot_mode IN ('single','dual')),
+                    audio_path TEXT,
+                    notes TEXT,
+                    created_by INT REFERENCES users(id) ON DELETE SET NULL,
+                    updated_by INT REFERENCES users(id) ON DELETE SET NULL,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    deleted_at TIMESTAMPTZ,
+                    CONSTRAINT fk_sections_stand_event FOREIGN KEY (stand_id, event_id)
+                        REFERENCES stands(id, event_id) ON DELETE CASCADE
+                );
+            """)
+
+            # ── 13. props (คลังอุปกรณ์ — เฉพาะโหมด cheering ใช้งานจริง) ──
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS props (
+                    id SERIAL PRIMARY KEY,
+                    event_id INT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+                    name TEXT NOT NULL,
+                    short TEXT,
+                    color_hex TEXT CHECK (color_hex IS NULL OR color_hex ~ '^#[0-9A-Fa-f]{6}$'),
+                    icon TEXT,
+                    kind TEXT NOT NULL DEFAULT 'other'
+                        CHECK (kind IN ('glove','pompom','placard','flag','hand','other')),
+                    is_default BOOLEAN NOT NULL DEFAULT FALSE,
+                    order_index INT NOT NULL DEFAULT 0,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    deleted_at TIMESTAMPTZ
+                );
+            """)
+
+            # ── 14. actions (คลังท่าทาง — cheering) ──
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS actions (
+                    id SERIAL PRIMARY KEY,
+                    event_id INT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+                    name TEXT NOT NULL,
+                    icon TEXT,
+                    description TEXT,
+                    order_index INT NOT NULL DEFAULT 0,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    deleted_at TIMESTAMPTZ
+                );
+            """)
+
+            # ── 15. frames + action_tracks/action_clips + lyric_clips (cheering timeline) ──
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS frames (
+                    id SERIAL PRIMARY KEY,
+                    section_id INT NOT NULL REFERENCES sections(id) ON DELETE CASCADE,
+                    order_index INT NOT NULL DEFAULT 0,
+                    code TEXT,
+                    name TEXT,
+                    cue TEXT,
+                    insight TEXT,
+                    beats INT CHECK (beats IS NULL OR (beats BETWEEN 1 AND 128)),
+                    lyric_line INT,
+                    lyric_highlight TEXT,
+                    grid_data JSONB,
+                    grid_l JSONB,
+                    grid_r JSONB,
+                    notes TEXT,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    deleted_at TIMESTAMPTZ
+                );
+            """)
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS action_tracks (
+                    id SERIAL PRIMARY KEY,
+                    section_id INT NOT NULL REFERENCES sections(id) ON DELETE CASCADE,
+                    name TEXT NOT NULL,
+                    order_index INT NOT NULL DEFAULT 0,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+            """)
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS action_clips (
+                    id SERIAL PRIMARY KEY,
+                    track_id INT NOT NULL REFERENCES action_tracks(id) ON DELETE CASCADE,
+                    action_id INT NOT NULL REFERENCES actions(id) ON DELETE CASCADE,
+                    target_type TEXT NOT NULL DEFAULT 'global'
+                        CHECK (target_type IN ('global','zone','individual')),
+                    target JSONB NOT NULL DEFAULT '{}',
+                    start_ms INT NOT NULL DEFAULT 0 CHECK (start_ms >= 0),
+                    duration_ms INT NOT NULL DEFAULT 1000 CHECK (duration_ms > 0),
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+            """)
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS lyric_clips (
+                    id SERIAL PRIMARY KEY,
+                    section_id INT NOT NULL REFERENCES sections(id) ON DELETE CASCADE,
+                    start_ms INT NOT NULL DEFAULT 0 CHECK (start_ms >= 0),
+                    duration_ms INT NOT NULL DEFAULT 0 CHECK (duration_ms >= 0),
+                    text TEXT NOT NULL DEFAULT '',
+                    kind TEXT NOT NULL DEFAULT 'lyric'
+                        CHECK (kind IN ('lyric','count','drum_cue')),
+                    order_index INT NOT NULL DEFAULT 0,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+            """)
+
+            # ── 16. cheering_live (สถานะคุมซ้อม cheering) ──
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS cheering_live (
+                    event_id INT PRIMARY KEY REFERENCES events(id) ON DELETE CASCADE,
+                    section_id INT REFERENCES sections(id) ON DELETE SET NULL,
+                    frame_index INT NOT NULL DEFAULT 0,
+                    is_active BOOLEAN NOT NULL DEFAULT FALSE,
+                    updated_by INT REFERENCES users(id) ON DELETE SET NULL,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
             """)
 

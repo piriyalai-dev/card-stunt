@@ -6,7 +6,7 @@ import asyncpg
 from core.config import settings
 from core.exceptions import ForbiddenError
 
-# สิทธิ์ทั้งหมดของ Pixel Stand (4 roles → ~14 perms — ตาม design report §3)
+# สิทธิ์ทั้งหมดของ Pixel Stand (4 roles → ~17 perms)
 AVAILABLE_PERMISSIONS = [
     "MANAGE_USERS",      # admin: จัดการ user/role
     "MANAGE_EVENTS",     # admin: event CRUD + duplicate + publish
@@ -22,8 +22,10 @@ AVAILABLE_PERMISSIONS = [
     "VIEW_EVENTS",       # designer/staff: อ่านข้อมูลงานทุกงาน
     "VIEW_STUNTS",       # designer/staff: อ่านภาพ/ฉากทุกงาน
     "VIEW_ROSTERS",      # staff: อ่านรายชื่อที่นั่งทุกงาน
+    "MANAGE_SECTIONS",   # cheering: ใบเพลง/เซกชัน + เฟรม
+    "MANAGE_PROPS",      # cheering: คลังอุปกรณ์
+    "MANAGE_ACTIONS",    # cheering: คลังท่าทาง
 ]
-
 
 async def get_user_role(conn: asyncpg.Connection, user_id: int):
     row = await conn.fetchrow(

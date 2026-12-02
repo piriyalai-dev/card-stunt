@@ -139,11 +139,27 @@ body {{
 .cell .thumb img {{ max-width: 100%; max-height: 100%; object-fit: contain; }}
 .empty {{ flex: 1; display: flex; align-items: center; justify-content: center; color: #5f6368; font-size: 12pt; }}
 .footer {{ text-align: center; color: #9aa0a6; font-size: 7.5pt; padding-top: 2mm; }}
+.watermark {{
+  position: fixed; inset: 0; z-index: 9999; pointer-events: none;
+  overflow: hidden; opacity: 0.075;
+  display: flex; flex-wrap: wrap; align-content: space-around;
+}}
+.watermark span {{
+  width: 33.33%; text-align: center; padding: 7mm 0;
+  transform: rotate(-28deg); white-space: nowrap; font-size: 9pt;
+}}
 """
 
 
+def _watermark_html(text: str) -> str:
+    if not text:
+        return ""
+    spans = "".join(f"<span>{_esc(text)}</span>" for _ in range(30))
+    return f'<div class="watermark">{spans}</div>'
+
+
 def build_sheet_html(event: dict, stands: list[dict], palettes: list[dict],
-                     stunts: list[dict], base_url: str) -> str:
+                     stunts: list[dict], base_url: str, watermark: str | None = None) -> str:
     """เรนเดอร์แผ่นโค้ดเป็น HTML ไฟล์เดียว (pure — เทสต์ได้โดยไม่ต้องมี Gotenberg)."""
     colors = _color_map(palettes)
     geom_by_stand = {int(s["id"]): _geometry(s) for s in stands}
@@ -181,7 +197,7 @@ def build_sheet_html(event: dict, stands: list[dict], palettes: list[dict],
     return (
         "<!doctype html><html lang=\"th\"><head><meta charset=\"utf-8\">"
         f"<title>แผ่นโค้ด — {_esc(title)}</title>"
-        f"<style>{_css()}</style></head><body>{''.join(pages)}</body></html>"
+        f"<style>{_css()}</style></head><body>{_watermark_html(watermark or '')}{''.join(pages)}</body></html>"
     )
 
 
@@ -209,8 +225,8 @@ async def html_to_pdf(html: str, *, timeout: float = 120.0) -> bytes:
 
 
 async def build_sheet(event: dict, stands: list[dict], palettes: list[dict],
-                      stunts: list[dict]) -> bytes:
+                      stunts: list[dict], watermark: str | None = None) -> bytes:
     """entrypoint ที่ `exports_service._render` เรียก — คืน PDF bytes."""
     base_url = _viewer_url(event.get("slug") or "")
-    page = build_sheet_html(event, stands, palettes, stunts, base_url)
+    page = build_sheet_html(event, stands, palettes, stunts, base_url, watermark)
     return await html_to_pdf(page)

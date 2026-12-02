@@ -341,7 +341,29 @@ def _draw_card(draw, box, rec: dict, colors: dict[int, dict]) -> None:
                   int(inner_y + row * item_h), int(col_w), int(item_h - 6))
 
 
-def build_pdf(event: dict, records: list[dict], palettes: list[dict]) -> bytes:
+def _watermark_tile(text: str) -> Image.Image:
+    """ตัวอักษรลายน้ำเอียง ~28° เป็น RGBA tile — paste ซ้ำเต็มหน้า PDF."""
+    font = _font(18)
+    probe = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+    tw = int(probe.textlength(text, font=font))
+    tile = Image.new("RGBA", (max(1, tw + 90), 90), (0, 0, 0, 0))
+    ImageDraw.Draw(tile).text(((tile.width - tw) / 2, 32), text, font=font, fill=(31, 35, 40, 42))
+    return tile.rotate(28, expand=True)
+
+
+def _apply_watermark(page: Image.Image, tile: Image.Image) -> None:
+    step_x, step_y = tile.width + 24, tile.height + 36
+    y = -step_y // 2
+    while y < page.height:
+        x = -step_x // 2
+        while x < page.width:
+            page.paste(tile, (int(x), int(y)), tile)
+            x += step_x
+        y += step_y
+
+
+def build_pdf(event: dict, records: list[dict], palettes: list[dict],
+              watermark: str | None = None) -> bytes:
     colors = _color_map(palettes)
     cards_per_page = 4
     pages: list[Image.Image] = []
@@ -396,6 +418,8 @@ def build_pdf(event: dict, records: list[dict], palettes: list[dict]) -> bytes:
                 draw.text((lx + 20, ly), _fit_text(draw, label, _font(11), 150), font=_font(11), fill=MUTED)
                 lx += 20 + min(150, draw.textlength(label, font=_font(11))) + 26
 
+        if watermark:
+            _apply_watermark(page, _watermark_tile(watermark))
         pages.append(page)
 
     out = io.BytesIO()
@@ -435,7 +459,7 @@ def _render_grid_png(stunt: dict, g: StandGeometry, colors: dict[int, dict], sca
 
 
 def build_zip(event: dict, stands: list[dict], palettes: list[dict],
-              stunts: list[dict], records: list[dict]) -> bytes:
+              stunts: list[dict], records: list[dict], watermark: str | None = None) -> bytes:
     colors = _color_map(palettes)
     geom_by_stand = {int(s["id"]): _geometry(s) for s in stands}
     buf = io.BytesIO()
@@ -444,6 +468,7 @@ def build_zip(event: dict, stands: list[dict], palettes: list[dict],
         "event": {"slug": event.get("slug"), "name": event["name"],
                   "event_date": str(event.get("event_date") or "")},
         "generated": str(date.today()),
+        "watermark": watermark or "-",
         "files": [],
         "colors": [
             {"id": cid, "code": c["code"], "name_th": c["name_th"], "hex": c["hex"]}
@@ -471,7 +496,8 @@ def build_zip(event: dict, stands: list[dict], palettes: list[dict],
         zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"))
         zf.writestr("README.txt", (
             f"Pixel Stand — {event['name']}\n"
-            f"สร้างเมื่อ {date.today().isoformat()}\n\n"
+            f"สร้างเมื่อ {date.today().isoformat()}\n"
+            f"ลายน้ำ: {watermark or '-'}\n\n"
             "stunts/*.png = ภาพกริดเต็มของแต่ละฉาก (ตามด้าน A/B)\n"
             "seats.csv   = ตารางรวมรายที่นั่ง (ด้าน, รหัสสีทุกช่อง, รหัสล็อกอิน)\n"
             "manifest.json = ลำดับฉาก + รายการสี\n"
