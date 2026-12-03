@@ -117,11 +117,11 @@ function savedAtText(ts: number | null): string {
       </li>
     </ol>
 
-    <!-- 📌 แถบเปิดโหมดโฟกัส — fixed แบบ PIRIvoice MainLayout สำหรับ viewer เต็มจอ / sticky เมื่อฝังใน admin shell -->
+    <!-- 📌 แถบเปิดโหมดโฟกัส — fixed แบบ PIRIvoice MainLayout สำหรับ viewer เต็มจอ / sticky เหนือ EventBottomNav เมื่อฝังใน EventWorkspace -->
     <div
       :class="
         embedded
-          ? 'sticky bottom-0 z-30 mt-4 rounded-card border border-line bg-surface/95 p-3 shadow-sm backdrop-blur'
+          ? 'sticky bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] z-30 mt-4 rounded-card border border-line bg-surface/95 p-3 shadow-sm backdrop-blur lg:bottom-4'
           : 'fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface px-4 pt-3 pb-safe'
       "
     >

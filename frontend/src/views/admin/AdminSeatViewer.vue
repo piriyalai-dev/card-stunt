@@ -1,38 +1,37 @@
 <script setup lang="ts">
 /**
- * 👁 ดูโพยรายที่นั่ง (admin / designer / staff)
+ * 👁 ดูโพยรายที่นั่งในงาน (admin / designer / staff)
  *
  * ใช้หน้าตาเดียวกับฝั่งเด็ก (CueList + FocusMode + PlateGrid)
- * แต่เลือก งาน / แสตน / แถว / หลัก ได้จาก dropdown เผื่อกรณีน้องเน็ตไม่ดี
+ * แต่เลือก แสตน / แถว / หลัก ได้จาก dropdown เผื่อกรณีน้องเน็ตไม่ดี
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import AppCard from '@/components/ui/AppCard.vue'
 import CueList from '@/components/viewer/CueList.vue'
 import FocusMode from '@/components/viewer/FocusMode.vue'
+import { useEventContext } from '@/composables/eventContext'
 import { errorMessage } from '@/lib/format'
 import { buildColOptions, buildRowOptions } from '@/lib/seatView'
-import * as eventsService from '@/services/events'
 import * as liveService from '@/services/live'
 import { fetchAdminSeatView } from '@/services/staffSeats'
 import * as standsService from '@/services/stands'
 import { useAuthStore } from '@/stores/auth'
-import type { EventOut, StandOut } from '@/types/domain'
+import type { StandOut } from '@/types/domain'
 import type { AdminSeatView, ViewerMeta } from '@/types/public'
 
 const route = useRoute()
 const authStore = useAuthStore()
+const ctx = useEventContext()
+const event = ctx?.event
 
-const events = ref<EventOut[]>([])
 const stands = ref<StandOut[]>([])
-const selectedEventId = ref<number | null>(null)
 const selectedStandId = ref<number | null>(null)
 const selectedRow = ref(0)
 const selectedCol = ref(0)
 const includeUnpublished = ref(false)
 
 const seat = ref<AdminSeatView | null>(null)
-const loadingEvents = ref(true)
 const loadingStands = ref(false)
 const loadingSeat = ref(false)
 const error = ref('')
@@ -48,6 +47,8 @@ const liveActive = ref(false)
 const liveConnected = ref(false)
 let liveTimer: number | null = null
 let seatSeq = 0
+
+const eventId = computed(() => event?.value?.id ?? null)
 
 const selectedStand = computed(
   () => stands.value.find((s) => s.id === selectedStandId.value) ?? null,
@@ -79,9 +80,9 @@ function stopLivePolling(): void {
 }
 
 async function pollLive(): Promise<void> {
-  if (!followLive.value || !canControlLive.value || !selectedEventId.value) return
+  if (!followLive.value || !canControlLive.value || !eventId.value) return
   try {
-    const state = await liveService.getLive(selectedEventId.value)
+    const state = await liveService.getLive(eventId.value)
     liveConnected.value = true
     liveStuntId.value = state.current_stunt_id
     liveActive.value = state.is_active
@@ -92,7 +93,7 @@ async function pollLive(): Promise<void> {
 
 function startLivePolling(): void {
   stopLivePolling()
-  if (!followLive.value || !canControlLive.value || !selectedEventId.value) return
+  if (!followLive.value || !canControlLive.value || !eventId.value) return
   void pollLive()
   liveTimer = window.setInterval(() => void pollLive(), 5000)
 }
@@ -117,36 +118,14 @@ watch(
   },
 )
 
-async function loadEvents(): Promise<void> {
-  loadingEvents.value = true
-  error.value = ''
-  try {
-    events.value = await eventsService.listEvents()
-    const queryEventId = parsePositiveId(route.query.eventId)
-    const matched = queryEventId
-      ? events.value.find((e) => e.id === queryEventId)
-      : undefined
-    const preferred =
-      matched ??
-      events.value.find((e) => e.status === 'active') ??
-      events.value[0] ??
-      null
-    selectedEventId.value = preferred?.id ?? null
-  } catch (e) {
-    error.value = errorMessage(e)
-  } finally {
-    loadingEvents.value = false
-  }
-}
-
-async function loadStands(eventId: number): Promise<void> {
+async function loadStands(id: number): Promise<void> {
   loadingStands.value = true
   error.value = ''
   stands.value = []
   selectedStandId.value = null
   seat.value = null
   try {
-    stands.value = await standsService.listStands(eventId)
+    stands.value = await standsService.listStands(id)
     const queryStandId = parsePositiveId(route.query.standId)
     const matched = queryStandId
       ? stands.value.find((s) => s.id === queryStandId)
@@ -163,7 +142,7 @@ async function loadStands(eventId: number): Promise<void> {
 }
 
 async function loadSeat(): Promise<void> {
-  if (!selectedEventId.value || !selectedStandId.value || !selectedStand.value) {
+  if (!eventId.value || !selectedStandId.value || !selectedStand.value) {
     seat.value = null
     return
   }
@@ -178,7 +157,7 @@ async function loadSeat(): Promise<void> {
   error.value = ''
   try {
     const data = await fetchAdminSeatView(
-      selectedEventId.value,
+      eventId.value,
       selectedStandId.value,
       r,
       c,
@@ -204,16 +183,20 @@ function closeFocus(): void {
   view.value = 'list'
 }
 
-watch(selectedEventId, (id) => {
-  view.value = 'list'
-  if (followLive.value) startLivePolling()
-  if (id) void loadStands(id)
-  else {
-    stands.value = []
-    selectedStandId.value = null
-    seat.value = null
-  }
-})
+watch(
+  eventId,
+  (id) => {
+    view.value = 'list'
+    if (followLive.value) startLivePolling()
+    if (id) void loadStands(id)
+    else {
+      stands.value = []
+      selectedStandId.value = null
+      seat.value = null
+    }
+  },
+  { immediate: true },
+)
 
 watch(selectedStandId, (id) => {
   view.value = 'list'
@@ -228,7 +211,9 @@ watch([selectedRow, selectedCol, includeUnpublished], () => {
 })
 
 onMounted(() => {
-  void loadEvents()
+  if (eventId.value && stands.value.length === 0 && !loadingStands.value) {
+    void loadStands(eventId.value)
+  }
 })
 
 onUnmounted(() => {
@@ -237,7 +222,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="mx-auto w-full max-w-3xl space-y-4">
+  <div v-if="event" class="space-y-4">
     <header>
       <h1 class="font-display text-title-l font-bold text-ink-1">ดูโพยรายที่นั่ง</h1>
       <p class="mt-0.5 text-caption text-ink-2">
@@ -245,24 +230,9 @@ onUnmounted(() => {
       </p>
     </header>
 
-    <!-- ตัวเลือก งาน / แสตน / แถว / หลัก -->
+    <!-- ตัวเลือก แสตน / แถว / หลัก -->
     <AppCard :padded="true">
-      <div class="grid gap-3 sm:grid-cols-2">
-        <label class="block">
-          <span class="mb-1 block text-caption font-semibold text-ink-2">งาน</span>
-          <select
-            v-model.number="selectedEventId"
-            aria-label="เลือกงาน"
-            class="field"
-            :disabled="loadingEvents || events.length === 0"
-          >
-            <option v-if="events.length === 0" :value="null">— ไม่มีงาน —</option>
-            <option v-for="ev in events" :key="ev.id" :value="ev.id">
-              {{ ev.name }}
-            </option>
-          </select>
-        </label>
-
+      <div class="grid gap-3 sm:grid-cols-3">
         <label class="block">
           <span class="mb-1 block text-caption font-semibold text-ink-2">แสตน</span>
           <select
@@ -318,7 +288,7 @@ onUnmounted(() => {
         </label>
 
         <button
-          v-if="canControlLive && selectedEventId"
+          v-if="canControlLive"
           type="button"
           class="flex min-h-11 items-center gap-2"
           :aria-pressed="followLive"
@@ -345,15 +315,13 @@ onUnmounted(() => {
       {{ error }}
     </p>
 
-    <div v-else-if="loadingEvents || loadingStands || (loadingSeat && !seat)" class="space-y-3">
+    <div v-else-if="loadingStands || (loadingSeat && !seat)" class="space-y-3">
       <div class="h-24 rounded-card border border-line bg-surface skeleton-shimmer" />
       <div class="h-40 rounded-card border border-line bg-surface skeleton-shimmer" />
     </div>
 
-    <AppCard v-else-if="!selectedEventId || !selectedStandId" :padded="true" class="text-center">
-      <p class="text-body text-ink-2">
-        {{ !selectedEventId ? 'ยังไม่มีงานในระบบ' : 'งานนี้ยังไม่มีแสตน — กรุณาตั้งค่าแสตนก่อน' }}
-      </p>
+    <AppCard v-else-if="!selectedStandId" :padded="true" class="text-center">
+      <p class="text-body text-ink-2">งานนี้ยังไม่มีแสตน — กรุณาตั้งค่าแสตนก่อน</p>
     </AppCard>
 
     <AppCard v-else-if="seat?.is_blocked" :padded="true" class="text-center">

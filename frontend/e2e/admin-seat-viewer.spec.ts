@@ -1,9 +1,14 @@
 import { expect, test } from '@playwright/test'
 import { mockAdminSeatViewerApi } from './fixtures'
 
-test('admin/staff: เลือกแถวและหลักจาก dropdown → ดูโพยเหมือนฝั่งเด็ก → เปิดโหมดโฟกัส', async ({ page }) => {
+test('event workspace: กดเมนูดูโพยในงาน → เลือกแถวและหลัก → เปิดโหมดโฟกัส', async ({ page }) => {
   await mockAdminSeatViewerApi(page)
-  await page.goto('/admin/seat-viewer')
+  await page.goto('/admin/events/1')
+
+  // คลิกเมนูในงาน (desktop sidebar หรือ mobile bottom nav)
+  const navLink = page.getByRole('link', { name: /ดูโพย/ }).filter({ visible: true }).first()
+  await navLink.click()
+  await expect(page).toHaveURL(/\/admin\/events\/1\/seat-viewer$/)
 
   // ค่าเริ่มต้น แถว A · ที่นั่ง 1
   await expect(page.getByRole('heading', { name: 'แถว A · ที่นั่ง 1' })).toBeVisible()
@@ -27,12 +32,30 @@ test('admin/staff: เลือกแถวและหลักจาก dropdo
   await expect(page.getByTestId('focus-code')).toHaveText('ด้าน B')
 })
 
-test('admin/staff: เลือกช่องปิด → แสดงแจ้งเตือนช่องปิด', async ({ page }) => {
+test('event workspace: เลือกช่องปิด → แสดงแจ้งเตือนช่องปิด', async ({ page }) => {
   await mockAdminSeatViewerApi(page)
-  await page.goto('/admin/seat-viewer')
+  await page.goto('/admin/events/1/seat-viewer')
 
   await page.getByLabel('เลือกแถว').selectOption('0')
   await page.getByLabel('เลือกหลัก').selectOption('2')
 
   await expect(page.getByRole('heading', { name: /แถว A · ที่นั่ง 3 \(ช่องปิด\)/ })).toBeVisible()
+})
+
+test.describe('mobile bottom nav', () => {
+  test.use({ viewport: { width: 390, height: 844 } })
+
+  test('มือถือ: แถบล่างมีปุ่มดูโพยและกดเข้าดูได้โดยไม่ทับปุ่มเปิดโหมดโฟกัส', async ({ page }) => {
+    await mockAdminSeatViewerApi(page)
+    await page.goto('/admin/events/1')
+
+    await page.getByRole('navigation', { name: 'เมนูงาน' }).getByRole('link', { name: 'ดูโพย' }).click()
+    await expect(page).toHaveURL(/\/admin\/events\/1\/seat-viewer$/)
+    await expect(page.getByRole('heading', { name: 'แถว A · ที่นั่ง 1' })).toBeVisible()
+
+    const focusBtn = page.getByRole('button', { name: 'เปิดโหมดโฟกัส' })
+    await expect(focusBtn).toBeVisible()
+    await focusBtn.click()
+    await expect(page.getByTestId('focus-code')).toHaveText('ด้าน A')
+  })
 })

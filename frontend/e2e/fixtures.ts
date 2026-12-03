@@ -355,7 +355,10 @@ export async function mockAdminSeatViewerApi(page: Page): Promise<void> {
     }
     if (method === 'GET' && path === '/api/v1/auth/me') return fulfillJson(route, authUser)
     if (method === 'GET' && path === '/api/v1/events') return fulfillJson(route, [eventAdmin])
+    if (method === 'GET' && path === '/api/v1/events/1') return fulfillJson(route, eventAdmin)
     if (method === 'GET' && path === '/api/v1/events/1/stands') return fulfillJson(route, [standAdmin])
+    if (method === 'GET' && path === '/api/v1/events/1/palettes') return fulfillJson(route, [])
+    if (method === 'GET' && path === '/api/v1/events/1/stunts') return fulfillJson(route, stuntsAdmin)
     if (method === 'GET' && path === '/api/v1/events/1/live') return fulfillJson(route, liveState(101))
 
     const seatMatch = path.match(/^\/api\/v1\/events\/1\/stands\/11\/seats\/(\d+)\/(\d+)\/viewer$/)
