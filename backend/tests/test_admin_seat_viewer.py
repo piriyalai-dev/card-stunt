@@ -187,3 +187,30 @@ async def test_admin_seat_viewer_missing_event_or_stand_404(client, admin, event
         headers=_auth(admin["token"]),
     )
     assert r_event.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_admin_seat_viewer_empty_grid_plate_none(
+    client, admin, staff, event_with_palettes, stand_row
+):
+    """ฉากที่ยังไม่เคยวาด grid (grid_data ว่าง/NULL) → plate=None ต้องไม่ 500 ResponseValidationError."""
+    event_id = event_with_palettes["id"]
+    stand_id = stand_row["id"]
+    headers = _auth(admin["token"])
+
+    s = client.post(
+        f"/api/v1/events/{event_id}/stunts",
+        json={"code": "EMPTY1", "title": "ฉากยังไม่วาด", "side": "A", "stand_id": stand_id},
+        headers=headers,
+    )
+    assert s.status_code == 200, s.text
+    assert client.post(f"/api/v1/events/{event_id}/publish", headers=headers).status_code == 200
+
+    r = client.get(
+        f"/api/v1/events/{event_id}/stands/{stand_id}/seats/0/0/viewer",
+        headers=_auth(staff["token"]),
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert len(body["stunts"]) == 1
+    assert body["stunts"][0]["plate"] is None

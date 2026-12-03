@@ -3349,3 +3349,9 @@
 - **Correct Pattern/Solution:** healthcheck ใช้ `http://127.0.0.1/` (IPv4 ตรงๆ) · หรือ nginx
   `listen [::]:80;` · debug ด้วย `docker exec <c> sh -c 'getent hosts localhost; wget -q -O /dev/null http://127.0.0.1/'`
 - **Date Added:** 2026-11-28
+
+### 🛠️ FastAPI `ResponseValidationError` บนฟิลด์ nullable โผล่หน้าเว็บเป็น `Network Error`
+- **Context/Problem:** `GET /api/v1/events/.../viewer` ตอบ 500 บน staging เมื่อฉากยังไม่มี `grid_data` (`plate=None`) และหน้าเว็บ Axios แสดง `"ไม่สามารถเชื่อมต่อกับ Backend ได้: Network Error"` ทั้งที่ `/health` ปกติ
+- **Root Cause:** (1) `PublicSeatStunt.plate` ประกาศเป็น `List[...] = []` แทน `Optional[List[...]] = None` แต่ `viewer_service._build_seat` คืน `None` เมื่อ `grid_data` ว่าง; (2) Starlette `ServerErrorMiddleware` ครอบอยู่นอก `CORSMiddleware` ⇒ 500 จาก `ResponseValidationError` ไม่มี header `Access-Control-Allow-Origin` เบราว์เซอร์เลยบล็อก CORS แล้ว Axios เห็นเป็น `Network Error`
+- **Correct Pattern/Solution:** ตรวจ `response_model` ให้ตรงกับค่า `None` ที่ service คืนได้จริงทุกฟิลด์ (เช่น `plate: Optional[List[List[Optional[int]]]] = None`) และเขียนเทสต์กรณี `grid_data` ว่าง/NULL ด้วย
+- **Date Added:** 2026-12-03
