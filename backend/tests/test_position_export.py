@@ -66,12 +66,18 @@ async def test_export_positions_xlsx(admin, client, db_pool, event_row, stand_ro
     )
     assert res.status_code == 201, res.text
 
-    # 1001 ขึ้นนั่ง A1
+    # seat_label ที่เก็บไว้เป็นค่ารูปแบบเก่า/ค้าง — export ต้องคำนวณ %c%d เอง
     async with db_pool.acquire() as conn:
         await conn.execute(
             "INSERT INTO seat_rosters (event_id, stand_id, row_index, col_index, row_label,"
             " seat_label, student_code, student_name, pirivoice_user_id, classroom)"
-            " VALUES ($1,$2,0,0,'A','A1','1001','สมชาย ใจดี',1001,'ม.4/1')",
+            " VALUES ($1,$2,0,0,'A','1A','1001','สมชาย ใจดี',1001,'ม.4/1')",
+            event_id, stand_row["id"],
+        )
+        await conn.execute(
+            "INSERT INTO seat_rosters (event_id, stand_id, row_index, col_index, row_label,"
+            " seat_label, student_code, student_name, pirivoice_user_id, classroom)"
+            " VALUES ($1,$2,1,12,'B','X99','1002','สมหญิง รักเรียน',1002,'ม.4/1')",
             event_id, stand_row["id"],
         )
 
@@ -117,8 +123,8 @@ async def test_export_positions_xlsx(admin, client, db_pool, event_row, stand_ro
     values = {summary.cell(row=r, column=1).value: summary.cell(row=r, column=2).value
               for r in range(1, summary.max_row + 1)}
     assert values["จำนวนนักเรียน"] == 2
-    assert values["ขึ้นนั่ง"] == 1
-    assert values["ไม่ขึ้นนั่ง"] == 1
+    assert values["ขึ้นนั่ง"] == 2
+    assert values["ไม่ขึ้นนั่ง"] == 0
     assert values["ยังไม่ระบุฝ่าย"] == 1
     assert values["ฝ่ายดนตรี"] == 1
     assert values["สำรอง"] == 0
@@ -140,8 +146,8 @@ async def test_export_positions_xlsx(admin, client, db_pool, event_row, stand_ro
 
     row2 = [room.cell(row=3, column=c).value for c in range(1, len(fields) + 1)]
     assert row2[0] == 2
-    assert row2[3] in (None, "")
-    assert row2[4] == "—"
+    assert row2[3] == "B13"  # row 1 col 12 → %c%d (ไม่ใช่ seat_label เดิม 'X99')
+    assert row2[4] == "✓"
     assert row2[5] == "—"
     assert row2[6] in (None, "")
 

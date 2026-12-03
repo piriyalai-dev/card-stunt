@@ -8,6 +8,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import asyncpg
+from openpyxl.utils import get_column_letter
 
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.logger import AuditLogger
@@ -619,7 +620,7 @@ async def export_positions(
                 event_id,
             )
             seated_rows = await conn.fetch(
-                "SELECT pirivoice_user_id, student_code, seat_label"
+                "SELECT pirivoice_user_id, student_code, row_index, col_index"
                 " FROM seat_rosters WHERE event_id = $1 AND deleted_at IS NULL",
                 event_id,
             )
@@ -634,7 +635,9 @@ async def export_positions(
     seated_by_user: dict[int, str] = {}
     seated_by_code: dict[str, str] = {}
     for r in seated_rows:
-        label = r["seat_label"] or "✓"
+        # รูปแบบ %c%d คงที่ (A1, A2, B1, B13) — คำนวณจาก row/col ไม่ใช้ seat_label เดิม
+        # ที่อาจค้างจาก import/การเปลี่ยนแกนป้ายในอดีต
+        label = f"{get_column_letter(int(r['row_index']) + 1)}{int(r['col_index']) + 1}"
         if r["pirivoice_user_id"] is not None:
             seated_by_user[int(r["pirivoice_user_id"])] = label
         if r["student_code"]:
