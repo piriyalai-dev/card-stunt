@@ -78,6 +78,34 @@ async def test_sso_does_not_downgrade_designer(client, monkeypatch, db_pool):
 
 
 @pytest.mark.asyncio
+async def test_sso_revives_soft_deleted_user_as_student(client, monkeypatch, db_pool):
+    # staff เดิมถูก soft-delete — row ยังกิน unique username/pirivoice_user_id
+    # SSO login ต้อง revive row เดิม (role ใหม่ = student) ไม่ INSERT ซ้ำ → ไม่ 500
+    async with db_pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO users (username, display_name, role, pirivoice_user_id, deleted_at)"
+            " VALUES ('pv_user','Old Staff','staff',1001, NOW())"
+        )
+    _mock_exchange(monkeypatch, _identity(pirivoice_user_id=1001))
+    res = client.post("/api/v1/auth/sso/exchange", json={"ticket": "t3-revive"})
+    assert res.status_code == 200, res.text
+    assert res.json()["user"]["role"] == "student"
+
+    async with db_pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT id, role, deleted_at, token_version FROM users"
+            " WHERE pirivoice_user_id = 1001"
+        )
+        assert row["deleted_at"] is None
+        assert row["role"] == "student"
+        assert row["token_version"] == 1  # bump เพื่อ revoke session เก่า
+        count = await conn.fetchval(
+            "SELECT COUNT(*) FROM users WHERE pirivoice_user_id = 1001"
+        )
+        assert count == 1
+
+
+@pytest.mark.asyncio
 async def test_provision_from_pirivoice(client, monkeypatch, admin):
     _mock_get_user(monkeypatch, _identity(pirivoice_user_id=2002, class_role="admin"))
     res = client.post("/api/v1/users/from-pirivoice",
