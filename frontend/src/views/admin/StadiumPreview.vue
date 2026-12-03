@@ -198,6 +198,7 @@ function handleBoardClick(info: {
 }) {
   const currentStand = stand.value
   if (!currentStand) return
+  if (!Number.isInteger(info.row) || !Number.isInteger(info.col)) return
 
   const label =
     info.rowLabel && info.colLabel

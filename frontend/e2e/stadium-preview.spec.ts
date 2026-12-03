@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import type { Frame } from '@playwright/test'
 import { mockAdminApi } from './fixtures'
 
 // 3D iframe ใช้ main thread ร่วมกัน — เผื่อเวลาให้ scene สร้างเสร็จใน headless
@@ -49,6 +50,42 @@ test.describe('desktop', () => {
     // actionability ของ Playwright อาจค้าง จึง dispatch click ตรงที่ element
     await students.dispatchEvent('click')
     await expect(students).toHaveAttribute('aria-checked', 'false')
+  })
+
+  test('คลิกป้าย 3D แล้วเห็นหลัก/แถวและป้าย 5×5', async ({ page }) => {
+    await mockAdminApi(page)
+    await page.goto('/admin/events/1/stadium')
+
+    const iframe = page.locator('iframe[title="พรีวิว 3D"]')
+    await iframe.waitFor()
+    const frame = page.frames().find((f) => f.url().includes('stadium-viewer.html'))
+    expect(frame).toBeTruthy()
+    const viewer = frame as Frame
+
+    await viewer.waitForFunction(
+      () =>
+        Boolean(
+          (
+            window as unknown as {
+              Stand3D?: { getState(): { atlas: { A: boolean } } }
+            }
+          ).Stand3D?.getState().atlas.A,
+        ),
+      undefined,
+      { timeout: 30_000 },
+    )
+
+    const position = await viewer.evaluate(() =>
+      (
+        window as unknown as {
+          Stand3D: {
+            projectBoard(col: number, row: number): { x: number; y: number }
+          }
+        }
+      ).Stand3D.projectBoard(1, 1),
+    )
+    await viewer.locator('canvas').click({ position })
+    await expect(page.getByText('หลัก 2 · แถว B')).toBeVisible()
   })
 
   test('deep link ?stunt=102 เลือกฉากด้าน B ให้ทันที', async ({ page }) => {

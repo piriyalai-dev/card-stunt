@@ -157,6 +157,11 @@
     let scene, camera, renderer, controls, sunLight;
     let boards = [];
     let boardHitMeshes = [];
+    let boardStaticInst = null;
+    let boardFacesA = null;
+    let boardFacesB = null;
+    const boardDummy = new THREE.Object3D();
+    const BOARD_FACE_GAP = 0.03;
     let chairsGroup, studentsGroup, boardsRootGroup, backdropsGroup, step5HighlightGroup, tunnelGuideGroup;
     let highlightBox;
     let defaultLeftLogoTex, defaultRightLogoTex;
@@ -253,6 +258,66 @@
     function reportError(code, message) {
       postToParent('STADIUM_ERROR', { code, message });
       showError(message);
+    }
+
+    /**
+     * ให้ material อ่าน UV ของป้ายจาก instanced attribute `instanceUv`
+     * (u0, v0, u1, v1) แทนการสร้าง geometry แยก 297 ชิ้น
+     */
+    function patchInstanceUv(material) {
+      material.onBeforeCompile = (shader) => {
+        shader.vertexShader = `attribute vec4 instanceUv;\n${shader.vertexShader}`;
+        shader.vertexShader = shader.vertexShader.replace(
+          '#include <uv_vertex>',
+          `#include <uv_vertex>
+          vMapUv = vec2(
+            mix(instanceUv.x, instanceUv.z, uv.x),
+            mix(instanceUv.y, instanceUv.w, uv.y)
+          );`,
+        );
+      };
+      material.customProgramCacheKey = () => 'stadium-instance-uv';
+      return material;
+    }
+
+    /** อัปเดตเมทริกซ์ของป้าย index (Frame/Pole, หน้า A, หน้า B) */
+    function setBoardAngle(index, angle) {
+      const board = boards[index];
+      if (!board || !boardStaticInst) return;
+      board.angle = angle;
+
+      boardDummy.position.set(board.x, board.y, board.z);
+      boardDummy.rotation.set(0, angle, 0);
+      boardDummy.updateMatrix();
+      boardStaticInst.setMatrixAt(index, boardDummy.matrix);
+
+      const sin = Math.sin(angle);
+      const cos = Math.cos(angle);
+
+      boardDummy.position.set(
+        board.x + sin * BOARD_FACE_GAP,
+        board.y,
+        board.z + cos * BOARD_FACE_GAP,
+      );
+      boardDummy.rotation.set(0, angle, 0);
+      boardDummy.updateMatrix();
+      boardFacesA.setMatrixAt(index, boardDummy.matrix);
+
+      boardDummy.position.set(
+        board.x - sin * BOARD_FACE_GAP,
+        board.y,
+        board.z - cos * BOARD_FACE_GAP,
+      );
+      boardDummy.rotation.set(0, angle + Math.PI, 0);
+      boardDummy.updateMatrix();
+      boardFacesB.setMatrixAt(index, boardDummy.matrix);
+    }
+
+    function flushBoardMatrices() {
+      if (!boardStaticInst) return;
+      boardStaticInst.instanceMatrix.needsUpdate = true;
+      boardFacesA.instanceMatrix.needsUpdate = true;
+      boardFacesB.instanceMatrix.needsUpdate = true;
     }
 
     /** เติม vertex color ให้ geometry (ใช้รวม pole + bands + frame เป็นชิ้นเดียว) */
@@ -798,9 +863,9 @@
 
       renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
       renderer.setSize(width, height);
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
       renderer.shadowMap.enabled = true;
-      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.shadowMap.type = THREE.PCFShadowMap;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 1.05;
       renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -833,8 +898,8 @@
       sunLight = new THREE.DirectionalLight('#fffbeb', 1.35);
       sunLight.position.set(40, 54, 42);
       sunLight.castShadow = true;
-      sunLight.shadow.mapSize.width = 2048;
-      sunLight.shadow.mapSize.height = 2048;
+      sunLight.shadow.mapSize.width = 1024;
+      sunLight.shadow.mapSize.height = 1024;
       sunLight.shadow.camera.near = 5;
       sunLight.shadow.camera.far = 190;
       const shadowBound = Math.max(64, TOTAL_STAND_W * 0.65);
@@ -845,17 +910,21 @@
       sunLight.shadow.bias = -0.0004;
       scene.add(sunLight);
 
+      // mipmap + anisotropy กันอาการพิกเซลขาวกระพริบตอนซูมออก
+      const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
       textureA = new THREE.CanvasTexture(canvasA);
       textureA.colorSpace = THREE.SRGBColorSpace;
-      textureA.minFilter = THREE.LinearFilter;
+      textureA.minFilter = THREE.LinearMipmapLinearFilter;
       textureA.magFilter = THREE.NearestFilter;
-      textureA.generateMipmaps = false;
+      textureA.generateMipmaps = true;
+      textureA.anisotropy = maxAnisotropy;
 
       textureB = new THREE.CanvasTexture(canvasB);
       textureB.colorSpace = THREE.SRGBColorSpace;
-      textureB.minFilter = THREE.LinearFilter;
+      textureB.minFilter = THREE.LinearMipmapLinearFilter;
       textureB.magFilter = THREE.NearestFilter;
-      textureB.generateMipmaps = false;
+      textureB.generateMipmaps = true;
+      textureB.anisotropy = maxAnisotropy;
 
       defaultLeftLogoTex = createPiriyalaiLogoTexture();
       defaultRightLogoTex = createNareeratLogoTexture();
@@ -1303,31 +1372,38 @@
       const trussCols = isWing ? 5 : 8;
       const trussDepth = 2.2;
       const topH = topTierY + boardH - 0.45;
+
+      // รวมเสา/ค้ำ/คานของ truss เป็น geometry เดียว (1 draw call แทน ~52)
+      const trussGeos = [];
+      const addTrussCylinder = (radius, height, x, y, z, rotX = 0, rotZ = 0) => {
+        const geo = new THREE.CylinderGeometry(radius, radius, height, rotX || rotZ ? 6 : 8);
+        if (rotX) geo.rotateX(rotX);
+        if (rotZ) geo.rotateZ(rotZ);
+        geo.translate(x, y, z);
+        trussGeos.push(geo);
+      };
+
       for (let i = 0; i < trussCols; i++) {
         const x = zone.xStart + 0.5 + (i / (trussCols - 1)) * (boardW - 1.0);
-        const pFront = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, topH, 8), steelMat);
-        pFront.position.set(x, topH / 2, backZ - 0.18);
-        bGroup.add(pFront);
-
-        const pBack = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, topH, 8), steelMat);
-        pBack.position.set(x, topH / 2, backZ - trussDepth);
-        bGroup.add(pBack);
+        addTrussCylinder(0.05, topH, x, topH / 2, backZ - 0.18);
+        addTrussCylinder(0.05, topH, x, topH / 2, backZ - trussDepth);
 
         for (let l = 1; l <= 4; l++) {
           const y = (l / 4) * topH;
-          const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, trussDepth, 6), steelMat);
-          strut.rotation.x = Math.PI / 2;
-          strut.position.set(x, y, backZ - trussDepth / 2 - 0.09);
-          bGroup.add(strut);
+          addTrussCylinder(0.028, trussDepth, x, y, backZ - trussDepth / 2 - 0.09, Math.PI / 2);
         }
       }
       for (let l = 1; l <= 4; l++) {
         const y = (l / 4) * topH;
-        const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, boardW - 0.9, 8), steelMat);
-        beam.rotation.z = Math.PI / 2;
-        beam.position.set(zone.xCenter, y, backZ - trussDepth);
-        bGroup.add(beam);
+        addTrussCylinder(0.038, boardW - 0.9, zone.xCenter, y, backZ - trussDepth, 0, Math.PI / 2);
       }
+
+      const trussGeo = mergeGeometries(trussGeos, false);
+      if (trussGeo) {
+        const trussMesh = new THREE.Mesh(trussGeo, steelMat);
+        bGroup.add(trussMesh);
+      }
+      for (const geo of trussGeos) geo.dispose();
 
       backdropsGroup.add(bGroup);
     }
@@ -1357,8 +1433,15 @@
       const armRInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.035, 0.032, 0.38, 6), shirtMat, count);
 
       boardsRootGroup = new THREE.Group();
-      const matA = new THREE.MeshStandardMaterial({ map: textureA, roughness: 0.55 });
-      const matB = new THREE.MeshStandardMaterial({ map: textureB, roughness: 0.55 });
+      const matA = patchInstanceUv(
+        new THREE.MeshStandardMaterial({ map: textureA, roughness: 0.55 }),
+      );
+      const matB = patchInstanceUv(
+        new THREE.MeshStandardMaterial({ map: textureB, roughness: 0.55 }),
+      );
+      const faceGeo = new THREE.PlaneGeometry(BOARD_W, BOARD_H);
+      const instanceUvs = new Float32Array(count * 4);
+      faceGeo.setAttribute('instanceUv', new THREE.InstancedBufferAttribute(instanceUvs, 4));
 
       // รวม pole + band A/B + frame เป็น geometry เดียว (vertex colors)
       // → 3 draw calls ต่อป้าย (frame+pole+bands / หน้า A / หน้า B) แทน 6
@@ -1375,8 +1458,26 @@
       paintGeometry(bandGeoB, '#dc2626');
       paintGeometry(frameGeo, '#ffffff');
       const staticBoardGeo = mergeGeometries([poleGeo, bandGeoA, bandGeoB, frameGeo], false);
-      const staticBoardMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4 });
+      const staticBoardMat = new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.4,
+        // กรอบขาวอยู่หลังหน้าแผ่นเล็กน้อย — กัน z-fighting ตอนซูมออก
+        polygonOffset: true,
+        polygonOffsetFactor: 1,
+        polygonOffsetUnits: 1,
+      });
       for (const geo of [poleGeo, bandGeoA, bandGeoB, frameGeo]) geo.dispose();
+
+      // ป้ายทั้งสนาม = 3 draw calls (โครง/โพล/แถบ, หน้า A, หน้า B)
+      boardStaticInst = new THREE.InstancedMesh(staticBoardGeo, staticBoardMat, count);
+      boardFacesA = new THREE.InstancedMesh(faceGeo, matA, count);
+      boardFacesB = new THREE.InstancedMesh(faceGeo, matB, count);
+      for (const mesh of [boardStaticInst, boardFacesA, boardFacesB]) {
+        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        mesh.frustumCulled = false;
+      }
+      boardsRootGroup.add(boardStaticInst, boardFacesA, boardFacesB);
+      boardHitMeshes.push(boardFacesA, boardFacesB);
 
       const row5PosMode = arch.row5SeatPosition || 'back';
       let idx = 0;
@@ -1434,10 +1535,6 @@
 
           const boardCenterY = tierY + 0.88;
           const boardZ = seatBaseZ + 0.24;
-          const bGroup = new THREE.Group();
-          bGroup.position.set(x, boardCenterY, boardZ);
-
-          bGroup.add(new THREE.Mesh(staticBoardGeo, staticBoardMat));
 
           // Physical board (col c, row r) -> grid block, accounting for the
           // stand's row/column direction. r = 0 is the bottom tier.
@@ -1448,40 +1545,27 @@
           const v1 = 1 - gridRow / ROWS;
           const v0 = 1 - (gridRow + 1) / ROWS;
 
-          const geoA = new THREE.PlaneGeometry(BOARD_W, BOARD_H);
-          geoA.attributes.uv.setXY(0, u0, v1);
-          geoA.attributes.uv.setXY(1, u1, v1);
-          geoA.attributes.uv.setXY(2, u0, v0);
-          geoA.attributes.uv.setXY(3, u1, v0);
-          const meshA = new THREE.Mesh(geoA, matA);
-          meshA.position.z = 0.01;
-          meshA.userData = { col: c, row: r, side: 'A' };
-          bGroup.add(meshA);
+          instanceUvs[idx * 4] = u0;
+          instanceUvs[idx * 4 + 1] = v0;
+          instanceUvs[idx * 4 + 2] = u1;
+          instanceUvs[idx * 4 + 3] = v1;
 
-          const geoB = new THREE.PlaneGeometry(BOARD_W, BOARD_H);
-          geoB.attributes.uv.setXY(0, u0, v1);
-          geoB.attributes.uv.setXY(1, u1, v1);
-          geoB.attributes.uv.setXY(2, u0, v0);
-          geoB.attributes.uv.setXY(3, u1, v0);
-          const meshB = new THREE.Mesh(geoB, matB);
-          meshB.position.z = -0.01;
-          meshB.rotation.y = Math.PI;
-          meshB.userData = { col: c, row: r, side: 'B' };
-          bGroup.add(meshB);
-
-          boardsRootGroup.add(bGroup);
           boards.push({
-            group: bGroup,
             col: c,
             row: r,
+            x,
+            y: boardCenterY,
+            z: boardZ,
+            angle: 0,
             worldPos: new THREE.Vector3(x, boardCenterY, boardZ),
           });
-          boardHitMeshes.push(meshA, meshB);
+          setBoardAngle(idx, 0);
 
           idx++;
         }
       }
 
+      flushBoardMatrices();
       chairsGroup.add(seatInst, backInst, legInst);
       studentsGroup.add(torsoInst, headInst, hairInst, legsInst, armLInst, armRInst);
       scene.add(chairsGroup, studentsGroup, boardsRootGroup);
@@ -1556,7 +1640,7 @@
         const found = boards.find((b) => b.col === hb.col && b.row === hb.row);
         if (found) {
           highlightBox.position.copy(found.worldPos);
-          highlightBox.rotation.copy(found.group.rotation);
+          highlightBox.rotation.set(0, found.angle, 0);
           highlightBox.visible = true;
           needsRender = true;
           return;
@@ -1620,14 +1704,20 @@
         raycaster.setFromCamera(pointer, camera);
         const hits = raycaster.intersectObjects(boardHitMeshes, false);
         if (hits.length > 0) {
-          const { col, row, side } = hits[0].object.userData;
-          visual.highlightBoard = { col, row };
+          const hit = hits[0];
+          const index = hit.instanceId;
+          const board = typeof index === 'number' ? boards[index] : null;
+          if (!board) return;
+          const side = hit.object === boardFacesA ? 'A' : 'B';
+          const labels = seatLabel(board.row, board.col);
+          visual.highlightBoard = { col: board.col, row: board.row };
           applyHighlight();
           postToParent('STAND_BOARD_CLICK', {
-            row,
-            col,
-            side: side || (visual.angleDeg >= 90 ? 'B' : 'A'),
-            ...seatLabel(row, col),
+            row: board.row,
+            col: board.col,
+            side,
+            rowLabel: labels.row,
+            colLabel: labels.col,
           });
         }
       });
@@ -1730,33 +1820,41 @@
       needsRender = false;
 
       const lerpFactor = Math.min(1, dt * 8);
+      let boardAnglesChanged = false;
       if (visual.mode === 'wave') {
         waveTime += dt * Number(visual.waveSpeed || 2.2);
         for (let i = 0; i < boards.length; i++) {
           const b = boards[i];
-          b.group.rotation.y = ((Math.sin(waveTime - b.col * 0.14 - b.row * 0.0) + 1) * 0.5) * Math.PI;
+          setBoardAngle(
+            i,
+            ((Math.sin(waveTime - b.col * 0.14 - b.row * 0.0) + 1) * 0.5) * Math.PI,
+          );
         }
         changed = true;
+        boardAnglesChanged = true;
       } else {
         const targetRad = THREE.MathUtils.degToRad(Number(visual.angleDeg || 0));
         for (let i = 0; i < boards.length; i++) {
           const board = boards[i];
-          const current = board.group.rotation.y;
+          const current = board.angle;
           const diff = targetRad - current;
           if (Math.abs(diff) > 0.0008) {
-            board.group.rotation.y = current + diff * lerpFactor;
+            setBoardAngle(i, current + diff * lerpFactor);
             changed = true;
+            boardAnglesChanged = true;
           } else if (current !== targetRad) {
-            board.group.rotation.y = targetRad;
+            setBoardAngle(i, targetRad);
             changed = true;
+            boardAnglesChanged = true;
           }
         }
       }
+      if (boardAnglesChanged) flushBoardMatrices();
 
       if (highlightBox && highlightBox.visible && visual.highlightBoard) {
         const hb = visual.highlightBoard;
         const found = boards.find((b) => b.col === hb.col && b.row === hb.row);
-        if (found) highlightBox.rotation.y = found.group.rotation.y;
+        if (found) highlightBox.rotation.y = found.angle;
       }
 
       // คบเพลิง ~10fps พอ — ลดภาระโดยไม่เสียบรรยากาศ
@@ -1907,6 +2005,19 @@
       loadGrid: (side, gridPayload) => setAtlas(side, atlasFromGrid(gridPayload)),
       applyVisual,
       camera: (preset) => goToPreset(preset, true),
+      projectBoard: (col, row, side = 'A') => {
+        const board = boards.find((b) => b.col === col && b.row === row);
+        if (!board) return null;
+        const point = board.worldPos.clone();
+        const offset = side === 'B' ? -BOARD_FACE_GAP : BOARD_FACE_GAP;
+        point.x += Math.sin(board.angle) * offset;
+        point.z += Math.cos(board.angle) * offset;
+        point.project(camera);
+        return {
+          x: (point.x * 0.5 + 0.5) * renderer.domElement.clientWidth,
+          y: (-point.y * 0.5 + 0.5) * renderer.domElement.clientHeight,
+        };
+      },
       getState: () => ({
         arch,
         visual,
