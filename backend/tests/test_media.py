@@ -89,3 +89,56 @@ def test_signed_url_rejects_tampering_and_expiry():
 async def test_media_route_rejects_bad_signature(client, event_row):
     r = client.get("/api/v1/media/stunts/1/none.png?exp=9999999999&sig=bad")
     assert r.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_stunt_pixel_preview_renders_grid_and_rejects_bad_sig(
+    client, admin, event_with_palettes, stand_row, palette_row
+):
+    sid = _stunt(client, admin, event_with_palettes, stand_row)
+    headers = {"Authorization": f"Bearer {admin['token']}"}
+
+    # 1. ฉากที่ยังไม่เคยบันทึก grid → has_grid=False, preview_url=None
+    initial = client.get(f"/api/v1/stunts/{sid}", headers=headers).json()
+    assert initial["has_grid"] is False
+    assert initial["preview_url"] is None
+
+    # 2. บันทึก grid ว่าง (None ทั้งหมด) → preview endpoint ตอบ 404
+    size = stand_row["grid_width"] * stand_row["grid_height"]
+    client.put(f"/api/v1/stunts/{sid}/grid", json={"grid_data": [None] * size}, headers=headers)
+    blank_url = media.signed_stunt_preview_url(sid, "blank")
+    assert client.get(blank_url).status_code == 404
+
+    # 3. วาดสีแดง (#B91C1C) ลงจุด (0,0) → ได้ PNG ภาพพิกเซลจริง
+    color_id = palette_row["colors"][0]["id"]
+    grid = [None] * size
+    grid[0] = color_id
+    saved = client.put(f"/api/v1/stunts/{sid}/grid", json={"grid_data": grid}, headers=headers)
+    assert saved.status_code == 200, saved.text
+    stunt_data = saved.json()
+    assert stunt_data["has_grid"] is True
+    assert stunt_data["preview_url"]
+
+    img_resp = client.get(stunt_data["preview_url"])
+    assert img_resp.status_code == 200
+    assert img_resp.headers["content-type"] == "image/png"
+    decoded = Image.open(io.BytesIO(img_resp.content))
+    assert decoded.getpixel((0, 0))[:3] == (185, 28, 28)
+
+    # 4. แก้สี hex ใน palette → version ใน preview_url เปลี่ยนและภาพเปลี่ยนสีตาม
+    patch_color = client.patch(
+        f"/api/v1/palettes/{palette_row['id']}/colors/{color_id}",
+        json={"hex": "#1D4ED8"},
+        headers=headers,
+    )
+    assert patch_color.status_code == 200, patch_color.text
+    listed = client.get(f"/api/v1/events/{event_with_palettes['id']}/stunts", headers=headers).json()
+    next_preview_url = listed[0]["preview_url"]
+    assert next_preview_url != stunt_data["preview_url"]
+    updated_img = Image.open(io.BytesIO(client.get(next_preview_url).content))
+    assert updated_img.getpixel((0, 0))[:3] == (29, 78, 216)
+
+    # 5. signature ปลอม / หมดอายุ → 403
+    assert client.get(f"/api/v1/stunts/{sid}/preview?exp=9999999999&sig=bad").status_code == 403
+    expired_url = media.signed_stunt_preview_url(sid, "old", ttl=-5)
+    assert client.get(expired_url).status_code == 403

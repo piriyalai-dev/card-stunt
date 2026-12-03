@@ -114,10 +114,20 @@ def _safe_path_from_rel(rel_path: str) -> str:
 # ที่ต้อง auth ภาพจะโหลดไม่ขึ้นในเบราว์เซอร์ · การแนบ JWT ไปใน query ก็เสี่ยงหลุดใน log
 # ⇒ ใช้โทเคนสั้นที่ลงนามด้วย SECRET_KEY และผูกกับ path + เวลาหมดอายุ
 
-def _signature(rel_path: str, expires_at: int) -> str:
-    msg = f"{rel_path}\n{expires_at}".encode()
+def _signature(subject: str, expires_at: int) -> str:
+    msg = f"{subject}\n{expires_at}".encode()
     digest = hmac.new(settings.SECRET_KEY.encode(), msg, hashlib.sha256).digest()
     return base64.urlsafe_b64encode(digest).decode().rstrip("=")
+
+
+def _verify_sig(subject: str, expires_at: int, sig: str) -> None:
+    if not subject or not sig:
+        raise ValidationError("ลิงก์ไฟล์ไม่ครบ")
+    if expires_at < int(time.time()):
+        raise ValidationError("ลิงก์ไฟล์หมดอายุ")
+    expected = _signature(subject, int(expires_at))
+    if not hmac.compare_digest(expected, sig):
+        raise ValidationError("ลายเซ็นไฟล์ไม่ถูกต้อง")
 
 
 def signed_url(rel_path: str | None, ttl: int | None = None) -> str | None:
@@ -134,14 +144,23 @@ def signed_url(rel_path: str | None, ttl: int | None = None) -> str | None:
 
 def verify_signed_path(rel_path: str, expires_at: int, sig: str) -> str:
     """ตรวจ signature + อายุ แล้วคืน absolute path (raise ValidationError ถ้าไม่ผ่าน)."""
-    if not rel_path or not sig:
-        raise ValidationError("ลิงก์ไฟล์ไม่ครบ")
-    if expires_at < int(time.time()):
-        raise ValidationError("ลิงก์ไฟล์หมดอายุ")
-    expected = _signature(rel_path, int(expires_at))
-    if not hmac.compare_digest(expected, sig):
-        raise ValidationError("ลายเซ็นไฟล์ไม่ถูกต้อง")
+    _verify_sig(rel_path, expires_at, sig)
     return resolve_relative(rel_path)
+
+
+def signed_stunt_preview_url(stunt_id: int, version: str | int, ttl: int | None = None) -> str:
+    """สร้าง Signed URL สำหรับภาพพรีวิวพิกเซลของฉาก (`GET /api/v1/stunts/{id}/preview`)."""
+    expires_at = int(time.time()) + (ttl or settings.MEDIA_SIGNED_TTL_SECONDS)
+    sig = _signature(f"stunt-preview:{int(stunt_id)}", expires_at)
+    return (
+        f"/api/v1/stunts/{int(stunt_id)}/preview"
+        f"?v={quote(str(version), safe='')}&exp={expires_at}&sig={quote(sig)}"
+    )
+
+
+def verify_stunt_preview_sig(stunt_id: int, expires_at: int, sig: str) -> None:
+    """ตรวจลายเซ็น + อายุของลิงก์พรีวิวพิกเซล."""
+    _verify_sig(f"stunt-preview:{int(stunt_id)}", expires_at, sig)
 
 
 ALLOWED_AUDIO_EXT = {

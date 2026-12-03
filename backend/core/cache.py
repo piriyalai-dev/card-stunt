@@ -66,6 +66,28 @@ async def set_json(key: str, value, ttl: int) -> None:
     await _safe_call(r.set(key, json.dumps(value, ensure_ascii=False, default=str), ex=ttl))
 
 
+async def get_bytes(key: str) -> bytes | None:
+    import base64
+    r = _redis()
+    if r is None:
+        return None
+    raw = await _safe_call(r.get(key))
+    if not raw:
+        return None
+    try:
+        return base64.b64decode(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+async def set_bytes(key: str, value: bytes, ttl: int) -> None:
+    import base64
+    r = _redis()
+    if r is None:
+        return
+    await _safe_call(r.set(key, base64.b64encode(value).decode("ascii"), ex=ttl))
+
+
 async def flush_test_db() -> None:
     """ล้าง DB ของเทสต์ก่อนแต่ละ test (Redis db 15) — ไม่แตะ db production (1)."""
     r = _redis()

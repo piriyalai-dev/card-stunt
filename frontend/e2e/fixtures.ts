@@ -142,6 +142,8 @@ export const stuntsAdmin = [
     code: '01', title: 'เปิดตัว', section: null, notes: null, order_index: 1,
     status: 'published', grid_width: 15, grid_height: 10,
     reference_image_path: null, reference_transform: null, thumbnail_path: null,
+    has_grid: true,
+    preview_url: '/api/v1/stunts/101/preview?v=1&exp=9999999999&sig=ok',
     created_at: now, updated_at: now,
   },
   {
@@ -149,6 +151,8 @@ export const stuntsAdmin = [
     code: '02', title: 'โลโก้โรงเรียน', section: null, notes: null, order_index: 2,
     status: 'published', grid_width: 15, grid_height: 10,
     reference_image_path: null, reference_transform: null, thumbnail_path: null,
+    has_grid: true,
+    preview_url: '/api/v1/stunts/102/preview?v=1&exp=9999999999&sig=ok',
     created_at: now, updated_at: now,
   },
 ]
@@ -224,6 +228,8 @@ export async function mockAdminApi(page: Page): Promise<AdminMock> {
     'POST /api/v1/events/1/exports': (route) => fulfillJson(route, exportJob(2, 'queued')),
     'GET /api/v1/events/1/live': (route) => fulfillJson(route, liveState(liveCurrent)),
     'GET /api/v1/events/1/stunts': (route) => fulfillJson(route, stuntsAdmin),
+    'GET /api/v1/events/1/positions': (route) => fulfillJson(route, []),
+    'GET /api/v1/pirivoice-users/levels': (route) => fulfillJson(route, { levels: [] }),
     'GET /api/v1/events/1/queue': (route) => fulfillJson(route, queue),
     'PUT /api/v1/events/1/queue': (route) => fulfillJson(route, queue),
     'POST /api/v1/events/1/queue/insert': (route) => fulfillJson(route, queue),
@@ -252,6 +258,13 @@ export async function mockAdminApi(page: Page): Promise<AdminMock> {
     if (key === 'POST /api/v1/events/1/rosters/import') {
       return fulfillJson(route, { inserted: 1, errors: [], total: 1 })
     }
+    if (request.method() === 'GET' && /^\/api\/v1\/stunts\/\d+\/preview$/.test(url.pathname)) {
+      const png1x1 = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+        'base64',
+      )
+      return route.fulfill({ status: 200, contentType: 'image/png', body: png1x1 })
+    }
 
     const handler = handlers[key]
     if (handler) return handler(route)
@@ -268,14 +281,17 @@ export async function mockAdminApi(page: Page): Promise<AdminMock> {
 /** Staff Seat Manager — mock list/cols-summary/cols/seats + PIRIvoice search */
 export async function mockStaffSeatsApi(
   page: Page,
-  opts: { conflictOnFirstAssign?: boolean } = {},
+  opts: { conflictOnFirstAssign?: boolean; colsCount?: number } = {},
 ): Promise<void> {
-  // แสตน mock = 2 แถว (A ล่าง, B บน) × 3 หลัก ⇒ หลักละ 2 ที่ (บน→ล่าง = B, A)
-  const colsSummary = [
-    { col_index: 0, col_label: '1', total_seats: 2, blocked_count: 0, assigned_count: 0 },
-    { col_index: 1, col_label: '2', total_seats: 2, blocked_count: 0, assigned_count: 0 },
-    { col_index: 2, col_label: '3', total_seats: 2, blocked_count: 1, assigned_count: 0 },
-  ]
+  const colsCount = opts.colsCount ?? 3
+  // แสตน mock = 2 แถว (A ล่าง, B บน) × N หลัก ⇒ หลักละ 2 ที่ (บน→ล่าง = B, A)
+  const colsSummary = Array.from({ length: colsCount }, (_, colIndex) => ({
+    col_index: colIndex,
+    col_label: String(colIndex + 1),
+    total_seats: 2,
+    blocked_count: colIndex === 2 ? 1 : 0,
+    assigned_count: 0,
+  }))
   const searchItem = {
     pirivoice_user_id: 3001,
     username: 'pv_3001',
@@ -310,11 +326,26 @@ export async function mockStaffSeatsApi(
     if (method === 'POST' && path === '/api/v1/auth/refresh') return fulfillJson(route, { access_token: 'e2e-token', user: authUser })
     if (method === 'GET' && path === '/api/v1/auth/me') return fulfillJson(route, authUser)
     if (method === 'GET' && path === '/api/v1/events') return fulfillJson(route, [eventAdmin])
-    if (method === 'GET' && path === '/api/v1/events/1/stands') return fulfillJson(route, [standAdmin])
+    if (method === 'GET' && path === '/api/v1/events/1') return fulfillJson(route, eventAdmin)
+    if (method === 'GET' && path === '/api/v1/events/1/stands') {
+      return fulfillJson(route, [{ ...standAdmin, cols: colsCount }])
+    }
+    if (method === 'GET' && path === '/api/v1/events/1/rosters') {
+      if (!assignedSeat) return fulfillJson(route, [])
+      return fulfillJson(route, [{
+        ...roster,
+        id: 1,
+        row_index: assignedSeat.row,
+        col_index: assignedSeat.col,
+        row_label: assignedSeat.row === 0 ? 'A' : 'B',
+        seat_label: String(assignedSeat.col + 1),
+        student_code: '3001',
+        student_name: 'เด็ก หนึ่ง',
+      }])
+    }
     if (path.endsWith('/cols-summary')) return fulfillJson(route, colsSummary)
-    if (path.endsWith('/cols/0')) return fulfillJson(route, colSeats(0))
-    if (path.endsWith('/cols/1')) return fulfillJson(route, colSeats(1))
-    if (path.endsWith('/cols/2')) return fulfillJson(route, colSeats(2))
+    const colMatch = path.match(/\/cols\/(\d+)$/)
+    if (colMatch) return fulfillJson(route, colSeats(Number(colMatch[1])))
     if (method === 'GET' && path === '/api/v1/pirivoice-users/search') return fulfillJson(route, { items: [searchItem] })
     if (method === 'PUT' && path.includes('/seats/')) {
       const seg = path.split('/')

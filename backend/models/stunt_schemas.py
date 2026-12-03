@@ -53,6 +53,8 @@ class StuntOut(BaseModel):
     reference_image_path: Optional[str] = None
     reference_transform: Optional[dict] = None
     thumbnail_path: Optional[str] = None
+    has_grid: bool = False
+    preview_url: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 

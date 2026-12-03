@@ -9,6 +9,7 @@ export type HostMessage =
   | { type: 'PIXEL_EXIT' }
   | { type: 'PIXEL_LOGOUT' }
   | { type: 'PIXEL_REAUTH'; next?: string }
+  | { type: 'PIXEL_ROUTE'; path: string }
 
 export function isEmbedded(): boolean {
   return typeof window !== 'undefined' && window.self !== window.top
@@ -23,4 +24,9 @@ export function sendToParent(msg: HostMessage): boolean {
 /** บอก PIRIvoice ว่า Pixel โหลดเสร็จแล้ว (หลัง mount + SSO callback) */
 export function notifyReady(): boolean {
   return sendToParent({ type: 'PIXEL_READY' })
+}
+
+/** แจ้ง PIRIvoice เมื่อเปลี่ยนหน้าภายในแอป (สำหรับ sync URL/next ฝั่ง host) */
+export function notifyRoute(path: string): boolean {
+  return sendToParent({ type: 'PIXEL_ROUTE', path })
 }

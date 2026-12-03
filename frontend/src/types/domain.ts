@@ -188,6 +188,8 @@ export interface StuntOut {
   reference_image_path: string | null
   reference_transform: Record<string, unknown> | null
   thumbnail_path: string | null
+  has_grid?: boolean
+  preview_url?: string | null
   created_at: string
   updated_at: string
 }

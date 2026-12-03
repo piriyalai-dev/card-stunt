@@ -1,13 +1,40 @@
 import asyncpg
-from fastapi import APIRouter, Depends, File, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 
+from core import media
 from core.dependencies import get_current_user, get_db_pool
-from core.exceptions import ForbiddenError, NotFoundError
+from core.exceptions import ForbiddenError, NotFoundError, ValidationError
 from models.stunt_schemas import StuntUpdate, StuntOut, GridUpdate, GridOut, RevisionOut, StuntStats
 from services import stunts_service
 from routers._common import map_err, ensure_user, require_stunt_view
 
 router = APIRouter(prefix="/stunts", tags=["Stunts"])
+
+
+@router.get("/{stunt_id}/preview")
+async def preview_stunt(
+    stunt_id: int,
+    v: str = Query(""),
+    exp: int = Query(...),
+    sig: str = Query(...),
+    pool: asyncpg.Pool = Depends(get_db_pool),
+):
+    """เสิร์ฟภาพพรีวิวพิกเซล PNG ผ่าน signed URL (`<img>` ไม่ต้องแนบ Bearer)."""
+    try:
+        media.verify_stunt_preview_sig(stunt_id, exp, sig)
+    except ValidationError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    try:
+        png = await stunts_service.render_grid_preview_png(pool, stunt_id, v or None)
+    except Exception as e:
+        raise map_err(e)
+    if png is None:
+        raise HTTPException(status_code=404, detail="ยังไม่มีพิกเซลที่วาดในฉากนี้")
+    return Response(
+        content=png,
+        media_type="image/png",
+        headers={"Cache-Control": "private, max-age=300"},
+    )
 
 
 @router.get("/{stunt_id}", response_model=StuntOut)

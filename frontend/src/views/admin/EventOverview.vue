@@ -37,7 +37,9 @@ const viewerUrl = computed(() => {
   const ev = event?.value
   return ev ? `${window.location.origin}/e/${ev.slug}` : ''
 })
+const qrRef = ref<InstanceType<typeof QrCode> | null>(null)
 const copied = ref(false)
+const showSteps = ref(false)
 
 async function copyViewerUrl(): Promise<void> {
   try {
@@ -47,6 +49,11 @@ async function copyViewerUrl(): Promise<void> {
   } catch {
     /* clipboard ต้องการ secure context — ปล่อยให้ copy เองจาก code block */
   }
+}
+
+function downloadQr(): void {
+  const slug = event?.value?.slug || 'event'
+  void qrRef.value?.download(`qr-${slug}.png`)
 }
 
 function openViewer(): void {
@@ -102,6 +109,8 @@ const steps = computed(() => {
 })
 
 const doneCount = computed(() => steps.value.filter((s) => s.done).length)
+const allStepsDone = computed(() => steps.value.length > 0 && doneCount.value === steps.value.length)
+const stepsExpanded = computed(() => !allStepsDone.value || showSteps.value)
 
 async function load() {
   if (!event?.value) return
@@ -200,38 +209,67 @@ function go(name: string) {
       </div>
     </AppCard>
 
-    <!-- สถิติ (2×2 compact) -->
-    <div class="grid grid-cols-2 gap-3">
-      <AppCard class="!p-4">
-        <div class="text-xl font-bold tabular-nums">{{ formatNumber(stats.stunts) }}</div>
-        <div class="mt-0.5 text-caption text-ink-2">ฉาก · เผยแพร่แล้ว {{ stats.publishedStunts }}</div>
-      </AppCard>
-      <AppCard class="!p-4">
-        <div class="text-xl font-bold tabular-nums">{{ formatNumber(stats.colorSets) }}</div>
-        <div class="mt-0.5 text-caption text-ink-2">ชุดสี · {{ stats.colors }} สีรวม</div>
-      </AppCard>
-      <AppCard class="!p-4">
-        <div class="text-xl font-bold tabular-nums">{{ formatNumber(stats.seats) }}</div>
-        <div class="mt-0.5 text-caption text-ink-2">ที่นั่ง · {{ stats.stands }} แสตน</div>
-      </AppCard>
-      <AppCard class="!p-4">
-        <div class="truncate text-lg font-bold">{{ formatDate(event.event_date) }}</div>
-        <div class="mt-0.5 text-caption text-ink-2">วันจัดงาน</div>
-      </AppCard>
-    </div>
+    <!-- สถิติแถวเดียว (แทนการ์ด 2×2 ที่ซ้ำกับ Checklist) -->
+    <AppCard :padded="false">
+      <div class="grid grid-cols-2 divide-y divide-line sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+        <div class="px-4 py-3">
+          <div class="text-caption text-ink-2">ฉาก</div>
+          <div class="mt-0.5 text-lg font-bold tabular-nums text-ink-1">
+            {{ formatNumber(stats.stunts) }}
+            <span class="text-caption font-normal text-ink-3">(เผยแพร่ {{ stats.publishedStunts }})</span>
+          </div>
+        </div>
+        <div class="px-4 py-3">
+          <div class="text-caption text-ink-2">ชุดสี</div>
+          <div class="mt-0.5 text-lg font-bold tabular-nums text-ink-1">
+            {{ formatNumber(stats.colorSets) }}
+            <span class="text-caption font-normal text-ink-3">({{ stats.colors }} สี)</span>
+          </div>
+        </div>
+        <div class="px-4 py-3">
+          <div class="text-caption text-ink-2">ที่นั่ง</div>
+          <div class="mt-0.5 text-lg font-bold tabular-nums text-ink-1">
+            {{ formatNumber(stats.seats) }}
+            <span class="text-caption font-normal text-ink-3">({{ stats.stands }} แสตน)</span>
+          </div>
+        </div>
+        <div class="px-4 py-3">
+          <div class="text-caption text-ink-2">วันจัดงาน</div>
+          <div class="mt-0.5 truncate text-base font-bold text-ink-1">{{ formatDate(event.event_date) }}</div>
+        </div>
+      </div>
+    </AppCard>
 
-    <!-- ขั้นตอนเตรียมงาน (stepper) -->
+    <!-- ขั้นตอนเตรียมงาน (พับอัตโนมัติเมื่อครบ 3/3) -->
     <AppCard :padded="true">
-      <h3 class="mb-3 font-display text-title-m font-bold">
-        ขั้นตอนเตรียมงาน
-        <span class="ml-1 text-caption font-normal text-ink-2">({{ doneCount }}/{{ steps.length }} เสร็จแล้ว)</span>
-      </h3>
-      <div class="space-y-2">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <span
+            v-if="allStepsDone"
+            class="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-ok-tint text-xs font-bold text-ok-strong"
+          >
+            <i class="bi bi-check-lg" aria-hidden="true" />
+          </span>
+          <h3 class="font-display text-title-m font-bold">
+            ขั้นตอนเตรียมงาน
+            <span class="ml-1 text-caption font-normal text-ink-2">({{ doneCount }}/{{ steps.length }} เสร็จแล้ว)</span>
+          </h3>
+        </div>
+        <AppButton
+          v-if="allStepsDone"
+          size="sm"
+          variant="text"
+          @click="showSteps = !showSteps"
+        >
+          {{ showSteps ? 'ซ่อน' : 'ดูรายละเอียด' }}
+        </AppButton>
+      </div>
+      <div v-if="stepsExpanded" class="mt-3 divide-y divide-line">
         <template v-for="(step, i) in steps" :key="step.name">
           <button
             v-if="step.can"
             type="button"
-            class="flex w-full items-center gap-3 rounded-control border border-line p-3 text-left transition-colors hover:border-brand/40"
+            class="flex w-full items-center gap-3 py-2.5 text-left transition-colors first:pt-0 last:pb-0 hover:text-brand"
             @click="go(step.name)"
           >
             <span
@@ -247,19 +285,19 @@ function go(name: string) {
             </span>
             <i class="bi bi-chevron-right shrink-0 text-ink-3" aria-hidden="true" />
           </button>
-          <div v-else class="flex items-center gap-3 rounded-control border border-line p-3 opacity-60">
+          <div v-else class="flex items-center gap-3 py-2.5 text-ink-3 first:pt-0 last:pb-0">
             <span
               class="grid h-7 w-7 shrink-0 place-items-center rounded-full text-sm font-bold"
-              :class="step.done ? 'bg-ok-tint text-ok-strong' : 'bg-canvas text-ink-2'"
+              :class="step.done ? 'bg-ok-tint text-ok-strong' : 'bg-canvas text-ink-3'"
             >
               <i v-if="step.done" class="bi bi-check-lg" aria-hidden="true" />
               <template v-else>{{ i + 1 }}</template>
             </span>
             <span class="min-w-0 flex-1">
               <span class="block text-sm font-semibold">{{ step.title }}</span>
-              <span class="block truncate text-caption text-ink-2">{{ step.desc }}</span>
+              <span class="block truncate text-caption">{{ step.desc }}</span>
             </span>
-            <i class="bi bi-lock shrink-0 text-ink-3" aria-hidden="true" />
+            <i class="bi bi-lock shrink-0" aria-hidden="true" />
           </div>
         </template>
       </div>
@@ -270,13 +308,17 @@ function go(name: string) {
       <h3 class="mb-1 font-display text-title-m font-bold">ลิงก์แจกผู้ชม</h3>
       <p class="mb-3 text-caption text-ink-2">นักเรียนเปิดลิงก์นี้บนมือถือเพื่อดูโพยของตัวเอง</p>
       <div class="flex flex-wrap items-center gap-4">
-        <QrCode :value="viewerUrl" :size="160" />
+        <QrCode ref="qrRef" :value="viewerUrl" :size="160" />
         <div class="min-w-0 flex-1">
           <code class="block truncate rounded-control bg-canvas px-3 py-2 text-sm">{{ viewerUrl }}</code>
-          <div class="mt-2 flex gap-2">
+          <div class="mt-2 flex flex-wrap gap-2">
             <AppButton size="sm" variant="secondary" @click="copyViewerUrl">
               <template #icon><i class="bi bi-clipboard" aria-hidden="true" /></template>
               คัดลอกลิงก์
+            </AppButton>
+            <AppButton size="sm" variant="secondary" @click="downloadQr">
+              <template #icon><i class="bi bi-download" aria-hidden="true" /></template>
+              ดาวน์โหลด QR (PNG)
             </AppButton>
             <AppButton size="sm" variant="text" @click="openViewer">
               <template #icon><i class="bi bi-box-arrow-up-right" aria-hidden="true" /></template>

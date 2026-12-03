@@ -1,8 +1,10 @@
+import io
 import json
 
 import asyncpg
+from PIL import Image
 
-from core import media
+from core import cache, media
 from core.config import settings
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.logger import AuditLogger
@@ -15,23 +17,50 @@ STUNT_COLS = (
     " created_at, updated_at"
 )
 
+_STUNT_SELECT = (
+    "s.id, s.event_id, s.stand_id, s.side, s.code, s.title, s.section, s.notes,"
+    " s.order_index, s.status, s.is_main, s.grid_width, s.grid_height,"
+    " s.reference_image_path, s.reference_transform, s.thumbnail_path,"
+    " s.created_at, s.updated_at,"
+    " COALESCE(jsonb_array_length(CASE WHEN jsonb_typeof(s.grid_data) = 'array' THEN s.grid_data ELSE '[]'::jsonb END), 0) > 0 AS has_grid,"
+    " e.version AS event_version"
+)
+
 
 def _json(v):
     return json.loads(v) if isinstance(v, str) else v
 
 
 def _out(d):
-    """parse JSONB fields (reference_transform) ก่อนส่งกลับ response model."""
+    """parse JSONB + สร้าง signed preview_url เมื่อฉากมี grid_data."""
     rt = d.get("reference_transform")
     if isinstance(rt, str):
         d["reference_transform"] = json.loads(rt)
+    ev = d.pop("event_version", 0) or 0
+    has_grid = bool(d.get("has_grid"))
+    d["has_grid"] = has_grid
+    if has_grid and d.get("id") and d.get("updated_at"):
+        ver = f"{int(d['updated_at'].timestamp() * 1000)}-{ev}"
+        d["preview_url"] = media.signed_stunt_preview_url(d["id"], ver)
+    else:
+        d["preview_url"] = None
     return d
+
+
+async def _fetch_stunt(conn: asyncpg.Connection, stunt_id: int, require_alive: bool = False):
+    extra = " AND s.deleted_at IS NULL" if require_alive else ""
+    return await conn.fetchrow(
+        f"SELECT {_STUNT_SELECT} FROM stunts s JOIN events e ON e.id = s.event_id"
+        f" WHERE s.id = $1{extra}",
+        stunt_id,
+    )
 
 
 async def list_stunts(pool: asyncpg.Pool, event_id: int) -> list:
     async with pool.acquire() as conn:
         rows = await conn.fetch(
-            f"SELECT {STUNT_COLS} FROM stunts WHERE event_id = $1 AND deleted_at IS NULL ORDER BY order_index, id",
+            f"SELECT {_STUNT_SELECT} FROM stunts s JOIN events e ON e.id = s.event_id"
+            " WHERE s.event_id = $1 AND s.deleted_at IS NULL ORDER BY s.order_index, s.id",
             event_id,
         )
         return [_out(dict(r)) for r in rows]
@@ -54,9 +83,7 @@ async def media_urls(pool: asyncpg.Pool, stunt_id: int) -> dict:
 
 async def get_stunt(pool: asyncpg.Pool, stunt_id: int):
     async with pool.acquire() as conn:
-        row = await conn.fetchrow(
-            f"SELECT {STUNT_COLS} FROM stunts WHERE id = $1 AND deleted_at IS NULL", stunt_id,
-        )
+        row = await _fetch_stunt(conn, stunt_id, require_alive=True)
         if not row:
             raise NotFoundError("ไม่พบ stunt")
         return _out(dict(row))
@@ -104,15 +131,13 @@ async def create_stunt(pool: asyncpg.Pool, actor_id: int, event_id: int, data: d
                 user_id=actor_id, entity_type="stunt", entity_id=str(sid),
                 new_values={"event_id": event_id, "code": data["code"]},
             )
-            return _out(dict(await conn.fetchrow(f"SELECT {STUNT_COLS} FROM stunts WHERE id = $1", sid)))
+            return _out(dict(await _fetch_stunt(conn, sid)))
 
 
 async def update_stunt(pool: asyncpg.Pool, actor_id: int, stunt_id: int, data: dict) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            row = await conn.fetchrow(
-                f"SELECT {STUNT_COLS} FROM stunts WHERE id = $1 AND deleted_at IS NULL", stunt_id,
-            )
+            row = await _fetch_stunt(conn, stunt_id, require_alive=True)
             if not row:
                 raise NotFoundError("ไม่พบ stunt")
             await require_event_permission(conn, actor_id, row["event_id"], "MANAGE_STUNTS")
@@ -137,7 +162,7 @@ async def update_stunt(pool: asyncpg.Pool, actor_id: int, stunt_id: int, data: d
                 user_id=actor_id, entity_type="stunt", entity_id=str(stunt_id),
                 old_values={"id": stunt_id}, new_values=data,
             )
-            return _out(dict(await conn.fetchrow(f"SELECT {STUNT_COLS} FROM stunts WHERE id = $1", stunt_id)))
+            return _out(dict(await _fetch_stunt(conn, stunt_id)))
 
 
 async def delete_stunt(pool: asyncpg.Pool, actor_id: int, stunt_id: int) -> None:
@@ -231,7 +256,7 @@ async def update_grid(pool: asyncpg.Pool, actor_id: int, stunt_id: int, data: di
                 user_id=actor_id, entity_type="stunt", entity_id=str(stunt_id),
                 new_values={"grid_width": row["grid_width"], "grid_height": row["grid_height"]},
             )
-            return _out(dict(await conn.fetchrow(f"SELECT {STUNT_COLS} FROM stunts WHERE id = $1", stunt_id)))
+            return _out(dict(await _fetch_stunt(conn, stunt_id)))
 
 
 async def get_grid(pool: asyncpg.Pool, stunt_id: int) -> dict:
@@ -332,7 +357,7 @@ async def restore_revision(pool: asyncpg.Pool, actor_id: int, stunt_id: int, rev
                 user_id=actor_id, entity_type="stunt", entity_id=str(stunt_id),
                 new_values={"revision_id": revision_id, "revision_no": rev["revision_no"]},
             )
-            return _out(dict(await conn.fetchrow(f"SELECT {STUNT_COLS} FROM stunts WHERE id = $1", stunt_id)))
+            return _out(dict(await _fetch_stunt(conn, stunt_id)))
 
 
 async def upload_reference(pool: asyncpg.Pool, actor_id: int, stunt_id: int, content: bytes, filename: str) -> dict:
@@ -355,7 +380,71 @@ async def upload_reference(pool: asyncpg.Pool, actor_id: int, stunt_id: int, con
                 conn, "UPLOAD_REFERENCE", str(actor_id), "web",
                 user_id=actor_id, entity_type="stunt", entity_id=str(stunt_id),
             )
-            return _out(dict(await conn.fetchrow(f"SELECT {STUNT_COLS} FROM stunts WHERE id = $1", stunt_id)))
+            return _out(dict(await _fetch_stunt(conn, stunt_id)))
+
+
+def _parse_hex_rgb(hex_str: str | None) -> tuple[int, int, int]:
+    h = (hex_str or "").strip().lstrip("#")
+    if len(h) == 3:
+        h = "".join(ch * 2 for ch in h)
+    if len(h) != 6:
+        return (220, 222, 226)
+    try:
+        return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+    except ValueError:
+        return (220, 222, 226)
+
+
+async def render_grid_preview_png(pool: asyncpg.Pool, stunt_id: int, version: str | None = None) -> bytes | None:
+    """เรนเดอร์ภาพพรีวิวพิกเซลจริงจาก `grid_data` เป็น PNG (ขยาย nearest-neighbor) + cache ใน Redis."""
+    cache_key = f"pixelstand:preview:{int(stunt_id)}:{version}" if version else None
+    if cache_key:
+        cached = await cache.get_bytes(cache_key)
+        if cached:
+            return cached
+
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT event_id, grid_width, grid_height, grid_data FROM stunts"
+            " WHERE id = $1 AND deleted_at IS NULL",
+            stunt_id,
+        )
+        if not row:
+            raise NotFoundError("ไม่พบ stunt")
+        w, h = int(row["grid_width"]), int(row["grid_height"])
+        grid = _json(row["grid_data"]) or []
+        if w <= 0 or h <= 0 or len(grid) != w * h or all(v is None for v in grid):
+            return None
+
+        color_rows = await conn.fetch(
+            "SELECT pc.id, pc.hex FROM palette_colors pc"
+            " JOIN palettes p ON p.id = pc.palette_id"
+            " WHERE p.event_id = $1 AND p.deleted_at IS NULL AND pc.deleted_at IS NULL",
+            row["event_id"],
+        )
+
+    palette_rgb = {int(c["id"]): _parse_hex_rgb(c["hex"]) for c in color_rows}
+    empty_r, empty_g, empty_b = (244, 245, 247)
+    buf = bytearray(w * h * 3)
+    for i, val in enumerate(grid):
+        p = i * 3
+        if val is None:
+            buf[p], buf[p + 1], buf[p + 2] = empty_r, empty_g, empty_b
+        else:
+            r, g, b = palette_rgb.get(int(val), (200, 204, 210))
+            buf[p], buf[p + 1], buf[p + 2] = r, g, b
+
+    img = Image.frombytes("RGB", (w, h), bytes(buf))
+    scale = max(1, min(8, 360 // max(w, h)))
+    if scale > 1:
+        img = img.resize((w * scale, h * scale), Image.Resampling.NEAREST)
+
+    out = io.BytesIO()
+    img.save(out, format="PNG", optimize=True)
+    png_bytes = out.getvalue()
+    if cache_key:
+        await cache.set_bytes(cache_key, png_bytes, ttl=3600)
+    return png_bytes
 
 
 async def stats(pool: asyncpg.Pool, stunt_id: int) -> dict:

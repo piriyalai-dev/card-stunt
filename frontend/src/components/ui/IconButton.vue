@@ -61,16 +61,20 @@ const SIZE: Record<'md' | 'lg', string> = {
         ? { to: props.to, 'aria-label': props.label }
         : { type: 'button', disabled: props.disabled, 'aria-label': props.label }
     "
-    class="inline-flex shrink-0 items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50"
+    class="inline-flex shrink-0 items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 disabled:cursor-not-allowed"
     :class="[
       SIZE[props.size],
-      props.tone === 'light'
-        ? 'text-white hover:bg-white/15 active:bg-white/25'
-        : props.active
-          ? 'bg-brand/10 text-brand'
-          : props.danger
-            ? 'text-ink-2 hover:bg-danger/5 hover:text-danger'
-            : 'text-ink-2 hover:bg-canvas hover:text-ink-1',
+      props.disabled
+        ? props.tone === 'light'
+          ? 'text-white/40'
+          : 'text-ink-3'
+        : props.tone === 'light'
+          ? 'text-white hover:bg-white/15 active:bg-white/25'
+          : props.active
+            ? 'bg-brand/10 text-brand'
+            : props.danger
+              ? 'text-ink-2 hover:bg-danger/5 hover:text-danger'
+              : 'text-ink-2 hover:bg-canvas hover:text-ink-1',
     ]"
   >
     <i :class="['bi', props.icon, 'text-xl']" aria-hidden="true" />

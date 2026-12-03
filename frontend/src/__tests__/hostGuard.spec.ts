@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { bounceUrl, shouldBounceTopLevel } from '@/lib/hostGuard'
-import { isEmbedded, sendToParent } from '@/services/hostBridge'
+import { isEmbedded, notifyRoute, sendToParent } from '@/services/hostBridge'
 
 describe('bounceUrl', () => {
   it('สร้าง URL SSO พร้อม next encoded', () => {
@@ -32,5 +32,6 @@ describe('hostBridge', () => {
     expect(sendToParent({ type: 'PIXEL_EXIT' })).toBe(false)
     expect(sendToParent({ type: 'PIXEL_LOGOUT' })).toBe(false)
     expect(sendToParent({ type: 'PIXEL_REAUTH', next: '/admin' })).toBe(false)
+    expect(notifyRoute('/admin/events/1/live')).toBe(false)
   })
 })

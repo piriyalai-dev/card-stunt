@@ -664,15 +664,15 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="grid gap-4 md:grid-cols-2">
-          <div class="rounded-control border border-line p-3">
+          <div class="rounded-control bg-canvas p-3">
             <div class="mb-2 flex items-center justify-between">
-              <span class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold uppercase bg-brand-tint text-brand">ด้าน A</span>
+              <span class="inline-flex items-center rounded-full bg-brand-tint px-2 py-0.5 text-[11px] font-bold text-brand">ด้าน A</span>
               <span class="text-caption text-ink-2">{{ paletteA?.name ?? '— ไม่มีชุดสี —' }}</span>
             </div>
-            <div v-if="resultA" class="max-w-full overflow-auto rounded-control border border-line bg-canvas p-2">
+            <div v-if="resultA" class="max-w-full overflow-auto rounded-control border border-line bg-surface p-2">
               <canvas ref="canvasA" class="block" style="image-rendering: pixelated" :style="resultDisplay" />
             </div>
-            <div v-else class="grid aspect-[4/3] place-items-center rounded-control border border-dashed border-line text-caption text-ink-3">
+            <div v-else class="grid aspect-[4/3] place-items-center rounded-control border border-line bg-surface text-caption text-ink-3">
               {{ computing ? 'กำลังแปลง…' : 'ยังไม่มีผลลัพธ์' }}
             </div>
             <p class="mt-1 text-caption text-ink-3">{{ filledA }} / {{ formatNumber(total) }} ช่องมีสี</p>
@@ -680,24 +680,24 @@ onBeforeUnmount(() => {
               <span
                 v-for="row in usageA"
                 :key="row.color.id"
-                class="inline-flex items-center gap-1 rounded-full border border-line px-1.5 py-0.5 text-[10px] text-ink-2"
+                class="inline-flex items-center gap-1 rounded-full border border-ink-3/30 bg-surface px-1.5 py-0.5 text-[10px] text-ink-2"
                 :title="row.color.name_th"
               >
-                <span class="h-3 w-3 rounded-full border border-line" :style="{ backgroundColor: row.color.hex }" aria-hidden="true" />
+                <span class="h-3 w-3 rounded-full border border-ink-3/30" :style="{ backgroundColor: row.color.hex }" aria-hidden="true" />
                 {{ row.color.code }} {{ row.count }}
               </span>
             </div>
           </div>
 
-          <div class="rounded-control border border-line p-3">
+          <div class="rounded-control bg-canvas p-3">
             <div class="mb-2 flex items-center justify-between">
-              <span class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold uppercase bg-canvas text-ink-2">ด้าน B</span>
+              <span class="inline-flex items-center rounded-full bg-surface px-2 py-0.5 text-[11px] font-bold text-ink-2">ด้าน B</span>
               <span class="text-caption text-ink-2">{{ paletteB?.name ?? '— ไม่มีชุดสี —' }}</span>
             </div>
-            <div v-if="resultB" class="max-w-full overflow-auto rounded-control border border-line bg-canvas p-2">
+            <div v-if="resultB" class="max-w-full overflow-auto rounded-control border border-line bg-surface p-2">
               <canvas ref="canvasB" class="block" style="image-rendering: pixelated" :style="resultDisplay" />
             </div>
-            <div v-else class="grid aspect-[4/3] place-items-center rounded-control border border-dashed border-line text-caption text-ink-3">
+            <div v-else class="grid aspect-[4/3] place-items-center rounded-control border border-line bg-surface text-caption text-ink-3">
               {{ computing ? 'กำลังแปลง…' : 'ยังไม่มีผลลัพธ์' }}
             </div>
             <p class="mt-1 text-caption text-ink-3">{{ filledB }} / {{ formatNumber(total) }} ช่องมีสี</p>
@@ -705,10 +705,10 @@ onBeforeUnmount(() => {
               <span
                 v-for="row in usageB"
                 :key="row.color.id"
-                class="inline-flex items-center gap-1 rounded-full border border-line px-1.5 py-0.5 text-[10px] text-ink-2"
+                class="inline-flex items-center gap-1 rounded-full border border-ink-3/30 bg-surface px-1.5 py-0.5 text-[10px] text-ink-2"
                 :title="row.color.name_th"
               >
-                <span class="h-3 w-3 rounded-full border border-line" :style="{ backgroundColor: row.color.hex }" aria-hidden="true" />
+                <span class="h-3 w-3 rounded-full border border-ink-3/30" :style="{ backgroundColor: row.color.hex }" aria-hidden="true" />
                 {{ row.color.code }} {{ row.count }}
               </span>
             </div>

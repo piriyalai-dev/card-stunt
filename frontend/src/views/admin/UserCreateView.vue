@@ -239,7 +239,7 @@ onUnmounted(() => {
               class="flex w-full items-center gap-3 px-3 py-3 text-left transition-colors"
               :class="
                 isExisting(u)
-                  ? 'cursor-default opacity-60'
+                  ? 'cursor-not-allowed bg-canvas text-ink-3'
                   : selected?.pirivoice_user_id === u.pirivoice_user_id
                     ? 'bg-brand-tint'
                     : 'hover:bg-canvas'
@@ -247,14 +247,22 @@ onUnmounted(() => {
               :disabled="isExisting(u)"
               @click="select(u)"
             >
-              <span class="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-brand-tint text-sm font-bold text-brand">
+              <span
+                class="grid h-9 w-9 shrink-0 place-items-center rounded-full text-sm font-bold"
+                :class="isExisting(u) ? 'bg-line text-ink-3' : 'bg-brand-tint text-brand'"
+              >
                 {{ initials(u) }}
               </span>
               <span class="min-w-0 flex-1">
-                <span class="block truncate text-sm font-semibold text-ink-1">{{ name(u) }}</span>
+                <span
+                  class="block truncate text-sm font-semibold"
+                  :class="isExisting(u) ? 'text-ink-3' : 'text-ink-1'"
+                >
+                  {{ name(u) }}
+                </span>
                 <span class="block truncate text-xs text-ink-3">{{ identity(u) }}</span>
               </span>
-              <span v-if="isExisting(u)" class="shrink-0 rounded-full border border-line px-2 py-0.5 text-[11px] text-ink-3">
+              <span v-if="isExisting(u)" class="shrink-0 rounded-full border border-line bg-surface px-2 py-0.5 text-[11px] text-ink-3">
                 มีในระบบแล้ว
               </span>
               <span

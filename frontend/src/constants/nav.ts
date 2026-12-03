@@ -20,49 +20,28 @@ export const NAV_GROUPS: NavGroup[] = [
     key: 'overview',
     label: 'ภาพรวม',
     items: [
-      { key: 'home', label: 'แดชบอร์ด', icon: 'bi-grid-1x2', to: { name: 'admin-home' } },
+      { key: 'home', label: 'งานทั้งหมด', icon: 'bi-grid-1x2', to: { name: 'admin-home' } },
     ],
   },
-  // หน้างาน (stands / palettes / stunts / live / exports / settings) ผูกกับ event
+  // หน้างาน (stands / palettes / stunts / roster / live / seat-viewer / exports / settings) ผูกกับ event
   // ⇒ อยู่ใน Bottom Nav / Sidebar ของ EventWorkspaceLayout ไม่ใช่เมนูถาวร
   {
     key: 'system',
-    label: 'ระบบ',
+    label: 'ข้อมูลกลางและระบบ',
     items: [
+      {
+        key: 'positions',
+        label: 'ตำแหน่ง & ทะเบียนนักเรียน',
+        icon: 'bi-tags',
+        to: { name: 'admin-positions' },
+        permission: 'VIEW_ROSTERS',
+      },
       {
         key: 'users',
         label: 'จัดการผู้ใช้',
         icon: 'bi-people',
         to: { name: 'admin-users' },
         permission: 'MANAGE_USERS',
-      },
-      {
-        key: 'staff-seats',
-        label: 'จัดการที่นั่งแสตน',
-        icon: 'bi-person-check',
-        to: { name: 'staff-seats' },
-        permission: 'VIEW_ROSTERS',
-      },
-      {
-        key: 'students',
-        label: 'จัดการนักเรียน',
-        icon: 'bi-person-lines-fill',
-        to: { name: 'admin-students' },
-        permission: 'VIEW_ROSTERS',
-      },
-      {
-        key: 'positions',
-        label: 'จัดการตำแหน่ง',
-        icon: 'bi-tags',
-        to: { name: 'admin-positions' },
-        permission: 'VIEW_ROSTERS',
-      },
-      {
-        key: 'positions-export',
-        label: 'Export ตำแหน่ง',
-        icon: 'bi-file-earmark-excel',
-        to: { name: 'admin-positions-export' },
-        permission: 'EXPORT',
       },
       {
         key: 'audit',
@@ -77,18 +56,19 @@ export const NAV_GROUPS: NavGroup[] = [
 
 /** ชื่อหน้าสำหรับหัวแถบ — route ใหม่ต้องเพิ่มชื่อที่นี่ */
 export const routeTitles: Record<string, string> = {
-  'admin-home': 'แดชบอร์ด',
+  'admin-home': 'งานทั้งหมด',
   'staff-seats': 'จัดการที่นั่งแสตน',
-  'admin-students': 'จัดการนักเรียน',
-  'admin-positions': 'จัดการตำแหน่ง',
+  'admin-students': 'ทะเบียนนักเรียนรายห้อง',
+  'admin-positions': 'ตำแหน่ง & ทะเบียนนักเรียน',
   'admin-positions-export': 'Export ตำแหน่ง',
   'event-overview': 'ภาพรวมงาน',
   'event-stands': 'ตั้งค่าแสตน',
   'event-palettes': 'ชุดสี',
   'event-stunts': 'ฉาก (Stunts)',
+  'event-roster': 'ที่นั่ง & รายชื่อ',
   'event-live': 'คิวสดวันแข่ง',
   'event-seat-viewer': 'ดูโพยรายที่นั่ง',
-  'event-exports': 'รายชื่อ & Export',
+  'event-exports': 'ส่งออกไฟล์',
   'event-settings': 'ตั้งค่างาน',
   'stunt-studio': 'Pixel Studio',
   'stunt-convert': 'แปลงรูปเป็นพิกเซล',

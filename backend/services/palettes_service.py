@@ -156,6 +156,8 @@ async def add_color(pool: asyncpg.Pool, actor_id: int, palette_id: int, data: di
                 )
             except asyncpg.UniqueViolationError:
                 raise ConflictError("code สีซ้ำใน palette นี้")
+            from services.events_service import _bump_version
+            await _bump_version(conn, event_id)
             await AuditLogger("palettes").log(
                 conn, "ADD_COLOR", str(actor_id), "web",
                 user_id=actor_id, entity_type="palette_color", entity_id=str(cid),
@@ -189,6 +191,8 @@ async def update_color(pool: asyncpg.Pool, actor_id: int, color_id: int, data: d
                     await conn.execute(f"UPDATE palette_colors SET {', '.join(sets)} WHERE id = ${len(params)}", *params)
                 except asyncpg.UniqueViolationError:
                     raise ConflictError("code สีซ้ำใน palette นี้")
+                from services.events_service import _bump_version
+                await _bump_version(conn, event_id)
             await AuditLogger("palettes").log(
                 conn, "UPDATE_COLOR", str(actor_id), "web",
                 user_id=actor_id, entity_type="palette_color", entity_id=str(color_id),
@@ -235,6 +239,8 @@ async def delete_color(pool: asyncpg.Pool, actor_id: int, color_id: int, replace
                     json.dumps(new_data), st_id,
                 )
             await conn.execute("UPDATE palette_colors SET deleted_at = NOW() WHERE id = $1", color_id)
+            from services.events_service import _bump_version
+            await _bump_version(conn, event_id)
             await AuditLogger("palettes").log(
                 conn, "DELETE_COLOR", str(actor_id), "web",
                 user_id=actor_id, entity_type="palette_color", entity_id=str(color_id),

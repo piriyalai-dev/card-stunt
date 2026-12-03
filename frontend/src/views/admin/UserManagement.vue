@@ -10,6 +10,7 @@ import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
+import AppModal from '@/components/ui/AppModal.vue'
 import { errorMessage } from '@/lib/format'
 import { ROLE_LABELS, ROLE_OPTIONS } from '@/constants/roles'
 import * as usersService from '@/services/users'
@@ -106,14 +107,15 @@ onMounted(load)
 
 <template>
   <div>
-    <!-- header แถวเดียว: ชื่อ + subtitle ซ้าย · ปุ่มเพิ่มผู้ใช้ขวา -->
-    <div class="mb-4 flex items-start justify-between gap-4">
-      <div class="min-w-0">
+    <!-- header: ชื่อ + subtitle ซ้าย · ปุ่มเพิ่มผู้ใช้ขวา -->
+    <div class="mb-4 flex flex-wrap items-start justify-between gap-3">
+      <div class="min-w-0 flex-1">
         <h1 class="font-display text-title-l font-bold text-ink-1">จัดการผู้ใช้</h1>
         <p class="mt-1 text-sm text-ink-2">บัญชีผู้ดูแลระบบแปรอักษร — ค้นชื่อจาก PIRIvoice แล้วตั้ง role</p>
       </div>
       <AppButton @click="goCreate">
-        <i class="bi bi-person-plus mr-1"></i> เพิ่มผู้ใช้
+        <template #icon><i class="bi bi-person-plus" aria-hidden="true" /></template>
+        เพิ่มผู้ใช้
       </AppButton>
     </div>
 
@@ -188,28 +190,22 @@ onMounted(load)
     </AppCard>
 
     <!-- edit modal -->
-    <div
-      v-if="editOpen"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-ink-1/40 p-4"
-      @click.self="closeEdit"
-    >
-      <div class="w-full max-w-sm rounded-2xl border border-line bg-surface p-5 shadow-lg">
-        <h3 class="text-base font-bold text-ink-1">แก้ไขผู้ใช้</h3>
-
-        <label class="mt-4 block text-xs font-semibold text-ink-2">
+    <AppModal v-model="editOpen" title="แก้ไขผู้ใช้" size="sm">
+      <div class="space-y-3">
+        <label class="block text-xs font-semibold text-ink-2">
           ชื่อที่แสดง
           <input
             v-model="editForm.display_name"
             type="text"
-            class="mt-1 w-full rounded-lg border border-line px-3 py-2 text-sm text-ink-1"
+            class="field mt-1"
           />
         </label>
 
-        <label class="mt-3 block text-xs font-semibold text-ink-2">
+        <label class="block text-xs font-semibold text-ink-2">
           Role
           <select
             v-model="editForm.role"
-            class="mt-1 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink-1"
+            class="field mt-1"
           >
             <option v-for="opt in ROLE_OPTIONS" :key="opt.value" :value="opt.value">
               {{ opt.label }}
@@ -217,13 +213,15 @@ onMounted(load)
           </select>
         </label>
 
-        <p v-if="actionError" class="mt-3 text-sm text-danger">{{ actionError }}</p>
+        <p v-if="actionError" class="text-sm text-danger">{{ actionError }}</p>
+      </div>
 
-        <div class="mt-5 flex justify-end gap-2">
+      <template #footer>
+        <div class="flex justify-end gap-2">
           <AppButton variant="secondary" @click="closeEdit">ยกเลิก</AppButton>
           <AppButton :loading="saving" @click="saveEdit">บันทึก</AppButton>
         </div>
-      </div>
-    </div>
+      </template>
+    </AppModal>
   </div>
 </template>

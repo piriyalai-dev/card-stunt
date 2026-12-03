@@ -52,7 +52,7 @@ const menuItems = computed<DropdownItem[]>(() => {
     .map((i) => ({ label: i.label, icon: i.icon, to: i.to as RouteLocationRaw }))
   return [
     ...system,
-    { label: 'ไประบบแสตน', icon: 'bi-music-note-beamed', onClick: switchToStand },
+    { label: 'สลับไประบบแสตนเชียร์', icon: 'bi-music-note-beamed', onClick: switchToStand },
     { label: 'กลับ PIRIvoice', icon: 'bi-arrow-left', onClick: goBackToPirivoice },
     { label: 'ออกจากระบบ', icon: 'bi-box-arrow-right', danger: true, onClick: handleLogout },
   ]
@@ -84,12 +84,37 @@ const menuItems = computed<DropdownItem[]>(() => {
         </div>
       </nav>
 
-      <div class="border-t border-line px-5 py-4">
-        <div class="text-sm font-semibold">{{ displayName }}</div>
-        <div class="text-caption text-ink-2">{{ roleText }}</div>
-        <button type="button" class="mt-2 block text-sm text-ink-2 hover:text-brand" @click="switchToStand">ไประบบแสตน →</button>
-        <button type="button" class="mt-2 block text-sm text-ink-2 hover:text-brand" @click="goBackToPirivoice">← กลับ PIRIvoice</button>
-        <button class="mt-2 text-sm text-ink-2 hover:text-brand" @click="handleLogout">ออกจากระบบ</button>
+      <div class="border-t border-line px-4 py-3.5">
+        <div class="px-1">
+          <div class="truncate text-sm font-semibold text-ink-1">{{ displayName }}</div>
+          <div class="text-caption text-ink-2">{{ roleText }}</div>
+        </div>
+        <div class="mt-2.5 space-y-0.5 border-t border-line pt-2.5">
+          <button
+            type="button"
+            class="flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-sm text-ink-2 transition-colors hover:bg-canvas hover:text-brand"
+            @click="switchToStand"
+          >
+            <i class="bi bi-music-note-beamed text-base" aria-hidden="true" />
+            <span>สลับไประบบแสตนเชียร์</span>
+          </button>
+          <button
+            type="button"
+            class="flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-sm text-ink-2 transition-colors hover:bg-canvas hover:text-brand"
+            @click="goBackToPirivoice"
+          >
+            <i class="bi bi-arrow-left text-base" aria-hidden="true" />
+            <span>กลับ PIRIvoice</span>
+          </button>
+          <button
+            type="button"
+            class="flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-sm text-ink-2 transition-colors hover:bg-danger-soft hover:text-danger"
+            @click="handleLogout"
+          >
+            <i class="bi bi-box-arrow-right text-base" aria-hidden="true" />
+            <span>ออกจากระบบ</span>
+          </button>
+        </div>
       </div>
     </aside>
 

@@ -2,6 +2,7 @@ import axios, { type AxiosResponse, type InternalAxiosRequestConfig } from 'axio
 import { accessToken } from './token';
 import { sendToParent } from './hostBridge';
 import { PIRIVOICE_WEB_ORIGIN } from '@/constants/pirivoice';
+import { clearSavedRoute } from '@/lib/routeMemory';
 import {
   buildCacheKey,
   clearQueryCache,
@@ -185,6 +186,7 @@ api.interceptors.response.use(
 
         // refresh ล้มเหลว (ไม่มี cookie / ถูก revoke) → เคลียร์ session + กลับ login
         clearQueryCache();
+        clearSavedRoute();
         accessToken.value = null;
 
         if (!isRedirectingToLogin) {

@@ -63,11 +63,13 @@ const SIZE: Record<'sm' | 'md' | 'lg', string> = {
 }
 
 const VARIANT: Record<'primary' | 'secondary' | 'text' | 'danger' | 'light', string> = {
-  primary: 'bg-brand text-white hover:bg-brand-strong',
-  secondary: 'bg-surface text-ink-1 border border-line hover:bg-canvas',
-  text: 'text-brand hover:bg-brand/5',
-  danger: 'text-danger hover:bg-danger/5',
-  light: 'text-white/90 hover:bg-white/10 hover:text-white',
+  primary:
+    'bg-brand text-white hover:bg-brand-strong disabled:border disabled:border-line disabled:bg-canvas disabled:text-ink-3 disabled:hover:bg-canvas',
+  secondary:
+    'bg-surface text-ink-1 border border-line hover:bg-canvas disabled:bg-canvas disabled:text-ink-3 disabled:hover:bg-canvas',
+  text: 'text-brand hover:bg-brand/5 disabled:text-ink-3 disabled:hover:bg-transparent',
+  danger: 'text-danger hover:bg-danger/5 disabled:text-ink-3 disabled:hover:bg-transparent',
+  light: 'text-white/90 hover:bg-white/10 hover:text-white disabled:text-white/40 disabled:hover:bg-transparent',
 }
 </script>
 
@@ -77,13 +79,13 @@ const VARIANT: Record<'primary' | 'secondary' | 'text' | 'danger' | 'light', str
     v-bind="isLink ? { to: linkTo } : { type: props.type, disabled: isDisabled }"
     :aria-busy="props.loading || undefined"
     :aria-disabled="isLink && isDisabled ? 'true' : undefined"
-    class="relative inline-flex shrink-0 items-center justify-center gap-1.5 font-semibold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50"
+    class="relative inline-flex shrink-0 items-center justify-center gap-1.5 font-semibold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 disabled:cursor-not-allowed"
     :class="[
       SIZE[props.size],
       VARIANT[props.variant],
       props.block && 'w-full',
       // ลิงก์ที่ถูกปิดต้องกดไม่ได้ด้วย — `pointer-events-none` ไม่พอถ้ายังมี href
-      isLink && isDisabled && 'pointer-events-none opacity-50',
+      isLink && isDisabled && 'pointer-events-none border border-line bg-canvas text-ink-3',
     ]"
   >
     <i v-if="props.loading" class="bi bi-arrow-repeat animate-spin text-base" aria-hidden="true" />

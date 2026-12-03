@@ -152,7 +152,7 @@ async function saveSettings() {
       <AppCard :padded="true" class="mt-4">
         <h3 class="mb-3 font-display text-title-m font-bold">การแสดงผลและสี</h3>
         <div class="grid gap-3 sm:grid-cols-2">
-          <label class="flex items-center justify-between gap-3 rounded-control border border-line px-3 py-3 sm:col-span-2">
+          <label class="flex items-center justify-between gap-3 border-b border-line pb-3 sm:col-span-2">
             <span class="text-sm font-medium">เปิดให้ผู้ชมเข้าดู</span>
             <button
               type="button"
@@ -194,8 +194,8 @@ async function saveSettings() {
         <p class="mb-3 text-caption text-ink-2">
           ลายน้ำ · ล็อกการเข้าดู · ช่วงเวลาเปิดดู · แกลเลอรีหลังจบงาน
         </p>
-        <div class="space-y-3">
-          <label class="flex items-center justify-between gap-3 rounded-control border border-line px-3 py-3">
+        <div class="divide-y divide-line">
+          <label class="flex items-center justify-between gap-3 py-3 first:pt-0">
             <span>
               <span class="block text-sm font-medium">ลายน้ำไดนามิก</span>
               <span class="block text-caption text-ink-3">รหัสที่นั่ง · ชื่อ · เวลา บนหน้าจอผู้ชมและไฟล์ export</span>
@@ -216,7 +216,7 @@ async function saveSettings() {
             </button>
           </label>
 
-          <label class="flex items-center justify-between gap-3 rounded-control border border-danger/40 bg-danger-soft/40 px-3 py-3">
+          <label class="flex items-center justify-between gap-3 rounded-control bg-danger-soft/60 px-3 py-3">
             <span>
               <span class="block text-sm font-semibold text-danger">ล็อกการเข้าดูทันที (kill switch)</span>
               <span class="block text-caption text-ink-3">ปิดผู้ชมทุกคนทันที แม้ยังอยู่ในช่วงเวลา — ใช้เมื่อโค้ดหลุด</span>
@@ -237,7 +237,7 @@ async function saveSettings() {
             </button>
           </label>
 
-          <div class="grid gap-3 sm:grid-cols-2">
+          <div class="grid gap-3 pt-3 sm:grid-cols-2">
             <div>
               <label class="mb-1 block text-caption font-semibold text-ink-2" for="set-access-start">เปิดให้เข้าดูตั้งแต่</label>
               <input id="set-access-start" v-model="settings.viewer_access_start" type="datetime-local" class="field" />
@@ -247,7 +247,7 @@ async function saveSettings() {
               <input id="set-access-end" v-model="settings.viewer_access_end" type="datetime-local" class="field" />
             </div>
           </div>
-          <p class="text-caption text-ink-3">เว้นว่าง = ไม่จำกัดเวลา · นอกช่วงเวลา ผู้ชมจะเห็นข้อความแจ้งแทนโพย</p>
+          <p class="pt-2 text-caption text-ink-3">เว้นว่าง = ไม่จำกัดเวลา · นอกช่วงเวลา ผู้ชมจะเห็นข้อความแจ้งแทนโพย</p>
         </div>
       </AppCard>
 

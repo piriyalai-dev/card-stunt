@@ -559,7 +559,7 @@ onBeforeUnmount(() => {
         </button>
         <button
           type="button"
-          class="h-9 rounded-lg px-3 text-[13px] font-semibold disabled:opacity-40"
+          class="h-9 rounded-lg px-3 text-[13px] font-semibold disabled:cursor-not-allowed disabled:bg-canvas disabled:text-ink-3"
           :class="side === 'B' ? 'bg-brand-tint text-brand' : 'text-ink-2'"
           :disabled="!canUseSideB"
           @click="setSide('B')"
@@ -699,7 +699,7 @@ onBeforeUnmount(() => {
             ลบจุดเดี่ยว (despeckle)
           </label>
 
-          <div class="rounded-control border border-line p-3">
+          <div class="border-t border-line pt-3">
             <label class="flex items-center gap-2 text-sm">
               <input v-model="useBackground" type="checkbox" class="h-4 w-4" />
               ทำสีพื้นหลังให้เป็นช่องว่าง
@@ -731,7 +731,7 @@ onBeforeUnmount(() => {
               :aria-pressed="allowed.has(color.id)"
               @click="toggleColor(color.id)"
             >
-              <span class="h-3.5 w-3.5 rounded-full border border-line" :style="{ backgroundColor: color.hex }" aria-hidden="true" />
+              <span class="h-3.5 w-3.5 rounded-full border border-ink-3/30" :style="{ backgroundColor: color.hex }" aria-hidden="true" />
               {{ color.code }}
             </button>
           </div>
@@ -762,7 +762,7 @@ onBeforeUnmount(() => {
             :key="row.color.id"
             class="flex items-center gap-2 text-caption"
           >
-            <span class="h-4 w-4 rounded border border-line" :style="{ backgroundColor: row.color.hex }" aria-hidden="true" />
+            <span class="h-4 w-4 rounded border border-ink-3/30" :style="{ backgroundColor: row.color.hex }" aria-hidden="true" />
             <span class="font-mono">{{ row.color.code }}</span>
             <span class="min-w-0 flex-1 truncate text-ink-2">{{ row.color.name_th }}</span>
             <span class="tabular-nums text-ink-2">{{ formatNumber(row.count) }}</span>
