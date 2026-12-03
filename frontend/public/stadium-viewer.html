@@ -1536,14 +1536,16 @@
           const boardCenterY = tierY + 0.88;
           const boardZ = seatBaseZ + 0.24;
 
-          // Physical board (col c, row r) -> grid block, accounting for the
-          // stand's row/column direction. r = 0 is the bottom tier.
-          const gridCol = arch.colDirection === 'left_to_right' ? c : COLS - 1 - c;
-          const gridRow = arch.rowDirection === 'bottom_to_top' ? ROWS - 1 - r : r;
-          const u0 = gridCol / COLS;
-          const u1 = (gridCol + 1) / COLS;
-          const v1 = 1 - gridRow / ROWS;
-          const v0 = 1 - (gridRow + 1) / ROWS;
+          // ภาพเป็น Audience View เสมอ: ขั้นล่างของสนาม = ขอบล่างของภาพ.
+          // row_direction/col_direction ใช้กำหนด "label ที่นั่ง" เท่านั้น
+          // (A อยู่บนหรือล่าง / หลัก 1 อยู่ซ้ายหรือขวา) — ห้ามพลิกภาพ
+          const u0 = c / COLS;
+          const u1 = (c + 1) / COLS;
+          const v0 = r / ROWS;
+          const v1 = (r + 1) / ROWS;
+
+          const seatRow = arch.rowDirection === 'bottom_to_top' ? r : ROWS - 1 - r;
+          const seatCol = arch.colDirection === 'left_to_right' ? c : COLS - 1 - c;
 
           instanceUvs[idx * 4] = u0;
           instanceUvs[idx * 4 + 1] = v0;
@@ -1553,6 +1555,8 @@
           boards.push({
             col: c,
             row: r,
+            seatRow,
+            seatCol,
             x,
             y: boardCenterY,
             z: boardZ,
@@ -1637,7 +1641,7 @@
       if (!highlightBox) return;
       const hb = visual.highlightBoard;
       if (hb && typeof hb.col === 'number' && typeof hb.row === 'number') {
-        const found = boards.find((b) => b.col === hb.col && b.row === hb.row);
+        const found = boards.find((b) => b.seatCol === hb.col && b.seatRow === hb.row);
         if (found) {
           highlightBox.position.copy(found.worldPos);
           highlightBox.rotation.set(0, found.angle, 0);
@@ -1709,12 +1713,12 @@
           const board = typeof index === 'number' ? boards[index] : null;
           if (!board) return;
           const side = hit.object === boardFacesA ? 'A' : 'B';
-          const labels = seatLabel(board.row, board.col);
-          visual.highlightBoard = { col: board.col, row: board.row };
+          const labels = seatLabel(board.seatRow, board.seatCol);
+          visual.highlightBoard = { col: board.seatCol, row: board.seatRow };
           applyHighlight();
           postToParent('STAND_BOARD_CLICK', {
-            row: board.row,
-            col: board.col,
+            row: board.seatRow,
+            col: board.seatCol,
             side,
             rowLabel: labels.row,
             colLabel: labels.col,
@@ -1853,7 +1857,7 @@
 
       if (highlightBox && highlightBox.visible && visual.highlightBoard) {
         const hb = visual.highlightBoard;
-        const found = boards.find((b) => b.col === hb.col && b.row === hb.row);
+        const found = boards.find((b) => b.seatCol === hb.col && b.seatRow === hb.row);
         if (found) highlightBox.rotation.y = found.angle;
       }
 
@@ -2006,7 +2010,7 @@
       applyVisual,
       camera: (preset) => goToPreset(preset, true),
       projectBoard: (col, row, side = 'A') => {
-        const board = boards.find((b) => b.col === col && b.row === row);
+        const board = boards.find((b) => b.seatCol === col && b.seatRow === row);
         if (!board) return null;
         const point = board.worldPos.clone();
         const offset = side === 'B' ? -BOARD_FACE_GAP : BOARD_FACE_GAP;
