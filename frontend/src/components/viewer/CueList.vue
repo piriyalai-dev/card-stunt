@@ -14,8 +14,10 @@ const props = withDefaults(
     offline: boolean
     savedAt: number | null
     liveConnected?: boolean
+    showLiveStatus?: boolean
+    embedded?: boolean
   }>(),
-  { liveConnected: true },
+  { liveConnected: true, showLiveStatus: true, embedded: false },
 )
 
 const emit = defineEmits<{
@@ -34,7 +36,10 @@ function savedAtText(ts: number | null): string {
 </script>
 
 <template>
-  <div class="mx-auto w-full max-w-2xl px-4 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] pt-5">
+  <div
+    class="mx-auto w-full max-w-2xl"
+    :class="embedded ? 'pb-4 pt-2' : 'px-4 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] pt-5'"
+  >
     <!-- หัว: ของฉัน -->
     <header class="rounded-card border border-line bg-surface p-4">
       <div class="flex items-start justify-between gap-3">
@@ -54,8 +59,10 @@ function savedAtText(ts: number | null): string {
           <div v-if="offline" class="mt-0.5 text-[11px] font-semibold text-warn">
             ออฟไลน์{{ savedAt ? ` · ${savedAtText(savedAt)}` : '' }}
           </div>
-          <div v-else-if="liveConnected" class="mt-0.5 text-[11px] text-ok-strong">ออนไลน์</div>
-          <div v-else class="mt-0.5 text-[11px] font-semibold text-warn">ไม่ได้รับคิวสด</div>
+          <template v-else-if="showLiveStatus">
+            <div v-if="liveConnected" class="mt-0.5 text-[11px] text-ok-strong">ออนไลน์</div>
+            <div v-else class="mt-0.5 text-[11px] font-semibold text-warn">ไม่ได้รับคิวสด</div>
+          </template>
         </div>
       </div>
     </header>
@@ -110,8 +117,14 @@ function savedAtText(ts: number | null): string {
       </li>
     </ol>
 
-    <!-- 📌 แถบเปิดโหมดโฟกัส — fixed แบบ PIRIvoice MainLayout: เนื้อหาด้านบนจอง pb ไว้แล้ว -->
-    <div class="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface px-4 pt-3 pb-safe">
+    <!-- 📌 แถบเปิดโหมดโฟกัส — fixed แบบ PIRIvoice MainLayout สำหรับ viewer เต็มจอ / sticky เหนือ EventBottomNav เมื่อฝังใน EventWorkspace -->
+    <div
+      :class="
+        embedded
+          ? 'sticky bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] z-30 mt-4 rounded-card border border-line bg-surface/95 p-3 shadow-sm backdrop-blur lg:bottom-4'
+          : 'fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface px-4 pt-3 pb-safe'
+      "
+    >
       <div class="mx-auto max-w-2xl">
         <button
           type="button"

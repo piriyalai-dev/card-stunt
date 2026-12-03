@@ -9,9 +9,10 @@ from datetime import datetime, timezone
 
 import asyncpg
 
-from core.exceptions import ForbiddenError, NotFoundError
+from core.exceptions import ForbiddenError, NotFoundError, ValidationError
 from core.grid import StandGeometry, is_blocked, seat_labels, extract_plate
 from core.logger import AuditLogger
+from core.rbac import require_event_permission
 
 
 # ── identity matching ──────────────────────────────────────────────
@@ -129,18 +130,22 @@ async def _load_event_palettes(conn, event_id) -> list:
     return palettes
 
 
-async def _build_seat(conn, ev, stand, g, r0, c0, roster) -> dict:
+async def _build_seat(conn, ev, stand, g, r0, c0, roster, *, include_unpublished: bool = False) -> dict:
     rl, sl = seat_labels(r0, c0, g, stand["row_label_style"], stand["col_label_style"],
                          stand["row_label_prefix"], stand["col_label_prefix"])
-    student = {"student_code": roster["student_code"], "student_name": roster["student_name"]}
+    student = (
+        {"student_code": roster["student_code"], "student_name": roster["student_name"]}
+        if roster else None
+    )
 
     palettes = await _load_event_palettes(conn, ev["id"])
 
+    status_filter = "" if include_unpublished else " AND status = 'published'"
     stunts = []
     # ⚠️ ต้องกรอง stand_id — งานที่มีหลายแสตน แต่ละแสตนมีฉากของตัวเอง
     for s in await conn.fetch(
         "SELECT id, code, title, notes, side, grid_width, grid_height, grid_data FROM stunts"
-        " WHERE event_id = $1 AND stand_id = $2 AND deleted_at IS NULL AND status = 'published'"
+        f" WHERE event_id = $1 AND stand_id = $2 AND deleted_at IS NULL{status_filter}"
         " ORDER BY order_index, id",
         ev["id"], stand["id"],
     ):
@@ -264,5 +269,80 @@ async def event_id_for_member(pool: asyncpg.Pool, user_id: int, slug: str) -> in
         await assert_viewer_window(conn, ev, user_id)
         await _assert_in_roster(conn, ev["id"], pvid, sc)
         return ev["id"]
+
+
+async def admin_seat_view(
+    pool: asyncpg.Pool,
+    actor_id: int,
+    event_id: int,
+    stand_id: int,
+    row_index: int,
+    col_index: int,
+    *,
+    include_unpublished: bool = False,
+) -> dict:
+    """ดูโพยของที่นั่งใดก็ได้ในแสตนสำหรับ admin/designer/staff (สิทธิ์ VIEW_STUNTS).
+
+    ไม่บังคับ public_access_enabled หรือ viewer_locked และไม่ต้องมีชื่อนักเรียนใน seat_rosters
+    """
+    async with pool.acquire() as conn:
+        await require_event_permission(conn, actor_id, event_id, "VIEW_STUNTS")
+        ev = await conn.fetchrow(
+            "SELECT * FROM events WHERE id = $1 AND deleted_at IS NULL AND project_mode = 'card_stunt'",
+            event_id,
+        )
+        if not ev:
+            raise NotFoundError("ไม่พบ event")
+        stand = await conn.fetchrow(
+            "SELECT * FROM stands WHERE id = $1 AND event_id = $2 AND deleted_at IS NULL",
+            stand_id, event_id,
+        )
+        if not stand:
+            raise NotFoundError("ไม่พบ stand")
+        g = StandGeometry(
+            rows=stand["rows"], cols=stand["cols"],
+            sub_rows=stand["sub_rows"], sub_cols=stand["sub_cols"],
+            row_direction=stand["row_direction"], col_direction=stand["col_direction"],
+        )
+        if not (0 <= row_index < g.rows and 0 <= col_index < g.cols):
+            raise ValidationError("พิกัดที่นั่งอยู่นอกแสตน")
+
+        roster = await conn.fetchrow(
+            "SELECT student_code, student_name FROM seat_rosters"
+            " WHERE event_id = $1 AND stand_id = $2 AND row_index = $3 AND col_index = $4"
+            " AND deleted_at IS NULL ORDER BY id LIMIT 1",
+            event_id, stand_id, row_index, col_index,
+        )
+        if is_blocked(row_index, col_index, _jsonb(stand["blocked_seats"])):
+            rl, sl = seat_labels(
+                row_index, col_index, g,
+                stand["row_label_style"], stand["col_label_style"],
+                stand["row_label_prefix"], stand["col_label_prefix"],
+            )
+            return {
+                "slug": ev["slug"],
+                "name": ev["name"],
+                "event_date": ev["event_date"].isoformat() if ev["event_date"] else None,
+                "published_version": ev["published_version"],
+                "stand_id": stand["id"],
+                "row_index": row_index,
+                "col_index": col_index,
+                "row_label": rl,
+                "seat_label": sl,
+                "student": (
+                    {"student_code": roster["student_code"], "student_name": roster["student_name"]}
+                    if roster else None
+                ),
+                "palettes": [],
+                "stunts": [],
+                "is_blocked": True,
+            }
+
+        seat = await _build_seat(
+            conn, ev, stand, g, row_index, col_index, roster,
+            include_unpublished=include_unpublished,
+        )
+        seat["is_blocked"] = False
+        return seat
 
 

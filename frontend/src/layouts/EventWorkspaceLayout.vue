@@ -56,6 +56,7 @@ const NAV_ITEMS: EventNavItem[] = [
   { name: 'event-palettes', label: 'ชุดสี', icon: 'bi-palette', permission: 'MANAGE_PALETTES' },
   { name: 'event-stunts', label: 'ฉาก', icon: 'bi-easel2', permission: 'MANAGE_STUNTS' },
   { name: 'event-live', label: 'คิวสด', icon: 'bi-broadcast', permission: 'CONTROL_LIVE' },
+  { name: 'event-seat-viewer', label: 'ดูโพยรายที่นั่ง', icon: 'bi-eye', permission: 'VIEW_STUNTS' },
   { name: 'event-exports', label: 'รายชื่อ & ส่งออก', icon: 'bi-file-earmark-arrow-down', permission: 'EXPORT' },
   { name: 'event-settings', label: 'ตั้งค่างาน', icon: 'bi-gear', permission: 'MANAGE_EVENTS' },
 ]

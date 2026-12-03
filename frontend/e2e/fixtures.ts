@@ -341,3 +341,66 @@ export async function mockStaffSeatsApi(
     return fulfillJson(route, { detail: `not mocked: ${method} ${path}` }, 404)
   })
 }
+
+/** Admin Seat Viewer — mock events/stands + /seats/{row}/{col}/viewer */
+export async function mockAdminSeatViewerApi(page: Page): Promise<void> {
+  await page.route('**/api/v1/**', async (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const path = url.pathname
+    const method = request.method()
+
+    if (method === 'POST' && path === '/api/v1/auth/refresh') {
+      return fulfillJson(route, { access_token: 'e2e-token', user: authUser })
+    }
+    if (method === 'GET' && path === '/api/v1/auth/me') return fulfillJson(route, authUser)
+    if (method === 'GET' && path === '/api/v1/events') return fulfillJson(route, [eventAdmin])
+    if (method === 'GET' && path === '/api/v1/events/1') return fulfillJson(route, eventAdmin)
+    if (method === 'GET' && path === '/api/v1/events/1/stands') return fulfillJson(route, [standAdmin])
+    if (method === 'GET' && path === '/api/v1/events/1/palettes') return fulfillJson(route, [])
+    if (method === 'GET' && path === '/api/v1/events/1/stunts') return fulfillJson(route, stuntsAdmin)
+    if (method === 'GET' && path === '/api/v1/events/1/live') return fulfillJson(route, liveState(101))
+
+    const seatMatch = path.match(/^\/api\/v1\/events\/1\/stands\/11\/seats\/(\d+)\/(\d+)\/viewer$/)
+    if (method === 'GET' && seatMatch) {
+      const rowIndex = Number(seatMatch[1])
+      const colIndex = Number(seatMatch[2])
+      const rowLabel = rowIndex === 0 ? 'A' : 'B'
+      const seatLabel = String(colIndex + 1)
+      const isBlocked = rowIndex === 0 && colIndex === 2
+      if (isBlocked) {
+        return fulfillJson(route, {
+          ...seat,
+          row_index: rowIndex,
+          col_index: colIndex,
+          row_label: rowLabel,
+          seat_label: seatLabel,
+          student: null,
+          palettes: [],
+          stunts: [],
+          is_blocked: true,
+        })
+      }
+      const isSecondSeat = rowIndex === 1 && colIndex === 1
+      return fulfillJson(route, {
+        ...seat,
+        row_index: rowIndex,
+        col_index: colIndex,
+        row_label: rowLabel,
+        seat_label: seatLabel,
+        student: isSecondSeat
+          ? { student_code: '10002', student_name: 'นางสาว ทดสอบ' }
+          : seat.student,
+        stunts: isSecondSeat
+          ? [
+              { id: 101, code: '01', title: 'เปิดตัว', notes: 'ยกค้าง 8 จังหวะ', side: 'A', plate: plate(2) },
+              { id: 102, code: '02', title: 'โลโก้โรงเรียน', notes: null, side: 'B', plate: plate(1) },
+            ]
+          : seat.stunts,
+        is_blocked: false,
+      })
+    }
+
+    return fulfillJson(route, { detail: `not mocked: ${method} ${path}` }, 404)
+  })
+}

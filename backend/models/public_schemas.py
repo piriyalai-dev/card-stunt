@@ -40,7 +40,7 @@ class PublicSeatStunt(BaseModel):
     title: str
     notes: Optional[str] = None
     side: str
-    plate: List[List[Optional[int]]] = []
+    plate: Optional[List[List[Optional[int]]]] = None
 
 
 class PublicSeat(BaseModel):
@@ -53,6 +53,13 @@ class PublicSeat(BaseModel):
     student: Optional[dict] = None
     palettes: List[PublicPalette] = []
     stunts: List[PublicSeatStunt] = []
+
+
+class AdminSeatViewOut(PublicSeat):
+    name: str
+    event_date: Optional[date] = None
+    published_version: int
+    is_blocked: bool = False
 
 
 class PublicVersion(BaseModel):

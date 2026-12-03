@@ -82,3 +82,8 @@ export interface ViewerMeta {
   published_version: number
 }
 
+/** ผลจาก admin seat viewer (/events/{id}/stands/{sid}/seats/{r}/{c}/viewer) */
+export interface AdminSeatView extends PublicSeat {
+  is_blocked: boolean
+}
+

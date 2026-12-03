@@ -87,6 +87,7 @@ export const routeTitles: Record<string, string> = {
   'event-palettes': 'ชุดสี',
   'event-stunts': 'ฉาก (Stunts)',
   'event-live': 'คิวสดวันแข่ง',
+  'event-seat-viewer': 'ดูโพยรายที่นั่ง',
   'event-exports': 'รายชื่อ & Export',
   'event-settings': 'ตั้งค่างาน',
   'stunt-studio': 'Pixel Studio',

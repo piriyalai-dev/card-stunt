@@ -128,6 +128,12 @@ const router = createRouter({
           meta: { requiresAuth: true, requiresPermission: 'CONTROL_LIVE' },
         },
         {
+          path: 'seat-viewer',
+          name: 'event-seat-viewer',
+          component: () => import('@/views/admin/AdminSeatViewer.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'VIEW_STUNTS' },
+        },
+        {
           path: 'exports',
           name: 'event-exports',
           component: () => import('@/views/admin/ExportCenter.vue'),
