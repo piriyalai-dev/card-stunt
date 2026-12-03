@@ -50,6 +50,13 @@ const router = createRouter({
           meta: { requiresAuth: true, requiresPermission: 'VIEW_ROSTERS' },
         },
         {
+          // 👁 ดูโพยรายที่นั่งตามแถว/หลัก (admin / designer / staff)
+          path: 'seat-viewer',
+          name: 'admin-seat-viewer',
+          component: () => import('@/views/admin/AdminSeatViewer.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'VIEW_STUNTS' },
+        },
+        {
           // 👨‍🎓 จัดการนักเรียนรายห้อง — เลือกชั้น/ห้อง แล้วกำหนดตำแหน่งรายคน
           path: 'students',
           name: 'admin-students',

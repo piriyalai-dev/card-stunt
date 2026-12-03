@@ -1,4 +1,5 @@
 import api from './api'
+import type { AdminSeatView } from '@/types/public'
 
 const BASE = '/api/v1/events'
 
@@ -81,4 +82,16 @@ export async function unassignSeat(
   colIndex: number,
 ): Promise<void> {
   await api.delete(`${BASE}/${eventId}/stands/${standId}/seats/${rowIndex}/${colIndex}`)
+}
+
+export async function fetchAdminSeatView(
+  eventId: number,
+  standId: number,
+  rowIndex: number,
+  colIndex: number,
+  includeUnpublished = false,
+): Promise<AdminSeatView> {
+  return (await api.get(`${BASE}/${eventId}/stands/${standId}/seats/${rowIndex}/${colIndex}/viewer`, {
+    params: { include_unpublished: includeUnpublished },
+  })) as unknown as AdminSeatView
 }

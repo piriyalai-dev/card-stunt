@@ -55,6 +55,13 @@ class PublicSeat(BaseModel):
     stunts: List[PublicSeatStunt] = []
 
 
+class AdminSeatViewOut(PublicSeat):
+    name: str
+    event_date: Optional[date] = None
+    published_version: int
+    is_blocked: bool = False
+
+
 class PublicVersion(BaseModel):
     published_version: int
     updated_at: datetime

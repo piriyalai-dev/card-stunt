@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { colorIndex, cueView, distinctColors, dominantColor, plateHasContent } from '@/lib/seatView'
+import {
+  buildColOptions,
+  buildRowOptions,
+  colorIndex,
+  cueView,
+  distinctColors,
+  dominantColor,
+  plateHasContent,
+} from '@/lib/seatView'
+import type { StandOut } from '@/types/domain'
 import type { PublicColor, PublicPalette, PublicSeatStunt } from '@/types/public'
 
 const colors: PublicColor[] = [
@@ -60,5 +69,48 @@ describe('plate colors', () => {
     expect(cue.dominant.colorId).toBe(13)
     expect(cue.stunt.side).toBe('A')
     expect(cue.index).toBe(1)
+  })
+})
+
+describe('seat dropdown options', () => {
+  const stand: StandOut = {
+    id: 1,
+    event_id: 1,
+    name: 'โซนกลาง',
+    rows: 3,
+    cols: 4,
+    sub_rows: 5,
+    sub_cols: 5,
+    seat_aspect_ratio: 1,
+    row_direction: 'bottom_to_top',
+    col_direction: 'left_to_right',
+    row_label_style: 'alpha',
+    col_label_style: 'numeric',
+    row_label_prefix: 'R',
+    col_label_prefix: '',
+    blocked_seats: [{ row: 1, col: 2 }],
+    zones: [],
+    grid_width: 20,
+    grid_height: 15,
+    created_at: '',
+    updated_at: '',
+  }
+
+  it('buildRowOptions สร้างป้ายแถวตามสไตล์และ prefix', () => {
+    expect(buildRowOptions(stand)).toEqual([
+      { index: 0, label: 'RA' },
+      { index: 1, label: 'RB' },
+      { index: 2, label: 'RC' },
+    ])
+  })
+
+  it('buildColOptions ระบุช่องปิดเฉพาะแถวที่ตรงกับ blocked_seats', () => {
+    expect(buildColOptions(stand, 0).map((c) => c.isBlocked)).toEqual([false, false, false, false])
+    expect(buildColOptions(stand, 1)).toEqual([
+      { index: 0, label: '1', isBlocked: false },
+      { index: 1, label: '2', isBlocked: false },
+      { index: 2, label: '3', isBlocked: true },
+      { index: 3, label: '4', isBlocked: false },
+    ])
   })
 })

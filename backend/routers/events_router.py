@@ -7,10 +7,11 @@ from core.exceptions import SeatConflictError
 from models.event_schemas import EventCreate, EventUpdate, EventOut, DuplicateRequest
 from models.stand_schemas import StandCreate, StandUpdate, StandOut
 from models.palette_schemas import PaletteCreate, PaletteOut
+from models.public_schemas import AdminSeatViewOut
 from models.stunt_schemas import StuntCreate, StuntOut, ReorderRequest
 from models.roster_schemas import RosterCreate, RosterOut
 from models.export_schemas import ExportCreate, ExportOut
-from services import events_service, stands_service, palettes_service, stunts_service, rosters_service, exports_service
+from services import events_service, stands_service, palettes_service, stunts_service, rosters_service, exports_service, viewer_service
 from routers._common import map_err, ensure_user, require_event_view
 
 router = APIRouter(prefix="/events", tags=["Events"])
@@ -251,6 +252,26 @@ async def unassign_seat(event_id: int, stand_id: int, row_index: int, col_index:
     try:
         await rosters_service.unassign_seat(pool, uid, event_id, stand_id, row_index, col_index)
         return {"status": "ok"}
+    except Exception as e:
+        raise map_err(e)
+
+
+@router.get("/{event_id}/stands/{stand_id}/seats/{row_index}/{col_index}/viewer", response_model=AdminSeatViewOut)
+async def admin_seat_viewer(
+    event_id: int,
+    stand_id: int,
+    row_index: int,
+    col_index: int,
+    include_unpublished: bool = False,
+    user_ctx: dict = Depends(get_current_user),
+    pool: asyncpg.Pool = Depends(get_db_pool),
+):
+    uid = ensure_user(user_ctx)
+    try:
+        return await viewer_service.admin_seat_view(
+            pool, uid, event_id, stand_id, row_index, col_index,
+            include_unpublished=include_unpublished,
+        )
     except Exception as e:
         raise map_err(e)
 

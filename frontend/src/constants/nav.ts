@@ -44,6 +44,13 @@ export const NAV_GROUPS: NavGroup[] = [
         permission: 'VIEW_ROSTERS',
       },
       {
+        key: 'seat-viewer',
+        label: 'ดูโพยรายที่นั่ง',
+        icon: 'bi-eye',
+        to: { name: 'admin-seat-viewer' },
+        permission: 'VIEW_STUNTS',
+      },
+      {
         key: 'students',
         label: 'จัดการนักเรียน',
         icon: 'bi-person-lines-fill',
@@ -79,6 +86,7 @@ export const NAV_GROUPS: NavGroup[] = [
 export const routeTitles: Record<string, string> = {
   'admin-home': 'แดชบอร์ด',
   'staff-seats': 'จัดการที่นั่งแสตน',
+  'admin-seat-viewer': 'ดูโพยรายที่นั่ง',
   'admin-students': 'จัดการนักเรียน',
   'admin-positions': 'จัดการตำแหน่ง',
   'admin-positions-export': 'Export ตำแหน่ง',

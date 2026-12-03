@@ -117,6 +117,15 @@ const menuItems = computed<DropdownItem[]>(() => {
       to: { name: 'event-exports', params: { eventId: eventId.value } },
     })
   }
+  // 👁 ทางลัดไปหน้าดูโพยรายที่นั่ง (ส่ง eventId ไปเลือกงานให้อัตโนมัติ)
+  if (authStore.hasPermission('VIEW_STUNTS')) {
+    items.push({
+      label: 'ดูโพยรายที่นั่ง',
+      icon: 'bi-eye',
+      onClick: () =>
+        void router.push({ name: 'admin-seat-viewer', query: { eventId: eventId.value } }),
+    })
+  }
   // 👥 ทางลัดไปหน้าจัดที่นั่งแสตน (หน้านี้อยู่นอก event workspace — เลือกงานข้างในเอง)
   if (authStore.hasPermission('VIEW_ROSTERS')) {
     items.push({
@@ -188,8 +197,16 @@ const menuItems = computed<DropdownItem[]>(() => {
         </RouterLink>
       </nav>
 
-      <div v-if="publicPath" class="border-t border-line px-3 py-2">
+      <div v-if="publicPath || authStore.hasPermission('VIEW_STUNTS')" class="border-t border-line px-3 py-2">
+        <RouterLink
+          v-if="authStore.hasPermission('VIEW_STUNTS')"
+          :to="{ name: 'admin-seat-viewer', query: { eventId: event.id } }"
+          class="flex w-full items-center gap-2.5 rounded-control px-2 py-2.5 text-sm text-ink-2 hover:bg-brand-tint hover:text-brand"
+        >
+          <i class="bi bi-eye" aria-hidden="true" /> ดูโพยรายที่นั่ง
+        </RouterLink>
         <button
+          v-if="publicPath"
           type="button"
           class="flex w-full items-center gap-2.5 rounded-control px-2 py-2.5 text-sm text-ink-2 hover:bg-brand-tint hover:text-brand"
           @click="openPublic"

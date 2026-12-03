@@ -1,6 +1,8 @@
 /**
  * 🧭 ตัวช่วยอ่านข้อมูล public seat สำหรับ viewer — pure functions (เทสต์ใน `__tests__/seatView.spec.ts`)
  */
+import { blockedKeys, isSeatBlocked, labelStyleOf, seatLabels } from './geometry'
+import type { StandOut } from '@/types/domain'
 import type { Plate, PublicColor, PublicPalette, PublicSeatStunt } from '@/types/public'
 
 export function colorIndex(palettes: PublicPalette[]): Map<number, PublicColor> {
@@ -90,4 +92,40 @@ export function cueView(
     colors: distinctColors(plate, colors),
     index,
   }
+}
+
+export interface RowOption {
+  index: number
+  label: string
+}
+
+export interface ColOption {
+  index: number
+  label: string
+  isBlocked: boolean
+}
+
+/** ตัวเลือก dropdown แถว (0-based index + ป้ายตามสไตล์แสตน) */
+export function buildRowOptions(stand: StandOut): RowOption[] {
+  const style = labelStyleOf(stand)
+  const out: RowOption[] = []
+  for (let r = 0; r < stand.rows; r += 1) {
+    out.push({ index: r, label: seatLabels(r, 0, style).row })
+  }
+  return out
+}
+
+/** ตัวเลือก dropdown หลัก ของแถวที่เลือก พร้อมธงช่องปิด */
+export function buildColOptions(stand: StandOut, rowIndex: number): ColOption[] {
+  const style = labelStyleOf(stand)
+  const blocked = blockedKeys(stand.blocked_seats)
+  const out: ColOption[] = []
+  for (let c = 0; c < stand.cols; c += 1) {
+    out.push({
+      index: c,
+      label: seatLabels(rowIndex, c, style).col,
+      isBlocked: isSeatBlocked(rowIndex, c, blocked),
+    })
+  }
+  return out
 }

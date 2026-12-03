@@ -1,0 +1,38 @@
+import { expect, test } from '@playwright/test'
+import { mockAdminSeatViewerApi } from './fixtures'
+
+test('admin/staff: เลือกแถวและหลักจาก dropdown → ดูโพยเหมือนฝั่งเด็ก → เปิดโหมดโฟกัส', async ({ page }) => {
+  await mockAdminSeatViewerApi(page)
+  await page.goto('/admin/seat-viewer')
+
+  // ค่าเริ่มต้น แถว A · ที่นั่ง 1
+  await expect(page.getByRole('heading', { name: 'แถว A · ที่นั่ง 1' })).toBeVisible()
+  await expect(page.getByText('นาย ตัวอย่าง')).toBeVisible()
+  await expect(page.getByText('01 แดงสด').first()).toBeVisible()
+
+  // เปลี่ยน dropdown แถว → B และ หลัก → 2
+  await page.getByLabel('เลือกแถว').selectOption('1')
+  await page.getByLabel('เลือกหลัก').selectOption('1')
+
+  await expect(page.getByRole('heading', { name: 'แถว B · ที่นั่ง 2' })).toBeVisible()
+  await expect(page.getByText('นางสาว ทดสอบ')).toBeVisible()
+  await expect(page.getByText('02 ขาว').first()).toBeVisible()
+
+  // เปิดโหมดโฟกัสเหมือนฝั่งนักเรียน
+  await page.getByRole('button', { name: 'เปิดโหมดโฟกัส' }).click()
+  await expect(page.getByTestId('focus-code')).toHaveText('ด้าน A')
+  await expect(page.getByTestId('next-cue')).toContainText('02 (แดงสด)')
+
+  await page.getByRole('button', { name: 'ฉากถัดไป' }).click()
+  await expect(page.getByTestId('focus-code')).toHaveText('ด้าน B')
+})
+
+test('admin/staff: เลือกช่องปิด → แสดงแจ้งเตือนช่องปิด', async ({ page }) => {
+  await mockAdminSeatViewerApi(page)
+  await page.goto('/admin/seat-viewer')
+
+  await page.getByLabel('เลือกแถว').selectOption('0')
+  await page.getByLabel('เลือกหลัก').selectOption('2')
+
+  await expect(page.getByRole('heading', { name: /แถว A · ที่นั่ง 3 \(ช่องปิด\)/ })).toBeVisible()
+})
