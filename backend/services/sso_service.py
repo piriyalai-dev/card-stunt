@@ -52,6 +52,8 @@ async def upsert_user(
 
     - `forced_role` (admin|designer|staff) → ใช้สำหรับ pre-provision (จาก admin ตั้งใจตั้ง)
     - ไม่มี `forced_role` → least-privilege: ยกระดับเป็น admin ได้, ห้าม downgrade designer/staff
+    - row ที่ถูก soft-delete → **revive** (ไม่ INSERT ซ้ำ ซึ่งจะชน unique username/pirivoice_user_id)
+      และให้ role ตามสิทธิ์ใหม่ (admin/student) ไม่คืน staff/designer เดิม
     """
     pirivoice_user_id = int(identity["pirivoice_user_id"])
     username = identity.get("username") or f"pv_{pirivoice_user_id}"
@@ -62,10 +64,10 @@ async def upsert_user(
     async with pool.acquire() as conn:
         async with conn.transaction():
             row = await conn.fetchrow(
-                "SELECT id, role FROM users WHERE pirivoice_user_id = $1 AND deleted_at IS NULL",
+                "SELECT id, role, deleted_at FROM users WHERE pirivoice_user_id = $1",
                 pirivoice_user_id,
             )
-            if row:
+            if row is not None and row["deleted_at"] is None:
                 if forced_role:
                     new_role = forced_role
                 elif _is_admin(identity):
@@ -76,6 +78,17 @@ async def upsert_user(
                     "UPDATE users SET username = $2, student_code = $3, classroom = $4,"
                     " display_name = $5, role = $6, updated_at = NOW() WHERE id = $1",
                     row["id"], username, student_code, classroom, display_name, new_role,
+                )
+            elif row is not None:
+                # 🔁 soft-deleted เดิม — revive row เดิม (unique username/pirivoice_user_id ยังถูกจอง)
+                # role = สิทธิ์ใหม่ตาม identity (student เว้นแต่ admin/forced) · bump token_version
+                role = forced_role or _map_role(identity)
+                await conn.execute(
+                    "UPDATE users SET username = $2, student_code = $3, classroom = $4,"
+                    " display_name = $5, role = $6, must_change_password = FALSE,"
+                    " deleted_at = NULL, token_version = token_version + 1, updated_at = NOW()"
+                    " WHERE id = $1",
+                    row["id"], username, student_code, classroom, display_name, role,
                 )
             else:
                 role = forced_role or _map_role(identity)
