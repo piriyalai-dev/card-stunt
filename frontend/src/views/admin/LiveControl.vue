@@ -1,18 +1,21 @@
 <script setup lang="ts">
 /**
- * 📡 คุมคิวสด (staff) — จัดคิวล่วงหน้า (เรียง/แทรก/ลบ) + กด next/prev/goto แล้วผู้ชมตาม
+ * 📡 คุมคิวสด (staff) — แยกโหมดชัดเจนเพื่อความปลอดภัยหน้างานจริง
  *
- * ⚠️ การกด advance **ไม่แทนที่** การทำงานฝั่งผู้ชม: ผู้ชมยังเลื่อนเองได้และจะกลับมา
- *    ตามคิวสดเมื่อกดเปิด "ตามคิวสด" อีกครั้ง ⇒ หน้า admin ต้องบอกเรื่องนี้ให้ชัด
+ * - โหมด "ควบคุมสด": กด ก่อนหน้า / ถัดไป / ปุ่ม "แสดง" ที่ฉากต้องการ (คลิกแถวไม่เผลอข้ามฉาก!)
+ *   + แสดงภาพตัวอย่าง (Thumbnail) ทั้งฉากปัจจุบันและฉากถัดไป
+ * - โหมด "จัดลำดับคิว": เรียงลำดับ ▲▼ / นำออกจากคิว / เพิ่มฉากเข้าท้ายคิว
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
+import AppTabs from '@/components/ui/AppTabs.vue'
 import IconButton from '@/components/ui/IconButton.vue'
+import type { AppTabOption } from '@/components/ui/types'
 import { useEventContext } from '@/composables/eventContext'
-import { errorMessage } from '@/lib/format'
-import { absoluteApiUrl } from '@/services/publicApi'
+import { errorMessage, naturalSortBy } from '@/lib/format'
 import * as liveService from '@/services/live'
+import { absoluteApiUrl } from '@/services/publicApi'
 import * as queueService from '@/services/queue'
 import * as stuntsService from '@/services/stunts'
 import type { LiveAdminState, LiveQueueItem, StuntOut } from '@/types/domain'
@@ -20,40 +23,47 @@ import type { LiveAdminState, LiveQueueItem, StuntOut } from '@/types/domain'
 const ctx = useEventContext()
 const event = ctx?.event
 
+const mode = ref<'live' | 'queue'>('live')
+const tabs: AppTabOption[] = [
+  { key: 'live', label: 'ควบคุมสด' },
+  { key: 'queue', label: 'จัดลำดับคิว' },
+]
+
 const live = ref<LiveAdminState | null>(null)
 const stunts = ref<StuntOut[]>([])
 const queue = ref<LiveQueueItem[]>([])
-const selectedId = ref<number | null>(null)
 const loading = ref(true)
 const busy = ref(false)
 const error = ref('')
 
-/** ข้อความยืนยันแบบ toast ลอย — แทนแบนเนอร์ inline เดิม (auto-dismiss ~3s) */
 const toast = ref('')
 let toastTimer: number | null = null
-
 let pollTimer: number | null = null
 
-const current = computed(() => queue.value.find((q) => q.stunt_id === live.value?.current_stunt_id) ?? null)
-const currentPos = computed(() => {
-  if (!live.value || live.value.current_index === null) return null
-  return live.value.current_index + 1
+const currentIndex = computed(() => {
+  const idx = live.value?.current_index
+  if (idx === null || idx === undefined || idx < 0 || idx >= queue.value.length) return null
+  return idx
 })
 
-/** ปุ่ม ก่อนหน้า/ถัดไป — ปิดเมื่ออยู่ขอบคิว (หรือยังไม่มีฉากปัจจุบัน) */
-const canPrev = computed(() => {
-  const i = live.value?.current_index
-  if (i === null || i === undefined) return false
-  return i > 0
+const current = computed(() =>
+  queue.value.find((q) => q.stunt_id === live.value?.current_stunt_id) ?? null,
+)
+
+const nextItem = computed(() => {
+  if (queue.value.length === 0) return null
+  if (currentIndex.value === null) return queue.value[0] ?? null
+  return queue.value[currentIndex.value + 1] ?? null
 })
+
+const currentPos = computed(() => (currentIndex.value !== null ? currentIndex.value + 1 : null))
+
+const canPrev = computed(() => currentIndex.value !== null && currentIndex.value > 0)
 const canNext = computed(() => {
   if (queue.value.length === 0) return false
-  const i = live.value?.current_index
-  if (i === null || i === undefined) return true // ยังไม่เลือก → next เริ่มฉากแรก
-  return i < queue.value.length - 1
+  if (currentIndex.value === null) return true
+  return currentIndex.value < queue.value.length - 1
 })
-
-const viewerPath = computed(() => (event?.value ? `/e/${event.value.slug}` : null))
 
 function showToast(text: string): void {
   toast.value = text
@@ -76,9 +86,6 @@ async function load(): Promise<void> {
     live.value = state
     stunts.value = list
     queue.value = q
-    if (selectedId.value === null && state.current_stunt_id !== null) {
-      selectedId.value = state.current_stunt_id
-    }
   } catch (e) {
     error.value = errorMessage(e)
   } finally {
@@ -101,7 +108,6 @@ async function advance(action: 'next' | 'prev' | 'goto', stuntId?: number): Prom
   error.value = ''
   try {
     live.value = await liveService.advanceLive(event.value.id, action, stuntId)
-    selectedId.value = live.value.current_stunt_id
     showToast(
       live.value.current_stunt_id
         ? 'เลื่อนคิวแล้ว — ผู้ชมที่เปิดอยู่จะตามภายในไม่กี่วินาที'
@@ -114,15 +120,7 @@ async function advance(action: 'next' | 'prev' | 'goto', stuntId?: number): Prom
   }
 }
 
-function gotoSelected(): void {
-  if (selectedId.value === null) return
-  // ไม่ต้องส่ง request ถ้าเลือกฉากที่กำลังแสดงอยู่แล้ว
-  if (selectedId.value === live.value?.current_stunt_id) return
-  void advance('goto', selectedId.value)
-}
-
-/** คลิกแถวคิว → ข้ามไปฉากนั้น (ข้ามถ้าเป็นฉากปัจจุบันอยู่แล้ว) */
-function jumpTo(item: LiveQueueItem): void {
+function showScene(item: LiveQueueItem): void {
   if (item.stunt_id === live.value?.current_stunt_id) return
   void advance('goto', item.stunt_id)
 }
@@ -131,7 +129,10 @@ function jumpTo(item: LiveQueueItem): void {
 const insertId = ref<number | null>(null)
 const insertCandidates = computed(() => {
   const inQueue = new Set(queue.value.map((q) => q.stunt_id))
-  return stunts.value.filter((s) => !inQueue.has(s.id))
+  return naturalSortBy(
+    stunts.value.filter((s) => !inQueue.has(s.id)),
+    (s) => s.code,
+  )
 })
 
 async function reorderQueue(newOrder: number[]): Promise<void> {
@@ -195,27 +196,56 @@ function insert(): void {
     })
 }
 
-// ── ภาพตัวอย่างฉากปัจจุบัน (signed URL) ──────────────────────────
+// ── ภาพตัวอย่างฉากปัจจุบัน & ฉากถัดไป (signed URL) ───────────────
 const currentThumb = ref<string | null>(null)
-let thumbSeq = 0
+const nextThumb = ref<string | null>(null)
+let currentThumbSeq = 0
+let nextThumbSeq = 0
 
-watch(current, (item) => {
-  thumbSeq += 1
-  const seq = thumbSeq
-  currentThumb.value = null
+function syncThumb(
+  item: LiveQueueItem | null,
+  target: typeof currentThumb,
+  getSeq: () => number,
+  nextSeq: () => number,
+): void {
+  const seq = nextSeq()
+  target.value = null
   if (!item) return
-  // มี thumbnail_path ใน StuntOut → ค่อยเรียก signed URL (ฉากวาดมือจะไม่มี thumbnail)
   const stunt = stunts.value.find((s) => s.id === item.stunt_id)
   if (!stunt?.thumbnail_path) return
   stuntsService
     .getMediaUrls(item.stunt_id)
     .then((urls) => {
-      if (seq !== thumbSeq) return
-      currentThumb.value = absoluteApiUrl(urls.thumbnail_url)
+      if (seq !== getSeq()) return
+      target.value = absoluteApiUrl(urls.thumbnail_url)
     })
     .catch(() => {
       // thumbnail เป็นของเสริม — โหลดไม่ได้ไม่ควรทำหน้าเด้ง
     })
+}
+
+watch(current, (item) => {
+  syncThumb(
+    item,
+    currentThumb,
+    () => currentThumbSeq,
+    () => {
+      currentThumbSeq += 1
+      return currentThumbSeq
+    },
+  )
+})
+
+watch(nextItem, (item) => {
+  syncThumb(
+    item,
+    nextThumb,
+    () => nextThumbSeq,
+    () => {
+      nextThumbSeq += 1
+      return nextThumbSeq
+    },
+  )
 })
 
 onMounted(async () => {
@@ -251,65 +281,100 @@ onUnmounted(() => {
       </div>
     </Transition>
 
-    <!-- Deck "กำลังแสดง" -->
-    <AppCard :padded="true">
-      <div class="flex items-center justify-between gap-3">
-        <h3 class="font-display text-title-m font-bold">คิวสดวันแข่ง</h3>
-        <a
-          v-if="viewerPath"
-          :href="viewerPath"
-          target="_blank"
-          rel="noopener"
-          class="inline-flex h-11 items-center gap-1.5 rounded-control border border-line bg-surface px-3 text-[13px] font-semibold text-ink-2 hover:text-brand"
-        >
-          <i class="bi bi-box-arrow-up-right" aria-hidden="true" />
-          เปิดหน้าผู้ชม
-        </a>
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h2 class="font-display text-title-l font-bold text-ink-1">คิวสดวันแข่ง</h2>
+        <p class="text-caption text-ink-2">
+          {{ mode === 'live' ? 'โหมดควบคุมสด — กดปุ่ม “แสดง” หรือ “ถัดไป” เพื่อเปลี่ยนฉากให้ผู้ชม' : 'โหมดจัดลำดับคิว — ปรับลำดับได้ปลอดภัยโดยไม่เปลี่ยนฉากสด' }}
+        </p>
       </div>
+    </div>
 
-      <div v-if="loading" class="mt-4 h-36 rounded-control bg-canvas skeleton-shimmer" />
+    <AppTabs :tabs="tabs" :model-value="mode" @update:model-value="(k) => (mode = k === 'queue' ? 'queue' : 'live')" />
 
-      <template v-else>
-        <p v-if="queue.length === 0" class="mt-4 rounded-control bg-warn-soft p-3 text-caption text-warn">
-          คิวยังว่าง — เพิ่มฉากลงคิวด้านล่าง แล้วเผยแพร่งานก่อนคุมคิวสด
+    <div v-if="loading" class="h-44 rounded-card border border-line bg-surface skeleton-shimmer" />
+
+    <!-- โหมด 1: ควบคุมสด -->
+    <template v-else-if="mode === 'live'">
+      <AppCard :padded="true">
+        <p v-if="queue.length === 0" class="rounded-control bg-warn-soft p-3 text-caption text-warn">
+          คิวยังว่าง — สลับไปแท็บ “จัดลำดับคิว” เพื่อเพิ่มฉาก แล้วเผยแพร่งานก่อนคุมคิวสด
         </p>
 
         <template v-else>
-          <!-- ฉากปัจจุบัน: thumbnail + ชื่อ + ด้าน + สถานะสด -->
-          <div class="mt-4 flex gap-3 rounded-control border border-line bg-surface p-3">
-            <div class="grid h-20 w-20 shrink-0 place-items-center overflow-hidden rounded-control bg-canvas">
-              <img
-                v-if="currentThumb"
-                :src="currentThumb"
-                alt=""
-                class="h-full w-full object-cover"
-              />
-              <span v-else class="font-mono text-lg font-bold text-ink-2">
-                {{ current ? current.code : '—' }}
-              </span>
+          <!-- ฉากปัจจุบัน + ฉากถัดไป (มีภาพ Preview ทั้งคู่) -->
+          <div class="grid gap-3 md:grid-cols-2">
+            <!-- กำลังแสดง -->
+            <div class="flex gap-3 rounded-control bg-canvas p-3">
+              <div class="grid h-20 w-24 shrink-0 place-items-center overflow-hidden rounded-control border border-line bg-surface">
+                <img
+                  v-if="currentThumb"
+                  :src="currentThumb"
+                  alt=""
+                  class="h-full w-full object-cover"
+                />
+                <span v-else class="font-mono text-lg font-bold text-ink-2">
+                  {{ current ? current.code : '—' }}
+                </span>
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span
+                    class="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                    :class="live?.is_active ? 'bg-ok-tint text-ok-strong' : 'bg-surface text-ink-3'"
+                  >
+                    <span v-if="live?.is_active" class="h-1.5 w-1.5 rounded-full bg-ok-bright animate-pulse" aria-hidden="true" />
+                    {{ live?.is_active ? 'กำลังแสดงสด' : 'ยังไม่เริ่ม' }}
+                  </span>
+                  <span
+                    v-if="current"
+                    class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold"
+                    :class="current.side === 'A' ? 'bg-brand-tint text-brand' : 'bg-surface text-ink-2'"
+                  >
+                    ด้าน {{ current.side }}
+                  </span>
+                </div>
+                <div data-testid="now-playing-title" class="mt-1 truncate font-display text-title-m font-bold text-ink-1">
+                  {{ current ? `${current.code} ${current.title}` : '— ยังไม่เลือกฉาก —' }}
+                </div>
+                <div v-if="current && currentPos" class="mt-0.5 text-caption text-ink-2">
+                  ฉากที่ {{ currentPos }} จาก {{ queue.length }}
+                </div>
+              </div>
             </div>
-            <div class="min-w-0 flex-1">
-              <div class="flex flex-wrap items-center gap-1.5">
-                <span
-                  v-if="current"
-                  class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold"
-                  :class="current.side === 'A' ? 'bg-brand-tint text-brand' : 'bg-canvas text-ink-2'"
-                >
-                  ด้าน {{ current.side }}
-                </span>
-                <span
-                  class="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold"
-                  :class="live?.is_active ? 'bg-ok-tint text-ok-strong' : 'bg-canvas text-ink-3'"
-                >
-                  <span v-if="live?.is_active" class="h-1.5 w-1.5 rounded-full bg-ok-bright animate-pulse" aria-hidden="true" />
-                  {{ live?.is_active ? 'กำลังแสดงสด' : 'ยังไม่เริ่ม' }}
+
+            <!-- ฉากถัดไป -->
+            <div class="flex gap-3 rounded-control bg-canvas p-3">
+              <div class="grid h-20 w-24 shrink-0 place-items-center overflow-hidden rounded-control border border-line bg-surface">
+                <img
+                  v-if="nextThumb"
+                  :src="nextThumb"
+                  alt=""
+                  class="h-full w-full object-cover"
+                />
+                <span v-else class="font-mono text-lg font-bold text-ink-3">
+                  {{ nextItem ? nextItem.code : 'จบ' }}
                 </span>
               </div>
-              <div data-testid="now-playing-title" class="mt-1 truncate font-display text-title-m font-bold">
-                {{ current ? `${current.code} ${current.title}` : '— ยังไม่เลือกฉาก —' }}
-              </div>
-              <div v-if="current && currentPos" class="mt-0.5 text-caption text-ink-2">
-                ฉากที่ {{ currentPos }} จาก {{ queue.length }}
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="rounded-full bg-surface px-2 py-0.5 text-[11px] font-semibold text-ink-2">
+                    ถัดไปในคิว
+                  </span>
+                  <span
+                    v-if="nextItem"
+                    class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold"
+                    :class="nextItem.side === 'A' ? 'bg-brand-tint text-brand' : 'bg-surface text-ink-2'"
+                  >
+                    ด้าน {{ nextItem.side }}
+                  </span>
+                </div>
+                <div class="mt-1 truncate font-display text-base font-bold text-ink-1">
+                  {{ nextItem ? `${nextItem.code} ${nextItem.title}` : '— สิ้นสุดคิว —' }}
+                </div>
+                <div class="mt-0.5 text-caption text-ink-3">
+                  {{ nextItem ? 'กด “ถัดไป” เพื่อส่งฉากนี้ขึ้นจอผู้ชม' : 'ไม่มีฉากถัดไปต่อจากนี้' }}
+                </div>
               </div>
             </div>
           </div>
@@ -324,61 +389,82 @@ onUnmounted(() => {
             </AppButton>
           </div>
 
-          <!-- ข้ามไปฉาก (เลือกแล้วไปทันที) -->
-          <div class="mt-3">
-            <label for="quick-jump" class="mb-1 block text-caption font-semibold text-ink-2">ข้ามไปฉาก</label>
-            <select
-              id="quick-jump"
-              v-model.number="selectedId"
-              class="field"
-              @change="gotoSelected"
-            >
-              <option v-for="(item, i) in queue" :key="item.stunt_id" :value="item.stunt_id">
-                {{ String(i + 1).padStart(2, '0') }} · {{ item.code }} {{ item.title }} · ด้าน {{ item.side }}
-              </option>
-            </select>
-          </div>
-
           <p class="mt-2 text-[11px] text-ink-3">
             ผู้ชมที่เปิดหน้าโฟกัสจะเลื่อนตามอัตโนมัติ (SSE) · ถ้าผู้ชมปิด “ตามคิวสด” ไว้ เขาจะยังเลื่อนเองได้
           </p>
         </template>
-      </template>
-    </AppCard>
+      </AppCard>
 
-    <!-- จัดคิว -->
-    <AppCard :padded="true">
-      <h3 class="font-display text-title-m font-bold mb-1">จัดคิวแสดง</h3>
-      <p class="text-caption text-ink-2 mb-3">
-        เรียงลำดับที่จะแสดงล่วงหน้า — กดแถวเพื่อข้ามไปฉากนั้น หรือกด ▲▼/🗑 จัดลำดับ
-      </p>
-
-      <ol v-if="queue.length > 0" class="space-y-1.5">
-        <li
-          v-for="(item, i) in queue"
-          :key="item.stunt_id"
-          class="flex items-center gap-1 rounded-control border px-2 py-1.5"
-          :class="item.stunt_id === live?.current_stunt_id ? 'border-brand bg-brand-tint' : 'border-line bg-surface'"
-        >
-          <button
-            type="button"
-            class="flex min-w-0 flex-1 items-center gap-2 rounded-[8px] px-1 py-1 text-left"
-            :aria-label="`ข้ามไปฉาก ${item.code} ${item.title}`"
-            @click="jumpTo(item)"
+      <!-- รายการคิวแบบปลอดภัย: คลิกทั้งแถวไม่สลับฉาก ต้องกดปุ่ม "แสดง" เท่านั้น -->
+      <AppCard v-if="queue.length > 0" :padded="true">
+        <div class="mb-2 flex items-center justify-between gap-2">
+          <h3 class="font-display text-title-m font-bold">รายการคิว ({{ queue.length }} ฉาก)</h3>
+          <span class="text-caption text-ink-3">กด “แสดง” เพื่อข้ามไปฉากนั้น</span>
+        </div>
+        <ol class="divide-y divide-line">
+          <li
+            v-for="(item, i) in queue"
+            :key="item.stunt_id"
+            class="flex items-center gap-2.5 py-2.5 first:pt-0 last:pb-0"
+            :class="item.stunt_id === live?.current_stunt_id ? 'bg-brand-tint/50 -mx-2 px-2 rounded-control' : ''"
           >
-            <span class="w-5 shrink-0 text-center font-mono text-[11px] text-ink-3">
+            <span class="w-6 shrink-0 text-center font-mono text-xs text-ink-3">
               {{ String(i + 1).padStart(2, '0') }}
             </span>
             <span
-              class="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold"
+              class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold"
               :class="item.side === 'A' ? 'bg-brand-tint text-brand' : 'bg-canvas text-ink-2'"
             >
               {{ item.side }}
             </span>
-            <span class="min-w-0 flex-1 truncate text-sm">
+            <span class="min-w-0 flex-1 truncate text-sm text-ink-1">
               <span class="font-semibold">{{ item.code }}</span> {{ item.title }}
             </span>
-          </button>
+            <span
+              v-if="item.stunt_id === live?.current_stunt_id"
+              class="shrink-0 rounded-full bg-brand px-2.5 py-1 text-[11px] font-bold text-white"
+            >
+              กำลังแสดง
+            </span>
+            <AppButton
+              v-else
+              size="sm"
+              variant="secondary"
+              :disabled="busy"
+              @click="showScene(item)"
+            >
+              แสดง
+            </AppButton>
+          </li>
+        </ol>
+      </AppCard>
+    </template>
+
+    <!-- โหมด 2: จัดลำดับคิว (แก้ไขลำดับโดยไม่เสี่ยงสลับฉากสด) -->
+    <AppCard v-else :padded="true">
+      <h3 class="font-display text-title-m font-bold mb-1">จัดลำดับคิวแสดง</h3>
+      <p class="text-caption text-ink-2 mb-3">
+        ปรับลำดับขึ้น/ลงหรือเพิ่ม-ลดฉากในคิวได้อย่างปลอดภัยโดยไม่เปลี่ยนฉากที่กำลังแสดงสด
+      </p>
+
+      <ol v-if="queue.length > 0" class="divide-y divide-line">
+        <li
+          v-for="(item, i) in queue"
+          :key="item.stunt_id"
+          class="flex items-center gap-1.5 py-2 first:pt-0 last:pb-0"
+        >
+          <span class="w-6 shrink-0 text-center font-mono text-xs text-ink-3">
+            {{ String(i + 1).padStart(2, '0') }}
+          </span>
+          <span
+            class="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold"
+            :class="item.side === 'A' ? 'bg-brand-tint text-brand' : 'bg-canvas text-ink-2'"
+          >
+            {{ item.side }}
+          </span>
+          <span class="min-w-0 flex-1 truncate text-sm text-ink-1">
+            <span class="font-semibold">{{ item.code }}</span> {{ item.title }}
+          </span>
           <IconButton
             icon="bi-arrow-up"
             :label="`เลื่อนฉาก ${item.code} ขึ้นหนึ่งลำดับ`"
@@ -404,7 +490,7 @@ onUnmounted(() => {
         คิวยังว่าง — เพิ่มฉากจากรายการด้านล่าง
       </p>
 
-      <div class="mt-4 flex flex-wrap items-end gap-2">
+      <div class="mt-4 flex flex-wrap items-end gap-2 border-t border-line pt-4">
         <div class="min-w-0 flex-1">
           <label class="block text-caption font-semibold text-ink-2 mb-1">เพิ่มฉากเข้าคิว</label>
           <select v-model.number="insertId" class="field">

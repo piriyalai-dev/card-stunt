@@ -333,8 +333,8 @@ onUnmounted(() => {
           v-for="ev in myEvents"
           :key="ev.slug"
           type="button"
-          class="flex w-full items-center gap-3 rounded-card border border-line bg-surface p-4 text-left transition-colors"
-          :class="ev.is_open ? 'hover:border-brand active:bg-brand-tint/40' : 'opacity-80'"
+          class="flex w-full items-center gap-3 rounded-card border border-line p-4 text-left transition-colors"
+          :class="ev.is_open ? 'bg-surface hover:border-brand active:bg-brand-tint/40' : 'cursor-not-allowed bg-canvas text-ink-3'"
           :disabled="!ev.is_open"
           @click="openMyEvent(ev)"
         >

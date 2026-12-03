@@ -1,52 +1,60 @@
 <script setup lang="ts">
 /**
- * 📦 รายชื่อ & Export Center (staff)
+ * 📦 ส่งออกไฟล์ (Export Hub) — รวมทุกการส่งออกของงานไว้ที่เดียว
  *
- * - import รายชื่อ CSV/XLSX เข้าที่นั่ง
- * - สั่ง export PDF (โพยรายที่นั่ง) / CSV (ตารางรวม) / ZIP (ภาพกริดทุกฉาก)
- * - ติดตามสถานะแบบ poll จนเสร็จ แล้วดาวน์โหลด
+ * 1. ส่งออกเอกสาร & ภาพกริด (Async Worker): PDF โพยรายที่นั่ง / แผ่นโค้ด A4 / CSV ตารางรวม / ZIP ภาพกริด
+ * 2. ส่งออก Excel ตำแหน่ง/ฝ่าย (รวมจาก PositionExportView เดิม — ผูก eventId อัตโนมัติ)
+ * 3. ประวัติการส่งออก (poll อัตโนมัติจนเสร็จ พร้อมดาวน์โหลด/ลองใหม่)
  */
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
-import IconButton from '@/components/ui/IconButton.vue'
+import AppEmptyState from '@/components/ui/AppEmptyState.vue'
+import PageHeader from '@/components/ui/PageHeader.vue'
 import { useEventContext } from '@/composables/eventContext'
-import { errorMessage, formatDateTime, formatNumber } from '@/lib/format'
+import {
+  buildPositionExportCategories,
+  DEFAULT_EXPORT_FIELD_IDS,
+  type ExportCategory,
+  type ExportField,
+} from '@/constants/positionExportFields'
+import { errorMessage, formatDateTime, naturalSortBy } from '@/lib/format'
 import * as exportsService from '@/services/exports'
-import * as rostersService from '@/services/rosters'
+import { listLevels } from '@/services/pirivoiceUsers'
+import { exportPositionsXlsx, listPositions } from '@/services/positions'
 import * as standsService from '@/services/stands'
 import type {
   ExportFormat,
   ExportJob,
   ExportStatus,
-  RosterOut,
+  PositionOut,
   StandOut,
 } from '@/types/domain'
 
+const route = useRoute()
 const ctx = useEventContext()
 const event = ctx?.event
 
 const stands = ref<StandOut[]>([])
-const rosters = ref<RosterOut[]>([])
 const jobs = ref<ExportJob[]>([])
 const loading = ref(true)
 const error = ref('')
 const actionError = ref('')
 const message = ref('')
 
-// ── import ────────────────────────────────────────────────────────
-const importStandId = ref<number | null>(null)
-const fileInput = ref<HTMLInputElement | null>(null)
-const importing = ref(false)
-const importResult = ref<{ inserted: number; errors: string[]; total: number } | null>(null)
-
-// ── export ────────────────────────────────────────────────────────
-const exportStandId = ref<number | null>(null) // null = ทั้งงาน
+// ── async exports ──────────────────────────────────────────────────
+const exportStandId = ref<number | null>(null)
 const creating = ref<ExportFormat | null>(null)
 
-// ── roster filter ─────────────────────────────────────────────────
-const rosterQuery = ref('')
-const rosterStandFilter = ref<number | null>(null)
+// ── position Excel export ──────────────────────────────────────────
+const levels = ref<string[]>([])
+const selectedLevel = ref<string | null>(null)
+const positions = ref<PositionOut[]>([])
+const selectedFields = ref<string[]>([...DEFAULT_EXPORT_FIELD_IDS])
+const posLoading = ref(false)
+const posError = ref('')
+const exportingXlsx = ref(false)
 
 const STATUS_META: Record<ExportStatus, { label: string; className: string }> = {
   queued: { label: 'รอคิว', className: 'bg-canvas text-ink-2 border-line' },
@@ -57,9 +65,9 @@ const STATUS_META: Record<ExportStatus, { label: string; className: string }> = 
 
 const FORMAT_LABEL: Record<ExportFormat, string> = {
   pdf: 'PDF โพยรายที่นั่ง',
+  sheet: 'แผ่นโค้ด (A4 PDF)',
   csv: 'CSV ตารางรวม',
   zip: 'ZIP ภาพกริดทุกฉาก',
-  sheet: 'แผ่นโค้ด (A4 PDF)',
 }
 
 const standName = computed(() => {
@@ -67,28 +75,21 @@ const standName = computed(() => {
   return (id: number | null) => (id === null ? 'ทั้งงาน' : map.get(id) ?? `stand #${id}`)
 })
 
-const rosterCounts = computed(() => {
-  const map = new Map<number, number>()
-  for (const r of rosters.value) map.set(r.stand_id, (map.get(r.stand_id) ?? 0) + 1)
-  return map
-})
-
-const filteredRosters = computed(() => {
-  const q = rosterQuery.value.trim().toLowerCase()
-  return rosters.value
-    .filter((r) => !rosterStandFilter.value || r.stand_id === rosterStandFilter.value)
-    .filter((r) => {
-      if (!q) return true
-      return [r.student_code, r.student_name, r.row_label, r.seat_label, r.note]
-        .filter(Boolean)
-        .some((v) => String(v).toLowerCase().includes(q))
-    })
-    .slice(0, 200)
-})
-
 const hasActiveJobs = computed(() =>
   jobs.value.some((j) => j.status === 'queued' || j.status === 'running'),
 )
+
+const sortedLevels = computed(() => naturalSortBy(levels.value, (l) => l))
+const categories = computed<ExportCategory[]>(() =>
+  buildPositionExportCategories(positions.value),
+)
+const fieldLabels = computed(() => {
+  const map = new Map<string, string>()
+  for (const category of categories.value) {
+    for (const field of category.fields) map.set(field.id, field.label)
+  }
+  return map
+})
 
 let pollTimer: number | null = null
 
@@ -98,20 +99,50 @@ async function load(): Promise<void> {
   error.value = ''
   try {
     const eventId = event.value.id
-    const [standList, rosterList, jobList] = await Promise.all([
+    const [standList, jobList] = await Promise.all([
       standsService.listStands(eventId),
-      rostersService.listRosters(eventId),
       exportsService.listExports(eventId),
     ])
     stands.value = standList
-    rosters.value = rosterList
     jobs.value = jobList
-    if (!importStandId.value) importStandId.value = standList[0]?.id ?? null
     if (hasActiveJobs.value) startPolling()
   } catch (e) {
     error.value = errorMessage(e)
   } finally {
     loading.value = false
+  }
+}
+
+async function loadPositionExportData(): Promise<void> {
+  posLoading.value = true
+  posError.value = ''
+  try {
+    const [lvlsR, posR] = await Promise.allSettled([listLevels(), listPositions()])
+    if (posR.status === 'fulfilled') {
+      positions.value = posR.value
+      const reserve = positions.value.find((p) => p.system_key === 'reserve')
+      if (reserve) {
+        const reserveField = `pos:${reserve.id}`
+        if (!selectedFields.value.includes(reserveField)) {
+          selectedFields.value = [...selectedFields.value, reserveField]
+        }
+      }
+    } else {
+      posError.value = errorMessage(posR.reason)
+    }
+
+    if (lvlsR.status === 'fulfilled') {
+      levels.value = lvlsR.value
+      const qLevel = typeof route.query.level === 'string' ? route.query.level : ''
+      selectedLevel.value =
+        (qLevel && levels.value.includes(qLevel) ? qLevel : null) ??
+        naturalSortBy(levels.value, (l) => l)[0] ??
+        null
+    } else if (!posError.value) {
+      posError.value = errorMessage(lvlsR.reason)
+    }
+  } finally {
+    posLoading.value = false
   }
 }
 
@@ -138,39 +169,7 @@ async function pollJobs(): Promise<void> {
     jobs.value = jobs.value.map((j) => byId.get(j.id) ?? j)
     if (!hasActiveJobs.value) stopPolling()
   } catch {
-    // poll ล้มชั่วคราว (เน็ตหลุด) — รอบหน้าลองใหม่ ไม่ต้องรบกวนผู้ใช้
-  }
-}
-
-async function onFileChange(domEvent: Event): Promise<void> {
-  const input = domEvent.target as HTMLInputElement
-  const file = input.files?.[0] ?? null
-  importResult.value = null
-  actionError.value = ''
-  if (!file || !importStandId.value || !event?.value) return
-  importing.value = true
-  try {
-    importResult.value = await rostersService.importRoster(event.value.id, importStandId.value, file)
-    message.value = `นำเข้ารายชื่อแล้ว ${importResult.value.inserted}/${importResult.value.total} แถว`
-    const refreshed = await rostersService.listRosters(event.value.id)
-    rosters.value = refreshed
-  } catch (e) {
-    actionError.value = errorMessage(e)
-  } finally {
-    importing.value = false
-    if (fileInput.value) fileInput.value.value = ''
-  }
-}
-
-async function removeRoster(roster: RosterOut): Promise<void> {
-  if (!event?.value) return
-  if (!window.confirm(`ลบ ${roster.student_name} (${roster.row_label}·${roster.seat_label})?`)) return
-  actionError.value = ''
-  try {
-    await rostersService.deleteRoster(roster.id)
-    rosters.value = rosters.value.filter((r) => r.id !== roster.id)
-  } catch (e) {
-    actionError.value = errorMessage(e)
+    // poll ล้มชั่วคราว — รอบหน้าลองใหม่
   }
 }
 
@@ -218,12 +217,85 @@ async function download(job: ExportJob): Promise<void> {
   }
 }
 
-onMounted(load)
+// ── Excel position helpers ─────────────────────────────────────────
+function isSelected(field: ExportField): boolean {
+  return selectedFields.value.includes(field.id)
+}
+
+function toggleField(field: ExportField): void {
+  selectedFields.value = isSelected(field)
+    ? selectedFields.value.filter((id) => id !== field.id)
+    : [...selectedFields.value, field.id]
+}
+
+function removeField(id: string): void {
+  selectedFields.value = selectedFields.value.filter((f) => f !== id)
+}
+
+function moveField(index: number, delta: number): void {
+  const next = [...selectedFields.value]
+  const target = index + delta
+  if (target < 0 || target >= next.length) return
+  const a = next[index]
+  const b = next[target]
+  if (a === undefined || b === undefined) return
+  next[index] = b
+  next[target] = a
+  selectedFields.value = next
+}
+
+function clearAllFields(): void {
+  selectedFields.value = []
+}
+
+function localDateStamp(): string {
+  const now = new Date()
+  return `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`
+}
+
+async function handleExportPositions(): Promise<void> {
+  if (!event?.value || !selectedLevel.value) {
+    actionError.value = 'กรุณาเลือกระดับชั้น'
+    return
+  }
+  if (selectedFields.value.length === 0) {
+    actionError.value = 'กรุณาเลือกอย่างน้อย 1 คอลัมน์'
+    return
+  }
+  exportingXlsx.value = true
+  actionError.value = ''
+  message.value = ''
+  try {
+    const blob = await exportPositionsXlsx(
+      event.value.id,
+      selectedLevel.value,
+      selectedFields.value,
+    )
+    const safeEvent = (event.value.slug || `event-${event.value.id}`).replace(/[/\\:*?"<>|]/g, '-')
+    const safeLevel = selectedLevel.value.replace(/[/\\:*?"<>|]/g, '-')
+    exportsService.saveBlob(blob, `positions-${safeEvent}-${safeLevel}-${localDateStamp()}.xlsx`)
+    message.value = 'สร้างไฟล์ Excel ตำแหน่ง/ฝ่ายแล้ว'
+  } catch (e) {
+    actionError.value = errorMessage(e)
+  } finally {
+    exportingXlsx.value = false
+  }
+}
+
+onMounted(() => {
+  void load()
+  void loadPositionExportData()
+})
 onUnmounted(stopPolling)
 </script>
 
 <template>
   <div v-if="event" class="space-y-5">
+    <PageHeader
+      title="ส่งออกไฟล์"
+      :description="`${event.name} — รวมไฟล์โพย แผ่นโค้ด ภาพกริด และรายชื่อตำแหน่ง/ฝ่ายไว้ที่เดียว`"
+    />
+
     <p v-if="error" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">
       {{ error }}
     </p>
@@ -234,176 +306,46 @@ onUnmounted(stopPolling)
       {{ message }}
     </p>
 
-    <div class="grid gap-3 sm:grid-cols-3">
-      <AppCard muted>
-        <div class="text-caption text-ink-2">ที่นั่งทั้งหมด</div>
-        <div class="mt-1 font-display text-title-l font-bold">
-          {{ formatNumber(stands.reduce((n, s) => n + s.rows * s.cols - s.blocked_seats.length, 0)) }}
+    <!-- 1) ส่งออกเอกสารและภาพกริด -->
+    <AppCard :padded="true">
+      <div class="flex flex-wrap items-end justify-between gap-3">
+        <div class="min-w-0 flex-1">
+          <h3 class="font-display text-title-m font-bold">เอกสารโพย & ภาพกริด</h3>
+          <p class="mt-0.5 text-caption text-ink-2">
+            PDF โพยรายที่นั่ง (4 ใบ/A4) · แผ่นโค้ด (ตาราง 4×4 + QR) · CSV ตารางรวม · ZIP ภาพกริดทุกฉาก
+          </p>
         </div>
-      </AppCard>
-      <AppCard muted>
-        <div class="text-caption text-ink-2">รายชื่อที่ผูกแล้ว</div>
-        <div class="mt-1 font-display text-title-l font-bold">{{ formatNumber(rosters.length) }}</div>
-      </AppCard>
-      <AppCard muted>
-        <div class="text-caption text-ink-2">งาน export ล่าสุด</div>
-        <div class="mt-1 font-display text-title-l font-bold">{{ jobs[0] ? FORMAT_LABEL[jobs[0].format] : '—' }}</div>
-      </AppCard>
-    </div>
-
-    <!-- 1) import รายชื่อ -->
-    <AppCard>
-      <h3 class="font-display text-title-m font-bold">อัปโหลดรายชื่อ</h3>
-      <p class="mt-1 text-caption text-ink-2">
-        ไฟล์ CSV/XLSX ต้องมีคอลัมน์ <code class="font-mono">row</code>, <code class="font-mono">col</code>,
-        <code class="font-mono">student_code</code>, <code class="font-mono">student_name</code>
-        (row/col เป็นเลข 1-based ตามป้ายแสตน)
-      </p>
-      <div class="mt-3 flex flex-wrap items-end gap-2">
-        <label class="min-w-[10rem] flex-1">
-          <span class="mb-1 block text-caption font-semibold text-ink-2">แสตน</span>
-          <select v-model.number="importStandId" class="h-10 w-full rounded-control border border-line bg-surface px-3 text-sm">
-            <option v-for="s in stands" :key="s.id" :value="s.id">{{ s.name }}</option>
-          </select>
-        </label>
-        <label class="min-w-[12rem] flex-[2]">
-          <span class="mb-1 block text-caption font-semibold text-ink-2">ไฟล์รายชื่อ</span>
-          <input
-            ref="fileInput"
-            type="file"
-            accept=".csv,.xlsx,text/csv"
-            class="block w-full rounded-control border border-line bg-surface px-3 py-2 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-brand-tint file:px-3 file:py-1.5 file:text-brand"
-            :disabled="importing"
-            @change="onFileChange"
-          />
-        </label>
-      </div>
-      <p v-if="importing" class="mt-2 text-caption text-ink-2">กำลังนำเข้า…</p>
-      <div v-if="importResult" class="mt-2 rounded-control bg-canvas p-3 text-caption">
-        นำเข้า {{ importResult.inserted }}/{{ importResult.total }} แถว
-        <ul v-if="importResult.errors.length" class="mt-1 list-inside list-disc text-danger">
-          <li v-for="(err, i) in importResult.errors.slice(0, 5)" :key="i">{{ err }}</li>
-          <li v-if="importResult.errors.length > 5">… และอีก {{ importResult.errors.length - 5 }} แถว</li>
-        </ul>
-      </div>
-      <p v-if="stands.length === 0" class="mt-2 text-caption text-warn">ยังไม่มีแสตน — สร้างที่แท็บ “ตั้งค่าแสตน” ก่อน</p>
-    </AppCard>
-
-    <!-- 2) ตารางรายชื่อ -->
-    <AppCard>
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <h3 class="font-display text-title-m font-bold">รายชื่อในงาน</h3>
-        <div class="flex flex-wrap gap-2">
-          <select v-model.number="rosterStandFilter" class="h-9 rounded-control border border-line bg-surface px-2 text-[13px]">
-            <option :value="null">ทุกแสตน</option>
-            <option v-for="s in stands" :key="s.id" :value="s.id">{{ s.name }} ({{ rosterCounts.get(s.id) ?? 0 }})</option>
-          </select>
-          <input
-            v-model="rosterQuery"
-            placeholder="ค้นหาชื่อ/เลข/ที่นั่ง"
-            class="h-9 w-44 rounded-control border border-line bg-surface px-3 text-[13px]"
-          />
-        </div>
-      </div>
-      <div v-if="loading" class="mt-3 h-24 rounded-control bg-canvas skeleton-shimmer" />
-      <p v-else-if="filteredRosters.length === 0" class="mt-3 text-caption text-ink-2">
-        ยังไม่มีรายชื่อที่ตรงเงื่อนไข — อัปโหลดไฟล์ด้านบน
-      </p>
-      <template v-else>
-        <!-- ตารางรายชื่อ (desktop) -->
-        <div class="mt-3 hidden overflow-x-auto md:block">
-          <table class="w-full min-w-[560px] text-sm">
-            <thead class="text-left text-caption text-ink-2">
-              <tr class="border-b border-line">
-                <th class="py-2 pr-3 font-semibold">ที่นั่ง</th>
-                <th class="py-2 pr-3 font-semibold">รหัส</th>
-                <th class="py-2 pr-3 font-semibold">ชื่อ</th>
-                <th class="py-2 pr-3 font-semibold">แสตน</th>
-                <th class="py-2 font-semibold" />
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="r in filteredRosters" :key="r.id" class="border-b border-line/70">
-                <td class="py-1.5 pr-3 font-semibold">{{ r.row_label }} · {{ r.seat_label }}</td>
-                <td class="py-1.5 pr-3 font-mono text-[12px]">{{ r.student_code || '—' }}</td>
-                <td class="py-1.5 pr-3">{{ r.student_name }}</td>
-                <td class="py-1.5 pr-3 text-ink-2">{{ standName(r.stand_id) }}</td>
-                <td class="py-1.5 text-right">
-                  <IconButton
-                    icon="bi-trash3"
-                    danger
-                    :label="`ลบ ${r.student_name} ออกจากที่นั่ง`"
-                    @click="removeRoster(r)"
-                  />
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        <!-- รายชื่อ (มือถือ — card list) -->
-        <div class="mt-3 md:hidden">
-          <div
-            v-for="r in filteredRosters"
-            :key="r.id"
-            class="flex items-center gap-2 border-b border-line py-2.5 last:border-0"
-          >
-            <div class="min-w-0 flex-1">
-              <div class="flex items-baseline gap-2">
-                <span class="font-semibold text-sm">{{ r.row_label }} · {{ r.seat_label }}</span>
-                <span class="font-mono text-[12px] text-ink-2">{{ r.student_code || '—' }}</span>
-              </div>
-              <div class="truncate text-sm">{{ r.student_name }}</div>
-              <div class="text-caption text-ink-3">{{ standName(r.stand_id) }}</div>
-            </div>
-            <IconButton
-              icon="bi-trash3"
-              danger
-              :label="`ลบ ${r.student_name} ออกจากที่นั่ง`"
-              @click="removeRoster(r)"
-            />
-          </div>
-        </div>
-        <p v-if="rosters.length > 200" class="mt-2 text-caption text-ink-3">แสดง 200 แถวแรก — ใช้ตัวกรองเพื่อค้นหา</p>
-      </template>
-    </AppCard>
-
-    <!-- 3) export -->
-    <AppCard>
-      <h3 class="font-display text-title-m font-bold">สร้างไฟล์ส่งออก</h3>
-      <p class="mt-1 text-caption text-ink-2">
-        PDF = การ์ดโพยรายที่นั่ง (4 ใบ/หน้า A4) · CSV = ตารางทุกที่นั่ง×ฉาก · ZIP = ภาพกริดเต็มทุกฉาก + seats.csv ·
-        แผ่นโค้ด = ตาราง 4×4 ฉากหลักพร้อม QR สแกนเข้าระบบ
-      </p>
-      <div class="mt-3 flex flex-wrap items-end gap-2">
-        <label class="min-w-[12rem] flex-1">
+        <label class="w-full sm:w-56">
           <span class="mb-1 block text-caption font-semibold text-ink-2">ขอบเขต</span>
-          <select v-model.number="exportStandId" class="h-10 w-full rounded-control border border-line bg-surface px-3 text-sm">
+          <select v-model.number="exportStandId" class="field !h-10 !py-1.5 text-sm">
             <option :value="null">ทั้งงาน (ทุกแสตน)</option>
             <option v-for="s in stands" :key="s.id" :value="s.id">{{ s.name }}</option>
           </select>
         </label>
       </div>
-      <div class="mt-3 flex flex-wrap gap-2">
+
+      <div class="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <AppButton
-          v-for="format in (['pdf', 'csv', 'zip', 'sheet'] as ExportFormat[])"
+          v-for="format in (['pdf', 'sheet', 'csv', 'zip'] as ExportFormat[])"
           :key="format"
           variant="secondary"
           :loading="creating === format"
           :disabled="!!creating"
           @click="createExport(format)"
         >
-          <i class="bi bi-file-earmark-arrow-down" aria-hidden="true" />
+          <template #icon><i class="bi bi-file-earmark-arrow-down" aria-hidden="true" /></template>
           {{ FORMAT_LABEL[format] }}
         </AppButton>
       </div>
     </AppCard>
 
-    <AppCard>
-      <h3 class="font-display text-title-m font-bold">ประวัติการ export</h3>
-      <p v-if="jobs.length === 0" class="mt-2 text-caption text-ink-2">ยังไม่มีงาน export</p>
+    <!-- 2) ประวัติการส่งออก (เอกสาร/กริด) -->
+    <AppCard :padded="true">
+      <h3 class="font-display text-title-m font-bold">ประวัติไฟล์ที่สั่งสร้าง</h3>
+      <div v-if="loading" class="mt-3 h-24 rounded-control bg-canvas skeleton-shimmer" />
+      <p v-else-if="jobs.length === 0" class="mt-2 text-caption text-ink-2">ยังไม่มีประวัติการสั่งสร้างไฟล์</p>
       <template v-else>
-        <!-- ตารางประวัติ (desktop) -->
+        <!-- Desktop Table -->
         <div class="mt-3 hidden overflow-x-auto md:block">
           <table class="w-full min-w-[560px] text-sm">
             <thead class="text-left text-caption text-ink-2">
@@ -416,33 +358,25 @@ onUnmounted(stopPolling)
                 <th class="py-2 font-semibold" />
               </tr>
             </thead>
-            <tbody>
-              <tr v-for="job in jobs" :key="job.id" class="border-b border-line/70 align-top">
-                <td class="py-2 pr-3 font-mono text-[12px]">{{ job.id }}</td>
-                <td class="py-2 pr-3">{{ job.format.toUpperCase() }}</td>
-                <td class="py-2 pr-3 text-ink-2">{{ standName(job.stand_id) }}</td>
-                <td class="py-2 pr-3">
+            <tbody class="divide-y divide-line">
+              <tr v-for="job in jobs" :key="job.id" class="align-top">
+                <td class="py-2.5 pr-3 font-mono text-xs">{{ job.id }}</td>
+                <td class="py-2.5 pr-3 font-medium">{{ FORMAT_LABEL[job.format] }}</td>
+                <td class="py-2.5 pr-3 text-ink-2">{{ standName(job.stand_id) }}</td>
+                <td class="py-2.5 pr-3">
                   <span class="inline-block rounded-full border px-2 py-0.5 text-[11px] font-semibold" :class="STATUS_META[job.status].className">
                     {{ STATUS_META[job.status].label }}
                   </span>
                   <p v-if="job.error" class="mt-1 max-w-xs text-[11px] text-danger">{{ job.error }}</p>
                 </td>
-                <td class="py-2 pr-3 text-[12px] text-ink-3">{{ formatDateTime(job.created_at) }}</td>
-                <td class="py-2 text-right">
-                  <button
-                    v-if="job.status === 'done'"
-                    class="text-caption font-semibold text-brand hover:underline"
-                    @click="download(job)"
-                  >
+                <td class="py-2.5 pr-3 text-xs text-ink-3">{{ formatDateTime(job.created_at) }}</td>
+                <td class="py-2.5 text-right">
+                  <AppButton v-if="job.status === 'done'" size="sm" variant="text" @click="download(job)">
                     ดาวน์โหลด
-                  </button>
-                  <button
-                    v-else-if="job.status === 'failed'"
-                    class="text-caption font-semibold text-brand hover:underline"
-                    @click="retry(job)"
-                  >
+                  </AppButton>
+                  <AppButton v-else-if="job.status === 'failed'" size="sm" variant="text" @click="retry(job)">
                     ลองใหม่
-                  </button>
+                  </AppButton>
                   <span v-else class="text-caption text-ink-3">…</span>
                 </td>
               </tr>
@@ -450,17 +384,13 @@ onUnmounted(stopPolling)
           </table>
         </div>
 
-        <!-- ประวัติ export (มือถือ — card list) -->
-        <div class="mt-3 md:hidden">
-          <div
-            v-for="job in jobs"
-            :key="job.id"
-            class="flex items-center gap-2 border-b border-line py-2.5 last:border-0"
-          >
+        <!-- Mobile Card List -->
+        <div class="mt-3 divide-y divide-line md:hidden">
+          <div v-for="job in jobs" :key="job.id" class="flex items-center gap-2 py-2.5 first:pt-0 last:pb-0">
             <div class="min-w-0 flex-1">
               <div class="flex flex-wrap items-center gap-1.5">
-                <span class="font-mono text-[12px] text-ink-3">#{{ job.id }}</span>
-                <span class="font-semibold text-sm">{{ job.format.toUpperCase() }}</span>
+                <span class="font-mono text-xs text-ink-3">#{{ job.id }}</span>
+                <span class="text-sm font-semibold text-ink-1">{{ FORMAT_LABEL[job.format] }}</span>
                 <span class="inline-block rounded-full border px-2 py-0.5 text-[11px] font-semibold" :class="STATUS_META[job.status].className">
                   {{ STATUS_META[job.status].label }}
                 </span>
@@ -480,6 +410,136 @@ onUnmounted(stopPolling)
           </div>
         </div>
       </template>
+    </AppCard>
+
+    <!-- 3) ส่งออก Excel ตำแหน่ง/ฝ่าย (รวมจาก PositionExportView) -->
+    <AppCard :padded="true">
+      <div class="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
+        <div>
+          <h3 class="font-display text-title-m font-bold">Excel ตำแหน่ง/ฝ่ายรายห้อง</h3>
+          <p class="mt-0.5 text-caption text-ink-2">
+            สร้างไฟล์ Excel (ชีตสรุป + ชีตแยกตามห้องของระดับชั้นที่เลือก)
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <select
+            v-model="selectedLevel"
+            aria-label="เลือกระดับชั้น"
+            class="field !h-10 !w-auto min-w-[7rem] !py-1.5 text-sm"
+            :disabled="posLoading || sortedLevels.length === 0"
+          >
+            <option v-for="lvl in sortedLevels" :key="lvl" :value="lvl">{{ lvl }}</option>
+          </select>
+          <AppButton
+            size="sm"
+            :loading="exportingXlsx"
+            :disabled="posLoading || !selectedLevel || selectedFields.length === 0"
+            @click="handleExportPositions"
+          >
+            <template #icon><i class="bi bi-file-earmark-excel-fill" aria-hidden="true" /></template>
+            สร้างไฟล์ Excel
+          </AppButton>
+        </div>
+      </div>
+
+      <p v-if="posError" class="mt-3 rounded-control bg-danger-soft px-3 py-2 text-caption text-danger">
+        {{ posError }}
+      </p>
+
+      <div v-if="posLoading" class="mt-4 h-32 rounded-control bg-canvas skeleton-shimmer" />
+
+      <AppEmptyState
+        v-else-if="!posError && sortedLevels.length === 0"
+        compact
+        icon="bi-cloud-slash"
+        title="ยังไม่มีข้อมูลระดับชั้น"
+        description="PIRIvoice ไม่พร้อมหรือยังไม่มีนักเรียน active ในปีนี้"
+      />
+
+      <div v-else class="mt-4 grid items-start gap-4 xl:grid-cols-12">
+        <!-- หมวดคอลัมน์ -->
+        <div class="space-y-4 xl:col-span-7">
+          <div v-for="cat in categories" :key="cat.id" class="border-b border-line pb-4 last:border-0 last:pb-0">
+            <div class="mb-2 flex items-center gap-2">
+              <i :class="[cat.icon, 'text-brand']" aria-hidden="true" />
+              <h4 class="text-sm font-semibold text-ink-1">{{ cat.name }}</h4>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button
+                v-for="field in cat.fields"
+                :key="field.id"
+                type="button"
+                class="flex min-h-10 items-center gap-1.5 rounded-control border px-3 py-1.5 text-xs font-semibold transition-colors"
+                :class="isSelected(field)
+                  ? 'border-brand bg-brand-tint text-brand'
+                  : 'border-line bg-surface text-ink-2 hover:border-brand'"
+                @click="toggleField(field)"
+              >
+                <i :class="isSelected(field) ? 'bi bi-check-circle-fill' : 'bi bi-circle'" aria-hidden="true" />
+                {{ field.label }}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- ลำดับคอลัมน์ที่เลือก -->
+        <div class="rounded-control bg-canvas p-3 xl:col-span-5">
+          <div class="mb-2 flex items-center justify-between gap-2">
+            <div>
+              <h4 class="text-sm font-semibold text-ink-1">คอลัมน์ที่เลือก ({{ selectedFields.length }})</h4>
+            </div>
+            <AppButton
+              size="sm"
+              variant="text"
+              :disabled="selectedFields.length === 0"
+              @click="clearAllFields"
+            >
+              ล้างทั้งหมด
+            </AppButton>
+          </div>
+          <div v-if="selectedFields.length === 0" class="py-6 text-center text-caption text-ink-3">
+            ยังไม่ได้เลือกคอลัมน์
+          </div>
+          <ol v-else class="divide-y divide-line">
+            <li
+              v-for="(id, index) in selectedFields"
+              :key="id"
+              class="flex items-center gap-1.5 py-1.5"
+            >
+              <span class="w-5 text-center text-caption text-ink-3 tabular-nums">{{ index + 1 }}</span>
+              <span class="min-w-0 flex-1 truncate text-xs font-semibold text-ink-1">
+                {{ fieldLabels.get(id) ?? id }}
+              </span>
+              <button
+                type="button"
+                class="flex h-8 w-8 items-center justify-center rounded-control text-ink-2 hover:bg-surface disabled:cursor-not-allowed disabled:text-ink-3"
+                :disabled="index === 0"
+                aria-label="เลื่อนขึ้น"
+                @click="moveField(index, -1)"
+              >
+                <i class="bi bi-arrow-up" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                class="flex h-8 w-8 items-center justify-center rounded-control text-ink-2 hover:bg-surface disabled:cursor-not-allowed disabled:text-ink-3"
+                :disabled="index === selectedFields.length - 1"
+                aria-label="เลื่อนลง"
+                @click="moveField(index, 1)"
+              >
+                <i class="bi bi-arrow-down" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                class="flex h-8 w-8 items-center justify-center rounded-control text-danger hover:bg-danger-soft"
+                aria-label="ลบคอลัมน์"
+                @click="removeField(id)"
+              >
+                <i class="bi bi-x-lg" aria-hidden="true" />
+              </button>
+            </li>
+          </ol>
+        </div>
+      </div>
     </AppCard>
   </div>
 </template>

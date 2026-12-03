@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Route } from '@playwright/test'
-import { authUser, eventAdmin } from './fixtures'
+import { authUser, eventAdmin, standAdmin } from './fixtures'
 
 const now = '2026-12-02T10:00:00Z'
 
@@ -70,6 +70,11 @@ async function mockPositionsApi(page: Page): Promise<void> {
     }
     if (method === 'GET' && path === '/api/v1/auth/me') return json(route, authUser)
     if (method === 'GET' && path === '/api/v1/events') return json(route, [eventAdmin, eventTwo])
+    if (method === 'GET' && path === '/api/v1/events/1') return json(route, eventAdmin)
+    if (method === 'GET' && path === '/api/v1/events/2') return json(route, eventTwo)
+    if (method === 'GET' && path === '/api/v1/events/1/stands') return json(route, [standAdmin])
+    if (method === 'GET' && path === '/api/v1/events/2/stands') return json(route, [standAdmin])
+    if (method === 'GET' && path === '/api/v1/events/1/exports') return json(route, [])
     if (method === 'GET' && path === '/api/v1/pirivoice-users/levels') {
       return json(route, { levels: ['ม.4'] })
     }
@@ -117,11 +122,12 @@ async function mockPositionsApi(page: Page): Promise<void> {
   })
 }
 
-test('students: เห็นรายชื่อ + เลขที่นั่ง และติ๊กตำแหน่งรายคนได้', async ({ page }) => {
+test('students: เห็นรายชื่อ + เลขที่นั่ง และติ๊กตำแหน่งรายคนได้ (รวม redirect เดิม)', async ({ page }) => {
   await mockPositionsApi(page)
   await page.goto('/admin/students')
+  await expect(page).toHaveURL(/\/admin\/events\/1\/roster\?tab=rooms/)
 
-  await expect(page.getByRole('heading', { name: 'จัดการนักเรียนรายห้อง' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'ที่นั่ง & รายชื่อ' })).toBeVisible()
   // ห้อง + รายชื่อ + badge ขึ้นนั่ง
   await expect(page.getByRole('button', { name: /ม\.4\/1/ })).toBeVisible()
   await expect(page.getByText('สมชาย ใจดี').filter({ visible: true })).toBeVisible()
@@ -141,24 +147,24 @@ test('students: เห็นรายชื่อ + เลขที่นั่�
   await expect(page.getByText(/อัปเดตตำแหน่งของ สมชาย ใจดี แล้ว/)).toBeVisible()
 })
 
-test('students: สลับงานแล้ว state โหลดไม่สำเร็จ → ติ๊กตำแหน่งไม่ได้', async ({ page }) => {
+test('students: งานที่ state โหลดไม่สำเร็จ → ติ๊กตำแหน่งไม่ได้ (fail-closed)', async ({ page }) => {
   await mockPositionsApi(page)
-  await page.goto('/admin/students')
+  // งาน 2 mock ให้ GET /positions/state ตอบ 500
+  await page.goto('/admin/events/2/roster?tab=rooms')
 
   await expect(page.getByText('สมชาย ใจดี').filter({ visible: true })).toBeVisible()
   const music = page.getByRole('checkbox', { name: 'ฝ่ายดนตรี' }).filter({ visible: true }).first()
-  await expect(music).toBeEnabled()
-
-  // สลับไปงาน 2 (mock state ตอบ 500) — ต้องไม่มี state งานเก่าค้างให้ติ๊ก
-  await page.locator('select').first().selectOption({ label: 'กีฬาสี 70 — โซนเหนือ' })
   await expect(music).toBeDisabled()
+  await expect(page.getByText('state boom')).toBeVisible()
 })
 
-test('export form: เลือกคอลัมน์แล้วกดสร้างไฟล์ Excel', async ({ page }) => {
+test('export form: เลือกคอลัมน์แล้วกดสร้างไฟล์ Excel ใน ExportCenter', async ({ page }) => {
   await mockPositionsApi(page)
   await page.goto('/admin/positions/export?event=1&level=ม.4')
+  await expect(page).toHaveURL(/\/admin\/events\/1\/exports/)
 
-  await expect(page.getByRole('heading', { name: 'Export ตำแหน่ง/ฝ่าย' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'ส่งออกไฟล์' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Excel ตำแหน่ง/ฝ่ายรายห้อง' })).toBeVisible()
   await expect(page.getByText('ข้อมูลนักเรียน')).toBeVisible()
   // ค่าเริ่มต้นมี "ขึ้นนั่ง (เลขที่นั่ง)" ในคอลัมน์ที่เลือก
   await expect(page.getByText('ขึ้นนั่ง (เลขที่นั่ง)').first()).toBeVisible()
@@ -171,14 +177,19 @@ test('export form: เลือกคอลัมน์แล้วกดสร�
   expect(exportBody.level).toBe('ม.4')
   expect(exportBody.fields).toContain('seat_label')
   expect(exportBody.fields).toContain('pos:2') // สำรองถูกเพิ่มเป็นค่าเริ่มต้น
-  await expect(page.getByText('สร้างไฟล์ Excel แล้ว')).toBeVisible()
+  await expect(page.getByText('สร้างไฟล์ Excel ตำแหน่ง/ฝ่ายแล้ว')).toBeVisible()
 })
 
-test('positions: เลือกตำแหน่งสำรองเห็นสมาชิก', async ({ page }) => {
+test('positions: นิยามตำแหน่ง Global + ทะเบียนนักเรียน PIRIvoice (ดูอย่างเดียว)', async ({ page }) => {
   await mockPositionsApi(page)
   await page.goto('/admin/positions')
 
-  await expect(page.getByRole('heading', { name: 'จัดการตำแหน่ง/ฝ่าย' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'ตำแหน่ง & ทะเบียนนักเรียน' })).toBeVisible()
+  await expect(page.getByText('ระบบ · สำรอง')).toBeVisible()
+  await expect(page.getByText('ฝ่ายดนตรี')).toBeVisible()
+
+  // สลับไปแท็บ "ทะเบียนนักเรียน (PIRIvoice)"
+  await page.getByRole('tab', { name: /ทะเบียนนักเรียน/ }).click()
+  await expect(page.getByText('สมชาย ใจดี').filter({ visible: true })).toBeVisible()
   await expect(page.getByText('สมหญิง รักเรียน').filter({ visible: true })).toBeVisible()
-  await expect(page.getByText(/ตำแหน่งสำรองมีมาให้ตั้งแต่ต้น/)).toBeVisible()
 })

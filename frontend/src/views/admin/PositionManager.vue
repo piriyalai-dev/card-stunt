@@ -1,165 +1,60 @@
 <script setup lang="ts">
 /**
- * 📍 จัดการตำแหน่ง/ฝ่าย — global CRUD + สมาชิกราย event
+ * 🏷️ ตำแหน่ง & ทะเบียนนักเรียน (Global Master Data)
  *
- * - 'ขึ้นนั่ง' (seated) derive จาก seat_rosters → read-only
- * - 'สำรอง' (reserve) เป็นตำแหน่งพิเศษ seed ไว้ → เพิ่ม/ถอดสมาชิก + สลับกับคนขึ้นนั่งได้
- * - ตำแหน่งอื่น ๆ เพิ่ม/แก้/ลบได้ (มีผลทุกงาน) · ค้นหา/เพิ่มคนด้วย PirivoiceUserSearchInput
+ * - Tab 1: นิยามตำแหน่ง/ฝ่ายที่ใช้ร่วมทุกงาน (CRUD ด้วย AppModal — ไม่มี dropdown เลือกงาน)
+ * - Tab 2: ทะเบียนนักเรียนรายห้องจาก PIRIvoice (ดูอย่างเดียว · เรียงห้องแบบ Natural Sort)
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import AppButton from '@/components/ui/AppButton.vue'
+import AppCard from '@/components/ui/AppCard.vue'
 import AppEmptyState from '@/components/ui/AppEmptyState.vue'
-import PirivoiceUserSearchInput from '@/components/PirivoiceUserSearchInput.vue'
-import { useAuthStore } from '@/stores/auth'
-import { listEvents } from '@/services/events'
+import AppModal from '@/components/ui/AppModal.vue'
+import AppTabs from '@/components/ui/AppTabs.vue'
+import PageHeader from '@/components/ui/PageHeader.vue'
+import type { AppTabOption } from '@/components/ui/types'
+import { errorMessage, naturalSortBy } from '@/lib/format'
+import { listGrade, listLevels } from '@/services/pirivoiceUsers'
 import {
-  addPositionMember,
   createPosition,
   deletePosition,
-  listEventPositions,
   listPositions,
-  listPositionMembers,
-  removePositionMember,
-  swapReserveSeated,
   updatePosition,
 } from '@/services/positions'
-import { errorMessage } from '@/lib/format'
-import type {
-  EventOut,
-  PirivoiceUserSearchItem,
-  PositionMemberOut,
-  PositionOut,
-} from '@/types/domain'
+import { useAuthStore } from '@/stores/auth'
+import type { PirivoiceGrade, PositionOut } from '@/types/domain'
 
 const authStore = useAuthStore()
+const canEdit = computed(() => authStore.hasPermission('MANAGE_ROSTERS'))
 
-const events = ref<EventOut[]>([])
-const selectedEventId = ref<number | null>(null)
+const activeTab = ref<'positions' | 'directory'>('positions')
+const tabs: AppTabOption[] = [
+  { key: 'positions', label: 'นิยามตำแหน่ง/ฝ่าย' },
+  { key: 'directory', label: 'ทะเบียนนักเรียน (PIRIvoice)' },
+]
+
+// ── Tab 1: Global Position CRUD ────────────────────────────────────
 const positions = ref<PositionOut[]>([])
-const selectedPositionId = ref<number | null>(null)
-const members = ref<PositionMemberOut[]>([])
-const memberSearch = ref('')
-const loading = ref(false)
-const memberLoading = ref(false)
+const loadingPositions = ref(true)
 const error = ref('')
 const actionError = ref('')
 const message = ref('')
 
-// create/edit form
 const showForm = ref(false)
 const editingId = ref<number | null>(null)
 const form = reactive({ name: '', color: '#B91C1C', sort_order: 0, note: '' })
 const saving = ref(false)
 
-// swap modal
-const swapMember = ref<PositionMemberOut | null>(null)
-const seatedCandidates = ref<PositionMemberOut[]>([])
-const seatedSearch = ref('')
-const seatedLoading = ref(false)
-const swapping = ref(false)
-
-const canEdit = computed(() => authStore.hasPermission('MANAGE_ROSTERS'))
-const selectedPosition = computed(
-  () => positions.value.find((p) => p.id === selectedPositionId.value) ?? null,
-)
-const isSeated = computed(() => selectedPosition.value?.system_key === 'seated')
-const isReserve = computed(() => selectedPosition.value?.system_key === 'reserve')
-const canAssign = computed(() => canEdit.value && !!selectedPosition.value && !isSeated.value)
-const canModifyPosition = computed(
-  () => canEdit.value && !!selectedPosition.value && !selectedPosition.value.is_system,
-)
-const seatedPosition = computed(
-  () => positions.value.find((p) => p.system_key === 'seated') ?? null,
-)
-const filteredMembers = computed(() => {
-  const q = memberSearch.value.trim().toLowerCase()
-  if (!q) return members.value
-  return members.value.filter((m) =>
-    [m.student_name, m.nickname, m.classroom, m.student_code]
-      .join(' ')
-      .toLowerCase()
-      .includes(q),
-  )
-})
-const filteredSeatedCandidates = computed(() => {
-  const q = seatedSearch.value.trim().toLowerCase()
-  if (!q) return seatedCandidates.value
-  return seatedCandidates.value.filter((m) =>
-    [m.student_name, m.classroom, m.seat_label].join(' ').toLowerCase().includes(q),
-  )
-})
-
-function defaultEvent(): EventOut | null {
-  return events.value.find((e) => e.status === 'active') ?? events.value[0] ?? null
-}
-
-async function loadMembers(): Promise<void> {
-  if (!selectedEventId.value || !selectedPositionId.value) {
-    members.value = []
-    return
-  }
-  const eventId = selectedEventId.value
-  const positionId = selectedPositionId.value
-  memberLoading.value = true
-  // เคลียร์ของเก่าก่อน — response ของตำแหน่ง/งานก่อนหน้าต้องไม่ทับ selection ใหม่
-  members.value = []
-  try {
-    const result = await listPositionMembers(eventId, positionId)
-    if (selectedEventId.value !== eventId || selectedPositionId.value !== positionId) return
-    members.value = result
-  } catch (e) {
-    if (selectedEventId.value === eventId && selectedPositionId.value === positionId) {
-      actionError.value = errorMessage(e)
-    }
-  } finally {
-    if (selectedEventId.value === eventId && selectedPositionId.value === positionId) {
-      memberLoading.value = false
-    }
-  }
-}
-
 async function loadPositions(): Promise<void> {
+  loadingPositions.value = true
+  error.value = ''
   try {
-    positions.value = selectedEventId.value
-      ? await listEventPositions(selectedEventId.value)
-      : await listPositions()
-    if (
-      selectedPositionId.value === null ||
-      !positions.value.some((p) => p.id === selectedPositionId.value)
-    ) {
-      const preferred =
-        positions.value.find((p) => p.system_key === 'reserve') ??
-        positions.value.find((p) => p.system_key !== 'seated') ??
-        positions.value[0] ??
-        null
-      selectedPositionId.value = preferred?.id ?? null
-    }
-    await loadMembers()
+    positions.value = await listPositions()
   } catch (e) {
     error.value = errorMessage(e)
+  } finally {
+    loadingPositions.value = false
   }
-}
-
-async function loadEvents(): Promise<void> {
-  try {
-    events.value = await listEvents()
-    const ev = defaultEvent()
-    selectedEventId.value = ev?.id ?? null
-    await loadPositions()
-  } catch (e) {
-    error.value = errorMessage(e)
-  }
-}
-
-async function onEventChange(): Promise<void> {
-  message.value = ''
-  await loadPositions()
-}
-
-async function selectPosition(id: number): Promise<void> {
-  selectedPositionId.value = id
-  memberSearch.value = ''
-  await loadMembers()
 }
 
 function openCreate(): void {
@@ -168,6 +63,7 @@ function openCreate(): void {
   form.color = '#B91C1C'
   form.sort_order = positions.value.length
   form.note = ''
+  actionError.value = ''
   showForm.value = true
 }
 
@@ -178,6 +74,7 @@ function openEdit(position: PositionOut): void {
   form.color = position.color || '#B91C1C'
   form.sort_order = position.sort_order
   form.note = position.note || ''
+  actionError.value = ''
   showForm.value = true
 }
 
@@ -199,8 +96,7 @@ async function saveForm(): Promise<void> {
       await updatePosition(editingId.value, body)
       message.value = 'แก้ไขตำแหน่งแล้ว'
     } else {
-      const created = await createPosition(body)
-      selectedPositionId.value = created.id
+      await createPosition(body)
       message.value = 'เพิ่มตำแหน่งแล้ว'
     }
     showForm.value = false
@@ -213,12 +109,11 @@ async function saveForm(): Promise<void> {
 }
 
 async function removePosition(position: PositionOut): Promise<void> {
-  if (position.is_system) return
-  if (!window.confirm(`ลบตำแหน่ง "${position.name}"? (กระทบทุกงาน)`)) return
+  if (position.is_system || !canEdit.value) return
+  if (!window.confirm(`ลบตำแหน่ง "${position.name}"? (กระทบทุกงานที่ใช้ตำแหน่งนี้)`)) return
   actionError.value = ''
   try {
     await deletePosition(position.id)
-    if (selectedPositionId.value === position.id) selectedPositionId.value = null
     message.value = 'ลบตำแหน่งแล้ว'
     await loadPositions()
   } catch (e) {
@@ -226,302 +121,315 @@ async function removePosition(position: PositionOut): Promise<void> {
   }
 }
 
-async function onAddMember(user: PirivoiceUserSearchItem): Promise<void> {
-  if (!selectedEventId.value || !selectedPosition.value || !canAssign.value) return
-  actionError.value = ''
-  try {
-    await addPositionMember(selectedEventId.value, selectedPosition.value.id, user.pirivoice_user_id)
-    message.value = `เพิ่ม ${user.full_name || user.username} เข้าตำแหน่งแล้ว`
-    await loadPositions()
-  } catch (e) {
-    actionError.value = errorMessage(e)
-  }
-}
+// ── Tab 2: Read-only PIRIvoice Student Directory ───────────────────
+const dirInitialized = ref(false)
+const dirLoading = ref(false)
+const gradeLoading = ref(false)
+const dirError = ref('')
+const levels = ref<string[]>([])
+const selectedLevel = ref<string | null>(null)
+const grade = ref<PirivoiceGrade | null>(null)
+const selectedRoomCode = ref<string | null>(null)
+const studentSearch = ref('')
 
-async function onRemoveMember(member: PositionMemberOut): Promise<void> {
-  if (!selectedEventId.value || !selectedPosition.value || !canAssign.value) return
-  if (member.pirivoice_user_id === null) return
-  if (!window.confirm(`ถอด ${member.student_name} ออกจาก "${selectedPosition.value.name}"?`)) return
-  actionError.value = ''
-  try {
-    await removePositionMember(
-      selectedEventId.value,
-      selectedPosition.value.id,
-      member.pirivoice_user_id,
-    )
-    message.value = 'ถอดสมาชิกแล้ว'
-    await loadPositions()
-  } catch (e) {
-    actionError.value = errorMessage(e)
-  }
-}
-
-async function openSwap(member: PositionMemberOut): Promise<void> {
-  if (!selectedEventId.value || !seatedPosition.value) return
-  swapMember.value = member
-  seatedSearch.value = ''
-  seatedLoading.value = true
-  actionError.value = ''
-  try {
-    seatedCandidates.value = await listPositionMembers(
-      selectedEventId.value,
-      seatedPosition.value.id,
-    )
-  } catch (e) {
-    actionError.value = errorMessage(e)
-    swapMember.value = null
-  } finally {
-    seatedLoading.value = false
-  }
-}
-
-async function confirmSwap(seated: PositionMemberOut): Promise<void> {
-  const reserveUid = swapMember.value?.pirivoice_user_id
-  const seatedUid = seated.pirivoice_user_id
-  if (!selectedEventId.value || reserveUid === null || reserveUid === undefined || seatedUid === null) {
-    return
-  }
-  swapping.value = true
-  actionError.value = ''
-  try {
-    const res = await swapReserveSeated(selectedEventId.value, seatedUid, reserveUid)
-    message.value = `สลับสำเร็จ — ${swapMember.value?.student_name} ขึ้นนั่งที่ ${res.seat_label || '—'}`
-    swapMember.value = null
-    await loadPositions()
-  } catch (e) {
-    actionError.value = errorMessage(e)
-  } finally {
-    swapping.value = false
-  }
-}
-
-onMounted(async () => {
-  loading.value = true
-  try {
-    await loadEvents()
-  } finally {
-    loading.value = false
-  }
+const sortedLevels = computed(() => naturalSortBy(levels.value, (l) => l))
+const sortedRooms = computed(() =>
+  grade.value ? naturalSortBy(grade.value.rooms, (r) => r.room_code) : [],
+)
+const currentRoom = computed(
+  () => sortedRooms.value.find((r) => r.room_code === selectedRoomCode.value) ?? null,
+)
+const filteredStudents = computed(() => {
+  const list = currentRoom.value?.students ?? []
+  const q = studentSearch.value.trim().toLowerCase()
+  if (!q) return list
+  return list.filter((s) =>
+    [s.full_name, s.nickname, s.student_id, s.student_no, s.room_code]
+      .join(' ')
+      .toLowerCase()
+      .includes(q),
+  )
 })
+
+async function loadGrade(level: string): Promise<void> {
+  const requested = level
+  gradeLoading.value = true
+  dirError.value = ''
+  grade.value = null
+  selectedRoomCode.value = null
+  try {
+    const result = await listGrade(requested)
+    if (selectedLevel.value !== requested) return
+    grade.value = result
+    selectedRoomCode.value = naturalSortBy(result.rooms, (r) => r.room_code)[0]?.room_code ?? null
+  } catch (e) {
+    if (selectedLevel.value === requested) dirError.value = errorMessage(e)
+  } finally {
+    if (selectedLevel.value === requested) gradeLoading.value = false
+  }
+}
+
+async function initDirectory(): Promise<void> {
+  if (dirInitialized.value) return
+  dirInitialized.value = true
+  dirLoading.value = true
+  dirError.value = ''
+  try {
+    const lvls = await listLevels()
+    levels.value = lvls
+    const first = naturalSortBy(lvls, (l) => l)[0] ?? null
+    selectedLevel.value = first
+    if (first) await loadGrade(first)
+  } catch (e) {
+    dirError.value = errorMessage(e)
+  } finally {
+    dirLoading.value = false
+  }
+}
+
+function selectLevel(level: string): void {
+  if (!level || level === selectedLevel.value) return
+  selectedLevel.value = level
+  void loadGrade(level)
+}
+
+function onTabChange(key: string): void {
+  activeTab.value = key === 'directory' ? 'directory' : 'positions'
+  if (activeTab.value === 'directory') {
+    void initDirectory()
+  }
+}
+
+onMounted(loadPositions)
 </script>
 
 <template>
-  <div class="mx-auto w-full max-w-5xl">
-    <header class="mb-4 flex flex-wrap items-start justify-between gap-3">
-      <div>
-        <h1 class="font-display text-title-l font-bold text-ink-1">จัดการตำแหน่ง/ฝ่าย</h1>
-        <p class="mt-0.5 text-caption text-ink-2">
-          ตำแหน่งใช้ร่วมทุกงาน · การกำหนดคนเป็นรายงาน · เพิ่ม/ถอด/สลับสมาชิกได้
-        </p>
-      </div>
-      <AppButton v-if="canEdit" variant="primary" @click="openCreate">
-        <template #icon><i class="bi bi-plus-lg" aria-hidden="true" /></template>
-        เพิ่มตำแหน่ง
-      </AppButton>
-    </header>
+  <div class="space-y-4">
+    <PageHeader
+      title="ตำแหน่ง & ทะเบียนนักเรียน"
+      description="ข้อมูลกลางที่ใช้ร่วมทุกงาน — การกำหนดคนเข้าที่นั่งหรือตำแหน่งทำภายในแต่ละงาน"
+    >
+      <template v-if="activeTab === 'positions' && canEdit" #actions>
+        <AppButton @click="openCreate">
+          <template #icon><i class="bi bi-plus-lg" aria-hidden="true" /></template>
+          เพิ่มตำแหน่ง
+        </AppButton>
+      </template>
+    </PageHeader>
 
-    <p v-if="error" class="mb-3 rounded-control bg-danger-soft px-3 py-2 text-sm text-danger">{{ error }}</p>
-    <p v-if="actionError" class="mb-3 rounded-control bg-danger-soft px-3 py-2 text-sm text-danger">{{ actionError }}</p>
-    <p v-if="message" class="mb-3 rounded-control border border-ok-line bg-ok-soft px-3 py-2 text-sm font-semibold text-ok-strong">{{ message }}</p>
+    <AppTabs :tabs="tabs" :model-value="activeTab" @update:model-value="onTabChange" />
 
-    <div v-if="loading" class="py-12 text-center text-ink-3">กำลังโหลด…</div>
-    <div v-else-if="events.length === 0">
-      <AppEmptyState icon="bi-calendar-x" title="ยังไม่มีงาน" description="สร้างงานในแดชบอร์ดก่อน แล้วกลับมาจัดสมาชิกตำแหน่ง" />
-    </div>
-    <template v-else>
-      <label class="mb-4 block max-w-md">
-        <span class="text-caption font-semibold text-ink-2">งาน</span>
-        <select
-          v-model="selectedEventId"
-          class="mt-1 h-11 w-full rounded-control border border-line bg-surface px-3 text-body"
-          @change="onEventChange"
+    <p v-if="error" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">{{ error }}</p>
+    <p v-if="actionError && !showForm" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">{{ actionError }}</p>
+    <p v-if="message" class="rounded-control border border-ok-line bg-ok-soft px-3 py-2 text-caption font-semibold text-ok-strong">{{ message }}</p>
+
+    <!-- Tab 1: Global Position Definitions -->
+    <template v-if="activeTab === 'positions'">
+      <div v-if="loadingPositions" class="h-40 rounded-card border border-line bg-surface skeleton-shimmer" />
+
+      <AppCard v-else :padded="false">
+        <AppEmptyState
+          v-if="positions.length === 0"
+          icon="bi-tags"
+          title="ยังไม่มีตำแหน่ง"
+          description="เพิ่มตำแหน่ง/ฝ่ายที่ใช้ร่วมกันทุกงาน เช่น ฝ่ายดนตรี, สวัสดิการ"
         >
-          <option v-for="e in events" :key="e.id" :value="e.id">{{ e.name }}</option>
-        </select>
-      </label>
+          <AppButton v-if="canEdit" size="sm" @click="openCreate">เพิ่มตำแหน่งแรก</AppButton>
+        </AppEmptyState>
 
-      <div class="grid gap-4 lg:grid-cols-12">
-        <!-- position list -->
-        <section class="lg:col-span-4">
-          <div class="flex flex-col gap-2">
-            <button
-              v-for="p in positions"
-              :key="p.id"
-              type="button"
-              class="flex items-center justify-between gap-2 rounded-card border px-3 py-3 text-left transition-colors"
-              :class="selectedPositionId === p.id
-                ? 'border-brand bg-brand-tint'
-                : 'border-line bg-surface hover:border-brand'"
-              @click="selectPosition(p.id)"
-            >
-              <span class="min-w-0">
-                <span class="block truncate font-semibold text-ink-1">{{ p.name }}</span>
-                <span v-if="p.is_system" class="text-[11px] text-ink-3">
+        <div v-else class="divide-y divide-line">
+          <div
+            v-for="p in positions"
+            :key="p.id"
+            class="flex flex-wrap items-center gap-3 px-4 py-3"
+          >
+            <span
+              class="h-4 w-4 shrink-0 rounded-full border border-ink-3/30"
+              :style="{ backgroundColor: p.color || '#E7E7EA' }"
+              aria-hidden="true"
+            />
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-semibold text-ink-1">{{ p.name }}</span>
+                <span
+                  v-if="p.is_system"
+                  class="rounded-full border border-line bg-canvas px-2 py-0.5 text-[11px] font-semibold text-ink-3"
+                >
                   {{ p.system_key === 'seated' ? 'ระบบ · จากที่นั่ง' : 'ระบบ · สำรอง' }}
                 </span>
-              </span>
-              <span class="shrink-0 rounded-full bg-canvas px-2 py-0.5 text-caption font-semibold text-ink-2">
-                {{ p.member_count ?? 0 }}
-              </span>
-            </button>
-            <div v-if="positions.length === 0" class="py-8 text-center text-ink-3">ยังไม่มีตำแหน่ง</div>
-          </div>
-        </section>
-
-        <!-- detail -->
-        <section class="lg:col-span-8">
-          <div v-if="!selectedPosition" class="py-12 text-center text-ink-3">เลือกตำแหน่งทางซ้าย</div>
-          <div v-else class="rounded-card border border-line bg-surface">
-            <div class="flex flex-wrap items-start justify-between gap-2 border-b border-line p-4">
-              <div class="min-w-0">
-                <h2 class="font-display text-title-m font-bold text-ink-1">{{ selectedPosition.name }}</h2>
-                <p v-if="isSeated" class="mt-1 text-caption text-ink-3">
-                  ตำแหน่งนี้มาจากระบบที่นั่ง (seat_rosters) — แก้ไขที่หน้าจัดการที่นั่ง
-                </p>
-                <p v-else-if="isReserve" class="mt-1 text-caption text-ink-3">
-                  ตำแหน่งสำรองมีมาให้ตั้งแต่ต้น · เพิ่ม/ถอด/สลับกับคนขึ้นนั่งได้
-                </p>
-                <p v-else-if="selectedPosition.note" class="mt-1 text-caption text-ink-3">
-                  {{ selectedPosition.note }}
-                </p>
               </div>
-              <div v-if="canModifyPosition" class="flex gap-2">
-                <button type="button" class="h-9 rounded-control border border-line px-3 text-caption font-semibold text-ink-2" @click="openEdit(selectedPosition)">แก้ไข</button>
-                <button type="button" class="h-9 rounded-control border border-danger px-3 text-caption font-semibold text-danger" @click="removePosition(selectedPosition)">ลบ</button>
-              </div>
+              <p v-if="p.note" class="mt-0.5 text-caption text-ink-2">{{ p.note }}</p>
             </div>
-
-            <div class="p-4">
-              <div v-if="canAssign" class="mb-3">
-                <p class="mb-1 text-caption font-semibold text-ink-2">เพิ่มสมาชิก</p>
-                <PirivoiceUserSearchInput scope="students" @select="onAddMember" />
-              </div>
-
-              <input
-                v-model="memberSearch"
-                type="search"
-                placeholder="ค้นหาในรายการ"
-                class="mb-3 h-11 w-full rounded-control border border-line bg-surface px-3 text-body"
-              />
-
-              <div v-if="memberLoading" class="py-6 text-center text-ink-3">กำลังโหลด…</div>
-              <div v-else-if="filteredMembers.length === 0" class="py-6 text-center text-ink-3">
-                {{ memberSearch ? 'ไม่พบสมาชิกที่ค้นหา' : 'ยังไม่มีสมาชิกในตำแหน่งนี้' }}
-              </div>
-              <div v-else class="flex flex-col gap-2">
-                <div
-                  v-for="m in filteredMembers"
-                  :key="m.pirivoice_user_id ?? m.student_code ?? m.student_name"
-                  class="flex items-center gap-3 rounded-control border border-line px-3 py-2"
-                >
-                  <div class="min-w-0 flex-1">
-                    <div class="truncate font-semibold text-ink-1">{{ m.student_name }}</div>
-                    <div class="text-caption text-ink-3">
-                      {{ m.nickname ? `${m.nickname} · ` : '' }}{{ m.classroom || '—' }}
-                      <span v-if="m.seat_label"> · ขึ้นนั่ง {{ m.seat_label }}</span>
-                    </div>
-                  </div>
-                  <button
-                    v-if="isReserve && m.pirivoice_user_id !== null && selectedEventId"
-                    type="button"
-                    class="shrink-0 rounded-control border border-line px-2 py-1 text-caption font-semibold text-ink-2 hover:border-brand"
-                    @click="openSwap(m)"
-                  >
-                    สลับกับคนขึ้นนั่ง
-                  </button>
-                  <button
-                    v-if="canAssign && m.pirivoice_user_id !== null"
-                    type="button"
-                    class="shrink-0 rounded-control border border-danger px-2 py-1 text-caption font-semibold text-danger"
-                    @click="onRemoveMember(m)"
-                  >
-                    ถอด
-                  </button>
-                </div>
-              </div>
+            <div v-if="canEdit && !p.is_system" class="flex shrink-0 items-center gap-1">
+              <AppButton size="sm" variant="secondary" @click="openEdit(p)">แก้ไข</AppButton>
+              <AppButton size="sm" variant="danger" @click="removePosition(p)">ลบ</AppButton>
             </div>
           </div>
-        </section>
-      </div>
+        </div>
+      </AppCard>
     </template>
 
-    <!-- create/edit modal -->
-    <div
-      v-if="showForm"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-      @click.self="showForm = false"
-    >
-      <div class="w-full max-w-md rounded-sheet bg-surface p-5">
-        <h2 class="font-display text-title-m font-bold text-ink-1">
-          {{ editingId === null ? 'เพิ่มตำแหน่ง' : 'แก้ไขตำแหน่ง' }}
-        </h2>
-        <div class="mt-3 space-y-3">
-          <label class="block">
-            <span class="text-caption font-semibold text-ink-2">ชื่อตำแหน่ง</span>
-            <input v-model="form.name" type="text" class="mt-1 h-11 w-full rounded-control border border-line px-3 text-body" placeholder="เช่น ฝ่ายดนตรี" />
-          </label>
-          <div class="grid grid-cols-2 gap-3">
-            <label class="block">
-              <span class="text-caption font-semibold text-ink-2">สี</span>
-              <input v-model="form.color" type="color" class="mt-1 h-11 w-full rounded-control border border-line bg-surface px-1" />
-            </label>
-            <label class="block">
-              <span class="text-caption font-semibold text-ink-2">ลำดับ</span>
-              <input v-model.number="form.sort_order" type="number" class="mt-1 h-11 w-full rounded-control border border-line px-3 text-body" />
-            </label>
-          </div>
-          <label class="block">
-            <span class="text-caption font-semibold text-ink-2">หมายเหตุ</span>
-            <textarea v-model="form.note" rows="2" class="mt-1 w-full rounded-control border border-line px-3 py-2 text-body" />
-          </label>
-        </div>
-        <div class="mt-4 flex justify-end gap-2">
-          <button type="button" class="h-11 rounded-control border border-line px-4 text-sm font-semibold text-ink-2" @click="showForm = false">ยกเลิก</button>
-          <AppButton variant="primary" :loading="saving" @click="saveForm">บันทึก</AppButton>
-        </div>
-      </div>
-    </div>
+    <!-- Tab 2: Read-Only Student Directory -->
+    <template v-else>
+      <p v-if="dirError" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">
+        {{ dirError }}
+      </p>
 
-    <!-- swap modal: reserve member → choose seated -->
-    <div
-      v-if="swapMember"
-      class="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4"
-      @click.self="swapMember = null"
-    >
-      <div class="flex max-h-[85vh] w-full flex-col overflow-hidden rounded-t-2xl bg-surface shadow-xl sm:max-w-lg sm:rounded-2xl">
-        <div class="flex shrink-0 items-start justify-between gap-3 border-b border-line p-4">
-          <div class="min-w-0">
-            <h2 class="font-display text-title-m font-bold text-ink-1">สลับกับคนขึ้นนั่ง</h2>
-            <p class="mt-1 text-caption text-ink-2">
-              {{ swapMember.student_name }} (สำรอง) ↔ เลือกคนขึ้นนั่งที่จะสลับลงมา
-            </p>
+      <div v-if="dirLoading" class="h-44 rounded-card border border-line bg-surface skeleton-shimmer" />
+
+      <template v-else>
+        <AppCard :padded="true" class="space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap gap-1.5">
+              <button
+                v-for="lvl in sortedLevels"
+                :key="lvl"
+                type="button"
+                class="min-h-10 rounded-control px-3 text-sm font-semibold transition-colors"
+                :class="selectedLevel === lvl ? 'bg-brand text-white' : 'bg-canvas text-ink-2 hover:bg-brand-tint hover:text-brand'"
+                @click="selectLevel(lvl)"
+              >
+                {{ lvl }}
+              </button>
+            </div>
+            <span class="text-caption text-ink-3">ข้อมูลรายชื่อดึงจาก PIRIvoice (ดูอย่างเดียว)</span>
           </div>
-          <button type="button" class="flex h-9 w-9 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-canvas" aria-label="ปิด" @click="swapMember = null">
-            <i class="bi bi-x-lg" aria-hidden="true" />
-          </button>
+
+          <div v-if="sortedRooms.length > 0" class="grid grid-cols-3 gap-1.5 sm:grid-cols-5 lg:grid-cols-7">
+            <button
+              v-for="room in sortedRooms"
+              :key="room.room_code"
+              type="button"
+              class="flex min-h-10 items-center justify-between gap-1 rounded-control border px-2.5 py-1.5 text-sm font-semibold transition-colors"
+              :class="selectedRoomCode === room.room_code
+                ? 'border-brand bg-brand-tint text-brand'
+                : 'border-line bg-surface text-ink-2 hover:border-brand/50 hover:text-ink-1'"
+              @click="selectedRoomCode = room.room_code"
+            >
+              <span class="truncate">{{ room.room_code }}</span>
+              <span class="shrink-0 text-[11px] tabular-nums opacity-75">{{ room.students.length }}</span>
+            </button>
+          </div>
+        </AppCard>
+
+        <div v-if="gradeLoading" class="h-44 rounded-card border border-line bg-surface skeleton-shimmer" />
+
+        <AppEmptyState
+          v-else-if="!grade || sortedRooms.length === 0"
+          icon="bi-door-closed"
+          title="ไม่พบห้องเรียนในระดับนี้"
+          description="ตรวจสอบข้อมูลห้องเรียนในระบบ PIRIvoice"
+        />
+
+        <AppCard v-else :padded="true">
+          <div class="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <h3 class="font-display text-title-m font-bold text-ink-1">
+              ห้อง {{ currentRoom?.room_code }} ({{ filteredStudents.length }} คน)
+            </h3>
+            <div class="relative sm:w-64">
+              <i class="bi bi-search pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" aria-hidden="true" />
+              <input
+                v-model="studentSearch"
+                type="search"
+                placeholder="ค้นหาชื่อ / ชื่อเล่น / รหัส"
+                class="field !h-10 !pl-9 !py-1.5 text-sm"
+              />
+            </div>
+          </div>
+
+          <div v-if="filteredStudents.length === 0" class="py-8 text-center text-sm text-ink-3">
+            ไม่พบรายชื่อนักเรียน
+          </div>
+
+          <template v-else>
+            <div class="hidden overflow-x-auto md:block">
+              <table class="w-full text-left text-sm">
+                <thead class="border-b border-line text-caption text-ink-2">
+                  <tr>
+                    <th class="py-2 pr-3 font-semibold">เลขที่</th>
+                    <th class="py-2 pr-3 font-semibold">รหัส</th>
+                    <th class="py-2 pr-3 font-semibold">ชื่อ-นามสกุล</th>
+                    <th class="py-2 pr-3 font-semibold">ชื่อเล่น</th>
+                    <th class="py-2 font-semibold">บัญชี PIRIvoice</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-line">
+                  <tr v-for="s in filteredStudents" :key="`${s.pirivoice_user_id ?? s.student_id}-${s.student_no}`">
+                    <td class="w-16 py-2.5 pr-3 font-semibold text-ink-2 tabular-nums">{{ s.student_no ?? '—' }}</td>
+                    <td class="py-2.5 pr-3 font-mono text-xs text-ink-2">{{ s.student_id || '—' }}</td>
+                    <td class="py-2.5 pr-3 font-medium text-ink-1">{{ s.full_name || '—' }}</td>
+                    <td class="py-2.5 pr-3 text-ink-2">{{ s.nickname || '—' }}</td>
+                    <td class="py-2.5">
+                      <span
+                        class="inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold"
+                        :class="s.has_account ? 'border-ok-line bg-ok-soft text-ok-strong' : 'border-line bg-canvas text-ink-3'"
+                      >
+                        {{ s.has_account ? 'มีบัญชี' : 'ยังไม่มีบัญชี' }}
+                      </span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="divide-y divide-line md:hidden">
+              <div
+                v-for="s in filteredStudents"
+                :key="`m-${s.pirivoice_user_id ?? s.student_id}-${s.student_no}`"
+                class="flex items-center justify-between gap-2 py-2.5"
+              >
+                <div class="min-w-0">
+                  <div class="truncate font-semibold text-ink-1">{{ s.full_name || '—' }}</div>
+                  <div class="text-caption text-ink-3">
+                    เลขที่ {{ s.student_no ?? '—' }}{{ s.nickname ? ` · ${s.nickname}` : '' }}{{ s.student_id ? ` · ${s.student_id}` : '' }}
+                  </div>
+                </div>
+                <span
+                  class="shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold"
+                  :class="s.has_account ? 'border-ok-line bg-ok-soft text-ok-strong' : 'border-line bg-canvas text-ink-3'"
+                >
+                  {{ s.has_account ? 'มีบัญชี' : 'ไม่มีบัญชี' }}
+                </span>
+              </div>
+            </div>
+          </template>
+        </AppCard>
+      </template>
+    </template>
+
+    <!-- Create / Edit Position Modal -->
+    <AppModal
+      v-model="showForm"
+      :title="editingId === null ? 'เพิ่มตำแหน่ง/ฝ่าย' : 'แก้ไขตำแหน่ง/ฝ่าย'"
+      size="sm"
+    >
+      <div class="space-y-3">
+        <label class="block">
+          <span class="mb-1 block text-caption font-semibold text-ink-2">ชื่อตำแหน่ง</span>
+          <input v-model="form.name" type="text" class="field" placeholder="เช่น ฝ่ายดนตรี" />
+        </label>
+        <div class="grid grid-cols-2 gap-3">
+          <label class="block">
+            <span class="mb-1 block text-caption font-semibold text-ink-2">สี</span>
+            <input v-model="form.color" type="color" class="h-11 w-full rounded-control border border-line bg-surface px-1" />
+          </label>
+          <label class="block">
+            <span class="mb-1 block text-caption font-semibold text-ink-2">ลำดับ</span>
+            <input v-model.number="form.sort_order" type="number" class="field" />
+          </label>
         </div>
-        <div class="min-h-0 flex-1 overflow-y-auto p-4">
-          <input v-model="seatedSearch" type="search" placeholder="ค้นหาคนขึ้นนั่ง / เลขที่นั่ง" class="mb-2 h-11 w-full rounded-control border border-line bg-surface px-3 text-body" />
-          <div v-if="seatedLoading" class="py-6 text-center text-ink-3">กำลังโหลด…</div>
-          <div v-else-if="filteredSeatedCandidates.length === 0" class="py-6 text-center text-ink-3">ไม่พบคนขึ้นนั่ง</div>
-          <button
-            v-for="m in filteredSeatedCandidates"
-            :key="m.pirivoice_user_id ?? m.student_code ?? m.student_name"
-            type="button"
-            class="flex w-full items-center gap-2 rounded-control px-3 py-2.5 text-left text-body hover:bg-brand-tint disabled:opacity-50"
-            :disabled="swapping || m.pirivoice_user_id === null"
-            @click="confirmSwap(m)"
-          >
-            <i class="bi bi-arrow-left-right text-ink-3" aria-hidden="true" />
-            <span class="min-w-0 flex-1 truncate">
-              {{ m.student_name }}
-              <span class="text-caption text-ink-3">
-                {{ m.seat_label ? ` · ที่นั่ง ${m.seat_label}` : '' }}{{ m.classroom ? ` · ${m.classroom}` : '' }}
-              </span>
-            </span>
-          </button>
-        </div>
+        <label class="block">
+          <span class="mb-1 block text-caption font-semibold text-ink-2">หมายเหตุ</span>
+          <textarea v-model="form.note" rows="2" class="field" />
+        </label>
+        <p v-if="actionError" class="text-caption text-danger">{{ actionError }}</p>
       </div>
-    </div>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <AppButton variant="secondary" @click="showForm = false">ยกเลิก</AppButton>
+          <AppButton :loading="saving" @click="saveForm">บันทึก</AppButton>
+        </div>
+      </template>
+    </AppModal>
   </div>
 </template>

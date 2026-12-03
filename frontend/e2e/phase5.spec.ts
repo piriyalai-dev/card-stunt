@@ -1,13 +1,12 @@
 import { expect, test, type Route } from '@playwright/test'
-import { authUser, eventAdmin } from './fixtures'
+import { authUser, eventAdmin, mockAdminApi, mockPublicApi } from './fixtures'
 
 async function fulfillJson(route: Route, data: unknown, status = 200): Promise<void> {
   await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) })
 }
 
-test.use({ viewport: { width: 1280, height: 900 } })
-
 test('settings: การ์ดความปลอดภัย + kill switch บันทึกจริง', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
   let patchBody: Record<string, unknown> | null = null
 
   await page.route('**/api/v1/**', async (route) => {
@@ -35,4 +34,42 @@ test('settings: การ์ดความปลอดภัย + kill switch �
   await page.getByRole('button', { name: /บันทึกการตั้งค่า/ }).click()
 
   await expect.poll(() => patchBody?.viewer_locked).toBe(true)
+})
+
+test('iframe route memory: จำ route ล่าสุดเมื่อรีโหลด /admin ใน iframe', async ({ page }) => {
+  await mockAdminApi(page)
+  await page.route('**/api/v1/events', (route) => fulfillJson(route, [eventAdmin]))
+  await page.route('**/e2e-host', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/html',
+      body: '<!doctype html><html><body style="margin:0"><iframe id="app-frame" src="/admin" style="width:1280px;height:800px;border:0"></iframe></body></html>',
+    }),
+  )
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem('pixelstand:e2e-seeded')) {
+      localStorage.setItem('pixelstand:app-choice:v1:1', 'pixel')
+      sessionStorage.setItem('pixelstand:last-route:v1', '/admin/events/1/live')
+      sessionStorage.setItem('pixelstand:e2e-seeded', '1')
+    }
+  })
+
+  // รันภายใต้ <iframe> เพื่อให้ isEmbedded() เป็น true เหมือน PIRIvoice
+  await page.goto('/e2e-host')
+  const frame = page.frameLocator('#app-frame')
+  await expect(frame.getByRole('heading', { name: 'คิวสดวันแข่ง' })).toBeVisible()
+})
+
+test('mobile 390×844 viewer: หน้าดูโพย + ปุ่มเปิดโหมดโฟกัสเดี่ยวไม่บังคิว', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await mockPublicApi(page)
+
+  await page.goto('/e/sport69')
+  const focusBtn = page.getByRole('button', { name: 'เปิดโหมดโฟกัส' })
+  await expect(focusBtn).toHaveCount(1)
+  await expect(focusBtn).toBeVisible()
+  await expect(page.getByText('เปิดตัว')).toBeVisible()
+
+  await focusBtn.click()
+  await expect(page.getByRole('button', { name: 'ปิดโหมดโฟกัส' })).toBeVisible()
 })

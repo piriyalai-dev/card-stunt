@@ -1,16 +1,14 @@
 import { expect, test } from '@playwright/test'
-import { mockAdminApi } from './fixtures'
+import { authUser, mockAdminApi } from './fixtures'
 
 // ไม่ต้อง seed localStorage แล้ว — access token อยู่ใน memory · หน้าแรก bootstrap เรียก
 // `POST /auth/refresh` (ถูก mock ใน fixtures.ts) เพื่อขอ token + user
 
-test('staff: รายชื่อ + สั่ง export แล้ว poll จนเสร็จ', async ({ page }) => {
+test('staff: ศูนย์ส่งออกไฟล์ + สั่ง export แล้ว poll จนเสร็จ', async ({ page }) => {
   const mock = await mockAdminApi(page)
   await page.goto('/admin/events/1/exports')
 
-  await expect(page.getByRole('heading', { name: 'รายชื่อในงาน' })).toBeVisible()
-  // ตาราง (desktop) กับ card list (มือถือ) เรนเดอร์ข้อมูลชุดเดียวกัน ⇒ กรองเอาเฉพาะที่มองเห็น
-  await expect(page.getByText('นาย ตัวอย่าง').filter({ visible: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'ส่งออกไฟล์' })).toBeVisible()
   await expect(page.getByText('เสร็จ', { exact: true }).filter({ visible: true })).toHaveCount(1)
 
   await page.getByRole('button', { name: /PDF โพยรายที่นั่ง/ }).click()
@@ -20,10 +18,10 @@ test('staff: รายชื่อ + สั่ง export แล้ว poll จ�
   // จำลอง worker สร้างเสร็จ แล้ว poll รอบถัดไป (2.5 วิ) เห็น done
   mock.setNewJobStatus('done')
   await expect(page.getByText('เสร็จ', { exact: true }).filter({ visible: true })).toHaveCount(2, { timeout: 15_000 })
-  await expect(page.getByRole('button', { name: 'ดาวน์โหลด' })).toHaveCount(2)
+  await expect(page.getByRole('button', { name: 'ดาวน์โหลด' }).filter({ visible: true })).toHaveCount(2)
 })
 
-test('staff: คุมคิวสด next เปลี่ยนฉากปัจจุบัน', async ({ page }) => {
+test('staff: คุมคิวสดแยกโหมดกับจัดลำดับคิว และปุ่มถัดไปเปลี่ยนฉาก', async ({ page }) => {
   await mockAdminApi(page)
   await page.goto('/admin/events/1/live')
 
@@ -33,4 +31,35 @@ test('staff: คุมคิวสด next เปลี่ยนฉากปั�
   await page.getByRole('button', { name: 'ถัดไป' }).click()
   await expect(nowPlaying).toContainText('โลโก้โรงเรียน')
   await expect(page.getByText('ฉากที่ 2 จาก 2')).toBeVisible()
+
+  // สลับแท็บไป "จัดลำดับคิว" เพื่อตรวจว่าปุ่มคุมสดถูกซ่อน
+  await page.getByRole('tab', { name: 'จัดลำดับคิว' }).click()
+  await expect(page.getByRole('button', { name: 'ถัดไป' })).toBeHidden()
+})
+
+test('rbac: staff เข้างานได้และซ่อนเมนูตั้งค่าแสตน/ตั้งค่างาน', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  const staffUser = {
+    ...authUser,
+    id: 2,
+    username: 'staff1',
+    role: 'staff',
+    is_admin: false,
+    permissions: ['VIEW_EVENTS', 'VIEW_STUNTS', 'VIEW_ROSTERS', 'MANAGE_ROSTERS', 'CONTROL_LIVE', 'EXPORT'],
+  }
+
+  await mockAdminApi(page)
+  await page.route('**/api/v1/auth/refresh', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ access_token: 'e2e', user: staffUser }) }),
+  )
+  await page.route('**/api/v1/auth/me', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(staffUser) }),
+  )
+
+  await page.goto('/admin/events/1/live')
+  await expect(page.getByRole('heading', { name: 'คิวสดวันแข่ง' })).toBeVisible()
+  // Sidebar แสดงเมนูที่มีสิทธิ์ และซ่อนเมนูที่ไม่มีสิทธิ์
+  await expect(page.getByRole('link', { name: 'ที่นั่ง & รายชื่อ' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'ตั้งค่าแสตน' })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: 'ตั้งค่างาน' })).toHaveCount(0)
 })

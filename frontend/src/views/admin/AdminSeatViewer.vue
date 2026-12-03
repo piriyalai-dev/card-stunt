@@ -7,6 +7,7 @@
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import CueList from '@/components/viewer/CueList.vue'
 import FocusMode from '@/components/viewer/FocusMode.vue'
@@ -14,10 +15,11 @@ import { useEventContext } from '@/composables/eventContext'
 import { errorMessage } from '@/lib/format'
 import { buildColOptions, buildRowOptions } from '@/lib/seatView'
 import * as liveService from '@/services/live'
+import * as rostersService from '@/services/rosters'
 import { fetchAdminSeatView } from '@/services/staffSeats'
 import * as standsService from '@/services/stands'
 import { useAuthStore } from '@/stores/auth'
-import type { StandOut } from '@/types/domain'
+import type { RosterOut, StandOut } from '@/types/domain'
 import type { AdminSeatView, ViewerMeta } from '@/types/public'
 
 const route = useRoute()
@@ -26,6 +28,8 @@ const ctx = useEventContext()
 const event = ctx?.event
 
 const stands = ref<StandOut[]>([])
+const rosters = ref<RosterOut[]>([])
+const quickQuery = ref('')
 const selectedStandId = ref<number | null>(null)
 const selectedRow = ref(0)
 const selectedCol = ref(0)
@@ -59,6 +63,68 @@ const rowOptions = computed(() =>
 const colOptions = computed(() =>
   selectedStand.value ? buildColOptions(selectedStand.value, selectedRow.value) : [],
 )
+
+const quickMatches = computed(() => {
+  const q = quickQuery.value.trim().toLowerCase()
+  if (!q) return []
+  return rosters.value
+    .filter((r) => {
+      const seatKey = `${r.row_label ?? ''}${r.seat_label ?? ''}`.toLowerCase()
+      return (
+        seatKey.includes(q.replace(/\s+/g, '')) ||
+        [r.student_name, r.student_code, r.row_label, r.seat_label]
+          .filter(Boolean)
+          .some((v) => String(v).toLowerCase().includes(q))
+      )
+    })
+    .slice(0, 8)
+})
+
+const canStepPrev = computed(() => {
+  if (!selectedStand.value) return false
+  return selectedRow.value > 0 || selectedCol.value > 0
+})
+
+const canStepNext = computed(() => {
+  const st = selectedStand.value
+  if (!st) return false
+  return selectedRow.value < st.rows - 1 || selectedCol.value < st.cols - 1
+})
+
+function stepSeat(delta: -1 | 1): void {
+  const st = selectedStand.value
+  if (!st || st.rows <= 0 || st.cols <= 0) return
+  let r = selectedRow.value
+  let c = selectedCol.value + delta
+  if (c < 0) {
+    if (r === 0) return
+    r -= 1
+    c = st.cols - 1
+  } else if (c >= st.cols) {
+    if (r >= st.rows - 1) return
+    r += 1
+    c = 0
+  }
+  selectedRow.value = r
+  selectedCol.value = c
+}
+
+let pendingJump: { row: number; col: number } | null = null
+
+function pickRosterJump(r: RosterOut): void {
+  quickQuery.value = ''
+  if (selectedStandId.value !== r.stand_id) {
+    pendingJump = { row: r.row_index, col: r.col_index }
+    selectedStandId.value = r.stand_id
+  } else {
+    selectedRow.value = r.row_index
+    selectedCol.value = r.col_index
+  }
+}
+
+function standNameOf(id: number): string {
+  return stands.value.find((s) => s.id === id)?.name ?? ''
+}
 
 const viewerMeta = computed<ViewerMeta | null>(() =>
   seat.value ? { name: seat.value.name, published_version: seat.value.published_version } : null,
@@ -122,10 +188,16 @@ async function loadStands(id: number): Promise<void> {
   loadingStands.value = true
   error.value = ''
   stands.value = []
+  rosters.value = []
   selectedStandId.value = null
   seat.value = null
   try {
-    stands.value = await standsService.listStands(id)
+    const [standList, rosterList] = await Promise.all([
+      standsService.listStands(id),
+      rostersService.listRosters(id).catch(() => [] as RosterOut[]),
+    ])
+    stands.value = standList
+    rosters.value = rosterList
     const queryStandId = parsePositiveId(route.query.standId)
     const matched = queryStandId
       ? stands.value.find((s) => s.id === queryStandId)
@@ -200,8 +272,14 @@ watch(
 
 watch(selectedStandId, (id) => {
   view.value = 'list'
-  selectedRow.value = 0
-  selectedCol.value = 0
+  if (pendingJump) {
+    selectedRow.value = pendingJump.row
+    selectedCol.value = pendingJump.col
+    pendingJump = null
+  } else {
+    selectedRow.value = 0
+    selectedCol.value = 0
+  }
   if (id) void loadSeat()
   else seat.value = null
 })
@@ -230,8 +308,41 @@ onUnmounted(() => {
       </p>
     </header>
 
-    <!-- ตัวเลือก แสตน / แถว / หลัก -->
+    <!-- ตัวเลือก ค้นหาด่วน + แสตน / แถว / หลัก -->
     <AppCard :padded="true">
+      <div v-if="rosters.length > 0" class="relative mb-3">
+        <i class="bi bi-search pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" aria-hidden="true" />
+        <input
+          v-model="quickQuery"
+          type="search"
+          aria-label="ค้นหาชื่อ รหัส หรือที่นั่ง"
+          placeholder="ค้นหาด่วน: ชื่อนักเรียน / รหัส / เลขที่นั่ง (เช่น A1)"
+          class="field !pl-9"
+        />
+        <div
+          v-if="quickQuery.trim().length > 0"
+          class="mt-1 max-h-60 overflow-y-auto divide-y divide-line rounded-control border border-line bg-surface"
+        >
+          <div v-if="quickMatches.length === 0" class="px-3 py-2.5 text-caption text-ink-3">
+            ไม่พบรายชื่อที่ตรงกับ “{{ quickQuery }}”
+          </div>
+          <button
+            v-for="r in quickMatches"
+            :key="r.id"
+            type="button"
+            class="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-brand-tint"
+            @click="pickRosterJump(r)"
+          >
+            <span class="min-w-0 flex-1 truncate">
+              <span class="font-semibold text-brand">{{ r.row_label }} · {{ r.seat_label }}</span>
+              <span class="ml-2 font-medium text-ink-1">{{ r.student_name }}</span>
+              <span v-if="r.student_code" class="ml-1 text-caption text-ink-3">({{ r.student_code }})</span>
+            </span>
+            <span v-if="stands.length > 1" class="shrink-0 text-caption text-ink-3">{{ standNameOf(r.stand_id) }}</span>
+          </button>
+        </div>
+      </div>
+
       <div class="grid gap-3 sm:grid-cols-3">
         <label class="block">
           <span class="mb-1 block text-caption font-semibold text-ink-2">แสตน</span>
@@ -277,34 +388,45 @@ onUnmounted(() => {
         </label>
       </div>
 
-      <div class="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
-        <label class="inline-flex min-h-11 cursor-pointer items-center gap-2 text-caption font-semibold text-ink-2">
-          <input
-            v-model="includeUnpublished"
-            type="checkbox"
-            class="h-4 w-4 rounded border-line text-brand"
-          />
-          รวมฉากที่ยังไม่เผยแพร่
-        </label>
+      <div class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+        <div class="flex items-center gap-1.5">
+          <AppButton size="sm" variant="secondary" :disabled="!canStepPrev" @click="stepSeat(-1)">
+            <i class="bi bi-chevron-left" aria-hidden="true" /> ที่นั่งก่อนหน้า
+          </AppButton>
+          <AppButton size="sm" variant="secondary" :disabled="!canStepNext" @click="stepSeat(1)">
+            ที่นั่งถัดไป <i class="bi bi-chevron-right" aria-hidden="true" />
+          </AppButton>
+        </div>
 
-        <button
-          v-if="canControlLive"
-          type="button"
-          class="flex min-h-11 items-center gap-2"
-          :aria-pressed="followLive"
-          @click="toggleFollowLive"
-        >
-          <span class="text-caption text-ink-2">ติดตามคิวสด</span>
-          <span
-            class="relative h-6 w-11 rounded-full transition-colors"
-            :class="followLive ? 'bg-brand' : 'bg-line'"
-          >
-            <span
-              class="absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all"
-              :class="followLive ? 'left-[22px]' : 'left-0.5'"
+        <div class="flex flex-wrap items-center gap-3">
+          <label class="inline-flex min-h-11 cursor-pointer items-center gap-2 text-caption font-semibold text-ink-2">
+            <input
+              v-model="includeUnpublished"
+              type="checkbox"
+              class="h-4 w-4 rounded border-line text-brand"
             />
-          </span>
-        </button>
+            รวมฉากที่ยังไม่เผยแพร่
+          </label>
+
+          <button
+            v-if="canControlLive"
+            type="button"
+            class="flex min-h-11 items-center gap-2"
+            :aria-pressed="followLive"
+            @click="toggleFollowLive"
+          >
+            <span class="text-caption text-ink-2">ติดตามคิวสด</span>
+            <span
+              class="relative h-6 w-11 rounded-full transition-colors"
+              :class="followLive ? 'bg-brand' : 'bg-line'"
+            >
+              <span
+                class="absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all"
+                :class="followLive ? 'left-[22px]' : 'left-0.5'"
+              />
+            </span>
+          </button>
+        </div>
       </div>
     </AppCard>
 

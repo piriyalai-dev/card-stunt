@@ -2,8 +2,15 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { PIRIVOICE_WEB_ORIGIN } from '@/constants/pirivoice'
 import { shouldBounceTopLevel, bounceUrl } from '@/lib/hostGuard'
-import { sendToParent, notifyReady } from '@/services/hostBridge'
+import { isEmbedded, sendToParent, notifyReady, notifyRoute } from '@/services/hostBridge'
 import { getAppChoice } from '@/lib/appChoice'
+import {
+  clearSavedRoute,
+  getSavedRoute,
+  markRestoredBoot,
+  resolveBootRoute,
+  saveRoute,
+} from '@/lib/routeMemory'
 import { standRoutes } from '@/router/stand'
 import DashboardLayout from '@/layouts/DashboardLayout.vue'
 import EventWorkspaceLayout from '@/layouts/EventWorkspaceLayout.vue'
@@ -43,25 +50,25 @@ const router = createRouter({
           meta: { requiresAuth: true, requiresPermission: 'MANAGE_STUNTS' },
         },
         {
-          // 👥 จัดการที่นั่งแสตนรายแถว (admin + staff)
+          // 🔀 Legacy redirect → Event Workspace (ที่นั่ง & รายชื่อ · แท็บจัดที่นั่ง)
           path: 'staff-seats',
           name: 'staff-seats',
-          component: () => import('@/views/staff/StaffSeatManager.vue'),
-          meta: { requiresAuth: true, requiresPermission: 'VIEW_ROSTERS' },
+          component: () => import('@/views/admin/LegacyRouteRedirect.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'VIEW_ROSTERS', redirectTarget: 'roster-seats' },
         },
         {
-          // 👨‍🎓 จัดการนักเรียนรายห้อง — เลือกชั้น/ห้อง แล้วกำหนดตำแหน่งรายคน
+          // 🔀 Legacy redirect → Event Workspace (ที่นั่ง & รายชื่อ · แท็บตำแหน่ง/ฝ่ายรายห้อง)
           path: 'students',
           name: 'admin-students',
-          component: () => import('@/views/admin/StudentRoomManager.vue'),
-          meta: { requiresAuth: true, requiresPermission: 'VIEW_ROSTERS' },
+          component: () => import('@/views/admin/LegacyRouteRedirect.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'VIEW_ROSTERS', redirectTarget: 'roster-rooms' },
         },
         {
-          // 📗 ฟอร์ม Export ตำแหน่ง/ฝ่าย (เลือกคอลัมน์) — ต้องอยู่ก่อน 'positions'
+          // 🔀 Legacy redirect → Event Workspace (ส่งออกไฟล์) — ต้องอยู่ก่อน 'positions'
           path: 'positions/export',
           name: 'admin-positions-export',
-          component: () => import('@/views/admin/PositionExportView.vue'),
-          meta: { requiresAuth: true, requiresPermission: 'EXPORT' },
+          component: () => import('@/views/admin/LegacyRouteRedirect.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'EXPORT', redirectTarget: 'exports' },
         },
         {
           // 📍 จัดการตำแหน่ง/ฝ่าย + สมาชิกรายงาน
@@ -120,6 +127,12 @@ const router = createRouter({
           name: 'event-stunts',
           component: () => import('@/views/admin/StuntManager.vue'),
           meta: { requiresAuth: true, requiresPermission: 'MANAGE_STUNTS' },
+        },
+        {
+          path: 'roster',
+          name: 'event-roster',
+          component: () => import('@/views/admin/EventRosterHub.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'VIEW_ROSTERS' },
         },
         {
           path: 'live',
@@ -198,7 +211,9 @@ const router = createRouter({
   ],
 })
 
-router.beforeEach(async (to) => {
+let bootRestoreChecked = false
+
+router.beforeEach(async (to, from) => {
   // 🚫 Top-Level Bounce — เปิดโดเมน Pixel ตรง ๆ (ไม่อยู่ใน iframe) → ตีกลับไป PIRIvoice SSO เสมอ
   if (shouldBounceTopLevel()) {
     window.location.replace(bounceUrl(to.fullPath, PIRIVOICE_WEB_ORIGIN))
@@ -269,19 +284,45 @@ router.beforeEach(async (to) => {
     return { name: 'launcher' }
   }
 
+  // 🔁 กู้คืนหน้าล่าสุดเมื่อ iframe ถูก F5 (เฉพาะตอนบูตรอบแรกและไม่ใช่หน้าสาธารณะ)
+  if (!bootRestoreChecked && !from.name && authStore.isAuthenticated && authStore.role !== 'student') {
+    bootRestoreChecked = true
+    const restored = resolveBootRoute({
+      embedded: isEmbedded(),
+      toName: to.name,
+      fromName: from.name,
+      role: authStore.role,
+      choice: getAppChoice(authStore.user?.id),
+      savedPath: getSavedRoute(),
+    })
+    if (restored && restored !== to.fullPath) {
+      markRestoredBoot(true)
+      return restored
+    }
+  } else {
+    bootRestoreChecked = true
+  }
+
   const needPermission = to.meta.requiresPermission as string | undefined
   if (needPermission && authStore.isAuthenticated && !authStore.hasPermission(needPermission)) {
+    clearSavedRoute()
+    if (to.path.startsWith('/admin/')) return { name: 'admin-home' }
     return getHomeRoute()
   }
 
   return true
 })
 
-// 📡 บอก PIRIvoice ว่า Pixel พร้อมแล้ว 1 ครั้ง หลัง navigation แรกสำเร็จ (SSO callback หรือ refresh cookie)
+// 📡 บอก PIRIvoice ว่า Pixel พร้อมแล้ว 1 ครั้ง + sync route ปัจจุบัน
 let readySent = false
-router.afterEach(() => {
-  if (readySent) return
-  if (useAuthStore().isAuthenticated) {
+router.afterEach((to) => {
+  const auth = useAuthStore()
+  if (!auth.isAuthenticated) return
+  if (to.name !== 'sso-callback' && to.name !== 'viewer') {
+    saveRoute(to.fullPath)
+  }
+  notifyRoute(to.fullPath)
+  if (!readySent) {
     readySent = true
     notifyReady()
   }

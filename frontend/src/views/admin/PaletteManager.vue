@@ -4,6 +4,7 @@ import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import AppDropdown from '@/components/ui/AppDropdown.vue'
 import AppEmptyState from '@/components/ui/AppEmptyState.vue'
+import AppModal from '@/components/ui/AppModal.vue'
 import { useEventContext } from '@/composables/eventContext'
 import { autoTextColor, normalizeHex } from '@/lib/color'
 import { errorMessage } from '@/lib/format'
@@ -39,9 +40,12 @@ const message = ref('')
 
 const selected = computed(() => palettes.value.find((p) => p.id === selectedId.value) ?? null)
 
-const paletteForm = reactive({ name: '', description: '', is_default: false })
-const createForm = reactive({ name: 'ชุดสีหลัก', description: '' })
+// ── Palette Create & Edit Modals ───────────────────────────────────
 const showCreate = ref(false)
+const createForm = reactive({ name: 'ชุดสีหลัก', description: '' })
+
+const showMetaModal = ref(false)
+const paletteForm = reactive({ name: '', description: '', is_default: false })
 
 function clearMessages() {
   error.value = ''
@@ -73,8 +77,6 @@ onMounted(load)
 
 watch(selectedId, () => {
   syncPaletteForm()
-  editingId.value = null
-  editingMeta.value = false
   clearMessages()
 })
 
@@ -97,7 +99,6 @@ async function refreshSelected() {
   replacePalette(fresh)
 }
 
-// ── สร้าง / นำเข้า ────────────────────────────────────────────────
 async function createPalette(withPreset: boolean) {
   if (!event?.value) return
   if (!createForm.name.trim()) {
@@ -134,6 +135,11 @@ async function createPalette(withPreset: boolean) {
   }
 }
 
+function openMetaEdit() {
+  syncPaletteForm()
+  showMetaModal.value = true
+}
+
 async function savePalette() {
   if (!selected.value) return
   saving.value = true
@@ -145,7 +151,7 @@ async function savePalette() {
       is_default: paletteForm.is_default,
     })
     replacePalette(updated)
-    editingMeta.value = false
+    showMetaModal.value = false
     message.value = 'บันทึกชุดสีแล้ว'
   } catch (e) {
     error.value = errorMessage(e)
@@ -164,6 +170,7 @@ async function removePalette() {
     await palettesService.deletePalette(p.id)
     palettes.value = palettes.value.filter((x) => x.id !== p.id)
     selectedId.value = palettes.value[0]?.id ?? null
+    showMetaModal.value = false
     message.value = 'ลบชุดสีแล้ว'
   } catch (e) {
     error.value = errorMessage(e)
@@ -172,29 +179,51 @@ async function removePalette() {
   }
 }
 
-// ── เพิ่มสี ───────────────────────────────────────────────────────
-const addForm = reactive<ColorCreate>({
+// ── Color Add / Edit Modal (แทนฟอร์มค้างท้ายตาราง) ─────────────────
+const showColorModal = ref(false)
+const editingColorId = ref<number | null>(null)
+const colorForm = reactive({
   code: '',
   name_th: '',
   hex: '#B91C1C',
   text_color: autoTextColor('#B91C1C'),
 })
 
-function onAddHexInput() {
-  const normalized = normalizeHex(addForm.hex)
+function openAddColor() {
+  editingColorId.value = null
+  colorForm.code = ''
+  colorForm.name_th = ''
+  colorForm.hex = '#B91C1C'
+  colorForm.text_color = autoTextColor('#B91C1C')
+  clearMessages()
+  showColorModal.value = true
+}
+
+function openEditColor(color: ColorOut) {
+  editingColorId.value = color.id
+  colorForm.code = color.code
+  colorForm.name_th = color.name_th
+  colorForm.hex = color.hex
+  colorForm.text_color = color.text_color
+  clearMessages()
+  showColorModal.value = true
+}
+
+function onColorHexInput() {
+  const normalized = normalizeHex(colorForm.hex)
   if (normalized) {
-    addForm.hex = normalized
-    addForm.text_color = autoTextColor(normalized)
+    colorForm.hex = normalized
+    colorForm.text_color = autoTextColor(normalized)
   }
 }
 
-async function addColor() {
+async function saveColorModal() {
   if (!selected.value) return
-  if (!addForm.code.trim() || !addForm.name_th.trim()) {
+  if (!colorForm.code.trim() || !colorForm.name_th.trim()) {
     error.value = 'ต้องใส่รหัสสีและชื่อสี'
     return
   }
-  const hex = normalizeHex(addForm.hex)
+  const hex = normalizeHex(colorForm.hex)
   if (!hex) {
     error.value = 'สีต้องอยู่ในรูป #RRGGBB'
     return
@@ -202,17 +231,26 @@ async function addColor() {
   saving.value = true
   clearMessages()
   try {
-    await palettesService.addColor(selected.value.id, {
-      code: addForm.code.trim(),
-      name_th: addForm.name_th.trim(),
-      hex,
-      text_color: addForm.text_color,
-      order_index: selected.value.colors.length,
-    })
+    if (editingColorId.value === null) {
+      await palettesService.addColor(selected.value.id, {
+        code: colorForm.code.trim(),
+        name_th: colorForm.name_th.trim(),
+        hex,
+        text_color: colorForm.text_color,
+        order_index: selected.value.colors.length,
+      })
+      message.value = 'เพิ่มสีแล้ว'
+    } else {
+      await palettesService.updateColor(selected.value.id, editingColorId.value, {
+        code: colorForm.code.trim(),
+        name_th: colorForm.name_th.trim(),
+        hex,
+        text_color: colorForm.text_color,
+      })
+      message.value = 'บันทึกสีแล้ว'
+    }
     await refreshSelected()
-    addForm.code = ''
-    addForm.name_th = ''
-    message.value = 'เพิ่มสีแล้ว'
+    showColorModal.value = false
   } catch (e) {
     error.value = errorMessage(e)
   } finally {
@@ -248,57 +286,6 @@ async function addPresetColors() {
   }
 }
 
-// ── แก้ไขสี ───────────────────────────────────────────────────────
-const editingId = ref<number | null>(null)
-const edit = reactive<ColorOut>({
-  id: 0,
-  code: '',
-  name_th: '',
-  hex: '#FFFFFF',
-  text_color: '#000000',
-  order_index: 0,
-})
-
-function startEdit(color: ColorOut) {
-  editingId.value = color.id
-  Object.assign(edit, { ...color })
-  clearMessages()
-}
-
-function onEditHexInput() {
-  const normalized = normalizeHex(edit.hex)
-  if (normalized) {
-    edit.hex = normalized
-    edit.text_color = autoTextColor(normalized)
-  }
-}
-
-async function saveEdit() {
-  if (!selected.value || editingId.value === null) return
-  const hex = normalizeHex(edit.hex)
-  if (!hex) {
-    error.value = 'สีต้องอยู่ในรูป #RRGGBB'
-    return
-  }
-  saving.value = true
-  clearMessages()
-  try {
-    await palettesService.updateColor(selected.value.id, editingId.value, {
-      code: edit.code.trim(),
-      name_th: edit.name_th.trim(),
-      hex,
-      text_color: edit.text_color,
-    })
-    await refreshSelected()
-    editingId.value = null
-    message.value = 'บันทึกสีแล้ว'
-  } catch (e) {
-    error.value = errorMessage(e)
-  } finally {
-    saving.value = false
-  }
-}
-
 async function moveColor(color: ColorOut, delta: -1 | 1) {
   const p = selected.value
   if (!p) return
@@ -318,13 +305,19 @@ async function moveColor(color: ColorOut, delta: -1 | 1) {
   }
 }
 
-// ── ลบสี (ต้องเลือกสีแทนถ้าสีถูกใช้ในฉาก) ────────────────────────
+// ── ลบสี (AppModal + เลือกสีทดแทน) ─────────────────────────────────
 const deletingId = ref<number | null>(null)
 const replacementId = ref<number | null>(null)
 
 const deleteTarget = computed(() =>
   selected.value?.colors.find((c) => c.id === deletingId.value) ?? null,
 )
+const deleteOpen = computed({
+  get: () => deleteTarget.value !== null,
+  set: (v: boolean) => {
+    if (!v) deletingId.value = null
+  },
+})
 const replacementOptions = computed(() =>
   (selected.value?.colors ?? []).filter((c) => c.id !== deletingId.value),
 )
@@ -432,23 +425,23 @@ const textColorPreviewStyle = (hex: string, text: string) => ({
   color: text,
 })
 
-// ── เมตาดาตาแบบพับ + เมนู JSON ───────────────────────────────────
-const editingMeta = ref(false)
-const addFormRef = ref<HTMLElement | null>(null)
-
-function scrollToAdd() {
-  addFormRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-}
-
-const jsonMenu = computed<DropdownItem[]>(() => [
-  { label: 'นำเข้า JSON', icon: 'bi-upload', onClick: () => fileInput.value?.click() },
-  { label: 'ส่งออก JSON', icon: 'bi-download', onClick: exportJson },
-])
+const paletteMenu = computed<DropdownItem[]>(() => {
+  const items: DropdownItem[] = []
+  if (selected.value) {
+    items.push({ label: 'แก้ไขชุดสี', icon: 'bi-pencil', onClick: openMetaEdit })
+    items.push({ label: 'ส่งออก JSON', icon: 'bi-download', onClick: exportJson })
+  }
+  items.push({ label: 'นำเข้า JSON', icon: 'bi-upload', onClick: () => fileInput.value?.click() })
+  if (selected.value) {
+    items.push({ label: 'ลบชุดสีนี้', icon: 'bi-trash3', danger: true, onClick: removePalette })
+  }
+  return items
+})
 </script>
 
 <template>
   <div class="space-y-4">
-    <p v-if="error" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">
+    <p v-if="error && !showColorModal && !showMetaModal && !showCreate" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">
       {{ error }}
     </p>
     <p v-if="message" class="rounded-control border border-ok-line bg-ok-soft px-3 py-2 text-caption text-ok-strong">
@@ -458,12 +451,13 @@ const jsonMenu = computed<DropdownItem[]>(() => [
     <div v-if="loading" class="h-40 rounded-card border border-line bg-surface skeleton-shimmer" />
 
     <template v-else>
+      <!-- แถบเลือกชุดสี + ปุ่มสร้าง/แก้ไข/JSON รวมในจุดเดียว (ไม่มีการ์ดชื่อชุดสีแยกซ้ำซ้อน) -->
       <div class="flex flex-wrap items-center gap-2">
         <button
           v-for="palette in palettes"
           :key="palette.id"
           type="button"
-          class="inline-flex h-10 items-center gap-1.5 rounded-full border px-3 text-[13px] font-semibold"
+          class="inline-flex h-10 items-center gap-1.5 rounded-full border px-3 text-[13px] font-semibold transition-colors"
           :class="
             selectedId === palette.id
               ? 'border-brand/30 bg-brand-tint text-brand'
@@ -471,36 +465,25 @@ const jsonMenu = computed<DropdownItem[]>(() => [
           "
           @click="selectedId = palette.id"
         >
+          <span v-if="palette.is_default" aria-label="ชุดหลัก">★</span>
           {{ palette.name }}
-          <span class="text-[11px] text-ink-3">{{ palette.colors.length }} สี</span>
+          <span class="text-[11px] opacity-75">{{ palette.colors.length }}</span>
         </button>
-        <AppButton variant="secondary" size="sm" @click="showCreate = !showCreate">
+
+        <AppButton variant="secondary" size="sm" @click="showCreate = true">
           <template #icon><i class="bi bi-plus-lg" aria-hidden="true" /></template>
           ชุดสีใหม่
         </AppButton>
-        <div class="ml-auto">
-          <AppDropdown :items="jsonMenu" label="ตัวเลือกชุดสี" />
+
+        <div class="ml-auto flex items-center gap-1">
+          <AppButton v-if="selected" variant="secondary" size="sm" @click="openMetaEdit">
+            <template #icon><i class="bi bi-pencil" aria-hidden="true" /></template>
+            แก้ไขชุดสี
+          </AppButton>
+          <AppDropdown :items="paletteMenu" label="ตัวเลือกชุดสี" />
         </div>
         <input ref="fileInput" type="file" accept="application/json,.json" class="hidden" @change="onImportFile" />
       </div>
-
-      <AppCard v-if="showCreate" :padded="true">
-        <h3 class="font-display text-title-m font-bold mb-3">สร้างชุดสีใหม่</h3>
-        <div class="grid gap-3 sm:grid-cols-2">
-          <div>
-            <label class="block text-caption font-semibold text-ink-2 mb-1">ชื่อชุดสี</label>
-            <input v-model="createForm.name" class="field" />
-          </div>
-          <div>
-            <label class="block text-caption font-semibold text-ink-2 mb-1">คำอธิบาย</label>
-            <input v-model="createForm.description" class="field" />
-          </div>
-        </div>
-        <div class="mt-3 flex flex-wrap gap-2">
-          <AppButton :loading="saving" @click="createPalette(true)">สร้างพร้อม preset 12 สี</AppButton>
-          <AppButton variant="secondary" :loading="saving" @click="createPalette(false)">สร้างชุดเปล่า</AppButton>
-        </div>
-      </AppCard>
 
       <AppEmptyState
         v-if="!selected"
@@ -512,54 +495,19 @@ const jsonMenu = computed<DropdownItem[]>(() => [
       </AppEmptyState>
 
       <template v-else>
-        <AppCard :padded="true">
-          <!-- พับชื่อ/คำอธิบายไว้ — เห็นรายการสีทันที -->
-          <div v-if="!editingMeta" class="flex items-center gap-2">
-            <h3 class="min-w-0 flex-1 truncate font-display text-title-m font-bold">{{ selected.name }}</h3>
-            <span
-              v-if="selected.is_default"
-              class="shrink-0 whitespace-nowrap rounded-full border border-warn/30 bg-warn-soft px-2 py-0.5 text-[11px] font-semibold text-warn"
-            >
-              ★ ชุดหลัก
-            </span>
-            <AppButton size="sm" variant="secondary" @click="editingMeta = true">แก้ไข</AppButton>
-          </div>
-          <p v-if="!editingMeta" class="mt-1 text-caption text-ink-2">
-            กดแก้ไขเพื่อเปลี่ยนชื่อ/คำอธิบาย/ลบชุดสี
-          </p>
-
-          <template v-else>
-            <h3 class="mb-3 font-display text-title-m font-bold">แก้ไขชุดสี</h3>
-            <div class="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label class="block text-caption font-semibold text-ink-2 mb-1">ชื่อชุดสี</label>
-                <input v-model="paletteForm.name" class="field" />
-              </div>
-              <div>
-                <label class="block text-caption font-semibold text-ink-2 mb-1">คำอธิบาย</label>
-                <input v-model="paletteForm.description" class="field" />
-              </div>
-            </div>
-            <label class="mt-3 flex items-center gap-2 text-sm">
-              <input v-model="paletteForm.is_default" type="checkbox" class="h-4 w-4 accent-brand" />
-              ใช้เป็นชุดหลัก
-            </label>
-            <div class="mt-3 flex flex-wrap gap-2">
-              <AppButton :loading="saving" @click="savePalette">บันทึก</AppButton>
-              <AppButton variant="secondary" @click="editingMeta = false">ยกเลิก</AppButton>
-              <AppButton variant="danger" @click="removePalette">ลบชุดสี</AppButton>
-            </div>
-          </template>
-        </AppCard>
-
         <!-- รายการสี (header) -->
         <div class="flex flex-wrap items-center gap-2">
-          <h3 class="font-display text-title-m font-bold">รายการสี ({{ selected.colors.length }} สี)</h3>
-          <div class="ml-auto flex gap-2">
+          <div class="min-w-0">
+            <h3 class="font-display text-title-m font-bold">
+              {{ selected.name }} ({{ selected.colors.length }} สี)
+            </h3>
+            <p v-if="selected.description" class="text-caption text-ink-2">{{ selected.description }}</p>
+          </div>
+          <div class="ml-auto flex flex-wrap gap-2">
             <AppButton variant="secondary" size="sm" :loading="saving" @click="addPresetColors">
-              เพิ่มสีจาก preset
+              เติมสี preset
             </AppButton>
-            <AppButton size="sm" @click="scrollToAdd">
+            <AppButton size="sm" @click="openAddColor">
               <template #icon><i class="bi bi-plus-lg" aria-hidden="true" /></template>
               เพิ่มสี
             </AppButton>
@@ -569,7 +517,7 @@ const jsonMenu = computed<DropdownItem[]>(() => [
         <!-- ตารางสี (desktop) -->
         <AppCard :padded="false" class="hidden md:block">
           <div class="overflow-x-auto">
-            <table class="w-full min-w-[720px] text-sm">
+            <table class="w-full min-w-[680px] text-sm">
               <thead class="border-b border-line bg-canvas text-left text-caption text-ink-2">
                 <tr>
                   <th class="px-3 py-2 font-semibold">ลำดับ</th>
@@ -581,14 +529,14 @@ const jsonMenu = computed<DropdownItem[]>(() => [
                   <th class="px-3 py-2" />
                 </tr>
               </thead>
-              <tbody>
-                <tr v-for="(color, index) in selected.colors" :key="color.id" class="border-b border-line last:border-0">
+              <tbody class="divide-y divide-line">
+                <tr v-for="(color, index) in selected.colors" :key="color.id">
                   <td class="px-3 py-2">
                     <div class="flex items-center gap-1">
                       <span class="w-5 text-ink-3 tabular-nums">{{ index + 1 }}</span>
                       <button
                         type="button"
-                        class="grid h-7 w-7 place-items-center rounded text-ink-3 hover:bg-canvas hover:text-ink-1 disabled:opacity-30"
+                        class="grid h-7 w-7 place-items-center rounded text-ink-3 hover:bg-canvas hover:text-ink-1 disabled:cursor-not-allowed disabled:text-ink-3/40"
                         :disabled="index === 0"
                         aria-label="เลื่อนขึ้น"
                         @click="moveColor(color, -1)"
@@ -597,7 +545,7 @@ const jsonMenu = computed<DropdownItem[]>(() => [
                       </button>
                       <button
                         type="button"
-                        class="grid h-7 w-7 place-items-center rounded text-ink-3 hover:bg-canvas hover:text-ink-1 disabled:opacity-30"
+                        class="grid h-7 w-7 place-items-center rounded text-ink-3 hover:bg-canvas hover:text-ink-1 disabled:cursor-not-allowed disabled:text-ink-3/40"
                         :disabled="index === selected.colors.length - 1"
                         aria-label="เลื่อนลง"
                         @click="moveColor(color, 1)"
@@ -606,65 +554,37 @@ const jsonMenu = computed<DropdownItem[]>(() => [
                       </button>
                     </div>
                   </td>
-
-                  <template v-if="editingId === color.id">
-                    <td class="px-3 py-2"><input v-model="edit.code" class="field !py-1.5" /></td>
-                    <td class="px-3 py-2"><input v-model="edit.name_th" class="field !py-1.5" /></td>
-                    <td class="px-3 py-2">
-                      <input v-model="edit.hex" class="field !py-1.5" @input="onEditHexInput" />
-                    </td>
-                    <td class="px-3 py-2">
-                      <input v-model="edit.text_color" class="field !py-1.5" />
-                    </td>
-                    <td class="px-3 py-2">
+                  <td class="px-3 py-2 font-mono text-[13px]">{{ color.code }}</td>
+                  <td class="px-3 py-2 font-medium">{{ color.name_th }}</td>
+                  <td class="px-3 py-2">
+                    <span class="inline-flex items-center gap-1.5">
                       <span
-                        class="inline-block rounded px-3 py-1 text-sm font-bold"
-                        :style="textColorPreviewStyle(edit.hex, edit.text_color)"
-                      >
-                        {{ edit.code }}
-                      </span>
-                    </td>
-                    <td class="px-3 py-2">
-                      <div class="flex gap-1">
-                        <AppButton size="sm" :loading="saving" @click="saveEdit">บันทึก</AppButton>
-                        <AppButton size="sm" variant="secondary" @click="editingId = null">ยกเลิก</AppButton>
-                      </div>
-                    </td>
-                  </template>
-
-                  <template v-else>
-                    <td class="px-3 py-2 font-mono text-[13px]">{{ color.code }}</td>
-                    <td class="px-3 py-2">{{ color.name_th }}</td>
-                    <td class="px-3 py-2">
-                      <span class="inline-flex items-center gap-1.5">
-                        <span
-                          class="inline-block h-5 w-8 rounded border border-line"
-                          :style="{ backgroundColor: color.hex }"
-                          aria-hidden="true"
-                        />
-                        <span class="font-mono text-[12px] text-ink-2">{{ color.hex }}</span>
-                      </span>
-                    </td>
-                    <td class="px-3 py-2 font-mono text-[12px] text-ink-2">{{ color.text_color }}</td>
-                    <td class="px-3 py-2">
-                      <span
-                        class="inline-block rounded px-3 py-1 text-sm font-bold"
-                        :style="textColorPreviewStyle(color.hex, color.text_color)"
-                      >
-                        {{ color.code }}
-                      </span>
-                    </td>
-                    <td class="px-3 py-2">
-                      <div class="flex justify-end gap-1">
-                        <AppButton size="sm" variant="secondary" @click="startEdit(color)">แก้ไข</AppButton>
-                        <AppButton size="sm" variant="danger" @click="startDelete(color)">ลบ</AppButton>
-                      </div>
-                    </td>
-                  </template>
+                        class="inline-block h-5 w-8 rounded border border-ink-3/30"
+                        :style="{ backgroundColor: color.hex }"
+                        aria-hidden="true"
+                      />
+                      <span class="font-mono text-[12px] text-ink-2">{{ color.hex }}</span>
+                    </span>
+                  </td>
+                  <td class="px-3 py-2 font-mono text-[12px] text-ink-2">{{ color.text_color }}</td>
+                  <td class="px-3 py-2">
+                    <span
+                      class="inline-block rounded border border-ink-3/30 px-3 py-1 text-sm font-bold"
+                      :style="textColorPreviewStyle(color.hex, color.text_color)"
+                    >
+                      {{ color.code }}
+                    </span>
+                  </td>
+                  <td class="px-3 py-2">
+                    <div class="flex justify-end gap-1">
+                      <AppButton size="sm" variant="secondary" @click="openEditColor(color)">แก้ไข</AppButton>
+                      <AppButton size="sm" variant="danger" @click="startDelete(color)">ลบ</AppButton>
+                    </div>
+                  </td>
                 </tr>
                 <tr v-if="selected.colors.length === 0">
-                  <td colspan="7" class="px-3 py-6 text-center text-caption text-ink-2">
-                    ยังไม่มีสีในชุดนี้ — เพิ่มสีด้านล่างหรือใช้ preset
+                  <td colspan="7" class="px-3 py-8 text-center text-caption text-ink-2">
+                    ยังไม่มีสีในชุดนี้ — กด “เพิ่มสี” หรือ “เติมสี preset” ด้านบน
                   </td>
                 </tr>
               </tbody>
@@ -675,146 +595,202 @@ const jsonMenu = computed<DropdownItem[]>(() => [
         <!-- รายการสี (มือถือ — card list) -->
         <AppCard :padded="false" class="md:hidden">
           <p v-if="selected.colors.length === 0" class="px-3 py-6 text-center text-caption text-ink-2">
-            ยังไม่มีสีในชุดนี้ — เพิ่มสีด้านล่างหรือใช้ preset
+            ยังไม่มีสีในชุดนี้ — กด “เพิ่มสี” หรือ “เติมสี preset” ด้านบน
           </p>
           <div
             v-for="(color, index) in selected.colors"
             :key="color.id"
-            class="border-b border-line px-3 py-3 last:border-0"
+            class="flex items-center gap-2 border-b border-line px-3 py-3 last:border-0"
           >
-            <template v-if="editingId === color.id">
-              <div class="grid grid-cols-2 gap-2">
-                <input v-model="edit.code" class="field !py-1.5" placeholder="รหัส" />
-                <input v-model="edit.name_th" class="field !py-1.5" placeholder="ชื่อสี" />
-                <input v-model="edit.hex" class="field !py-1.5" placeholder="#RRGGBB" @input="onEditHexInput" />
-                <input v-model="edit.text_color" class="field !py-1.5" placeholder="#RRGGBB" />
-                <div class="col-span-2 flex gap-2">
-                  <AppButton size="sm" :loading="saving" @click="saveEdit">บันทึก</AppButton>
-                  <AppButton size="sm" variant="secondary" @click="editingId = null">ยกเลิก</AppButton>
-                </div>
-              </div>
-            </template>
-            <div v-else class="flex items-center gap-2">
-              <div class="flex shrink-0 flex-col">
-                <button
-                  type="button"
-                  class="grid h-7 w-7 place-items-center rounded text-ink-3 hover:bg-canvas hover:text-ink-1 disabled:opacity-30"
-                  :disabled="index === 0"
-                  aria-label="เลื่อนขึ้น"
-                  @click="moveColor(color, -1)"
-                >
-                  <i class="bi bi-chevron-up" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  class="grid h-7 w-7 place-items-center rounded text-ink-3 hover:bg-canvas hover:text-ink-1 disabled:opacity-30"
-                  :disabled="index === selected.colors.length - 1"
-                  aria-label="เลื่อนลง"
-                  @click="moveColor(color, 1)"
-                >
-                  <i class="bi bi-chevron-down" aria-hidden="true" />
-                </button>
-              </div>
-              <span
-                class="h-9 w-9 shrink-0 rounded-md border border-line"
-                :style="{ backgroundColor: color.hex }"
-                aria-hidden="true"
-              />
-              <div class="min-w-0 flex-1">
-                <div class="truncate text-sm font-semibold">{{ color.code }} · {{ color.name_th }}</div>
-                <div class="truncate font-mono text-[12px] text-ink-2">
-                  {{ color.hex }} · อักษร {{ color.text_color }}
-                </div>
-              </div>
+            <div class="flex shrink-0 flex-col">
               <button
                 type="button"
-                class="grid h-9 w-9 shrink-0 place-items-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1"
-                aria-label="แก้ไข"
-                @click="startEdit(color)"
+                class="grid h-7 w-7 place-items-center rounded text-ink-3 hover:bg-canvas hover:text-ink-1 disabled:cursor-not-allowed disabled:text-ink-3/40"
+                :disabled="index === 0"
+                aria-label="เลื่อนขึ้น"
+                @click="moveColor(color, -1)"
               >
-                <i class="bi bi-pencil" aria-hidden="true" />
+                <i class="bi bi-chevron-up" aria-hidden="true" />
               </button>
               <button
                 type="button"
-                class="grid h-9 w-9 shrink-0 place-items-center rounded-control text-ink-2 hover:bg-danger/5 hover:text-danger"
-                aria-label="ลบ"
-                @click="startDelete(color)"
+                class="grid h-7 w-7 place-items-center rounded text-ink-3 hover:bg-canvas hover:text-ink-1 disabled:cursor-not-allowed disabled:text-ink-3/40"
+                :disabled="index === selected.colors.length - 1"
+                aria-label="เลื่อนลง"
+                @click="moveColor(color, 1)"
               >
-                <i class="bi bi-trash3" aria-hidden="true" />
+                <i class="bi bi-chevron-down" aria-hidden="true" />
               </button>
             </div>
-          </div>
-        </AppCard>
-
-        <!-- ลบสี -->
-        <AppCard v-if="deleteTarget" :padded="true" class="border-danger/30">
-          <h3 class="font-display text-title-m font-bold mb-1">
-            ลบสี {{ deleteTarget.code }} · {{ deleteTarget.name_th }}
-          </h3>
-          <p class="text-caption text-ink-2 mb-3">
-            ถ้าสีนี้ถูกใช้ในฉาก ระบบจะแทนด้วยสีที่เลือก — ฉากทั้งหมดจะถูกบันทึกใหม่ทันที
-          </p>
-          <label class="block text-caption font-semibold text-ink-2 mb-1">สีทดแทน</label>
-          <select v-model.number="replacementId" class="field max-w-xs">
-            <option :value="null">— ไม่มี (ลบได้เฉพาะเมื่อไม่มีฉากใช้) —</option>
-            <option v-for="c in replacementOptions" :key="c.id" :value="c.id">
-              {{ c.code }} · {{ c.name_th }}
-            </option>
-          </select>
-          <div class="mt-3 flex gap-2">
-            <AppButton variant="danger" :loading="saving" @click="confirmDelete">ยืนยันลบสี</AppButton>
-            <AppButton variant="secondary" @click="deletingId = null">ยกเลิก</AppButton>
-          </div>
-        </AppCard>
-
-        <!-- เพิ่มสี -->
-        <AppCard ref="addFormRef" :padded="true">
-          <h3 class="font-display text-title-m font-bold mb-3">เพิ่มสี</h3>
-          <form class="grid gap-3 sm:grid-cols-5" @submit.prevent="addColor">
-            <div>
-              <label class="block text-caption font-semibold text-ink-2 mb-1">รหัส</label>
-              <input v-model="addForm.code" class="field" placeholder="01" required />
-            </div>
-            <div class="sm:col-span-2">
-              <label class="block text-caption font-semibold text-ink-2 mb-1">ชื่อสี</label>
-              <input v-model="addForm.name_th" class="field" placeholder="แดงสด" required />
-            </div>
-            <div>
-              <label class="block text-caption font-semibold text-ink-2 mb-1">สี</label>
-              <div class="flex gap-1">
-                <input v-model="addForm.hex" class="field" @input="onAddHexInput" />
-                <input
-                  v-model="addForm.hex"
-                  type="color"
-                  class="h-11 w-11 shrink-0 cursor-pointer rounded-control border border-line bg-surface p-1"
-                  aria-label="เลือกสี"
-                />
+            <span
+              class="grid h-9 w-11 shrink-0 place-items-center rounded-md border border-ink-3/30 text-xs font-bold"
+              :style="textColorPreviewStyle(color.hex, color.text_color)"
+            >
+              {{ color.code }}
+            </span>
+            <div class="min-w-0 flex-1">
+              <div class="truncate text-sm font-semibold">{{ color.name_th }}</div>
+              <div class="truncate font-mono text-[12px] text-ink-2">
+                {{ color.hex }} · อักษร {{ color.text_color }}
               </div>
             </div>
-            <div>
-              <label class="block text-caption font-semibold text-ink-2 mb-1">สีตัวอักษร</label>
-              <div class="flex gap-1">
-                <input v-model="addForm.text_color" class="field" />
-                <input
-                  v-model="addForm.text_color"
-                  type="color"
-                  class="h-11 w-11 shrink-0 cursor-pointer rounded-control border border-line bg-surface p-1"
-                  aria-label="เลือกสีตัวอักษร"
-                />
-              </div>
-            </div>
-            <div class="sm:col-span-5 flex items-center gap-3">
-              <span
-                class="inline-block rounded px-3 py-1 text-sm font-bold"
-                :style="textColorPreviewStyle(addForm.hex || '#FFFFFF', addForm.text_color || '#000000')"
-              >
-                {{ addForm.code || 'A1' }}
-              </span>
-              <AppButton type="submit" :loading="saving">เพิ่มสี</AppButton>
-            </div>
-          </form>
+            <button
+              type="button"
+              class="grid h-10 w-10 shrink-0 place-items-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1"
+              aria-label="แก้ไข"
+              @click="openEditColor(color)"
+            >
+              <i class="bi bi-pencil" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              class="grid h-10 w-10 shrink-0 place-items-center rounded-control text-ink-2 hover:bg-danger/5 hover:text-danger"
+              aria-label="ลบ"
+              @click="startDelete(color)"
+            >
+              <i class="bi bi-trash3" aria-hidden="true" />
+            </button>
+          </div>
         </AppCard>
       </template>
     </template>
+
+    <!-- Create Palette Modal -->
+    <AppModal v-model="showCreate" title="สร้างชุดสีใหม่" size="md">
+      <div class="space-y-3">
+        <div>
+          <label class="mb-1 block text-caption font-semibold text-ink-2">ชื่อชุดสี</label>
+          <input v-model="createForm.name" class="field" />
+        </div>
+        <div>
+          <label class="mb-1 block text-caption font-semibold text-ink-2">คำอธิบาย</label>
+          <input v-model="createForm.description" class="field" />
+        </div>
+        <p v-if="error" class="text-caption text-danger">{{ error }}</p>
+      </div>
+      <template #footer>
+        <div class="flex flex-wrap justify-end gap-2">
+          <AppButton variant="secondary" :loading="saving" @click="createPalette(false)">สร้างชุดเปล่า</AppButton>
+          <AppButton :loading="saving" @click="createPalette(true)">สร้างพร้อม preset 12 สี</AppButton>
+        </div>
+      </template>
+    </AppModal>
+
+    <!-- Edit Palette Meta Modal -->
+    <AppModal v-model="showMetaModal" title="แก้ไขชุดสี" size="md">
+      <div class="space-y-3">
+        <div>
+          <label class="mb-1 block text-caption font-semibold text-ink-2">ชื่อชุดสี</label>
+          <input v-model="paletteForm.name" class="field" />
+        </div>
+        <div>
+          <label class="mb-1 block text-caption font-semibold text-ink-2">คำอธิบาย</label>
+          <input v-model="paletteForm.description" class="field" />
+        </div>
+        <label class="flex items-center gap-2 text-sm">
+          <input v-model="paletteForm.is_default" type="checkbox" class="h-4 w-4 accent-brand" />
+          ใช้เป็นชุดหลัก
+        </label>
+        <p v-if="error" class="text-caption text-danger">{{ error }}</p>
+      </div>
+      <template #footer>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <AppButton variant="danger" @click="removePalette">ลบชุดสี</AppButton>
+          <div class="flex gap-2">
+            <AppButton variant="secondary" @click="showMetaModal = false">ยกเลิก</AppButton>
+            <AppButton :loading="saving" @click="savePalette">บันทึก</AppButton>
+          </div>
+        </div>
+      </template>
+    </AppModal>
+
+    <!-- Add / Edit Color Modal -->
+    <AppModal
+      v-model="showColorModal"
+      :title="editingColorId === null ? 'เพิ่มสีใหม่' : 'แก้ไขสี'"
+      size="md"
+    >
+      <form id="color-modal-form" class="space-y-3" @submit.prevent="saveColorModal">
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="mb-1 block text-caption font-semibold text-ink-2">รหัส</label>
+            <input v-model="colorForm.code" class="field" placeholder="01" required />
+          </div>
+          <div>
+            <label class="mb-1 block text-caption font-semibold text-ink-2">ชื่อสี</label>
+            <input v-model="colorForm.name_th" class="field" placeholder="แดงสด" required />
+          </div>
+        </div>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label class="mb-1 block text-caption font-semibold text-ink-2">สีพื้นเพลท</label>
+            <div class="flex gap-1.5">
+              <input v-model="colorForm.hex" class="field" @input="onColorHexInput" />
+              <input
+                v-model="colorForm.hex"
+                type="color"
+                class="h-11 w-11 shrink-0 cursor-pointer rounded-control border border-line bg-surface p-1"
+                aria-label="เลือกสี"
+                @input="onColorHexInput"
+              />
+            </div>
+          </div>
+          <div>
+            <label class="mb-1 block text-caption font-semibold text-ink-2">สีตัวอักษร</label>
+            <div class="flex gap-1.5">
+              <input v-model="colorForm.text_color" class="field" />
+              <input
+                v-model="colorForm.text_color"
+                type="color"
+                class="h-11 w-11 shrink-0 cursor-pointer rounded-control border border-line bg-surface p-1"
+                aria-label="เลือกสีตัวอักษร"
+              />
+            </div>
+          </div>
+        </div>
+        <div class="flex items-center gap-3 rounded-control bg-canvas px-3 py-2.5">
+          <span class="text-caption text-ink-2">ตัวอย่างบนเพลท:</span>
+          <span
+            class="inline-block rounded border border-ink-3/30 px-3 py-1 text-sm font-bold"
+            :style="textColorPreviewStyle(colorForm.hex || '#FFFFFF', colorForm.text_color || '#000000')"
+          >
+            {{ colorForm.code || '01' }}
+          </span>
+        </div>
+        <p v-if="error" class="text-caption text-danger">{{ error }}</p>
+      </form>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <AppButton variant="secondary" @click="showColorModal = false">ยกเลิก</AppButton>
+          <AppButton type="submit" form="color-modal-form" :loading="saving">
+            {{ editingColorId === null ? 'เพิ่มสี' : 'บันทึกสี' }}
+          </AppButton>
+        </div>
+      </template>
+    </AppModal>
+
+    <!-- Delete Color Modal -->
+    <AppModal
+      v-model="deleteOpen"
+      :title="deleteTarget ? `ลบสี ${deleteTarget.code} · ${deleteTarget.name_th}` : 'ลบสี'"
+      description="ถ้าสีนี้ถูกใช้ในฉาก ระบบจะแทนด้วยสีที่เลือกและบันทึกฉากทั้งหมดใหม่ทันที"
+      size="sm"
+    >
+      <div>
+        <label class="mb-1 block text-caption font-semibold text-ink-2">สีทดแทน</label>
+        <select v-model.number="replacementId" class="field">
+          <option :value="null">— ไม่มี (ลบได้เฉพาะเมื่อไม่มีฉากใช้) —</option>
+          <option v-for="c in replacementOptions" :key="c.id" :value="c.id">
+            {{ c.code }} · {{ c.name_th }}
+          </option>
+        </select>
+      </div>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <AppButton variant="secondary" @click="deleteOpen = false">ยกเลิก</AppButton>
+          <AppButton variant="danger" :loading="saving" @click="confirmDelete">ยืนยันลบสี</AppButton>
+        </div>
+      </template>
+    </AppModal>
   </div>
 </template>

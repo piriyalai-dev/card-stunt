@@ -17,13 +17,12 @@ const props = defineProps<{ eventId: number }>()
 const route = useRoute()
 const authStore = useAuthStore()
 
-// แท็บหลัก — "รายชื่อ & ส่งออก" ย้ายไปเมนู ⋮ (top bar) แล้ว
+// แท็บหลัก 5 ตัวบนมือถือ — เมนูรอง (ตั้งค่าแสตน / ชุดสี / ส่งออกไฟล์ / ตั้งค่างาน) อยู่ในเมนู ⋮
 const items = computed(() =>
   [
     { name: 'event-overview', label: 'ภาพรวม', icon: 'bi-house-door', permission: null as string | null },
-    { name: 'event-stands', label: 'แสตน', icon: 'bi-grid-3x3-gap', permission: 'MANAGE_STANDS' as string | null },
-    { name: 'event-palettes', label: 'ชุดสี', icon: 'bi-palette', permission: 'MANAGE_PALETTES' as string | null },
     { name: 'event-stunts', label: 'ฉาก', icon: 'bi-easel2', permission: 'MANAGE_STUNTS' as string | null },
+    { name: 'event-roster', label: 'ที่นั่ง', icon: 'bi-person-check', permission: 'VIEW_ROSTERS' as string | null },
     { name: 'event-live', label: 'คิวสด', icon: 'bi-broadcast', permission: 'CONTROL_LIVE' as string | null },
     { name: 'event-seat-viewer', label: 'ดูโพย', icon: 'bi-eye', permission: 'VIEW_STUNTS' as string | null },
   ].filter((item) => !item.permission || authStore.hasPermission(item.permission)),

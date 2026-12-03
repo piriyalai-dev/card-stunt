@@ -30,6 +30,25 @@ async function render(): Promise<void> {
   }
 }
 
+async function download(filename = 'qr-code.png'): Promise<void> {
+  if (!props.value) return
+  try {
+    const hiRes = await QRCode.toDataURL(props.value, {
+      width: 512,
+      margin: 2,
+      color: { dark: '#1F2328', light: '#FFFFFF' },
+    })
+    const a = document.createElement('a')
+    a.href = hiRes
+    a.download = filename
+    a.click()
+  } catch {
+    /* ignore */
+  }
+}
+
+defineExpose({ download })
+
 onMounted(render)
 watch(() => props.value, render)
 </script>

@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
+import AppModal from '@/components/ui/AppModal.vue'
 import SeatMapEditor from '@/components/stand/SeatMapEditor.vue'
 import { useEventContext } from '@/composables/eventContext'
 import { gridSize, seatLabels } from '@/lib/geometry'
@@ -222,51 +223,9 @@ async function createStand() {
   }
 }
 
-async function saveMetadata() {
-  if (!event?.value || !selected.value) return
-  saving.value = true
-  clearMessages()
-  try {
-    const updated = await standsService.updateStand(event.value.id, selected.value.id, {
-      name: form.name.trim(),
-      seat_aspect_ratio: form.aspect,
-      row_direction: form.rowDirection,
-      col_direction: form.colDirection,
-      row_label_style: form.rowLabelStyle,
-      col_label_style: form.colLabelStyle,
-      row_label_prefix: form.rowPrefix,
-      col_label_prefix: form.colPrefix,
-    })
-    replaceStand(updated)
-    message.value = 'บันทึกการตั้งค่าแสตนแล้ว'
-  } catch (e) {
-    error.value = errorMessage(e)
-  } finally {
-    saving.value = false
-  }
-}
-
 function replaceStand(updated: StandOut) {
   stands.value = stands.value.map((s) => (s.id === updated.id ? updated : s))
   fillFormFromStand(updated)
-}
-
-async function saveBlocked() {
-  if (!selected.value) return
-  saving.value = true
-  clearMessages()
-  try {
-    const updated = await standsService.setBlockedSeats(
-      selected.value.id,
-      blockedDraft.value,
-    )
-    replaceStand(updated)
-    message.value = 'บันทึกช่องที่บล็อกแล้ว'
-  } catch (e) {
-    error.value = errorMessage(e)
-  } finally {
-    saving.value = false
-  }
 }
 
 // ── resize ────────────────────────────────────────────────────────
@@ -371,7 +330,7 @@ const seatMapTooLarge = computed(() => form.rows * form.cols > 20000)
 const seatMapMode = ref<'mark' | 'pan'>('mark')
 const seatMapFullscreen = ref(false)
 
-/** ช่องที่มาร์กต่างจากที่บันทึกไว้แล้ว — ใช้ไฮไลต์ปุ่ม "บันทึกช่องที่บล็อก" */
+/** ช่องที่มาร์กต่างจากที่บันทึกไว้แล้ว */
 const blockedDirty = computed(() => {
   if (!selected.value) return false
   const saved = new Set(selected.value.blocked_seats.map((s) => `${s.row},${s.col}`))
@@ -380,6 +339,54 @@ const blockedDirty = computed(() => {
   for (const k of saved) if (!draft.has(k)) return true
   return false
 })
+
+const metaDirty = computed(() => {
+  const s = selected.value
+  if (!s) return false
+  return (
+    form.name.trim() !== s.name ||
+    form.aspect !== s.seat_aspect_ratio ||
+    form.rowDirection !== s.row_direction ||
+    form.colDirection !== s.col_direction ||
+    form.rowLabelStyle !== s.row_label_style ||
+    form.colLabelStyle !== s.col_label_style ||
+    form.rowPrefix !== s.row_label_prefix ||
+    form.colPrefix !== s.col_label_prefix
+  )
+})
+
+const hasAnyChanges = computed(() => metaDirty.value || blockedDirty.value)
+
+async function saveAll(): Promise<void> {
+  if (!event?.value || !selected.value) return
+  if (!metaDirty.value && !blockedDirty.value) return
+  saving.value = true
+  clearMessages()
+  try {
+    let latest = selected.value
+    if (metaDirty.value) {
+      latest = await standsService.updateStand(event.value.id, latest.id, {
+        name: form.name.trim(),
+        seat_aspect_ratio: form.aspect,
+        row_direction: form.rowDirection,
+        col_direction: form.colDirection,
+        row_label_style: form.rowLabelStyle,
+        col_label_style: form.colLabelStyle,
+        row_label_prefix: form.rowPrefix,
+        col_label_prefix: form.colPrefix,
+      })
+    }
+    if (blockedDirty.value) {
+      latest = await standsService.setBlockedSeats(latest.id, blockedDraft.value)
+    }
+    replaceStand(latest)
+    message.value = 'บันทึกการตั้งค่าแสตนและผังที่นั่งแล้ว'
+  } catch (e) {
+    error.value = errorMessage(e)
+  } finally {
+    saving.value = false
+  }
+}
 </script>
 
 <template>
@@ -419,9 +426,17 @@ const blockedDirty = computed(() => {
 
       <!-- ฟอร์ม (สร้าง/แก้ไข ใช้ร่วมกัน) -->
       <AppCard :padded="true">
-        <h3 class="mb-3 font-display text-title-m font-bold">
-          {{ mode === 'create' ? 'สร้างแสตนใหม่' : `ตั้งค่า: ${selected?.name ?? ''}` }}
-        </h3>
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h3 class="font-display text-title-m font-bold">
+            {{ mode === 'create' ? 'สร้างแสตนใหม่' : `ตั้งค่า: ${selected?.name ?? ''}` }}
+          </h3>
+          <span
+            v-if="mode === 'view' && hasAnyChanges"
+            class="rounded-full border border-warn/30 bg-warn-soft px-2.5 py-0.5 text-[11px] font-semibold text-warn"
+          >
+            มีการแก้ไขที่ยังไม่บันทึก
+          </span>
+        </div>
 
         <div class="grid grid-cols-2 gap-3">
           <div class="col-span-2">
@@ -429,38 +444,44 @@ const blockedDirty = computed(() => {
             <input v-model="form.name" class="field" />
           </div>
 
-          <!-- ขนาดแสตน + ปุ่มปรับขนาด (ติดกับช่องขนาด) -->
-          <div class="col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-control border border-line bg-canvas px-3 py-2">
+          <!-- โหมดดู/แก้ไข: สรุปขนาดที่ล็อกไว้เป็นแถบ 1 บรรทัด (ไม่แสดง input สีเทาใหญ่ 4 ช่อง) -->
+          <div
+            v-if="mode === 'view'"
+            class="col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-control bg-canvas px-3 py-2.5"
+          >
             <div class="min-w-0">
-              <div class="text-sm font-semibold">
-                ขนาดแสตน {{ size.width }} × {{ size.height }} = {{ formatNumber(totalCells) }} ช่อง
+              <div class="text-sm font-semibold text-ink-1">
+                {{ form.rows }}×{{ form.cols }} ที่นั่ง · ช่องย่อย {{ form.subRows }}×{{ form.subCols }} = {{ formatNumber(totalCells) }} ช่อง
               </div>
-              <div v-if="mode === 'view'" class="text-caption text-ink-2">
-                จำนวนแถว/ที่นั่งล็อกไว้ — กดปรับขนาดเพื่อแก้
+              <div class="text-caption text-ink-3">
+                กริด {{ size.width }} × {{ size.height }} · {{ formatNumber(seatsCount) }} ที่นั่งใช้งาน
               </div>
             </div>
-            <AppButton v-if="mode === 'view'" variant="secondary" size="sm" @click="openResize">
-              <template #icon><i class="bi bi-unlock" aria-hidden="true" /></template>
+            <AppButton variant="secondary" size="sm" @click="openResize">
+              <template #icon><i class="bi bi-arrows-angle-expand" aria-hidden="true" /></template>
               ปรับขนาด
             </AppButton>
           </div>
 
-          <div>
-            <label class="block text-caption font-semibold text-ink-2 mb-1">จำนวนแถว</label>
-            <input v-model.number="form.rows" type="number" min="1" class="field" :disabled="mode === 'view'" />
-          </div>
-          <div>
-            <label class="block text-caption font-semibold text-ink-2 mb-1">ที่นั่งต่อแถว</label>
-            <input v-model.number="form.cols" type="number" min="1" class="field" :disabled="mode === 'view'" />
-          </div>
-          <div>
-            <label class="block text-caption font-semibold text-ink-2 mb-1">ช่องย่อย/แถว</label>
-            <input v-model.number="form.subRows" type="number" min="1" max="16" class="field" :disabled="mode === 'view'" />
-          </div>
-          <div>
-            <label class="block text-caption font-semibold text-ink-2 mb-1">ช่องย่อย/ที่นั่ง</label>
-            <input v-model.number="form.subCols" type="number" min="1" max="16" class="field" :disabled="mode === 'view'" />
-          </div>
+          <!-- โหมดสร้าง: กรอกขนาดตั้งต้น -->
+          <template v-else>
+            <div>
+              <label class="block text-caption font-semibold text-ink-2 mb-1">จำนวนแถว</label>
+              <input v-model.number="form.rows" type="number" min="1" class="field" />
+            </div>
+            <div>
+              <label class="block text-caption font-semibold text-ink-2 mb-1">ที่นั่งต่อแถว</label>
+              <input v-model.number="form.cols" type="number" min="1" class="field" />
+            </div>
+            <div>
+              <label class="block text-caption font-semibold text-ink-2 mb-1">ช่องย่อย/แถว</label>
+              <input v-model.number="form.subRows" type="number" min="1" max="16" class="field" />
+            </div>
+            <div>
+              <label class="block text-caption font-semibold text-ink-2 mb-1">ช่องย่อย/ที่นั่ง</label>
+              <input v-model.number="form.subCols" type="number" min="1" max="16" class="field" />
+            </div>
+          </template>
           <div class="col-span-2">
             <label class="block text-caption font-semibold text-ink-2 mb-1">สัดส่วนเพลท</label>
             <input v-model.number="form.aspect" type="number" step="0.1" min="0.4" max="2.5" class="field" />
@@ -508,66 +529,45 @@ const blockedDirty = computed(() => {
           กริดรวมเกินเพดาน {{ formatNumber(MAX_TOTAL_CELLS) }} ช่อง — ลดจำนวนที่นั่งหรือช่องย่อย
         </p>
 
-        <div class="mt-3 flex flex-wrap gap-2">
+        <div class="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-3">
           <AppButton v-if="mode === 'create'" :loading="saving" @click="createStand">สร้างแสตน</AppButton>
-          <AppButton v-else :loading="saving" @click="saveMetadata">บันทึกการตั้งค่า</AppButton>
+          <AppButton
+            v-else
+            :loading="saving"
+            :disabled="!hasAnyChanges"
+            @click="saveAll"
+          >
+            <template #icon><i class="bi bi-check-lg" aria-hidden="true" /></template>
+            บันทึกการตั้งค่าและผัง
+          </AppButton>
+          <span v-if="mode === 'view' && !hasAnyChanges" class="text-caption text-ink-3">
+            ข้อมูลล่าสุดบันทึกแล้ว
+          </span>
         </div>
       </AppCard>
 
-      <!-- ปรับขนาด (แยกจาก metadata เพราะมีผลกับ grid ของทุกฉาก) -->
-      <AppCard v-if="showResize && selected" :padded="true">
-        <h3 class="font-display text-title-m font-bold mb-1">ปรับขนาดแสตน</h3>
-        <p class="text-caption text-ink-2 mb-3">
-          มีผลกับกริดของทุกฉากในแสตนนี้ ({{ stuntCount }} ฉาก) — ระบบจะครอป/เติมพิกเซลแบบยึดมุมบนซ้าย
-          และเก็บ revision ให้ย้อนกลับได้
-        </p>
-        <div class="grid gap-3 sm:grid-cols-4">
-          <div>
-            <label class="block text-caption font-semibold text-ink-2 mb-1">แถว</label>
-            <input v-model.number="resize.rows" type="number" min="1" class="field" />
-          </div>
-          <div>
-            <label class="block text-caption font-semibold text-ink-2 mb-1">ที่นั่งต่อแถว</label>
-            <input v-model.number="resize.cols" type="number" min="1" class="field" />
-          </div>
-          <div>
-            <label class="block text-caption font-semibold text-ink-2 mb-1">ช่องย่อย/แถว</label>
-            <input v-model.number="resize.subRows" type="number" min="1" max="16" class="field" />
-          </div>
-          <div>
-            <label class="block text-caption font-semibold text-ink-2 mb-1">ช่องย่อย/ที่นั่ง</label>
-            <input v-model.number="resize.subCols" type="number" min="1" max="16" class="field" />
-          </div>
-        </div>
-        <p class="mt-2 text-caption" :class="resizeTooBig ? 'text-danger' : 'text-ink-2'">
-          กริดใหม่ {{ resizeSize.width }} × {{ resizeSize.height }} =
-          {{ formatNumber(resizeSize.width * resizeSize.height) }} ช่อง
-        </p>
-        <div class="mt-3 flex gap-2">
-          <AppButton :loading="saving" :disabled="resizeTooBig" @click="applyResize">ปรับขนาด</AppButton>
-          <AppButton variant="secondary" @click="showResize = false">ยกเลิก</AppButton>
-        </div>
-      </AppCard>
-
-      <!-- ผังแสตน -->
+      <!-- ผังแสตน (มาร์กช่องบันได) -->
       <AppCard :padded="true">
         <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h3 class="font-display text-title-m font-bold">ผังที่นั่ง</h3>
-          <div class="flex gap-2">
-            <AppButton variant="secondary" size="sm" @click="clearBlocked">ล้างช่องทั้งหมด</AppButton>
+          <div>
+            <h3 class="font-display text-title-m font-bold">ผังที่นั่ง (มาร์กช่องบันได)</h3>
+            <p class="text-caption text-ink-2">บล็อกแล้ว {{ blockedDraft.length }} ช่อง</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
             <AppButton
-              v-if="mode === 'view'"
+              v-if="!seatMapTooLarge"
               size="sm"
-              :variant="blockedDirty ? 'primary' : 'secondary'"
-              :loading="saving"
-              @click="saveBlocked"
+              variant="secondary"
+              @click="seatMapFullscreen = true"
             >
-              บันทึกช่องที่บล็อก
+              <template #icon><i class="bi bi-arrows-fullscreen" aria-hidden="true" /></template>
+              เปิดเต็มจอ
             </AppButton>
+            <AppButton variant="secondary" size="sm" @click="clearBlocked">ล้างช่องทั้งหมด</AppButton>
           </div>
         </div>
 
-        <!-- Legend + โหมดมาร์ก/เลื่อน + ขยายเต็มจอ -->
+        <!-- Legend + โหมดมาร์ก/เลื่อน -->
         <div class="mb-2 flex flex-wrap items-center gap-3 text-caption text-ink-2">
           <span class="inline-flex items-center gap-1.5">
             <span class="inline-block h-3.5 w-3.5 rounded-sm border border-line bg-white" aria-hidden="true" />
@@ -595,14 +595,6 @@ const blockedDirty = computed(() => {
               <i class="bi bi-arrows-move" aria-hidden="true" /> เลื่อน
             </button>
           </div>
-          <button
-            type="button"
-            class="grid h-9 w-9 place-items-center rounded-control border border-line text-ink-2 hover:bg-canvas hover:text-ink-1"
-            aria-label="ขยายผังเต็มจอ"
-            @click="seatMapFullscreen = true"
-          >
-            <i class="bi bi-arrows-fullscreen" aria-hidden="true" />
-          </button>
         </div>
 
         <p v-if="seatMapMode === 'pan'" class="mb-2 text-caption text-ink-3">
@@ -629,10 +621,53 @@ const blockedDirty = computed(() => {
           :col-prefix="form.colPrefix"
           :pan-mode="seatMapMode === 'pan'"
         />
+
+        <div v-if="mode === 'view' && blockedDirty" class="mt-3 flex items-center justify-between gap-2 rounded-control bg-warn-soft px-3 py-2">
+          <span class="text-caption font-semibold text-warn">ผังที่นั่งมีการเปลี่ยนแปลงที่ยังไม่บันทึก</span>
+          <AppButton size="sm" :loading="saving" @click="saveAll">บันทึก</AppButton>
+        </div>
         <p v-if="mode === 'create'" class="mt-2 text-caption text-ink-3">
           ช่องที่มาร์กจะถูกบันทึกพร้อมการสร้างแสตน
         </p>
       </AppCard>
+
+      <!-- Resize Modal -->
+      <AppModal
+        v-model="showResize"
+        title="ปรับขนาดแสตน"
+        :description="`มีผลกับกริดของทุกฉากในแสตนนี้ (${stuntCount} ฉาก) — ครอป/เติมพิกเซลยึดมุมบนซ้ายและเก็บ revision ให้ย้อนกลับได้`"
+      >
+        <div class="space-y-3">
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="mb-1 block text-caption font-semibold text-ink-2">แถว</label>
+              <input v-model.number="resize.rows" type="number" min="1" class="field" />
+            </div>
+            <div>
+              <label class="mb-1 block text-caption font-semibold text-ink-2">ที่นั่งต่อแถว</label>
+              <input v-model.number="resize.cols" type="number" min="1" class="field" />
+            </div>
+            <div>
+              <label class="mb-1 block text-caption font-semibold text-ink-2">ช่องย่อย/แถว</label>
+              <input v-model.number="resize.subRows" type="number" min="1" max="16" class="field" />
+            </div>
+            <div>
+              <label class="mb-1 block text-caption font-semibold text-ink-2">ช่องย่อย/ที่นั่ง</label>
+              <input v-model.number="resize.subCols" type="number" min="1" max="16" class="field" />
+            </div>
+          </div>
+          <p class="text-caption" :class="resizeTooBig ? 'text-danger' : 'text-ink-2'">
+            กริดใหม่ {{ resizeSize.width }} × {{ resizeSize.height }} =
+            {{ formatNumber(resizeSize.width * resizeSize.height) }} ช่อง
+          </p>
+        </div>
+        <template #footer>
+          <div class="flex justify-end gap-2">
+            <AppButton variant="secondary" @click="showResize = false">ยกเลิก</AppButton>
+            <AppButton :loading="saving" :disabled="resizeTooBig" @click="applyResize">ยืนยันปรับขนาด</AppButton>
+          </div>
+        </template>
+      </AppModal>
 
       <!-- ขยายผังเต็มจอ (มาร์กนิ้วบนมือถือ) -->
       <Teleport to="body">
@@ -640,9 +675,9 @@ const blockedDirty = computed(() => {
           v-if="seatMapFullscreen && !seatMapTooLarge"
           class="fixed inset-0 z-[70] flex flex-col bg-surface"
         >
-          <div class="flex h-14 shrink-0 items-center gap-3 border-b border-line px-4">
+          <div class="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-4">
             <span class="truncate font-display text-title-m font-bold">ผังที่นั่ง</span>
-            <span class="shrink-0 text-caption text-ink-2">{{ blockedDraft.length }} ช่องที่บล็อก</span>
+            <span class="shrink-0 text-caption text-ink-2">{{ blockedDraft.length }} ช่อง</span>
             <div class="ml-auto flex items-center gap-2">
               <div class="inline-flex rounded-control border border-line p-0.5">
                 <button
@@ -662,6 +697,14 @@ const blockedDirty = computed(() => {
                   <i class="bi bi-arrows-move" aria-hidden="true" /> เลื่อน
                 </button>
               </div>
+              <AppButton
+                v-if="mode === 'view' && blockedDirty"
+                size="sm"
+                :loading="saving"
+                @click="saveAll"
+              >
+                บันทึก
+              </AppButton>
               <button
                 type="button"
                 class="grid h-11 w-11 place-items-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1"

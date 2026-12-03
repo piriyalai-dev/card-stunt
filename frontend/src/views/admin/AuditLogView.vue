@@ -6,6 +6,7 @@
  * โหลดเพิ่มแบบ cursor (สร้างเวลา DESC)
  */
 import { computed, onMounted, ref, watch } from 'vue'
+import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import { errorMessage, formatDateTime } from '@/lib/format'
@@ -106,26 +107,26 @@ onMounted(() => {
 
     <AppCard>
       <!-- filters -->
-      <div class="mb-3 flex flex-wrap gap-2">
+      <div class="mb-3 grid grid-cols-2 gap-2 lg:flex lg:flex-wrap">
         <input
           v-model="q"
           type="search"
           placeholder="ค้นหา actor / entity / endpoint…"
-          class="h-11 min-w-[200px] flex-1 rounded-control border border-line bg-surface px-3 text-sm text-ink-1"
+          class="col-span-2 h-11 min-w-0 rounded-control border border-line bg-surface px-3 text-sm text-ink-1 lg:min-w-[200px] lg:flex-1"
         />
-        <select v-model="action" class="h-11 rounded-control border border-line bg-surface px-3 text-sm text-ink-1">
+        <select v-model="action" class="h-11 min-w-0 rounded-control border border-line bg-surface px-3 text-sm text-ink-1">
           <option value="">ทุก action</option>
           <option v-for="a in options.actions" :key="a" :value="a">{{ a }}</option>
         </select>
-        <select v-model="serviceName" class="h-11 rounded-control border border-line bg-surface px-3 text-sm text-ink-1">
+        <select v-model="serviceName" class="h-11 min-w-0 rounded-control border border-line bg-surface px-3 text-sm text-ink-1">
           <option value="">ทุก service</option>
           <option v-for="s in options.service_names" :key="s" :value="s">{{ s }}</option>
         </select>
-        <select v-model="status" class="h-11 rounded-control border border-line bg-surface px-3 text-sm text-ink-1">
+        <select v-model="status" class="h-11 min-w-0 rounded-control border border-line bg-surface px-3 text-sm text-ink-1">
           <option value="">ทุกสถานะ</option>
           <option v-for="s in options.statuses" :key="s" :value="s">{{ statusLabel(s) }}</option>
         </select>
-        <select v-model="entityType" class="h-11 rounded-control border border-line bg-surface px-3 text-sm text-ink-1">
+        <select v-model="entityType" class="h-11 min-w-0 rounded-control border border-line bg-surface px-3 text-sm text-ink-1">
           <option value="">ทุกชนิดข้อมูล</option>
           <option v-for="t in options.entity_types" :key="t" :value="t">{{ t }}</option>
         </select>
@@ -160,7 +161,7 @@ onMounted(() => {
               <p v-if="log.error_detail" class="mt-0.5 text-xs text-danger">{{ log.error_detail }}</p>
               <div
                 v-if="jsonText(log.new_values) || jsonText(log.old_values)"
-                class="mt-1 space-y-0.5 font-mono text-[11px] text-ink-3"
+                class="mt-1 space-y-0.5 break-all font-mono text-[11px] text-ink-3"
               >
                 <div v-if="jsonText(log.old_values)">− {{ jsonText(log.old_values) }}</div>
                 <div v-if="jsonText(log.new_values)">+ {{ jsonText(log.new_values) }}</div>
@@ -171,15 +172,9 @@ onMounted(() => {
       </ul>
 
       <div v-if="hasMore" class="mt-3 flex justify-center">
-        <button
-          type="button"
-          :disabled="loadingMore"
-          class="inline-flex min-h-11 items-center rounded-xl border border-line bg-surface px-4 text-sm font-semibold text-ink-1 transition-colors hover:bg-canvas disabled:opacity-60"
-          @click="load(false)"
-        >
-          <i v-if="loadingMore" class="bi bi-arrow-repeat mr-1 animate-spin"></i>
+        <AppButton variant="secondary" :loading="loadingMore" @click="load(false)">
           โหลดเพิ่มเติม
-        </button>
+        </AppButton>
       </div>
     </AppCard>
   </div>

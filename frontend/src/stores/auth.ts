@@ -5,6 +5,7 @@ import { accessToken } from '@/services/token'
 import { clearQueryCache } from '@/services/queryCache'
 import { PIRIVOICE_WEB_ORIGIN } from '@/constants/pirivoice'
 import { sendToParent } from '@/services/hostBridge'
+import { clearSavedRoute } from '@/lib/routeMemory'
 import type { AuthUser } from '@/types/auth'
 
 export const useAuthStore = defineStore('auth', () => {
@@ -64,6 +65,7 @@ export const useAuthStore = defineStore('auth', () => {
       /* ignore — ล้างฝั่ง client ต่อให้ล้ม */
     } finally {
       clearQueryCache()
+      clearSavedRoute()
       // ล้าง localStorage cache ของ viewer (pixelstand:v2:*) + draft
       if (typeof localStorage !== 'undefined') {
         Object.keys(localStorage)

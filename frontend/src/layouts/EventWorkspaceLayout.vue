@@ -5,7 +5,9 @@ import { provideEventContext } from '@/composables/eventContext'
 import { EVENT_STATUS } from '@/constants/status'
 import { roleLabel } from '@/constants/roles'
 import { errorMessage } from '@/lib/format'
+import { clearSavedRoute, markRestoredBoot, wasRestoredBoot } from '@/lib/routeMemory'
 import * as eventsService from '@/services/events'
+import type { ApiError } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { PIRIVOICE_WEB_ORIGIN } from '@/constants/pirivoice'
 import { sendToParent } from '@/services/hostBridge'
@@ -31,7 +33,6 @@ const error = ref('')
 
 const eventId = computed(() => Number(route.params.eventId))
 
-const canManageEvent = computed(() => authStore.hasPermission('MANAGE_EVENTS'))
 const statusMeta = computed(() => (event.value ? EVENT_STATUS[event.value.status] : null))
 const publicPath = computed(() =>
   event.value && event.value.public_access_enabled && event.value.published_version > 0
@@ -42,7 +43,7 @@ const publicPath = computed(() =>
 const displayName = computed(() => authStore.displayName || '—')
 const roleText = computed(() => roleLabel(authStore.role))
 
-// เมนูงาน — แสดงใน sidebar เดสก์ท็อป (มือถือใช้ Bottom Nav 5 แท็บ + ⋮)
+// เมนูงาน — แสดงใน sidebar เดสก์ท็อป (มือถือใช้ Bottom Nav 5 แท็บ + เมนู ⋮)
 interface EventNavItem {
   name: string
   label: string
@@ -55,9 +56,10 @@ const NAV_ITEMS: EventNavItem[] = [
   { name: 'event-stands', label: 'ตั้งค่าแสตน', icon: 'bi-grid-3x3-gap', permission: 'MANAGE_STANDS' },
   { name: 'event-palettes', label: 'ชุดสี', icon: 'bi-palette', permission: 'MANAGE_PALETTES' },
   { name: 'event-stunts', label: 'ฉาก', icon: 'bi-easel2', permission: 'MANAGE_STUNTS' },
-  { name: 'event-live', label: 'คิวสด', icon: 'bi-broadcast', permission: 'CONTROL_LIVE' },
+  { name: 'event-roster', label: 'ที่นั่ง & รายชื่อ', icon: 'bi-person-check', permission: 'VIEW_ROSTERS' },
+  { name: 'event-live', label: 'คิวสดวันแข่ง', icon: 'bi-broadcast', permission: 'CONTROL_LIVE' },
   { name: 'event-seat-viewer', label: 'ดูโพยรายที่นั่ง', icon: 'bi-eye', permission: 'VIEW_STUNTS' },
-  { name: 'event-exports', label: 'รายชื่อ & ส่งออก', icon: 'bi-file-earmark-arrow-down', permission: 'EXPORT' },
+  { name: 'event-exports', label: 'ส่งออกไฟล์', icon: 'bi-file-earmark-arrow-down', permission: 'EXPORT' },
   { name: 'event-settings', label: 'ตั้งค่างาน', icon: 'bi-gear', permission: 'MANAGE_EVENTS' },
 ]
 
@@ -69,16 +71,31 @@ const navItems = computed(() =>
 
 async function reload() {
   if (!Number.isFinite(eventId.value)) {
+    clearSavedRoute()
     error.value = 'รหัสงานไม่ถูกต้อง'
     loading.value = false
+    if (wasRestoredBoot()) {
+      markRestoredBoot(false)
+      void router.replace({ name: 'admin-home' })
+    }
     return
   }
   loading.value = true
   error.value = ''
   try {
     event.value = await eventsService.getEvent(eventId.value)
+    markRestoredBoot(false)
   } catch (e) {
     event.value = null
+    const status = (e as ApiError).status
+    if (status === 403 || status === 404) {
+      clearSavedRoute()
+      if (wasRestoredBoot()) {
+        markRestoredBoot(false)
+        void router.replace({ name: 'admin-home' })
+        return
+      }
+    }
     error.value = errorMessage(e)
   } finally {
     loading.value = false
@@ -110,26 +127,39 @@ function openPublic() {
 
 const menuItems = computed<DropdownItem[]>(() => {
   const items: DropdownItem[] = []
-  // 📄 รายชื่อ & ส่งออก — บนมือถืออยู่ใน ⋮ (แทน Bottom Nav ที่ตัดออก)
+  // เมนูรองของงานที่ไม่ได้วางใน Bottom Nav 5 แท็บ (กรองตามสิทธิ์ RBAC)
+  if (authStore.hasPermission('MANAGE_STANDS')) {
+    items.push({
+      label: 'ตั้งค่าแสตน',
+      icon: 'bi-grid-3x3-gap',
+      to: { name: 'event-stands', params: { eventId: eventId.value } },
+    })
+  }
+  if (authStore.hasPermission('MANAGE_PALETTES')) {
+    items.push({
+      label: 'ชุดสี',
+      icon: 'bi-palette',
+      to: { name: 'event-palettes', params: { eventId: eventId.value } },
+    })
+  }
   if (authStore.hasPermission('EXPORT')) {
     items.push({
-      label: 'รายชื่อ & ส่งออก',
+      label: 'ส่งออกไฟล์',
       icon: 'bi-file-earmark-arrow-down',
       to: { name: 'event-exports', params: { eventId: eventId.value } },
     })
   }
-  // 👥 ทางลัดไปหน้าจัดที่นั่งแสตน (หน้านี้อยู่นอก event workspace — เลือกงานข้างในเอง)
-  if (authStore.hasPermission('VIEW_ROSTERS')) {
+  if (authStore.hasPermission('MANAGE_EVENTS')) {
     items.push({
-      label: 'จัดการที่นั่งแสตน',
-      icon: 'bi-person-check',
-      onClick: () => void router.push({ name: 'staff-seats' }),
+      label: 'ตั้งค่างาน',
+      icon: 'bi-gear',
+      to: { name: 'event-settings', params: { eventId: eventId.value } },
     })
   }
   if (publicPath.value) {
     items.push({ label: 'เปิดหน้าผู้ชม', icon: 'bi-box-arrow-up-right', onClick: openPublic })
   }
-  items.push({ label: 'ไประบบแสตน', icon: 'bi-music-note-beamed', onClick: switchToStand })
+  items.push({ label: 'สลับไประบบแสตนเชียร์', icon: 'bi-music-note-beamed', onClick: switchToStand })
   items.push({ label: 'กลับ PIRIvoice', icon: 'bi-arrow-left', onClick: goBackToPirivoice })
   items.push({ label: 'ออกจากระบบ', icon: 'bi-box-arrow-right', danger: true, onClick: handleLogout })
   return items
@@ -157,7 +187,7 @@ const menuItems = computed<DropdownItem[]>(() => {
           :to="{ name: 'admin-home' }"
           class="flex items-center gap-2 rounded-control px-2 py-2 text-sm text-ink-2 hover:bg-brand-tint hover:text-brand"
         >
-          <i class="bi bi-arrow-left" aria-hidden="true" /> กลับแดชบอร์ด
+          <i class="bi bi-arrow-left" aria-hidden="true" /> กลับงานทั้งหมด
         </RouterLink>
         <div class="mt-2 px-2">
           <div class="truncate font-display text-sm font-bold">{{ event.name }}</div>
@@ -189,22 +219,37 @@ const menuItems = computed<DropdownItem[]>(() => {
         </RouterLink>
       </nav>
 
-      <div v-if="publicPath" class="border-t border-line px-3 py-2">
-        <button
-          type="button"
-          class="flex w-full items-center gap-2.5 rounded-control px-2 py-2.5 text-sm text-ink-2 hover:bg-brand-tint hover:text-brand"
-          @click="openPublic"
-        >
-          <i class="bi bi-box-arrow-up-right" aria-hidden="true" /> เปิดหน้าผู้ชม
-        </button>
-      </div>
-
-      <div class="border-t border-line px-5 py-4">
-        <div class="text-sm font-semibold">{{ displayName }}</div>
-        <div class="text-caption text-ink-2">{{ roleText }}</div>
-        <button type="button" class="mt-2 block text-sm text-ink-2 hover:text-brand" @click="switchToStand">ไประบบแสตน →</button>
-        <button type="button" class="mt-2 block text-sm text-ink-2 hover:text-brand" @click="goBackToPirivoice">← กลับ PIRIvoice</button>
-        <button type="button" class="mt-2 block text-sm text-ink-2 hover:text-brand" @click="handleLogout">ออกจากระบบ</button>
+      <div class="border-t border-line px-4 py-3.5">
+        <div class="px-1">
+          <div class="truncate text-sm font-semibold text-ink-1">{{ displayName }}</div>
+          <div class="text-caption text-ink-2">{{ roleText }}</div>
+        </div>
+        <div class="mt-2.5 space-y-0.5 border-t border-line pt-2.5">
+          <button
+            type="button"
+            class="flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-sm text-ink-2 transition-colors hover:bg-canvas hover:text-brand"
+            @click="switchToStand"
+          >
+            <i class="bi bi-music-note-beamed text-base" aria-hidden="true" />
+            <span>สลับไประบบแสตนเชียร์</span>
+          </button>
+          <button
+            type="button"
+            class="flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-sm text-ink-2 transition-colors hover:bg-canvas hover:text-brand"
+            @click="goBackToPirivoice"
+          >
+            <i class="bi bi-arrow-left text-base" aria-hidden="true" />
+            <span>กลับ PIRIvoice</span>
+          </button>
+          <button
+            type="button"
+            class="flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-sm text-ink-2 transition-colors hover:bg-danger-soft hover:text-danger"
+            @click="handleLogout"
+          >
+            <i class="bi bi-box-arrow-right text-base" aria-hidden="true" />
+            <span>ออกจากระบบ</span>
+          </button>
+        </div>
       </div>
     </aside>
 
@@ -218,7 +263,7 @@ const menuItems = computed<DropdownItem[]>(() => {
         <RouterLink
           :to="{ name: 'admin-home' }"
           class="flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1"
-          aria-label="กลับแดชบอร์ด"
+          aria-label="กลับหน้างานทั้งหมด"
         >
           <i class="bi bi-arrow-left text-xl" aria-hidden="true" />
         </RouterLink>
@@ -232,14 +277,6 @@ const menuItems = computed<DropdownItem[]>(() => {
             {{ statusMeta.label }}
           </span>
         </div>
-        <RouterLink
-          v-if="canManageEvent"
-          :to="{ name: 'event-settings', params: { eventId: event.id } }"
-          class="flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1"
-          aria-label="ตั้งค่างาน"
-        >
-          <i class="bi bi-gear text-xl" aria-hidden="true" />
-        </RouterLink>
         <AppDropdown :items="menuItems" label="เมนูเพิ่มเติม" />
       </header>
 
@@ -253,10 +290,11 @@ const menuItems = computed<DropdownItem[]>(() => {
 
           <div
             v-else-if="error"
-            class="rounded-card border border-danger/30 bg-danger-soft p-4 text-caption text-danger"
+            class="flex flex-wrap items-center gap-2 rounded-card border border-danger/30 bg-danger-soft p-4 text-caption text-danger"
           >
-            {{ error }}
-            <AppButton variant="secondary" size="sm" class="ml-2" @click="reload">ลองใหม่</AppButton>
+            <span class="min-w-0 flex-1">{{ error }}</span>
+            <AppButton variant="secondary" size="sm" @click="reload">ลองใหม่</AppButton>
+            <AppButton variant="secondary" size="sm" :to="{ name: 'admin-home' }">กลับหน้างานทั้งหมด</AppButton>
           </div>
 
           <RouterView v-else-if="event" />

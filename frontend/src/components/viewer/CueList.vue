@@ -3,6 +3,7 @@
  * 📋 My Cue List — ทุกฉากเรียงตามลำดับ พร้อมเพลท 5×5 ของที่นั่งเรา
  */
 import { computed } from 'vue'
+import AppButton from '@/components/ui/AppButton.vue'
 import PlateGrid from './PlateGrid.vue'
 import { colorIndex, cueView } from '@/lib/seatView'
 import type { ViewerMeta, PublicSeat } from '@/types/public'
@@ -38,9 +39,9 @@ function savedAtText(ts: number | null): string {
 <template>
   <div
     class="mx-auto w-full max-w-2xl"
-    :class="embedded ? 'pb-4 pt-2' : 'px-4 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] pt-5'"
+    :class="embedded ? 'pb-4 pt-2' : 'px-4 pb-8 pt-5'"
   >
-    <!-- หัว: ของฉัน -->
+    <!-- หัว: ของฉัน + ปุ่มเปิดโหมดโฟกัสอยู่ด้านบน กดได้ทันทีโดยไม่ต้องไถผ่านทุกฉาก -->
     <header class="rounded-card border border-line bg-surface p-4">
       <div class="flex items-start justify-between gap-3">
         <div class="min-w-0">
@@ -65,6 +66,13 @@ function savedAtText(ts: number | null): string {
           </template>
         </div>
       </div>
+
+      <div class="mt-3 border-t border-line pt-3">
+        <AppButton block :disabled="cues.length === 0" @click="emit('focus', 0)">
+          <template #icon><i class="bi bi-arrows-fullscreen" aria-hidden="true" /></template>
+          เปิดโหมดโฟกัส
+        </AppButton>
+      </div>
     </header>
 
     <p v-if="cues.length === 0" class="mt-6 rounded-card border border-line bg-surface p-6 text-center text-body text-ink-2">
@@ -88,7 +96,7 @@ function savedAtText(ts: number | null): string {
               <span class="font-display text-title-m font-bold text-ink-1">{{ cue.stunt.code }}</span>
               <span class="text-body font-semibold text-ink-1">{{ cue.stunt.title }}</span>
               <span
-                class="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold uppercase"
+                class="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold"
                 :class="cue.stunt.side === 'A' ? 'bg-brand-tint text-brand' : 'bg-canvas text-ink-2'"
               >
                 ด้าน {{ cue.stunt.side }}
@@ -101,9 +109,9 @@ function savedAtText(ts: number | null): string {
               <span
                 v-for="color in cue.colors"
                 :key="color.id"
-                class="inline-flex items-center gap-1 rounded-full border border-line px-2 py-0.5 text-[11px] font-semibold text-ink-2"
+                class="inline-flex items-center gap-1 rounded-full border border-ink-3/30 px-2 py-0.5 text-[11px] font-semibold text-ink-2"
               >
-                <span class="h-3 w-3 rounded-full border border-black/10" :style="{ backgroundColor: color.hex }" />
+                <span class="h-3 w-3 rounded-full border border-ink-3/30" :style="{ backgroundColor: color.hex }" />
                 {{ color.code }} {{ color.name_th }}
               </span>
               <span v-if="cue.colors.length === 0" class="text-[11px] text-ink-3">ว่าง</span>
@@ -116,26 +124,5 @@ function savedAtText(ts: number | null): string {
         </button>
       </li>
     </ol>
-
-    <!-- 📌 แถบเปิดโหมดโฟกัส — fixed แบบ PIRIvoice MainLayout สำหรับ viewer เต็มจอ / sticky เหนือ EventBottomNav เมื่อฝังใน EventWorkspace -->
-    <div
-      :class="
-        embedded
-          ? 'sticky bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] z-30 mt-4 rounded-card border border-line bg-surface/95 p-3 shadow-sm backdrop-blur lg:bottom-4'
-          : 'fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface px-4 pt-3 pb-safe'
-      "
-    >
-      <div class="mx-auto max-w-2xl">
-        <button
-          type="button"
-          class="h-12 w-full rounded-control bg-brand text-body font-bold text-white disabled:opacity-50"
-          :disabled="cues.length === 0"
-          @click="emit('focus', 0)"
-        >
-          เปิดโหมดโฟกัส
-        </button>
-      </div>
-    </div>
-
   </div>
 </template>
