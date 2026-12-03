@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { Frame } from '@playwright/test'
-import { mockAdminApi } from './fixtures'
+import { mockAdminApi, standAdmin } from './fixtures'
 
 // 3D iframe ใช้ main thread ร่วมกัน — เผื่อเวลาให้ scene สร้างเสร็จใน headless
 test.setTimeout(60_000)
@@ -58,9 +58,12 @@ test.describe('desktop', () => {
 
     const iframe = page.locator('iframe[title="พรีวิว 3D"]')
     await iframe.waitFor()
-    const frame = page.frames().find((f) => f.url().includes('stadium-viewer.html'))
-    expect(frame).toBeTruthy()
-    const viewer = frame as Frame
+    await expect
+      .poll(() => page.frames().some((f) => f.url().includes('stadium-viewer.html')))
+      .toBe(true)
+    const viewer = page
+      .frames()
+      .find((f) => f.url().includes('stadium-viewer.html')) as Frame
 
     await viewer.waitForFunction(
       () =>
@@ -86,6 +89,67 @@ test.describe('desktop', () => {
     )
     await viewer.locator('canvas').click({ position })
     await expect(page.getByText('หลัก 2 · แถว B')).toBeVisible()
+  })
+
+  test('ทิศทางแถวบนลงล่าง: ภาพไม่พลิก และ A อยู่บน', async ({ page }) => {
+    await mockAdminApi(page)
+    await page.route('**/api/v1/events/1/stands', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          {
+            ...standAdmin,
+            row_direction: 'top_to_bottom',
+            col_direction: 'right_to_left',
+          },
+        ]),
+      }),
+    )
+    await page.goto('/admin/events/1/stadium')
+
+    const iframe = page.locator('iframe[title="พรีวิว 3D"]')
+    await iframe.waitFor()
+    await expect
+      .poll(() => page.frames().some((f) => f.url().includes('stadium-viewer.html')))
+      .toBe(true)
+    const viewer = page
+      .frames()
+      .find((f) => f.url().includes('stadium-viewer.html')) as Frame
+
+    await viewer.waitForFunction(
+      () =>
+        Boolean(
+          (
+            window as unknown as {
+              Stand3D?: { getState(): { atlas: { A: boolean } } }
+            }
+          ).Stand3D?.getState().atlas.A,
+        ),
+      undefined,
+      { timeout: 30_000 },
+    )
+
+    const state = await viewer.evaluate(() =>
+      (
+        window as unknown as {
+          Stand3D: { getState(): { arch: { rowDirection: string; colDirection: string } } }
+        }
+      ).Stand3D.getState(),
+    )
+    expect(state.arch.rowDirection).toBe('top_to_bottom')
+    expect(state.arch.colDirection).toBe('right_to_left')
+
+    // logical seat (0,0) = แถว A หลัก 1 → อยู่บนขวา
+    const position = await viewer.evaluate(() =>
+      (
+        window as unknown as {
+          Stand3D: { projectBoard(col: number, row: number): { x: number; y: number } }
+        }
+      ).Stand3D.projectBoard(0, 0),
+    )
+    await viewer.locator('canvas').click({ position })
+    await expect(page.getByText('หลัก 1 · แถว A')).toBeVisible()
   })
 
   test('deep link ?stunt=102 เลือกฉากด้าน B ให้ทันที', async ({ page }) => {
