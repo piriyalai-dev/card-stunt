@@ -27,14 +27,29 @@ test('staff: คุมคิวสดแยกโหมดกับจัดล�
 
   const nowPlaying = page.getByTestId('now-playing-title')
   await expect(nowPlaying).toContainText('เปิดตัว')
+  // พรีวิวพิกเซลโผล่ในการ์ดบน + รายการคิว
+  await expect(page.getByAltText('พรีวิวฉาก 01').first()).toBeVisible()
+  await expect(page.getByAltText('พรีวิวฉาก 02').first()).toBeVisible()
 
   await page.getByRole('button', { name: 'ถัดไป' }).click()
   await expect(nowPlaying).toContainText('โลโก้โรงเรียน')
   await expect(page.getByText('ฉากที่ 2 จาก 2')).toBeVisible()
 
-  // สลับแท็บไป "จัดลำดับคิว" เพื่อตรวจว่าปุ่มคุมสดถูกซ่อน
+  // สลับแท็บไป "จัดลำดับคิว" เพื่อตรวจว่าปุ่มคุมสดถูกซ่อน และยังเห็นภาพพรีวิวในแถวคิว
   await page.getByRole('tab', { name: 'จัดลำดับคิว' }).click()
   await expect(page.getByRole('button', { name: 'ถัดไป' })).toBeHidden()
+  await expect(page.getByAltText('พรีวิวฉาก 01').first()).toBeVisible()
+})
+
+test('stunts: หน้าฉากแสดงพรีวิวภาพพิกเซลจริงทั้งมุมมองกลุ่มและเรียงลำดับ', async ({ page }) => {
+  await mockAdminApi(page)
+  await page.goto('/admin/events/1/stunts')
+
+  await expect(page.getByRole('img', { name: 'พรีวิวฉาก 01' })).toBeVisible()
+  await expect(page.getByRole('img', { name: 'พรีวิวฉาก 02' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'เรียงลำดับ' }).click()
+  await expect(page.getByRole('img', { name: 'พรีวิวฉาก 01' })).toBeVisible()
 })
 
 test('rbac: staff เข้างานได้และซ่อนเมนูตั้งค่าแสตน/ตั้งค่างาน', async ({ page }) => {

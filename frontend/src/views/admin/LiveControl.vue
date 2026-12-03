@@ -7,6 +7,7 @@
  * - โหมด "จัดลำดับคิว": เรียงลำดับ ▲▼ / นำออกจากคิว / เพิ่มฉากเข้าท้ายคิว
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import StuntThumb from '@/components/StuntThumb.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import AppTabs from '@/components/ui/AppTabs.vue'
@@ -15,7 +16,6 @@ import type { AppTabOption } from '@/components/ui/types'
 import { useEventContext } from '@/composables/eventContext'
 import { errorMessage, naturalSortBy } from '@/lib/format'
 import * as liveService from '@/services/live'
-import { absoluteApiUrl } from '@/services/publicApi'
 import * as queueService from '@/services/queue'
 import * as stuntsService from '@/services/stunts'
 import type { LiveAdminState, LiveQueueItem, StuntOut } from '@/types/domain'
@@ -196,28 +196,33 @@ function insert(): void {
     })
 }
 
-// ── ภาพตัวอย่างฉากปัจจุบัน & ฉากถัดไป (signed URL) ───────────────
-const currentThumb = ref<string | null>(null)
-const nextThumb = ref<string | null>(null)
+// ── พรีวิวฉาก (ให้ความสำคัญกับ preview_url ภาพพิกเซลจริงก่อน แล้วค่อย fallback รูปอ้างอิง) ──
+const stuntById = computed(() => new Map(stunts.value.map((s) => [s.id, s])))
+const insertStunt = computed(() => (insertId.value !== null ? stuntById.value.get(insertId.value) ?? null : null))
+const currentStunt = computed(() => (current.value ? stuntById.value.get(current.value.stunt_id) ?? null : null))
+const nextStuntObj = computed(() => (nextItem.value ? stuntById.value.get(nextItem.value.stunt_id) ?? null : null))
+
+const currentFallbackThumb = ref<string | null>(null)
+const nextFallbackThumb = ref<string | null>(null)
 let currentThumbSeq = 0
 let nextThumbSeq = 0
 
-function syncThumb(
+function syncFallbackThumb(
   item: LiveQueueItem | null,
-  target: typeof currentThumb,
+  target: typeof currentFallbackThumb,
   getSeq: () => number,
   nextSeq: () => number,
 ): void {
   const seq = nextSeq()
   target.value = null
   if (!item) return
-  const stunt = stunts.value.find((s) => s.id === item.stunt_id)
-  if (!stunt?.thumbnail_path) return
+  const stunt = stuntById.value.get(item.stunt_id)
+  if (!stunt || stunt.preview_url || !stunt.thumbnail_path) return
   stuntsService
     .getMediaUrls(item.stunt_id)
     .then((urls) => {
       if (seq !== getSeq()) return
-      target.value = absoluteApiUrl(urls.thumbnail_url)
+      target.value = urls.thumbnail_url
     })
     .catch(() => {
       // thumbnail เป็นของเสริม — โหลดไม่ได้ไม่ควรทำหน้าเด้ง
@@ -225,9 +230,9 @@ function syncThumb(
 }
 
 watch(current, (item) => {
-  syncThumb(
+  syncFallbackThumb(
     item,
-    currentThumb,
+    currentFallbackThumb,
     () => currentThumbSeq,
     () => {
       currentThumbSeq += 1
@@ -237,9 +242,9 @@ watch(current, (item) => {
 })
 
 watch(nextItem, (item) => {
-  syncThumb(
+  syncFallbackThumb(
     item,
-    nextThumb,
+    nextFallbackThumb,
     () => nextThumbSeq,
     () => {
       nextThumbSeq += 1
@@ -306,17 +311,12 @@ onUnmounted(() => {
           <div class="grid gap-3 md:grid-cols-2">
             <!-- กำลังแสดง -->
             <div class="flex gap-3 rounded-control bg-canvas p-3">
-              <div class="grid h-20 w-24 shrink-0 place-items-center overflow-hidden rounded-control border border-line bg-surface">
-                <img
-                  v-if="currentThumb"
-                  :src="currentThumb"
-                  alt=""
-                  class="h-full w-full object-cover"
-                />
-                <span v-else class="font-mono text-lg font-bold text-ink-2">
-                  {{ current ? current.code : '—' }}
-                </span>
-              </div>
+              <StuntThumb
+                :code="current ? current.code : '—'"
+                :preview-url="currentStunt?.preview_url"
+                :fallback-url="currentFallbackThumb"
+                class="h-20 w-28 shrink-0 text-lg"
+              />
               <div class="min-w-0 flex-1">
                 <div class="flex flex-wrap items-center gap-1.5">
                   <span
@@ -345,17 +345,13 @@ onUnmounted(() => {
 
             <!-- ฉากถัดไป -->
             <div class="flex gap-3 rounded-control bg-canvas p-3">
-              <div class="grid h-20 w-24 shrink-0 place-items-center overflow-hidden rounded-control border border-line bg-surface">
-                <img
-                  v-if="nextThumb"
-                  :src="nextThumb"
-                  alt=""
-                  class="h-full w-full object-cover"
-                />
-                <span v-else class="font-mono text-lg font-bold text-ink-3">
-                  {{ nextItem ? nextItem.code : 'จบ' }}
-                </span>
-              </div>
+              <StuntThumb
+                :code="nextItem ? nextItem.code : 'จบ'"
+                :preview-url="nextStuntObj?.preview_url"
+                :fallback-url="nextFallbackThumb"
+                :muted="!nextItem"
+                class="h-20 w-28 shrink-0 text-lg"
+              />
               <div class="min-w-0 flex-1">
                 <div class="flex flex-wrap items-center gap-1.5">
                   <span class="rounded-full bg-surface px-2 py-0.5 text-[11px] font-semibold text-ink-2">
@@ -411,6 +407,11 @@ onUnmounted(() => {
             <span class="w-6 shrink-0 text-center font-mono text-xs text-ink-3">
               {{ String(i + 1).padStart(2, '0') }}
             </span>
+            <StuntThumb
+              :code="item.code"
+              :preview-url="stuntById.get(item.stunt_id)?.preview_url"
+              class="h-10 w-16 shrink-0 text-xs"
+            />
             <span
               class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold"
               :class="item.side === 'A' ? 'bg-brand-tint text-brand' : 'bg-canvas text-ink-2'"
@@ -456,6 +457,11 @@ onUnmounted(() => {
           <span class="w-6 shrink-0 text-center font-mono text-xs text-ink-3">
             {{ String(i + 1).padStart(2, '0') }}
           </span>
+          <StuntThumb
+            :code="item.code"
+            :preview-url="stuntById.get(item.stunt_id)?.preview_url"
+            class="h-9 w-14 shrink-0 text-xs"
+          />
           <span
             class="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold"
             :class="item.side === 'A' ? 'bg-brand-tint text-brand' : 'bg-canvas text-ink-2'"
@@ -491,6 +497,12 @@ onUnmounted(() => {
       </p>
 
       <div class="mt-4 flex flex-wrap items-end gap-2 border-t border-line pt-4">
+        <StuntThumb
+          v-if="insertStunt"
+          :code="insertStunt.code"
+          :preview-url="insertStunt.preview_url"
+          class="h-11 w-16 shrink-0 text-xs"
+        />
         <div class="min-w-0 flex-1">
           <label class="block text-caption font-semibold text-ink-2 mb-1">เพิ่มฉากเข้าคิว</label>
           <select v-model.number="insertId" class="field">

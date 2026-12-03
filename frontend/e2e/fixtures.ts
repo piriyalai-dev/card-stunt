@@ -142,6 +142,8 @@ export const stuntsAdmin = [
     code: '01', title: 'เปิดตัว', section: null, notes: null, order_index: 1,
     status: 'published', grid_width: 15, grid_height: 10,
     reference_image_path: null, reference_transform: null, thumbnail_path: null,
+    has_grid: true,
+    preview_url: '/api/v1/stunts/101/preview?v=1&exp=9999999999&sig=ok',
     created_at: now, updated_at: now,
   },
   {
@@ -149,6 +151,8 @@ export const stuntsAdmin = [
     code: '02', title: 'โลโก้โรงเรียน', section: null, notes: null, order_index: 2,
     status: 'published', grid_width: 15, grid_height: 10,
     reference_image_path: null, reference_transform: null, thumbnail_path: null,
+    has_grid: true,
+    preview_url: '/api/v1/stunts/102/preview?v=1&exp=9999999999&sig=ok',
     created_at: now, updated_at: now,
   },
 ]
@@ -253,6 +257,13 @@ export async function mockAdminApi(page: Page): Promise<AdminMock> {
     }
     if (key === 'POST /api/v1/events/1/rosters/import') {
       return fulfillJson(route, { inserted: 1, errors: [], total: 1 })
+    }
+    if (request.method() === 'GET' && /^\/api\/v1\/stunts\/\d+\/preview$/.test(url.pathname)) {
+      const png1x1 = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+        'base64',
+      )
+      return route.fulfill({ status: 200, contentType: 'image/png', body: png1x1 })
     }
 
     const handler = handlers[key]

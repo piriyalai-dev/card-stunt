@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import StuntThumb from '@/components/StuntThumb.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import AppDropdown from '@/components/ui/AppDropdown.vue'
@@ -485,7 +486,12 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
         >
           <span class="w-6 text-center text-caption font-bold text-ink-3 tabular-nums">{{ index + 1 }}</span>
           <i class="bi bi-grip-vertical text-ink-3" aria-hidden="true" />
-          <span class="font-mono text-[13px] text-ink-2">{{ stunt.code }}</span>
+          <StuntThumb
+            :code="stunt.code"
+            :preview-url="stunt.preview_url"
+            class="h-9 w-14 shrink-0 text-xs"
+          />
+          <span class="font-mono text-[13px] font-semibold text-ink-2">{{ stunt.code }}</span>
           <span class="min-w-0 flex-1 truncate">{{ stunt.title }}</span>
           <span class="text-caption text-ink-3">{{ stunt.section || 'ไม่มีกลุ่ม' }}</span>
           <AppButton size="sm" variant="secondary" :disabled="index === 0" @click="move(stunt, -1)">ขึ้น</AppButton>
@@ -508,12 +514,16 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
         <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           <AppCard v-for="stunt in group.items" :key="stunt.id" :padded="true" class="flex flex-col">
             <div class="flex items-start gap-3">
-              <div class="grid h-12 w-12 shrink-0 place-items-center rounded-control bg-canvas font-mono text-sm font-bold text-ink-1">
-                {{ stunt.code }}
-              </div>
+              <StuntThumb
+                :code="stunt.code"
+                :preview-url="stunt.preview_url"
+                class="h-16 w-28 shrink-0 text-sm"
+              />
               <div class="min-w-0 flex-1">
                 <div class="flex items-start justify-between gap-2">
-                  <h4 class="truncate font-semibold">{{ stunt.title }}</h4>
+                  <h4 class="min-w-0 truncate font-semibold">
+                    <span class="mr-1 font-mono text-caption font-bold text-ink-3">{{ stunt.code }}</span>{{ stunt.title }}
+                  </h4>
                   <AppDropdown :items="rowMenu(stunt)" :label="`การกระทำสำหรับฉาก ${stunt.code}`" />
                 </div>
                 <p class="mt-0.5 text-caption text-ink-2">
