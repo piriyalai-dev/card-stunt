@@ -161,6 +161,20 @@ const router = createRouter({
       ],
     },
     {
+      // 🏟️ พรีวิว 3D ของงาน — เต็มหน้าจอ (ไม่อยู่ใน max-w-5xl shell)
+      path: '/admin/events/:eventId/stadium',
+      component: StudioFullscreenLayout,
+      meta: { requiresAuth: true, requiresPermission: 'VIEW_STUNTS' },
+      children: [
+        {
+          path: '',
+          name: 'event-stadium',
+          component: () => import('@/views/admin/StadiumPreview.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'VIEW_STUNTS' },
+        },
+      ],
+    },
+    {
       // 🎨 เครื่องมือวาด — เต็มหน้าจอ (ไม่อยู่ใน max-w-5xl shell)
       path: '/admin/stunts/:stuntId',
       component: StudioFullscreenLayout,

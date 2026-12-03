@@ -59,6 +59,7 @@ const NAV_ITEMS: EventNavItem[] = [
   { name: 'event-roster', label: 'ที่นั่ง & รายชื่อ', icon: 'bi-person-check', permission: 'VIEW_ROSTERS' },
   { name: 'event-live', label: 'คิวสดวันแข่ง', icon: 'bi-broadcast', permission: 'CONTROL_LIVE' },
   { name: 'event-seat-viewer', label: 'ดูโพยรายที่นั่ง', icon: 'bi-eye', permission: 'VIEW_STUNTS' },
+  { name: 'event-stadium', label: 'พรีวิว 3D', icon: 'bi-badge-3d', permission: 'VIEW_STUNTS' },
   { name: 'event-exports', label: 'ส่งออกไฟล์', icon: 'bi-file-earmark-arrow-down', permission: 'EXPORT' },
   { name: 'event-settings', label: 'ตั้งค่างาน', icon: 'bi-gear', permission: 'MANAGE_EVENTS' },
 ]
@@ -140,6 +141,13 @@ const menuItems = computed<DropdownItem[]>(() => {
       label: 'ชุดสี',
       icon: 'bi-palette',
       to: { name: 'event-palettes', params: { eventId: eventId.value } },
+    })
+  }
+  if (authStore.hasPermission('VIEW_STUNTS')) {
+    items.push({
+      label: 'พรีวิว 3D',
+      icon: 'bi-badge-3d',
+      to: { name: 'event-stadium', params: { eventId: eventId.value } },
     })
   }
   if (authStore.hasPermission('EXPORT')) {

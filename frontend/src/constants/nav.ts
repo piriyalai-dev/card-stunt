@@ -68,6 +68,7 @@ export const routeTitles: Record<string, string> = {
   'event-roster': 'ที่นั่ง & รายชื่อ',
   'event-live': 'คิวสดวันแข่ง',
   'event-seat-viewer': 'ดูโพยรายที่นั่ง',
+  'event-stadium': 'พรีวิว 3D',
   'event-exports': 'ส่งออกไฟล์',
   'event-settings': 'ตั้งค่างาน',
   'stunt-studio': 'Pixel Studio',

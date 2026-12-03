@@ -1,0 +1,2047 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex" />
+  <title>3D Cheer Stand Viewer</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three@0.160.0/three.module.js"
+      }
+    }
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0b1220;
+      user-select: none;
+    }
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+    }
+    #canvas-container canvas {
+      display: block;
+      width: 100% !important;
+      height: 100% !important;
+    }
+    #viewer-error {
+      position: fixed;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      background: rgba(11, 18, 32, 0.92);
+      color: #f8fafc;
+      font: 500 15px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      text-align: center;
+      z-index: 10;
+    }
+    #viewer-error[hidden] { display: none; }
+    #viewer-error strong { display: block; margin-bottom: 6px; font-size: 18px; }
+  </style>
+</head>
+<body>
+  <div id="canvas-container"></div>
+  <div id="viewer-error" hidden><div><strong>แสดงภาพ 3D ไม่ได้</strong><span id="viewer-error-text"></span></div></div>
+
+  <script type="module">
+    /**
+     * =========================================================================
+     * 3D Cheer Stand Viewer — headless JSON/RGBA protocol
+     * =========================================================================
+     * This file is embedded by the admin page `StadiumPreview.vue` in a
+     * same-origin iframe. It never calls the API. The parent fetches the stunt
+     * grid + palette and posts an RGBA atlas.
+     *
+     * Parent -> viewer
+     *   STADIUM_INIT          { architecture, visual, cameraPreset, atlases: { A?, B? } }
+     *   STAND_UPDATE_CONFIG   Partial<visual>  (no architecture; use remount)
+     *   STAND_UPDATE_PIXELS   { side: 'A' | 'B', pixels: Atlas | Grid | null }
+     *   STADIUM_CAMERA        { preset }
+     *
+     *   Atlas = { width, height, rgba: Uint8ClampedArray }
+     *   Grid  = { grid_width, grid_height, grid_data: (id|null)[], palette: [{ id, hex }] | { id: hex } }
+     *
+     * Viewer -> parent
+     *   STADIUM_VIEWER_READY  { protocol: 1 }
+     *   STAND_READY           { boards, drawCalls, cols, rows, subCols, subRows }
+     *   STAND_BOARD_CLICK     { row, col, side, rowLabel, colLabel }
+     *                            // row 0 = bottom tier, col 0 = left
+     *   STADIUM_ERROR         { code, message }
+     *
+     * Orientation: grid row 0 / atlas row 0 = TOP of the audience grid. The
+     * viewer maps each physical board to the correct grid block using the
+     * stand's row/column directions, so the parent must NOT flip the grid.
+     * Architecture carries the stand's label style/prefix so the viewer can
+     * return human-readable row/column labels on click.
+     * =========================================================================
+     */
+    import * as THREE from 'three';
+    import { OrbitControls } from './vendor/three@0.160.0/OrbitControls.js';
+    import { mergeGeometries } from './vendor/three@0.160.0/BufferGeometryUtils.js';
+
+    // ── Architectural constants (metres) ───────────────────────────────────
+    const COL_W = 0.62;
+    const TIERS = 10;
+    const CELL_PX = 10;
+    const BASE_Y = 1.15;
+    const STEP_H = 0.44;
+    const STEP_D = 0.85;
+    const STEP5_D = 1.70;
+    const BOARD_SIZE = 0.57;
+
+    const DEFAULT_ARCH = {
+      cols: 33,
+      rows: 9,
+      subCols: 5,
+      subRows: 5,
+      sidePadCols: 4,
+      row5SeatPosition: 'back',
+      rowDirection: 'bottom_to_top',
+      colDirection: 'left_to_right',
+      seatAspect: 1,
+      rowLabelStyle: 'alpha',
+      colLabelStyle: 'numeric',
+      rowLabelPrefix: '',
+      colLabelPrefix: '',
+    };
+
+    const DEFAULT_VISUAL = {
+      mode: 'angle',            // 'angle' | 'wave'
+      angleDeg: 0,              // 0 = side A faces audience, 180 = side B
+      waveSpeed: 2.2,
+      showPixelGrid: true,
+      showBoardGrid: true,
+      showStudents: true,
+      showChairs: true,
+      showBackdrops: true,
+      showTorch: true,
+      showTunnelGuide: false,
+      showStep5Highlight: false,
+      highlightBoard: null,     // { col, row } | null
+    };
+
+    // ── Runtime state ──────────────────────────────────────────────────────
+    let arch = { ...DEFAULT_ARCH };
+    let visual = { ...DEFAULT_VISUAL };
+    let cameraPreset = 'piriyalai';
+
+    let SIDE_PAD_COLS = 4;
+    let COLS = 33;
+    let ROWS = 9;
+    let SUB_COLS = 5;
+    let SUB_ROWS = 5;
+    let TOTAL_W = 165;
+    let TOTAL_H = 45;
+    let TIER_METRICS = [];
+    let TOTAL_DEPTH = 0;
+    let ROW5_YTOP = 0;
+    let TUNNEL_CLEAR_H = 0;
+    let ZONES = {};
+    let TOTAL_STAND_W = 0;
+    let STAND_HEIGHT = 0;
+    let BOARD_W = BOARD_SIZE;
+    let BOARD_H = BOARD_SIZE;
+
+    // Three.js objects
+    let scene, camera, renderer, controls, sunLight;
+    let boards = [];
+    let boardHitMeshes = [];
+    let boardStaticInst = null;
+    let boardFacesA = null;
+    let boardFacesB = null;
+    const boardDummy = new THREE.Object3D();
+    const BOARD_FACE_GAP = 0.03;
+    let chairsGroup, studentsGroup, boardsRootGroup, backdropsGroup, step5HighlightGroup, tunnelGuideGroup;
+    let highlightBox;
+    let defaultLeftLogoTex, defaultRightLogoTex;
+    let torchFlameGroup, torchLight, torchSparks;
+
+    // Atlas canvases
+    const canvasA = document.createElement('canvas');
+    const ctxA = canvasA.getContext('2d');
+    const canvasB = document.createElement('canvas');
+    const ctxB = canvasB.getContext('2d');
+    const atlasSrcA = document.createElement('canvas');
+    const atlasSrcCtxA = atlasSrcA.getContext('2d');
+    const atlasSrcB = document.createElement('canvas');
+    const atlasSrcCtxB = atlasSrcB.getContext('2d');
+    const hasAtlas = { A: false, B: false };
+    let textureA, textureB;
+
+    // Protocol / animation state
+    const IS_EMBEDDED = window.parent !== window;
+    let sceneBuilt = false;
+    let pendingMessages = [];
+    let initTimer = null;
+    let contextLost = false;
+
+    let waveTime = 0;
+    let needsRender = true;
+    let torchAccum = 0;
+    let zoomTargetDist = null;
+    const keysPressed = {};
+    const moveForward = new THREE.Vector3();
+    const moveRight = new THREE.Vector3();
+    const moveDelta = new THREE.Vector3();
+
+    const camLerp = {
+      active: false,
+      startPos: new THREE.Vector3(),
+      endPos: new THREE.Vector3(),
+      startTarget: new THREE.Vector3(),
+      endTarget: new THREE.Vector3(),
+      t: 0,
+      speed: 2.2,
+    };
+
+    const clock = new THREE.Clock();
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let pointerDownPos = { x: 0, y: 0 };
+
+    // ── Small helpers ──────────────────────────────────────────────────────
+    function clampInt(value, min, max, fallback) {
+      const n = Math.floor(Number(value));
+      if (!Number.isFinite(n)) return fallback;
+      return Math.min(max, Math.max(min, n));
+    }
+
+    function alphaLabel(index) {
+      let n = index + 1;
+      let out = '';
+      while (n > 0) {
+        const r = (n - 1) % 26;
+        out = String.fromCharCode(65 + r) + out;
+        n = Math.floor((n - 1) / 26);
+      }
+      return out;
+    }
+
+    /** label ของที่นั่งจริง (physical board row/col) ตามสไตล์ของ stand */
+    function seatLabel(row, col) {
+      const rowText =
+        arch.rowLabelStyle === 'alpha'
+          ? arch.rowLabelPrefix + alphaLabel(row)
+          : arch.rowLabelPrefix + String(row + 1);
+      const colText =
+        arch.colLabelStyle === 'alpha'
+          ? arch.colLabelPrefix + alphaLabel(col)
+          : arch.colLabelPrefix + String(col + 1);
+      return { row: rowText, col: colText };
+    }
+
+    function postToParent(type, payload) {
+      if (!IS_EMBEDDED) return;
+      window.parent.postMessage({ type, payload }, window.location.origin);
+    }
+
+    function showError(message) {
+      const box = document.getElementById('viewer-error');
+      const text = document.getElementById('viewer-error-text');
+      if (box && text) {
+        text.textContent = message;
+        box.hidden = false;
+      }
+    }
+
+    function reportError(code, message) {
+      postToParent('STADIUM_ERROR', { code, message });
+      showError(message);
+    }
+
+    /**
+     * ให้ material อ่าน UV ของป้ายจาก instanced attribute `instanceUv`
+     * (u0, v0, u1, v1) แทนการสร้าง geometry แยก 297 ชิ้น
+     */
+    function patchInstanceUv(material) {
+      material.onBeforeCompile = (shader) => {
+        shader.vertexShader = `attribute vec4 instanceUv;\n${shader.vertexShader}`;
+        shader.vertexShader = shader.vertexShader.replace(
+          '#include <uv_vertex>',
+          `#include <uv_vertex>
+          vMapUv = vec2(
+            mix(instanceUv.x, instanceUv.z, uv.x),
+            mix(instanceUv.y, instanceUv.w, uv.y)
+          );`,
+        );
+      };
+      material.customProgramCacheKey = () => 'stadium-instance-uv';
+      return material;
+    }
+
+    /** อัปเดตเมทริกซ์ของป้าย index (Frame/Pole, หน้า A, หน้า B) */
+    function setBoardAngle(index, angle) {
+      const board = boards[index];
+      if (!board || !boardStaticInst) return;
+      board.angle = angle;
+
+      boardDummy.position.set(board.x, board.y, board.z);
+      boardDummy.rotation.set(0, angle, 0);
+      boardDummy.updateMatrix();
+      boardStaticInst.setMatrixAt(index, boardDummy.matrix);
+
+      const sin = Math.sin(angle);
+      const cos = Math.cos(angle);
+
+      boardDummy.position.set(
+        board.x + sin * BOARD_FACE_GAP,
+        board.y,
+        board.z + cos * BOARD_FACE_GAP,
+      );
+      boardDummy.rotation.set(0, angle, 0);
+      boardDummy.updateMatrix();
+      boardFacesA.setMatrixAt(index, boardDummy.matrix);
+
+      boardDummy.position.set(
+        board.x - sin * BOARD_FACE_GAP,
+        board.y,
+        board.z - cos * BOARD_FACE_GAP,
+      );
+      boardDummy.rotation.set(0, angle + Math.PI, 0);
+      boardDummy.updateMatrix();
+      boardFacesB.setMatrixAt(index, boardDummy.matrix);
+    }
+
+    function flushBoardMatrices() {
+      if (!boardStaticInst) return;
+      boardStaticInst.instanceMatrix.needsUpdate = true;
+      boardFacesA.instanceMatrix.needsUpdate = true;
+      boardFacesB.instanceMatrix.needsUpdate = true;
+    }
+
+    /** เติม vertex color ให้ geometry (ใช้รวม pole + bands + frame เป็นชิ้นเดียว) */
+    function paintGeometry(geometry, hex) {
+      const color = new THREE.Color(hex);
+      const count = geometry.attributes.position.count;
+      const colors = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        colors[i * 3] = color.r;
+        colors[i * 3 + 1] = color.g;
+        colors[i * 3 + 2] = color.b;
+      }
+      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      return geometry;
+    }
+
+    // ── Architecture metrics ───────────────────────────────────────────────
+    function computeArchitectureMetrics() {
+      SIDE_PAD_COLS = arch.sidePadCols;
+      COLS = arch.cols;
+      ROWS = arch.rows;
+      SUB_COLS = arch.subCols;
+      SUB_ROWS = arch.subRows;
+      TOTAL_W = COLS * SUB_COLS;
+      TOTAL_H = ROWS * SUB_ROWS;
+
+      for (const canvas of [canvasA, canvasB]) {
+        canvas.width = TOTAL_W * CELL_PX;
+        canvas.height = TOTAL_H * CELL_PX;
+      }
+      for (const canvas of [atlasSrcA, atlasSrcB]) {
+        canvas.width = TOTAL_W;
+        canvas.height = TOTAL_H;
+      }
+
+      const pixelAspect = (SUB_COLS * (arch.seatAspect || 1)) / SUB_ROWS;
+      BOARD_W = BOARD_SIZE * Math.sqrt(pixelAspect);
+      BOARD_H = BOARD_SIZE / Math.sqrt(pixelAspect);
+
+      TIER_METRICS = [];
+      let currZ = 0;
+      for (let t = 0; t < TIERS; t++) {
+        const depth = t === 4 ? STEP5_D : STEP_D;
+        const yTop = BASE_Y + t * STEP_H;
+        const zFront = currZ;
+        const zBack = currZ - depth;
+        const zCenter = (zFront + zBack) / 2;
+        TIER_METRICS.push({ tier: t + 1, depth, yTop, zFront, zBack, zCenter });
+        currZ = zBack;
+      }
+      TOTAL_DEPTH = Math.abs(TIER_METRICS[TIERS - 1].zBack);
+      ROW5_YTOP = TIER_METRICS[4].yTop;
+      TUNNEL_CLEAR_H = ROW5_YTOP - 0.20;
+      STAND_HEIGHT = TIER_METRICS[TIERS - 1].yTop;
+
+      const wingBaseCols = COLS / 2;
+      const ZONE_DEFS = [
+        { id: 'farLeft', name: 'ปีกซ้าย', cols: wingBaseCols + SIDE_PAD_COLS * 2, type: 'stand' },
+        { id: 'leftTun', name: 'อุโมงค์ซ้าย', cols: 5, type: 'tunnel' },
+        { id: 'piriyalai', name: 'พิริยาลัย', cols: COLS + SIDE_PAD_COLS * 2, type: 'stand' },
+        { id: 'centerTun', name: 'อุโมงค์กลาง', cols: 5, type: 'centerTunnel' },
+        { id: 'nareerat', name: 'นารีรัตน์', cols: COLS + SIDE_PAD_COLS * 2, type: 'stand' },
+        { id: 'rightTun', name: 'อุโมงค์ขวา', cols: 5, type: 'tunnel' },
+        { id: 'farRight', name: 'ปีกขวา', cols: wingBaseCols + SIDE_PAD_COLS * 2, type: 'stand' },
+      ];
+
+      const totalCols = ZONE_DEFS.reduce((acc, z) => acc + z.cols, 0);
+      TOTAL_STAND_W = totalCols * COL_W;
+
+      ZONES = {};
+      let curX = -TOTAL_STAND_W / 2;
+      for (const def of ZONE_DEFS) {
+        const width = def.cols * COL_W;
+        const xStart = curX;
+        const xEnd = curX + width;
+        const xCenter = (xStart + xEnd) / 2;
+        ZONES[def.id] = { ...def, width, xStart, xEnd, xCenter };
+        curX = xEnd;
+      }
+    }
+
+    // ── Procedural textures & emblems (unchanged from the standalone viewer) ─
+    function createConcreteTexture() {
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 256;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(0, 0, 256, 256);
+      for (let i = 0; i < 4200; i++) {
+        const v = 185 + Math.floor(Math.random() * 42);
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(8, 2);
+      return tex;
+    }
+
+    function createBlankBackdropTexture() {
+      const c = document.createElement('canvas');
+      c.width = 1024; c.height = 512;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#f8f7f2';
+      ctx.fillRect(0, 0, 1024, 512);
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+      ctx.lineWidth = 2;
+      for (let i = 1; i < 12; i++) {
+        const x = (i / 12) * 1024;
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 512); ctx.stroke();
+      }
+      for (let j = 1; j < 4; j++) {
+        const y = (j / 4) * 512;
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(1024, y); ctx.stroke();
+      }
+      return new THREE.CanvasTexture(c);
+    }
+
+    function createTrackTexture() {
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 512;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#c85a3b';
+      ctx.fillRect(0, 0, 512, 512);
+      for (let i = 0; i < 5000; i++) {
+        ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.08)';
+        ctx.fillRect(Math.random() * 512, Math.random() * 512, 2, 2);
+      }
+      ctx.fillStyle = 'rgba(255,255,255,0.88)';
+      for (let y = 56; y < 512; y += 92) {
+        ctx.fillRect(0, y, 512, 6);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(16, 1);
+      return tex;
+    }
+
+    function drawCurvedText(ctx, text, cx, cy, radius, startAngle, endAngle, isBottom = false) {
+      ctx.save();
+      const chars = Array.from(text);
+      const totalAngle = endAngle - startAngle;
+      const step = totalAngle / Math.max(chars.length - 1, 1);
+      for (let i = 0; i < chars.length; i++) {
+        const angle = isBottom ? endAngle - i * step : startAngle + i * step;
+        ctx.save();
+        ctx.translate(cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius);
+        ctx.rotate(angle + (isBottom ? -Math.PI / 2 : Math.PI / 2));
+        ctx.fillText(chars[i], 0, 0);
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
+    function createPiriyalaiLogoTexture() {
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 512;
+      const ctx = c.getContext('2d');
+      const cx = 256, cy = 256;
+
+      ctx.beginPath(); ctx.arc(cx, cy, 248, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff'; ctx.fill();
+      ctx.strokeStyle = '#0f3b8c'; ctx.lineWidth = 7;
+      ctx.beginPath(); ctx.arc(cx, cy, 242, 0, Math.PI * 2); ctx.stroke();
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(cx, cy, 231, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(cx, cy, 224, 0, Math.PI * 2);
+      ctx.fillStyle = '#e52222'; ctx.fill();
+      ctx.beginPath(); ctx.arc(cx, cy, 162, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff'; ctx.fill();
+      ctx.strokeStyle = '#0f3b8c'; ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.arc(cx, cy, 162, 0, Math.PI * 2); ctx.stroke();
+      ctx.lineWidth = 3.5;
+      ctx.beginPath(); ctx.arc(cx, cy, 152, 0, Math.PI * 2); ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 29px Prompt, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      drawCurvedText(ctx, 'โรงเรียนพิริยาลัยจังหวัดแพร่', cx, cy, 193, -Math.PI * 0.86, -Math.PI * 0.14, false);
+      ctx.font = 'bold 28px Prompt, sans-serif';
+      drawCurvedText(ctx, 'วิริเยน ทุกฺขมจฺเจติ', cx, cy, 196, Math.PI * 0.19, Math.PI * 0.81, true);
+
+      function drawFlower(rx, ry) {
+        ctx.save();
+        ctx.translate(rx, ry);
+        ctx.fillStyle = '#ffffff';
+        for (let i = 0; i < 6; i++) {
+          ctx.rotate(Math.PI / 3);
+          ctx.beginPath(); ctx.ellipse(11, 0, 9, 5, 0, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.beginPath(); ctx.arc(0, 0, 4, 0, Math.PI * 2);
+        ctx.fillStyle = '#e52222'; ctx.fill();
+        ctx.restore();
+      }
+      drawFlower(63, 256);
+      drawFlower(449, 256);
+
+      ctx.save();
+      ctx.strokeStyle = '#1e3a8a'; ctx.lineWidth = 10; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(380, 232); ctx.quadraticCurveTo(320, 145, 200, 162); ctx.stroke();
+      ctx.strokeStyle = '#22c55e'; ctx.lineWidth = 4.5; ctx.stroke();
+
+      function drawLeaf(lx, ly, rot, sc) {
+        ctx.save(); ctx.translate(lx, ly); ctx.rotate(rot); ctx.scale(sc, sc);
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(-28, -18, -72, -6); ctx.quadraticCurveTo(-28, 18, 0, 0);
+        ctx.fillStyle = '#1e3a8a'; ctx.fill();
+        ctx.beginPath(); ctx.moveTo(-10, -1); ctx.quadraticCurveTo(-30, -8, -54, -4); ctx.quadraticCurveTo(-30, 8, -10, -1);
+        ctx.fillStyle = '#22c55e'; ctx.fill();
+        ctx.restore();
+      }
+      drawLeaf(295, 165, 0.25, 1.05);
+      drawLeaf(235, 162, -0.05, 0.95);
+      drawLeaf(325, 195, 0.42, 0.85);
+      ctx.restore();
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(156, 224); ctx.quadraticCurveTo(256, 206, 354, 226);
+      ctx.quadraticCurveTo(342, 336, 258, 344); ctx.quadraticCurveTo(175, 338, 156, 224);
+      ctx.closePath();
+      ctx.fillStyle = '#2b479e'; ctx.fill();
+      ctx.lineWidth = 4; ctx.strokeStyle = '#0f3b8c'; ctx.stroke();
+      ctx.clip();
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(150, 210, 210, 26);
+      const cells = [
+        [185,250],[212,248],[242,252],[275,248],[308,252],[332,248],
+        [195,274],[225,272],[258,276],[290,272],[318,275],
+        [205,298],[236,300],[268,296],[298,300],
+        [222,322],[252,324],[282,320]
+      ];
+      for (const [hx, hy] of cells) {
+        ctx.beginPath(); ctx.ellipse(hx, hy, 8, 5.5, 0, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+
+      function drawBee(bx, by, rot) {
+        ctx.save(); ctx.translate(bx, by); ctx.rotate(rot);
+        ctx.fillStyle = '#6b4226';
+        ctx.beginPath(); ctx.ellipse(-4, -10, 10, 6, -0.4, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(5, -9, 9, 5, 0.4, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(0, 2, 14, 8, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#facc15';
+        ctx.fillRect(-5, -4, 3, 12); ctx.fillRect(2, -4, 3, 12);
+        ctx.restore();
+      }
+      drawBee(154, 294, -0.4);
+      drawBee(186, 336, -0.2);
+      drawBee(348, 326, 0.45);
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 4;
+      return tex;
+    }
+
+    function createNareeratLogoTexture() {
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 680;
+      const ctx = c.getContext('2d');
+      ctx.clearRect(0, 0, 512, 680);
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(108, 410); ctx.quadraticCurveTo(42, 540, 120, 622);
+      ctx.quadraticCurveTo(256, 668, 392, 622); ctx.quadraticCurveTo(470, 540, 404, 410);
+      ctx.quadraticCurveTo(422, 520, 368, 592); ctx.quadraticCurveTo(256, 626, 144, 592);
+      ctx.quadraticCurveTo(90, 520, 108, 410); ctx.closePath();
+      ctx.fillStyle = '#ffffff'; ctx.fill();
+      ctx.lineWidth = 4; ctx.strokeStyle = '#1e293b'; ctx.stroke();
+
+      function drawDiamondMotif(dx, dy) {
+        ctx.save(); ctx.translate(dx, dy);
+        ctx.fillStyle = '#facc15'; ctx.strokeStyle = '#92400e'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(11, 0); ctx.lineTo(0, 14); ctx.lineTo(-11, 0); ctx.closePath();
+        ctx.fill(); ctx.stroke(); ctx.restore();
+      }
+      drawDiamondMotif(82, 525);
+      drawDiamondMotif(430, 525);
+
+      ctx.fillStyle = '#1e1b4b';
+      ctx.font = 'bold 28px Prompt, sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('ปญฺญา  นรานํ  รตนํ', 256, 626);
+      ctx.restore();
+
+      ctx.save();
+      ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#1e3a8a'; ctx.lineWidth = 3.5;
+      const clouds = [[175, 575, 34], [215, 582, 38], [260, 584, 40], [305, 580, 36], [342, 574, 30]];
+      ctx.beginPath();
+      for (const [cx, cy, r] of clouds) { ctx.moveTo(cx + r, cy); ctx.arc(cx, cy, r, 0, Math.PI * 2); }
+      ctx.fill(); ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      ctx.beginPath(); ctx.moveTo(256, 30); ctx.quadraticCurveTo(328, 120, 300, 195);
+      ctx.quadraticCurveTo(256, 215, 212, 195); ctx.quadraticCurveTo(184, 120, 256, 30); ctx.closePath();
+      ctx.fillStyle = '#facc15'; ctx.fill(); ctx.lineWidth = 4; ctx.strokeStyle = '#dc2626'; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(256, 52); ctx.quadraticCurveTo(308, 125, 286, 185);
+      ctx.quadraticCurveTo(256, 200, 226, 185); ctx.quadraticCurveTo(204, 125, 256, 52); ctx.closePath();
+      ctx.fillStyle = '#fef9c3'; ctx.fill();
+      ctx.restore();
+
+      ctx.save();
+      ctx.beginPath(); ctx.moveTo(202, 330); ctx.lineTo(310, 330); ctx.quadraticCurveTo(330, 420, 290, 525);
+      ctx.lineTo(348, 536); ctx.quadraticCurveTo(260, 560, 178, 535); ctx.lineTo(220, 515);
+      ctx.quadraticCurveTo(188, 420, 202, 330); ctx.closePath();
+      ctx.fillStyle = '#23338f'; ctx.fill(); ctx.lineWidth = 3.5; ctx.strokeStyle = '#facc15'; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(246, 330); ctx.quadraticCurveTo(230, 410, 260, 470);
+      ctx.quadraticCurveTo(285, 410, 268, 330);
+      ctx.fillStyle = '#1e3a8a'; ctx.fill(); ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.5; ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      ctx.beginPath(); ctx.moveTo(212, 224); ctx.lineTo(300, 224); ctx.lineTo(292, 332); ctx.lineTo(218, 332); ctx.closePath();
+      ctx.fillStyle = '#9e0b31'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = '#facc15'; ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(256, 228, 46, 16, 0, 0, Math.PI);
+      ctx.fillStyle = '#facc15'; ctx.fill(); ctx.strokeStyle = '#92400e'; ctx.lineWidth = 2; ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      ctx.strokeStyle = '#78350f'; ctx.lineWidth = 2.5; ctx.fillStyle = '#fffbeb';
+      ctx.beginPath(); ctx.moveTo(212, 232); ctx.lineTo(164, 290); ctx.lineTo(214, 326);
+      ctx.lineTo(222, 312); ctx.lineTo(186, 286); ctx.lineTo(220, 246); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(298, 232); ctx.lineTo(342, 275); ctx.lineTo(368, 212);
+      ctx.lineTo(352, 206); ctx.lineTo(332, 254); ctx.lineTo(292, 244); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      ctx.fillStyle = '#0f172a'; ctx.beginPath(); ctx.ellipse(256, 170, 42, 36, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fffbeb'; ctx.strokeStyle = '#78350f'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.ellipse(256, 174, 28, 34, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#1e293b';
+      ctx.beginPath(); ctx.arc(246, 170, 3, 0, Math.PI * 2); ctx.arc(266, 170, 3, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(256, 184, 7, 0.2, Math.PI - 0.2); ctx.stroke();
+      ctx.fillStyle = '#facc15'; ctx.strokeStyle = '#b45309'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.moveTo(226, 152); ctx.lineTo(256, 62); ctx.lineTo(286, 152); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      ctx.strokeStyle = '#eab308'; ctx.lineWidth = 8; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(148, 386); ctx.lineTo(390, 168); ctx.stroke();
+      ctx.translate(404, 148);
+      ctx.fillStyle = '#fef08a'; ctx.strokeStyle = '#eab308'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(0, 0, 36, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = '#eab308'; ctx.lineWidth = 3;
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        ctx.beginPath(); ctx.moveTo(Math.cos(a) * 44, Math.sin(a) * 44);
+        ctx.lineTo(Math.cos(a) * 66, Math.sin(a) * 66); ctx.stroke();
+      }
+      ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.moveTo(-18, -6); ctx.lineTo(-10, -16); ctx.lineTo(10, -16); ctx.lineTo(18, -6);
+      ctx.lineTo(0, 18); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-18, -6); ctx.lineTo(18, -6);
+      ctx.moveTo(-10, -16); ctx.lineTo(0, 18); ctx.moveTo(10, -16); ctx.lineTo(0, 18); ctx.stroke();
+      ctx.restore();
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 4;
+      return tex;
+    }
+
+    function createLabelSprite(text, bgColor, textColor = '#ffffff') {
+      const c = document.createElement('canvas');
+      c.width = 480; c.height = 84;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = bgColor;
+      ctx.beginPath(); ctx.roundRect(6, 6, 468, 72, 18); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 4; ctx.stroke();
+      ctx.fillStyle = textColor;
+      ctx.font = 'bold 28px Prompt, sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(text, 240, 44);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
+      sp.scale.set(5.6, 0.98, 1);
+      return sp;
+    }
+
+    // ── Atlas rendering ────────────────────────────────────────────────────
+    function drawGridLines(ctx) {
+      if (visual.showPixelGrid) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+        ctx.lineWidth = 1;
+        for (let x = 0; x <= TOTAL_W; x++) {
+          ctx.beginPath();
+          ctx.moveTo(x * CELL_PX, 0);
+          ctx.lineTo(x * CELL_PX, TOTAL_H * CELL_PX);
+          ctx.stroke();
+        }
+        for (let y = 0; y <= TOTAL_H; y++) {
+          ctx.beginPath();
+          ctx.moveTo(0, y * CELL_PX);
+          ctx.lineTo(TOTAL_W * CELL_PX, y * CELL_PX);
+          ctx.stroke();
+        }
+      }
+      if (visual.showBoardGrid) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+        ctx.lineWidth = 2.5;
+        for (let c = 0; c <= COLS; c++) {
+          const x = c * SUB_COLS * CELL_PX;
+          ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, TOTAL_H * CELL_PX); ctx.stroke();
+        }
+        for (let r = 0; r <= ROWS; r++) {
+          const y = r * SUB_ROWS * CELL_PX;
+          ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(TOTAL_W * CELL_PX, y); ctx.stroke();
+        }
+      }
+    }
+
+    function drawAtlas(side) {
+      const canvas = side === 'A' ? canvasA : canvasB;
+      const ctx = side === 'A' ? ctxA : ctxB;
+      const src = side === 'A' ? atlasSrcA : atlasSrcB;
+      const tex = side === 'A' ? textureA : textureB;
+      if (!ctx) return;
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (hasAtlas[side]) {
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(src, 0, 0, canvas.width, canvas.height);
+      } else {
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      drawGridLines(ctx);
+      if (tex) tex.needsUpdate = true;
+      needsRender = true;
+    }
+
+    function hexToRgbTuple(hex) {
+      const match = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim());
+      if (!match) return null;
+      const n = parseInt(match[1], 16);
+      return [(n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff];
+    }
+
+    /** palette รับได้ทั้ง [{id, hex}] และ { [id]: '#RRGGBB' } */
+    function normalizePalette(palette) {
+      const map = new Map();
+      if (Array.isArray(palette)) {
+        for (const color of palette) {
+          const id = Number(color?.id);
+          const rgb = hexToRgbTuple(color?.hex);
+          if (Number.isFinite(id) && rgb) map.set(id, rgb);
+        }
+      } else if (palette && typeof palette === 'object') {
+        for (const [key, hex] of Object.entries(palette)) {
+          const id = Number(key);
+          const rgb = hexToRgbTuple(hex);
+          if (Number.isFinite(id) && rgb) map.set(id, rgb);
+        }
+      }
+      return map;
+    }
+
+    /**
+     * รับ JSON grid แบบเดียวกับ backend:
+     * { grid_width, grid_height, grid_data: (id|null)[], palette }
+     * → RGBA atlas (row 0 = บนสุด, ไม่ flip)
+     */
+    function atlasFromGrid(payload) {
+      if (!payload || typeof payload !== 'object') return null;
+      const width = Number(payload.grid_width ?? payload.width);
+      const height = Number(payload.grid_height ?? payload.height);
+      const data = payload.grid_data ?? payload.data;
+      if (!Number.isInteger(width) || !Number.isInteger(height) || !Array.isArray(data)) return null;
+      if (width !== TOTAL_W || height !== TOTAL_H) {
+        console.warn('[Stadium] Grid size mismatch', { width, height, expected: [TOTAL_W, TOTAL_H] });
+        return null;
+      }
+
+      const palette = normalizePalette(payload.palette);
+      const blank = [248, 250, 252];
+      const fallback = [156, 163, 175];
+      const rgba = new Uint8ClampedArray(width * height * 4);
+      for (let i = 0; i < width * height; i++) {
+        const value = data[i];
+        let rgb = blank;
+        if (value !== null && value !== undefined) {
+          rgb = palette.get(Number(value)) || fallback;
+        }
+        const p = i * 4;
+        rgba[p] = rgb[0];
+        rgba[p + 1] = rgb[1];
+        rgba[p + 2] = rgb[2];
+        rgba[p + 3] = 255;
+      }
+      return { width, height, rgba };
+    }
+
+    /** payload ของ pixel update รับได้ทั้ง atlas พร้อมใช้ และ JSON grid */
+    function atlasFromPayload(payload) {
+      if (!payload) return null;
+      if (payload.width && payload.height && payload.rgba) return payload;
+      if (payload.atlas) return payload.atlas;
+      return atlasFromGrid(payload.grid ?? payload);
+    }
+
+    function setAtlas(side, atlas) {
+      if (side !== 'A' && side !== 'B') return false;
+      if (!atlas) {
+        hasAtlas[side] = false;
+        drawAtlas(side);
+        return true;
+      }
+      const width = Number(atlas.width);
+      const height = Number(atlas.height);
+      if (width !== TOTAL_W || height !== TOTAL_H) {
+        console.warn('[Stadium] Atlas size mismatch', { width, height, expected: [TOTAL_W, TOTAL_H] });
+        return false;
+      }
+      const rgba = atlas.rgba;
+      if (!rgba || rgba.length !== width * height * 4) {
+        console.warn('[Stadium] Atlas buffer length mismatch');
+        return false;
+      }
+      const srcCtx = side === 'A' ? atlasSrcCtxA : atlasSrcCtxB;
+      const image = new ImageData(new Uint8ClampedArray(rgba), width, height);
+      srcCtx.putImageData(image, 0, 0);
+      hasAtlas[side] = true;
+      drawAtlas(side);
+      return true;
+    }
+
+    // ── Scene ──────────────────────────────────────────────────────────────
+    function initScene() {
+      const container = document.getElementById('canvas-container');
+
+      scene = new THREE.Scene();
+      scene.background = new THREE.Color('#93c5fd');
+      scene.fog = new THREE.Fog('#bae6fd', Math.max(95, TOTAL_STAND_W * 1.05), Math.max(280, TOTAL_STAND_W * 3.1));
+
+      const width = container.clientWidth || window.innerWidth;
+      const height = container.clientHeight || window.innerHeight;
+      camera = new THREE.PerspectiveCamera(45, width / Math.max(1, height), 0.1, Math.max(450, TOTAL_STAND_W * 5));
+      camera.position.set(ZONES.piriyalai.xCenter, 7.2, 26);
+
+      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      renderer.setSize(width, height);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFShadowMap;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.05;
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      container.appendChild(renderer.domElement);
+
+      const maxTexture = renderer.capabilities.maxTextureSize;
+      if (TOTAL_W * CELL_PX > maxTexture || TOTAL_H * CELL_PX > maxTexture) {
+        throw new Error(`Atlas ${TOTAL_W * CELL_PX}×${TOTAL_H * CELL_PX} เกินขีดจำกัดการ์ดจอ (${maxTexture}px)`);
+      }
+
+      renderer.domElement.addEventListener('webglcontextlost', (event) => {
+        event.preventDefault();
+        contextLost = true;
+        reportError('WEBGL_LOST', 'การเชื่อมต่อการ์ดจอขาดหาย กรุณาโหลดหน้าใหม่');
+      });
+      renderer.domElement.addEventListener('webglcontextrestored', () => {
+        contextLost = false;
+      });
+
+      controls = new OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.06;
+      controls.maxPolarAngle = Math.PI / 2 - 0.015;
+      controls.minDistance = 2.5;
+      controls.maxDistance = Math.max(175, TOTAL_STAND_W * 2);
+      controls.target.set(ZONES.piriyalai.xCenter, 3.8, -4);
+
+      scene.add(new THREE.HemisphereLight('#ffffff', '#64748b', 0.8));
+
+      sunLight = new THREE.DirectionalLight('#fffbeb', 1.35);
+      sunLight.position.set(40, 54, 42);
+      sunLight.castShadow = true;
+      sunLight.shadow.mapSize.width = 1024;
+      sunLight.shadow.mapSize.height = 1024;
+      sunLight.shadow.camera.near = 5;
+      sunLight.shadow.camera.far = 190;
+      const shadowBound = Math.max(64, TOTAL_STAND_W * 0.65);
+      sunLight.shadow.camera.left = -shadowBound;
+      sunLight.shadow.camera.right = shadowBound;
+      sunLight.shadow.camera.top = shadowBound;
+      sunLight.shadow.camera.bottom = -shadowBound;
+      sunLight.shadow.bias = -0.0004;
+      scene.add(sunLight);
+
+      // mipmap + anisotropy กันอาการพิกเซลขาวกระพริบตอนซูมออก
+      const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
+      textureA = new THREE.CanvasTexture(canvasA);
+      textureA.colorSpace = THREE.SRGBColorSpace;
+      textureA.minFilter = THREE.LinearMipmapLinearFilter;
+      textureA.magFilter = THREE.NearestFilter;
+      textureA.generateMipmaps = true;
+      textureA.anisotropy = maxAnisotropy;
+
+      textureB = new THREE.CanvasTexture(canvasB);
+      textureB.colorSpace = THREE.SRGBColorSpace;
+      textureB.minFilter = THREE.LinearMipmapLinearFilter;
+      textureB.magFilter = THREE.NearestFilter;
+      textureB.generateMipmaps = true;
+      textureB.anisotropy = maxAnisotropy;
+
+      defaultLeftLogoTex = createPiriyalaiLogoTexture();
+      defaultRightLogoTex = createNareeratLogoTexture();
+
+      backdropsGroup = new THREE.Group();
+      step5HighlightGroup = new THREE.Group();
+      tunnelGuideGroup = new THREE.Group();
+      scene.add(backdropsGroup, step5HighlightGroup, tunnelGuideGroup);
+
+      const concreteMat = new THREE.MeshStandardMaterial({ map: createConcreteTexture(), roughness: 0.88 });
+      const darkWallMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.85 });
+      const metalMat = new THREE.MeshStandardMaterial({ color: '#475569', metalness: 0.6, roughness: 0.4 });
+
+      buildGroundAndEnvironment();
+      buildStandSection(ZONES.farLeft, concreteMat, darkWallMat, metalMat);
+      buildStandSection(ZONES.piriyalai, concreteMat, darkWallMat, metalMat);
+      buildStandSection(ZONES.nareerat, concreteMat, darkWallMat, metalMat);
+      buildStandSection(ZONES.farRight, concreteMat, darkWallMat, metalMat);
+
+      buildOuterStaircase(ZONES.farLeft.xStart - 0.8, 1.6, 'left', concreteMat, metalMat);
+      buildOuterStaircase(ZONES.farRight.xEnd + 0.8, 1.6, 'right', concreteMat, metalMat);
+
+      buildTunnelSection(ZONES.leftTun, false, concreteMat, darkWallMat, metalMat);
+      buildTunnelSection(ZONES.centerTun, true, concreteMat, darkWallMat, metalMat);
+      buildTunnelSection(ZONES.rightTun, false, concreteMat, darkWallMat, metalMat);
+
+      buildCutoutBackdrop(ZONES.farLeft, 'wingLeft');
+      buildCutoutBackdrop(ZONES.piriyalai, 'left');
+      buildCutoutBackdrop(ZONES.nareerat, 'right');
+      buildCutoutBackdrop(ZONES.farRight, 'wingRight');
+
+      buildPiriyalaiStudentsAndBoards();
+
+      highlightBox = new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(BOARD_W + 0.08, BOARD_H + 0.08, 0.14)),
+        new THREE.LineBasicMaterial({ color: '#facc15' })
+      );
+      highlightBox.visible = false;
+      scene.add(highlightBox);
+
+      drawAtlas('A');
+      drawAtlas('B');
+    }
+
+    function buildGroundAndEnvironment() {
+      const grass = new THREE.Mesh(
+        new THREE.PlaneGeometry(340, 240),
+        new THREE.MeshStandardMaterial({ color: '#4d7c4f', roughness: 0.95 })
+      );
+      grass.rotation.x = -Math.PI / 2;
+      grass.receiveShadow = true;
+      scene.add(grass);
+
+      const track = new THREE.Mesh(
+        new THREE.PlaneGeometry(340, 12),
+        new THREE.MeshStandardMaterial({ map: createTrackTexture(), roughness: 0.85 })
+      );
+      track.rotation.x = -Math.PI / 2;
+      track.position.set(0, 0.02, 10.2);
+      track.receiveShadow = true;
+      scene.add(track);
+
+      const trunkMat = new THREE.MeshStandardMaterial({ color: '#6b4f3a', roughness: 0.9 });
+      const foliageMat = new THREE.MeshStandardMaterial({ color: '#2e6f40', roughness: 0.85 });
+      const treeSpan = Math.ceil(TOTAL_STAND_W / 2) + 18;
+      for (let tx = -treeSpan; tx <= treeSpan; tx += 9) {
+        if (Math.abs(tx) < 5) continue;
+        const tz = -TOTAL_DEPTH - 9 - (Math.abs(tx) % 5);
+        const h = 8.5 + (Math.abs(tx) % 4);
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.35, h, 7), trunkMat);
+        trunk.position.set(tx, h / 2, tz);
+        scene.add(trunk);
+
+        const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(2.5, 1), foliageMat);
+        crown.position.set(tx, h + 1.3, tz);
+        crown.scale.set(1.25, 0.85, 1.25);
+        scene.add(crown);
+      }
+    }
+
+    function buildStandSection(zone, concreteMat, darkWallMat, metalMat) {
+      const g = new THREE.Group();
+
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(zone.width, BASE_Y, 0.32), darkWallMat);
+      wall.position.set(zone.xCenter, BASE_Y / 2, 0.16);
+      wall.castShadow = true;
+      wall.receiveShadow = true;
+      g.add(wall);
+
+      const railTop = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, zone.width, 8), metalMat);
+      railTop.rotation.z = Math.PI / 2;
+      railTop.position.set(zone.xCenter, BASE_Y + 0.52, 0.24);
+      g.add(railTop);
+
+      const postCount = Math.max(2, Math.round(zone.width / 2.2));
+      for (let i = 0; i <= postCount; i++) {
+        const px = zone.xStart + 0.15 + (i / postCount) * (zone.width - 0.3);
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.52, 6), metalMat);
+        post.position.set(px, BASE_Y + 0.26, 0.24);
+        g.add(post);
+      }
+
+      for (let t = 0; t < TIERS; t++) {
+        const m = TIER_METRICS[t];
+        const stepMesh = new THREE.Mesh(
+          new THREE.BoxGeometry(zone.width, m.yTop, m.depth + 0.02),
+          concreteMat
+        );
+        stepMesh.position.set(zone.xCenter, m.yTop / 2, m.zCenter);
+        stepMesh.castShadow = true;
+        stepMesh.receiveShadow = true;
+        g.add(stepMesh);
+
+        if (t === 4) {
+          const hl = new THREE.Mesh(
+            new THREE.BoxGeometry(zone.width + 0.04, 0.06, m.depth),
+            new THREE.MeshBasicMaterial({ color: '#f59e0b', transparent: true, opacity: 0.55 })
+          );
+          hl.position.set(zone.xCenter, m.yTop + 0.035, m.zCenter);
+          step5HighlightGroup.add(hl);
+        }
+      }
+
+      scene.add(g);
+    }
+
+    function buildOuterStaircase(xCenter, width, side, concreteMat, metalMat) {
+      const g = new THREE.Group();
+      for (let t = 0; t < TIERS; t++) {
+        const m = TIER_METRICS[t];
+        const st = new THREE.Mesh(new THREE.BoxGeometry(width, m.yTop, m.depth + 0.01), concreteMat);
+        st.position.set(xCenter, m.yTop / 2, m.zCenter);
+        st.castShadow = true;
+        st.receiveShadow = true;
+        g.add(st);
+      }
+      const outerX = xCenter + (side === 'right' ? width / 2 - 0.08 : -(width / 2 - 0.08));
+      const p1 = new THREE.Vector3(outerX, BASE_Y + 0.8, 0);
+      const p2 = new THREE.Vector3(outerX, TIER_METRICS[TIERS - 1].yTop + 0.8, -TOTAL_DEPTH);
+      const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, p1.distanceTo(p2), 8), metalMat);
+      rail.position.copy(p1).add(p2).multiplyScalar(0.5);
+      rail.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), p2.clone().sub(p1).normalize());
+      g.add(rail);
+      scene.add(g);
+    }
+
+    function buildTunnelSection(zone, isCenter, concreteMat, darkWallMat, metalMat) {
+      const g = new THREE.Group();
+      const darkTunnelMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.92 });
+      const tunnelFloorMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.9 });
+
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(zone.width, BASE_Y, 0.32), darkWallMat);
+      wall.position.set(zone.xCenter, BASE_Y / 2, 0.16);
+      wall.castShadow = true;
+      wall.receiveShadow = true;
+      g.add(wall);
+
+      const railTop = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, zone.width, 8), metalMat);
+      railTop.rotation.z = Math.PI / 2;
+      railTop.position.set(zone.xCenter, BASE_Y + 0.52, 0.24);
+      g.add(railTop);
+
+      for (let i = 0; i <= 2; i++) {
+        const px = zone.xStart + 0.15 + (i / 2) * (zone.width - 0.3);
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.52, 6), metalMat);
+        post.position.set(px, BASE_Y + 0.26, 0.24);
+        g.add(post);
+      }
+
+      const mRow1 = TIER_METRICS[0];
+      const row1Bridge = new THREE.Mesh(
+        new THREE.BoxGeometry(zone.width, mRow1.yTop, mRow1.depth + 0.02),
+        concreteMat
+      );
+      row1Bridge.position.set(zone.xCenter, mRow1.yTop / 2, mRow1.zCenter);
+      row1Bridge.castShadow = true;
+      row1Bridge.receiveShadow = true;
+      g.add(row1Bridge);
+
+      const tunStartZ = mRow1.zBack;
+      const tunEndZ = -TOTAL_DEPTH - 0.5;
+      const tunLen = Math.abs(tunEndZ - tunStartZ);
+      const tunMidZ = (tunStartZ + tunEndZ) / 2;
+      const floor = new THREE.Mesh(new THREE.BoxGeometry(zone.width, 0.06, tunLen), tunnelFloorMat);
+      floor.position.set(zone.xCenter, 0.03, tunMidZ);
+      floor.receiveShadow = true;
+      g.add(floor);
+
+      const accessSteps = 5;
+      const stairDepth = 0.28;
+      for (let s = 0; s < accessSteps; s++) {
+        const sh = BASE_Y * ((accessSteps - s) / (accessSteps + 1));
+        const sz = tunStartZ - (s + 0.5) * stairDepth;
+        const stepM = new THREE.Mesh(new THREE.BoxGeometry(zone.width - 0.28, sh, stairDepth + 0.01), concreteMat);
+        stepM.position.set(zone.xCenter, sh / 2, sz);
+        stepM.castShadow = true;
+        stepM.receiveShadow = true;
+        g.add(stepM);
+      }
+
+      const wallThick = 0.14;
+      const wallDepth = Math.abs(TIER_METRICS[TIERS - 1].zBack - tunStartZ);
+      const wallMidZ = (tunStartZ + TIER_METRICS[TIERS - 1].zBack) / 2;
+
+      const leftInnerWall = new THREE.Mesh(new THREE.BoxGeometry(wallThick, TUNNEL_CLEAR_H, wallDepth), darkTunnelMat);
+      leftInnerWall.position.set(zone.xStart + wallThick / 2, TUNNEL_CLEAR_H / 2, wallMidZ);
+      g.add(leftInnerWall);
+
+      const rightInnerWall = new THREE.Mesh(new THREE.BoxGeometry(wallThick, TUNNEL_CLEAR_H, wallDepth), darkTunnelMat);
+      rightInnerWall.position.set(zone.xEnd - wallThick / 2, TUNNEL_CLEAR_H / 2, wallMidZ);
+      g.add(rightInnerWall);
+
+      for (let t = 4; t < TIERS; t++) {
+        const m = TIER_METRICS[t];
+        const slabH = m.yTop - TUNNEL_CLEAR_H;
+        const bridgeStep = new THREE.Mesh(
+          new THREE.BoxGeometry(zone.width, slabH, m.depth + 0.02),
+          concreteMat
+        );
+        bridgeStep.position.set(zone.xCenter, TUNNEL_CLEAR_H + slabH / 2, m.zCenter);
+        bridgeStep.castShadow = true;
+        bridgeStep.receiveShadow = true;
+        g.add(bridgeStep);
+
+        if (t === 4) {
+          const hlRow5 = new THREE.Mesh(
+            new THREE.BoxGeometry(zone.width + 0.04, 0.06, m.depth),
+            new THREE.MeshBasicMaterial({ color: '#f59e0b', transparent: true, opacity: 0.55 })
+          );
+          hlRow5.position.set(zone.xCenter, m.yTop + 0.035, m.zCenter);
+          step5HighlightGroup.add(hlRow5);
+        }
+      }
+
+      const ceilingZStart = TIER_METRICS[4].zFront;
+      const lightMat = new THREE.MeshBasicMaterial({ color: '#e0f2fe' });
+      for (let i = 0; i < 3; i++) {
+        const lz = ceilingZStart - 0.9 - i * 2.0;
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.06, 0.18), lightMat);
+        strip.position.set(zone.xCenter, TUNNEL_CLEAR_H - 0.04, lz);
+        g.add(strip);
+      }
+
+      const frontLipZ = TIER_METRICS[4].zFront - 0.08;
+      const lipRail = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, zone.width, 8), metalMat);
+      lipRail.rotation.z = Math.PI / 2;
+      lipRail.position.set(zone.xCenter, ROW5_YTOP + 0.65, frontLipZ);
+      g.add(lipRail);
+      for (let i = 0; i <= 3; i++) {
+        const px = zone.xStart + 0.1 + (i / 3) * (zone.width - 0.2);
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.65, 6), metalMat);
+        post.position.set(px, ROW5_YTOP + 0.325, frontLipZ);
+        g.add(post);
+      }
+
+      for (const sideX of [zone.xStart + 0.06, zone.xEnd - 0.06]) {
+        const p1 = new THREE.Vector3(sideX, TIER_METRICS[1].yTop + 0.55, TIER_METRICS[1].zFront);
+        const p2 = new THREE.Vector3(sideX, ROW5_YTOP + 0.65, frontLipZ);
+        const sRail = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, p1.distanceTo(p2), 8), metalMat);
+        sRail.position.copy(p1).add(p2).multiplyScalar(0.5);
+        sRail.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), p2.clone().sub(p1).normalize());
+        g.add(sRail);
+      }
+
+      const portalDepth = Math.abs(TIER_METRICS[3].zBack - TIER_METRICS[1].zFront);
+      const portalMidZ = (TIER_METRICS[1].zFront + TIER_METRICS[3].zBack) / 2;
+      const portalGeo = new THREE.BoxGeometry(zone.width, TUNNEL_CLEAR_H, portalDepth);
+      const portalWire = new THREE.LineSegments(
+        new THREE.EdgesGeometry(portalGeo),
+        new THREE.LineBasicMaterial({ color: '#22d3ee' })
+      );
+      portalWire.position.set(zone.xCenter, TUNNEL_CLEAR_H / 2, portalMidZ);
+      tunnelGuideGroup.add(portalWire);
+
+      const portalFill = new THREE.Mesh(
+        portalGeo,
+        new THREE.MeshBasicMaterial({ color: '#06b6d4', transparent: true, opacity: 0.18, depthWrite: false })
+      );
+      portalFill.position.copy(portalWire.position);
+      tunnelGuideGroup.add(portalFill);
+
+      const underDepth = Math.abs(TIER_METRICS[TIERS - 1].zBack - TIER_METRICS[4].zFront);
+      const underMidZ = (TIER_METRICS[4].zFront + TIER_METRICS[TIERS - 1].zBack) / 2;
+      const underWire = new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(zone.width, TUNNEL_CLEAR_H, underDepth)),
+        new THREE.LineBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.65 })
+      );
+      underWire.position.set(zone.xCenter, TUNNEL_CLEAR_H / 2, underMidZ);
+      tunnelGuideGroup.add(underWire);
+
+      const lbl = createLabelSprite(`${zone.name} (เจาะแถว 2–4 × 5 หลัก)`, 'rgba(8, 145, 178, 0.92)');
+      lbl.position.set(zone.xCenter, ROW5_YTOP + 1.25, portalMidZ);
+      tunnelGuideGroup.add(lbl);
+
+      if (isCenter) buildRecessedTorchTower(zone, g);
+      scene.add(g);
+    }
+
+    function buildRecessedTorchTower(zone, parentGroup) {
+      const creamConcrete = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.82 });
+      const greyConcrete = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.85 });
+      const darkMetal = new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.6, roughness: 0.4 });
+      const goldTrim = new THREE.MeshStandardMaterial({ color: '#ca8a04', metalness: 0.7, roughness: 0.3 });
+
+      const torchZ = -7.6;
+      const deckY = TIER_METRICS[9].yTop;
+
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(zone.width + 0.4, 0.45, 4.2), greyConcrete);
+      deck.position.set(zone.xCenter, deckY + 0.22, torchZ);
+      deck.castShadow = true; deck.receiveShadow = true;
+      parentGroup.add(deck);
+
+      const shaft1 = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.2, 2.4), creamConcrete);
+      shaft1.position.set(zone.xCenter, deckY + 1.55, torchZ);
+      shaft1.castShadow = true;
+      parentGroup.add(shaft1);
+
+      const midDeck = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.32, 3.0), greyConcrete);
+      midDeck.position.set(zone.xCenter, deckY + 2.8, torchZ);
+      midDeck.castShadow = true;
+      parentGroup.add(midDeck);
+
+      const shaft2 = new THREE.Mesh(new THREE.BoxGeometry(1.7, 2.0, 1.7), creamConcrete);
+      shaft2.position.set(zone.xCenter, deckY + 3.95, torchZ);
+      shaft2.castShadow = true;
+      parentGroup.add(shaft2);
+
+      const topDeck = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.32, 2.8), greyConcrete);
+      topDeck.position.set(zone.xCenter, deckY + 5.1, torchZ);
+      topDeck.castShadow = true;
+      parentGroup.add(topDeck);
+
+      const bowlY = deckY + 5.75;
+      const bowlBase = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.55, 0.55, 16), darkMetal);
+      bowlBase.position.set(zone.xCenter, bowlY - 0.25, torchZ);
+      parentGroup.add(bowlBase);
+
+      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 0.78, 0.85, 24), darkMetal);
+      bowl.position.set(zone.xCenter, bowlY + 0.35, torchZ);
+      bowl.castShadow = true;
+      parentGroup.add(bowl);
+
+      const bowlRim = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.075, 10, 28), goldTrim);
+      bowlRim.rotation.x = Math.PI / 2;
+      bowlRim.position.set(zone.xCenter, bowlY + 0.78, torchZ);
+      parentGroup.add(bowlRim);
+
+      torchFlameGroup = new THREE.Group();
+      torchFlameGroup.position.set(zone.xCenter, bowlY + 0.85, torchZ);
+
+      const outerFlame = new THREE.Mesh(
+        new THREE.ConeGeometry(0.95, 2.7, 14),
+        new THREE.MeshBasicMaterial({ color: '#f97316', transparent: true, opacity: 0.82 })
+      );
+      outerFlame.position.y = 1.25; outerFlame.name = 'outerFlame';
+      torchFlameGroup.add(outerFlame);
+
+      const midFlame = new THREE.Mesh(
+        new THREE.ConeGeometry(0.65, 2.0, 12),
+        new THREE.MeshBasicMaterial({ color: '#facc15', transparent: true, opacity: 0.9 })
+      );
+      midFlame.position.y = 1.0; midFlame.name = 'midFlame';
+      torchFlameGroup.add(midFlame);
+
+      const coreFlame = new THREE.Mesh(
+        new THREE.ConeGeometry(0.38, 1.3, 10),
+        new THREE.MeshBasicMaterial({ color: '#fef9c3', transparent: true, opacity: 0.96 })
+      );
+      coreFlame.position.y = 0.65; coreFlame.name = 'coreFlame';
+      torchFlameGroup.add(coreFlame);
+
+      torchLight = new THREE.PointLight('#fb923c', 2.4, 22);
+      torchLight.position.set(0, 1.8, 0);
+      torchFlameGroup.add(torchLight);
+
+      const sparkCount = 30;
+      const sparkGeo = new THREE.BufferGeometry();
+      const sparkPos = new Float32Array(sparkCount * 3);
+      for (let i = 0; i < sparkCount; i++) {
+        sparkPos[i * 3] = (Math.random() - 0.5) * 1.3;
+        sparkPos[i * 3 + 1] = Math.random() * 3.4;
+        sparkPos[i * 3 + 2] = (Math.random() - 0.5) * 1.3;
+      }
+      sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
+      torchSparks = new THREE.Points(
+        sparkGeo,
+        new THREE.PointsMaterial({ color: '#fde047', size: 0.16, transparent: true, opacity: 0.9 })
+      );
+      torchFlameGroup.add(torchSparks);
+      parentGroup.add(torchFlameGroup);
+
+      const whiteSteel = new THREE.MeshStandardMaterial({ color: '#f8fafc', metalness: 0.45, roughness: 0.35 });
+      const pyrZ = -TOTAL_DEPTH - 1.4;
+      const pyrH = 16.5;
+      const pyrHalfW = 2.0;
+      const apex = new THREE.Vector3(zone.xCenter, pyrH, pyrZ);
+      const baseL = new THREE.Vector3(zone.xCenter - pyrHalfW, 0, pyrZ);
+      const baseR = new THREE.Vector3(zone.xCenter + pyrHalfW, 0, pyrZ);
+
+      function addBar(p1, p2, r = 0.065) {
+        const bar = new THREE.Mesh(new THREE.CylinderGeometry(r, r, p1.distanceTo(p2), 8), whiteSteel);
+        bar.position.copy(p1).add(p2).multiplyScalar(0.5);
+        bar.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), p2.clone().sub(p1).normalize());
+        parentGroup.add(bar);
+      }
+
+      addBar(baseL, apex, 0.075);
+      addBar(baseR, apex, 0.075);
+      for (let lvl = 1; lvl <= 5; lvl++) {
+        const t = lvl / 6;
+        addBar(baseL.clone().lerp(apex, t), baseR.clone().lerp(apex, t), 0.045);
+      }
+    }
+
+    function buildCutoutBackdrop(zone, side) {
+      const bGroup = new THREE.Group();
+      const backZ = -TOTAL_DEPTH - 0.4;
+      const topTierY = TIER_METRICS[TIERS - 1].yTop;
+      const boardW = zone.width;
+      const isWing = side === 'wingLeft' || side === 'wingRight';
+      const boardH = isWing ? 6.6 : 7.6;
+
+      const panel = new THREE.Mesh(
+        new THREE.BoxGeometry(boardW, boardH, 0.16),
+        new THREE.MeshStandardMaterial({ map: createBlankBackdropTexture(), roughness: 0.9 })
+      );
+      panel.position.set(zone.xCenter, topTierY + boardH / 2 - 0.3, backZ);
+      panel.castShadow = true;
+      panel.receiveShadow = true;
+      bGroup.add(panel);
+
+      if (side === 'left') {
+        const logoMat = new THREE.MeshBasicMaterial({ map: defaultLeftLogoTex, transparent: true });
+        const leftLogoMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 2.9), logoMat);
+        leftLogoMesh.position.set(zone.xStart + 2.0, topTierY + boardH - 2.0, backZ + 0.11);
+        bGroup.add(leftLogoMesh);
+      } else if (side === 'right') {
+        const logoMat = new THREE.MeshBasicMaterial({ map: defaultRightLogoTex, transparent: true });
+        const rightLogoMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 3.2), logoMat);
+        rightLogoMesh.position.set(zone.xStart + 1.85, topTierY + boardH - 2.15, backZ + 0.11);
+        bGroup.add(rightLogoMesh);
+      }
+
+      const steelMat = new THREE.MeshStandardMaterial({ color: '#64748b', metalness: 0.65, roughness: 0.35 });
+      const trussCols = isWing ? 5 : 8;
+      const trussDepth = 2.2;
+      const topH = topTierY + boardH - 0.45;
+
+      // รวมเสา/ค้ำ/คานของ truss เป็น geometry เดียว (1 draw call แทน ~52)
+      const trussGeos = [];
+      const addTrussCylinder = (radius, height, x, y, z, rotX = 0, rotZ = 0) => {
+        const geo = new THREE.CylinderGeometry(radius, radius, height, rotX || rotZ ? 6 : 8);
+        if (rotX) geo.rotateX(rotX);
+        if (rotZ) geo.rotateZ(rotZ);
+        geo.translate(x, y, z);
+        trussGeos.push(geo);
+      };
+
+      for (let i = 0; i < trussCols; i++) {
+        const x = zone.xStart + 0.5 + (i / (trussCols - 1)) * (boardW - 1.0);
+        addTrussCylinder(0.05, topH, x, topH / 2, backZ - 0.18);
+        addTrussCylinder(0.05, topH, x, topH / 2, backZ - trussDepth);
+
+        for (let l = 1; l <= 4; l++) {
+          const y = (l / 4) * topH;
+          addTrussCylinder(0.028, trussDepth, x, y, backZ - trussDepth / 2 - 0.09, Math.PI / 2);
+        }
+      }
+      for (let l = 1; l <= 4; l++) {
+        const y = (l / 4) * topH;
+        addTrussCylinder(0.038, boardW - 0.9, zone.xCenter, y, backZ - trussDepth, 0, Math.PI / 2);
+      }
+
+      const trussGeo = mergeGeometries(trussGeos, false);
+      if (trussGeo) {
+        const trussMesh = new THREE.Mesh(trussGeo, steelMat);
+        bGroup.add(trussMesh);
+      }
+      for (const geo of trussGeos) geo.dispose();
+
+      backdropsGroup.add(bGroup);
+    }
+
+    function buildPiriyalaiStudentsAndBoards() {
+      const zone = ZONES.piriyalai;
+      const count = COLS * ROWS;
+      const dummy = new THREE.Object3D();
+
+      chairsGroup = new THREE.Group();
+      const chairMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.6 });
+      const seatInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.36, 0.05, 0.36), chairMat, count);
+      const backInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.36, 0.38, 0.05), chairMat, count);
+      const legInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.32, 0.36, 0.32), new THREE.MeshStandardMaterial({ color: '#1e293b' }), count);
+
+      studentsGroup = new THREE.Group();
+      const shirtMat = new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.85 });
+      const pantsMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.9 });
+      const skinMat = new THREE.MeshStandardMaterial({ color: '#e6b89c', roughness: 0.7 });
+      const hairMat = new THREE.MeshStandardMaterial({ color: '#1c1917', roughness: 0.9 });
+
+      const torsoInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.30, 0.43, 0.18), shirtMat, count);
+      const headInst = new THREE.InstancedMesh(new THREE.SphereGeometry(0.105, 10, 10), skinMat, count);
+      const hairInst = new THREE.InstancedMesh(new THREE.SphereGeometry(0.112, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.58), hairMat, count);
+      const legsInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.26, 0.34, 0.30), pantsMat, count);
+      const armLInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.035, 0.032, 0.38, 6), shirtMat, count);
+      const armRInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.035, 0.032, 0.38, 6), shirtMat, count);
+
+      boardsRootGroup = new THREE.Group();
+      const matA = patchInstanceUv(
+        new THREE.MeshStandardMaterial({ map: textureA, roughness: 0.55 }),
+      );
+      const matB = patchInstanceUv(
+        new THREE.MeshStandardMaterial({ map: textureB, roughness: 0.55 }),
+      );
+      const faceGeo = new THREE.PlaneGeometry(BOARD_W, BOARD_H);
+      const instanceUvs = new Float32Array(count * 4);
+      faceGeo.setAttribute('instanceUv', new THREE.InstancedBufferAttribute(instanceUvs, 4));
+
+      // รวม pole + band A/B + frame เป็น geometry เดียว (vertex colors)
+      // → 3 draw calls ต่อป้าย (frame+pole+bands / หน้า A / หน้า B) แทน 6
+      const poleGeo = new THREE.CylinderGeometry(0.013, 0.013, 1.18, 8);
+      poleGeo.translate(0, -0.20, 0);
+      const bandGeoA = new THREE.CylinderGeometry(0.016, 0.016, 0.042, 8);
+      bandGeoA.translate(0, -0.39, 0.005);
+      const bandGeoB = new THREE.CylinderGeometry(0.016, 0.016, 0.042, 8);
+      bandGeoB.translate(0, -0.47, -0.005);
+      const frameGeo = new THREE.BoxGeometry(BOARD_W + 0.022, BOARD_H + 0.022, 0.015);
+
+      paintGeometry(poleGeo, '#f8fafc');
+      paintGeometry(bandGeoA, '#2563eb');
+      paintGeometry(bandGeoB, '#dc2626');
+      paintGeometry(frameGeo, '#ffffff');
+      const staticBoardGeo = mergeGeometries([poleGeo, bandGeoA, bandGeoB, frameGeo], false);
+      const staticBoardMat = new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.4,
+        // กรอบขาวอยู่หลังหน้าแผ่นเล็กน้อย — กัน z-fighting ตอนซูมออก
+        polygonOffset: true,
+        polygonOffsetFactor: 1,
+        polygonOffsetUnits: 1,
+      });
+      for (const geo of [poleGeo, bandGeoA, bandGeoB, frameGeo]) geo.dispose();
+
+      // ป้ายทั้งสนาม = 3 draw calls (โครง/โพล/แถบ, หน้า A, หน้า B)
+      boardStaticInst = new THREE.InstancedMesh(staticBoardGeo, staticBoardMat, count);
+      boardFacesA = new THREE.InstancedMesh(faceGeo, matA, count);
+      boardFacesB = new THREE.InstancedMesh(faceGeo, matB, count);
+      for (const mesh of [boardStaticInst, boardFacesA, boardFacesB]) {
+        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        mesh.frustumCulled = false;
+      }
+      boardsRootGroup.add(boardStaticInst, boardFacesA, boardFacesB);
+      boardHitMeshes.push(boardFacesA, boardFacesB);
+
+      const row5PosMode = arch.row5SeatPosition || 'back';
+      let idx = 0;
+
+      for (let r = 0; r < ROWS; r++) {
+        const m = TIER_METRICS[r];
+        let seatBaseZ = m.zCenter;
+        if (r === 4) {
+          if (row5PosMode === 'back') seatBaseZ = m.zBack + 0.36;
+          else if (row5PosMode === 'front') seatBaseZ = m.zFront - 0.46;
+        }
+        const tierY = m.yTop;
+
+        for (let c = 0; c < COLS; c++) {
+          const x = zone.xStart + (SIDE_PAD_COLS + c + 0.5) * COL_W;
+
+          dummy.position.set(x, tierY + 0.38, seatBaseZ - 0.10);
+          dummy.rotation.set(0, 0, 0);
+          dummy.updateMatrix();
+          seatInst.setMatrixAt(idx, dummy.matrix);
+
+          dummy.position.set(x, tierY + 0.59, seatBaseZ - 0.26);
+          dummy.updateMatrix();
+          backInst.setMatrixAt(idx, dummy.matrix);
+
+          dummy.position.set(x, tierY + 0.18, seatBaseZ - 0.10);
+          dummy.updateMatrix();
+          legInst.setMatrixAt(idx, dummy.matrix);
+
+          dummy.position.set(x, tierY + 0.63, seatBaseZ - 0.12);
+          dummy.updateMatrix();
+          torsoInst.setMatrixAt(idx, dummy.matrix);
+
+          dummy.position.set(x, tierY + 0.96, seatBaseZ - 0.10);
+          dummy.updateMatrix();
+          headInst.setMatrixAt(idx, dummy.matrix);
+
+          dummy.position.set(x, tierY + 0.98, seatBaseZ - 0.11);
+          dummy.updateMatrix();
+          hairInst.setMatrixAt(idx, dummy.matrix);
+
+          dummy.position.set(x, tierY + 0.31, seatBaseZ + 0.04);
+          dummy.updateMatrix();
+          legsInst.setMatrixAt(idx, dummy.matrix);
+
+          dummy.position.set(x - 0.10, tierY + 0.67, seatBaseZ + 0.07);
+          dummy.rotation.set(Math.PI / 2.2, 0, -0.24);
+          dummy.updateMatrix();
+          armLInst.setMatrixAt(idx, dummy.matrix);
+
+          dummy.position.set(x + 0.10, tierY + 0.67, seatBaseZ + 0.07);
+          dummy.rotation.set(Math.PI / 2.2, 0, 0.24);
+          dummy.updateMatrix();
+          armRInst.setMatrixAt(idx, dummy.matrix);
+
+          const boardCenterY = tierY + 0.88;
+          const boardZ = seatBaseZ + 0.24;
+
+          // Physical board (col c, row r) -> grid block, accounting for the
+          // stand's row/column direction. r = 0 is the bottom tier.
+          const gridCol = arch.colDirection === 'left_to_right' ? c : COLS - 1 - c;
+          const gridRow = arch.rowDirection === 'bottom_to_top' ? ROWS - 1 - r : r;
+          const u0 = gridCol / COLS;
+          const u1 = (gridCol + 1) / COLS;
+          const v1 = 1 - gridRow / ROWS;
+          const v0 = 1 - (gridRow + 1) / ROWS;
+
+          instanceUvs[idx * 4] = u0;
+          instanceUvs[idx * 4 + 1] = v0;
+          instanceUvs[idx * 4 + 2] = u1;
+          instanceUvs[idx * 4 + 3] = v1;
+
+          boards.push({
+            col: c,
+            row: r,
+            x,
+            y: boardCenterY,
+            z: boardZ,
+            angle: 0,
+            worldPos: new THREE.Vector3(x, boardCenterY, boardZ),
+          });
+          setBoardAngle(idx, 0);
+
+          idx++;
+        }
+      }
+
+      flushBoardMatrices();
+      chairsGroup.add(seatInst, backInst, legInst);
+      studentsGroup.add(torsoInst, headInst, hairInst, legsInst, armLInst, armRInst);
+      scene.add(chairsGroup, studentsGroup, boardsRootGroup);
+    }
+
+    // ── Camera presets (derived from the stand dimensions) ─────────────────
+    function v3(x, y, z) { return new THREE.Vector3(x, y, z); }
+
+    function getCameraPresetVectors(preset) {
+      const px = ZONES.piriyalai?.xCenter ?? 0;
+      const nx = ZONES.nareerat?.xCenter ?? 0;
+      const lx = ZONES.leftTun?.xCenter ?? 0;
+      const farRightX = ZONES.farRight?.xEnd ?? TOTAL_STAND_W / 2;
+      const W = TOTAL_STAND_W;
+      const D = TOTAL_DEPTH;
+      const H = STAND_HEIGHT;
+
+      if (preset === 'piriyalai') {
+        return { pos: v3(px, Math.max(7.2, H * 1.35), Math.max(12, W * 0.287)), target: v3(px, Math.max(3.8, H * 0.72), -4) };
+      }
+      if (preset === 'overview') {
+        return { pos: v3(0, Math.max(22, H * 3.6), Math.max(74, W * 0.82)), target: v3(0, Math.max(4.2, H * 0.8), -D * 0.35) };
+      }
+      if (preset === 'torch') {
+        return { pos: v3(3.5, 4.5, Math.max(11.5, W * 0.127)), target: v3(0, Math.max(3.5, H * 0.65), -D * 0.55) };
+      }
+      if (preset === 'leftTunnel') {
+        return { pos: v3(lx - Math.max(4, W * 0.044), 4.5, Math.max(12, W * 0.133)), target: v3(lx, 2.2, -3) };
+      }
+      if (preset === 'step5') {
+        const row = TIER_METRICS[Math.min(4, ROWS - 1)];
+        return { pos: v3(farRightX + Math.max(20, W * 0.22), Math.max(9.5, H * 1.8), 6), target: v3(nx, row.yTop + 0.6, -4.5) };
+      }
+      if (preset === 'back') {
+        return { pos: v3(-12, Math.max(18, H * 3.3), -D - Math.max(38, W * 0.42)), target: v3(0, Math.max(5.5, H), -D * 0.5) };
+      }
+      return null;
+    }
+
+    function moveCameraTo(pos, target, smooth = true, speed = 2.2) {
+      zoomTargetDist = null;
+      if (!smooth) {
+        camLerp.active = false;
+        camera.position.copy(pos);
+        controls.target.copy(target);
+        controls.update();
+        needsRender = true;
+        return;
+      }
+      camLerp.startPos.copy(camera.position);
+      camLerp.endPos.copy(pos);
+      camLerp.startTarget.copy(controls.target);
+      camLerp.endTarget.copy(target);
+      camLerp.speed = speed;
+      camLerp.t = 0;
+      camLerp.active = true;
+      needsRender = true;
+    }
+
+    function goToPreset(preset, smooth = true) {
+      const vecs = getCameraPresetVectors(preset);
+      if (!vecs) return;
+      cameraPreset = preset;
+      moveCameraTo(vecs.pos, vecs.target, smooth, 2.2);
+    }
+
+    // ── Visual state ───────────────────────────────────────────────────────
+    function applyHighlight() {
+      if (!highlightBox) return;
+      const hb = visual.highlightBoard;
+      if (hb && typeof hb.col === 'number' && typeof hb.row === 'number') {
+        const found = boards.find((b) => b.col === hb.col && b.row === hb.row);
+        if (found) {
+          highlightBox.position.copy(found.worldPos);
+          highlightBox.rotation.set(0, found.angle, 0);
+          highlightBox.visible = true;
+          needsRender = true;
+          return;
+        }
+      }
+      highlightBox.visible = false;
+      needsRender = true;
+    }
+
+    function applyVisual(patch, options = {}) {
+      const prev = { ...visual };
+      visual = { ...visual, ...(patch || {}) };
+      needsRender = true;
+
+      if (studentsGroup) studentsGroup.visible = Boolean(visual.showStudents);
+      if (chairsGroup) chairsGroup.visible = Boolean(visual.showChairs);
+      if (backdropsGroup) backdropsGroup.visible = Boolean(visual.showBackdrops);
+      if (step5HighlightGroup) step5HighlightGroup.visible = Boolean(visual.showStep5Highlight);
+      if (tunnelGuideGroup) tunnelGuideGroup.visible = Boolean(visual.showTunnelGuide);
+      if (boardsRootGroup) boardsRootGroup.visible = true;
+
+      if (torchFlameGroup) torchFlameGroup.visible = Boolean(visual.showTorch);
+      if (torchLight) torchLight.intensity = visual.showTorch ? 2.4 : 0;
+
+      const gridChanged = Boolean(options.force)
+        || prev.showPixelGrid !== visual.showPixelGrid
+        || prev.showBoardGrid !== visual.showBoardGrid;
+      if (gridChanged) {
+        drawAtlas('A');
+        drawAtlas('B');
+      }
+
+      applyHighlight();
+    }
+
+    // ── Input & protocol ───────────────────────────────────────────────────
+    function setupInteractions() {
+      const dom = renderer.domElement;
+
+      dom.addEventListener('wheel', (event) => {
+        event.preventDefault();
+        camLerp.active = false;
+        const offset = camera.position.clone().sub(controls.target);
+        if (zoomTargetDist === null) zoomTargetDist = offset.length();
+        const delta = Math.sign(event.deltaY) * Math.min(Math.abs(event.deltaY), 120);
+        const factor = Math.exp(delta * 0.0012);
+        zoomTargetDist = THREE.MathUtils.clamp(zoomTargetDist * factor, controls.minDistance, controls.maxDistance);
+      }, { passive: false });
+
+      dom.addEventListener('pointerdown', (event) => {
+        pointerDownPos.x = event.clientX;
+        pointerDownPos.y = event.clientY;
+        camLerp.active = false;
+      });
+
+      dom.addEventListener('pointerup', (event) => {
+        if (Math.hypot(event.clientX - pointerDownPos.x, event.clientY - pointerDownPos.y) > 6) return;
+        const rect = dom.getBoundingClientRect();
+        pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+        pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+        raycaster.setFromCamera(pointer, camera);
+        const hits = raycaster.intersectObjects(boardHitMeshes, false);
+        if (hits.length > 0) {
+          const hit = hits[0];
+          const index = hit.instanceId;
+          const board = typeof index === 'number' ? boards[index] : null;
+          if (!board) return;
+          const side = hit.object === boardFacesA ? 'A' : 'B';
+          const labels = seatLabel(board.row, board.col);
+          visual.highlightBoard = { col: board.col, row: board.row };
+          applyHighlight();
+          postToParent('STAND_BOARD_CLICK', {
+            row: board.row,
+            col: board.col,
+            side,
+            rowLabel: labels.row,
+            colLabel: labels.col,
+          });
+        }
+      });
+
+      window.addEventListener('keydown', (event) => {
+        const k = event.key.toLowerCase();
+        if (k === 'r') {
+          goToPreset(cameraPreset, true);
+          return;
+        }
+        keysPressed[k] = true;
+      });
+      window.addEventListener('keyup', (event) => {
+        keysPressed[event.key.toLowerCase()] = false;
+      });
+      window.addEventListener('blur', () => {
+        for (const k in keysPressed) keysPressed[k] = false;
+      });
+
+      const resize = () => {
+        const container = document.getElementById('canvas-container');
+        const width = container.clientWidth || window.innerWidth;
+        const height = container.clientHeight || window.innerHeight;
+        camera.aspect = width / Math.max(1, height);
+        camera.updateProjectionMatrix();
+        renderer.setSize(width, height);
+        needsRender = true;
+      };
+      window.addEventListener('resize', resize);
+      if (typeof ResizeObserver !== 'undefined') {
+        const ro = new ResizeObserver(resize);
+        ro.observe(document.getElementById('canvas-container'));
+      }
+    }
+
+    function handleRuntimeMessage(msg) {
+      if (msg.type === 'STAND_UPDATE_CONFIG') {
+        applyVisual(msg.payload || {});
+      } else if (msg.type === 'STAND_UPDATE_PIXELS') {
+        const payload = msg.payload || {};
+        const side = payload.side;
+        if (side === 'A' || side === 'B') {
+          const pixels = payload.pixels ?? payload.atlas ?? payload.grid ?? null;
+          setAtlas(side, pixels ? atlasFromPayload(pixels) : null);
+        }
+      } else if (msg.type === 'STADIUM_CAMERA') {
+        goToPreset(msg.payload?.preset, true);
+      }
+    }
+
+    window.addEventListener('message', (event) => {
+      if (event.origin !== window.location.origin) return;
+      if (IS_EMBEDDED && event.source !== window.parent) return;
+      const msg = event.data;
+      if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return;
+
+      if (msg.type === 'STADIUM_INIT') {
+        if (initTimer) {
+          clearTimeout(initTimer);
+          initTimer = null;
+        }
+        boot(msg.payload || {});
+        return;
+      }
+      if (!sceneBuilt) {
+        pendingMessages.push(msg);
+        return;
+      }
+      handleRuntimeMessage(msg);
+    });
+
+    // ── Animation ──────────────────────────────────────────────────────────
+    function makeDemoAtlas(side) {
+      const width = TOTAL_W;
+      const height = TOTAL_H;
+      const rgba = new Uint8ClampedArray(width * height * 4);
+      const top = side === 'A' ? [220, 38, 38] : [22, 163, 74];
+      const bottom = side === 'A' ? [30, 58, 138] : [250, 204, 21];
+      for (let y = 0; y < height; y++) {
+        const color = y < height / 2 ? top : bottom;
+        for (let x = 0; x < width; x++) {
+          const i = (y * width + x) * 4;
+          rgba[i] = color[0];
+          rgba[i + 1] = color[1];
+          rgba[i + 2] = color[2];
+          rgba[i + 3] = 255;
+        }
+      }
+      return { width, height, rgba };
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const elapsed = clock.elapsedTime;
+
+      // 🔋 On-demand rendering — วาดเฉพาะเมื่อมีอะไรเปลี่ยน เพื่อไม่กิน main
+      // thread ตลอดเวลา (iframe อยู่ process เดียวกับหน้า Vue)
+      let changed = needsRender;
+      needsRender = false;
+
+      const lerpFactor = Math.min(1, dt * 8);
+      let boardAnglesChanged = false;
+      if (visual.mode === 'wave') {
+        waveTime += dt * Number(visual.waveSpeed || 2.2);
+        for (let i = 0; i < boards.length; i++) {
+          const b = boards[i];
+          setBoardAngle(
+            i,
+            ((Math.sin(waveTime - b.col * 0.14 - b.row * 0.0) + 1) * 0.5) * Math.PI,
+          );
+        }
+        changed = true;
+        boardAnglesChanged = true;
+      } else {
+        const targetRad = THREE.MathUtils.degToRad(Number(visual.angleDeg || 0));
+        for (let i = 0; i < boards.length; i++) {
+          const board = boards[i];
+          const current = board.angle;
+          const diff = targetRad - current;
+          if (Math.abs(diff) > 0.0008) {
+            setBoardAngle(i, current + diff * lerpFactor);
+            changed = true;
+            boardAnglesChanged = true;
+          } else if (current !== targetRad) {
+            setBoardAngle(i, targetRad);
+            changed = true;
+            boardAnglesChanged = true;
+          }
+        }
+      }
+      if (boardAnglesChanged) flushBoardMatrices();
+
+      if (highlightBox && highlightBox.visible && visual.highlightBoard) {
+        const hb = visual.highlightBoard;
+        const found = boards.find((b) => b.col === hb.col && b.row === hb.row);
+        if (found) highlightBox.rotation.y = found.angle;
+      }
+
+      // คบเพลิง ~10fps พอ — ลดภาระโดยไม่เสียบรรยากาศ
+      if (visual.showTorch && torchFlameGroup) {
+        torchAccum += dt;
+        if (torchAccum >= 0.1) {
+          const step = torchAccum;
+          torchAccum = 0;
+          const outer = torchFlameGroup.getObjectByName('outerFlame');
+          const mid = torchFlameGroup.getObjectByName('midFlame');
+          const core = torchFlameGroup.getObjectByName('coreFlame');
+          if (outer && mid && core) {
+            outer.scale.set(1 + Math.sin(elapsed * 11) * 0.08, 1 + Math.cos(elapsed * 14) * 0.14, 1 + Math.sin(elapsed * 13) * 0.08);
+            mid.scale.set(1 + Math.cos(elapsed * 15) * 0.1, 1 + Math.sin(elapsed * 18) * 0.16, 1);
+            core.scale.set(1, 1 + Math.sin(elapsed * 22) * 0.12, 1);
+          }
+          if (torchLight) torchLight.intensity = 2.4 + Math.sin(elapsed * 16) * 0.45;
+          if (torchSparks) {
+            const pos = torchSparks.geometry.attributes.position.array;
+            for (let i = 0; i < pos.length; i += 3) {
+              pos[i + 1] += step * (1.8 + (i % 5) * 0.35);
+              pos[i] += Math.sin(elapsed * 4 + i) * step * 0.25;
+              if (pos[i + 1] > 3.6) {
+                pos[i] = (Math.random() - 0.5) * 1.2;
+                pos[i + 1] = 0.2;
+                pos[i + 2] = (Math.random() - 0.5) * 1.2;
+              }
+            }
+            torchSparks.geometry.attributes.position.needsUpdate = true;
+          }
+          changed = true;
+        }
+      }
+
+      if (camLerp.active) {
+        zoomTargetDist = null;
+        camLerp.t = Math.min(camLerp.t + dt * camLerp.speed, 1);
+        const ease = 1 - Math.pow(1 - camLerp.t, 3);
+        camera.position.lerpVectors(camLerp.startPos, camLerp.endPos, ease);
+        controls.target.lerpVectors(camLerp.startTarget, camLerp.endTarget, ease);
+        if (camLerp.t >= 1) camLerp.active = false;
+        changed = true;
+      }
+
+      if (!camLerp.active && zoomTargetDist !== null) {
+        const offset = camera.position.clone().sub(controls.target);
+        const currDist = offset.length();
+        const diff = zoomTargetDist - currDist;
+        if (Math.abs(diff) > 0.001) {
+          const alpha = 1 - Math.exp(-10 * dt);
+          offset.setLength(currDist + diff * alpha);
+          camera.position.copy(controls.target).add(offset);
+        } else {
+          offset.setLength(zoomTargetDist);
+          camera.position.copy(controls.target).add(offset);
+          zoomTargetDist = null;
+        }
+        changed = true;
+      }
+
+      const isMoving = keysPressed.w || keysPressed.s || keysPressed.a || keysPressed.d || keysPressed.q || keysPressed.e;
+      if (isMoving) {
+        camLerp.active = false;
+        const speed = (keysPressed.shift ? 11 * 2.5 : 11) * dt;
+        camera.getWorldDirection(moveForward);
+        moveForward.y = 0;
+        if (moveForward.lengthSq() > 0.0001) moveForward.normalize();
+        moveRight.crossVectors(moveForward, camera.up).normalize();
+
+        moveDelta.set(0, 0, 0);
+        if (keysPressed.w) moveDelta.addScaledVector(moveForward, speed);
+        if (keysPressed.s) moveDelta.addScaledVector(moveForward, -speed);
+        if (keysPressed.d) moveDelta.addScaledVector(moveRight, speed);
+        if (keysPressed.a) moveDelta.addScaledVector(moveRight, -speed);
+        if (keysPressed.e) moveDelta.y += speed * 0.75;
+        if (keysPressed.q) moveDelta.y -= speed * 0.75;
+        if (camera.position.y + moveDelta.y < 1.2) moveDelta.y = 1.2 - camera.position.y;
+        camera.position.add(moveDelta);
+        controls.target.add(moveDelta);
+        changed = true;
+      }
+
+      if (controls.update()) changed = true;
+      if (changed && !contextLost) renderer.render(scene, camera);
+    }
+
+    // ── Bootstrap ──────────────────────────────────────────────────────────
+    function boot(payload) {
+      if (sceneBuilt) return;
+
+      const a = payload.architecture || {};
+      arch = {
+        cols: clampInt(a.cols, 1, 200, DEFAULT_ARCH.cols),
+        rows: clampInt(a.rows, 1, TIERS, DEFAULT_ARCH.rows),
+        subCols: clampInt(a.subCols, 1, 16, DEFAULT_ARCH.subCols),
+        subRows: clampInt(a.subRows, 1, 16, DEFAULT_ARCH.subRows),
+        sidePadCols: clampInt(a.sidePadCols, 0, 40, DEFAULT_ARCH.sidePadCols),
+        row5SeatPosition: ['back', 'front', 'center'].includes(a.row5SeatPosition) ? a.row5SeatPosition : 'back',
+        rowDirection: a.rowDirection === 'top_to_bottom' ? 'top_to_bottom' : 'bottom_to_top',
+        colDirection: a.colDirection === 'right_to_left' ? 'right_to_left' : 'left_to_right',
+        seatAspect: Number(a.seatAspect) > 0 ? Number(a.seatAspect) : 1,
+        rowLabelStyle: a.rowLabelStyle === 'numeric' ? 'numeric' : 'alpha',
+        colLabelStyle: a.colLabelStyle === 'alpha' ? 'alpha' : 'numeric',
+        rowLabelPrefix: typeof a.rowLabelPrefix === 'string' ? a.rowLabelPrefix : '',
+        colLabelPrefix: typeof a.colLabelPrefix === 'string' ? a.colLabelPrefix : '',
+      };
+      visual = { ...DEFAULT_VISUAL, ...(payload.visual || {}) };
+      cameraPreset = payload.cameraPreset || 'piriyalai';
+
+      computeArchitectureMetrics();
+
+      try {
+        initScene();
+      } catch (error) {
+        reportError('WEBGL_UNAVAILABLE', error?.message || 'เบราว์เซอร์ไม่รองรับ WebGL');
+        return;
+      }
+
+      setupInteractions();
+      applyVisual({}, { force: true });
+
+      if (payload.atlases && payload.atlases.A) setAtlas('A', atlasFromPayload(payload.atlases.A));
+      else if (!IS_EMBEDDED) setAtlas('A', makeDemoAtlas('A'));
+      if (payload.atlases && payload.atlases.B) setAtlas('B', atlasFromPayload(payload.atlases.B));
+      else if (!IS_EMBEDDED) setAtlas('B', makeDemoAtlas('B'));
+
+      goToPreset(cameraPreset, false);
+
+      sceneBuilt = true;
+      for (const msg of pendingMessages) handleRuntimeMessage(msg);
+      pendingMessages = [];
+
+      postToParent('STAND_READY', {
+        boards: boards.length,
+        drawCalls: renderer.info.render.calls,
+        cols: COLS,
+        rows: ROWS,
+        subCols: SUB_COLS,
+        subRows: SUB_ROWS,
+      });
+      animate();
+    }
+
+    // Expose a tiny debug API (also handy when opening the file standalone).
+    window.Stand3D = {
+      setAtlas,
+      setGrid: (side, gridPayload) => setAtlas(side, atlasFromGrid(gridPayload)),
+      loadGrid: (side, gridPayload) => setAtlas(side, atlasFromGrid(gridPayload)),
+      applyVisual,
+      camera: (preset) => goToPreset(preset, true),
+      projectBoard: (col, row, side = 'A') => {
+        const board = boards.find((b) => b.col === col && b.row === row);
+        if (!board) return null;
+        const point = board.worldPos.clone();
+        const offset = side === 'B' ? -BOARD_FACE_GAP : BOARD_FACE_GAP;
+        point.x += Math.sin(board.angle) * offset;
+        point.z += Math.cos(board.angle) * offset;
+        point.project(camera);
+        return {
+          x: (point.x * 0.5 + 0.5) * renderer.domElement.clientWidth,
+          y: (-point.y * 0.5 + 0.5) * renderer.domElement.clientHeight,
+        };
+      },
+      getState: () => ({
+        arch,
+        visual,
+        cameraPreset,
+        boards: boards.length,
+        drawCalls: renderer ? renderer.info.render.calls : 0,
+        atlas: { A: hasAtlas.A, B: hasAtlas.B },
+      }),
+    };
+
+    if (IS_EMBEDDED) {
+      postToParent('STADIUM_VIEWER_READY', { protocol: 1 });
+      initTimer = window.setTimeout(() => {
+        if (!sceneBuilt) {
+          reportError('INIT_TIMEOUT', 'ไม่ได้รับข้อมูลฉากจากหน้าแอดมิน');
+        }
+      }, 6000);
+    } else {
+      boot({
+        architecture: DEFAULT_ARCH,
+        visual: DEFAULT_VISUAL,
+        cameraPreset: 'piriyalai',
+      });
+    }
+  </script>
+</body>
+</html>
