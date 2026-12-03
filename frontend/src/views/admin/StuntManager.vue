@@ -320,6 +320,14 @@ function openConvert(stunt: StuntOut) {
   router.push({ name: 'stunt-convert', params: { stuntId: stunt.id } })
 }
 
+function openStadium(stunt: StuntOut) {
+  router.push({
+    name: 'event-stadium',
+    params: { eventId: stunt.event_id },
+    query: { stunt: String(stunt.id) },
+  })
+}
+
 function openUpload() {
   if (!event?.value) return
   router.push({ name: 'stunt-upload', params: { eventId: event.value.id } })
@@ -329,6 +337,7 @@ function openUpload() {
 function rowMenu(stunt: StuntOut): DropdownItem[] {
   return [
     { label: 'แก้ไข', icon: 'bi-pencil', onClick: () => openEdit(stunt) },
+    { label: 'พรีวิว 3D', icon: 'bi-badge-3d', onClick: () => openStadium(stunt) },
     { label: 'ทำสำเนา', icon: 'bi-copy', onClick: () => duplicateStunt(stunt) },
     { label: 'ลบฉาก', icon: 'bi-trash', danger: true, onClick: () => removeStunt(stunt) },
   ]

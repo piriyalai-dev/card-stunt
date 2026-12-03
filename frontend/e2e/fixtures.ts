@@ -157,6 +157,13 @@ export const stuntsAdmin = [
   },
 ]
 
+/** grid 15×10 ของ standAdmin — ครึ่งบน/ครึ่งล่างคนละสี */
+export const gridAdmin = (topColor: number, bottomColor: number) => ({
+  grid_width: 15,
+  grid_height: 10,
+  grid_data: Array.from({ length: 150 }, (_, i) => (i < 75 ? topColor : bottomColor)),
+})
+
 export const queue = [
   { stunt_id: 101, position: 0, code: '01', title: 'เปิดตัว', side: 'A', status: 'published' },
   { stunt_id: 102, position: 1, code: '02', title: 'โลโก้โรงเรียน', side: 'B', status: 'published' },
@@ -228,6 +235,9 @@ export async function mockAdminApi(page: Page): Promise<AdminMock> {
     'POST /api/v1/events/1/exports': (route) => fulfillJson(route, exportJob(2, 'queued')),
     'GET /api/v1/events/1/live': (route) => fulfillJson(route, liveState(liveCurrent)),
     'GET /api/v1/events/1/stunts': (route) => fulfillJson(route, stuntsAdmin),
+    'GET /api/v1/events/1/palettes': (route) => fulfillJson(route, palettes),
+    'GET /api/v1/stunts/101/grid': (route) => fulfillJson(route, gridAdmin(1, 2)),
+    'GET /api/v1/stunts/102/grid': (route) => fulfillJson(route, gridAdmin(2, 1)),
     'GET /api/v1/events/1/positions': (route) => fulfillJson(route, []),
     'GET /api/v1/pirivoice-users/levels': (route) => fulfillJson(route, { levels: [] }),
     'GET /api/v1/events/1/queue': (route) => fulfillJson(route, queue),
