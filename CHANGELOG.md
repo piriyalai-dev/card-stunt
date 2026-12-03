@@ -2,6 +2,25 @@
 
 ## [Unreleased] — ยังไม่ตัดเวอร์ชัน
 
+### Feat — จัดการนักเรียน/ตำแหน่ง/ฝ่าย + Export Excel (Pixel)
+
+- **ตำแหน่ง/ฝ่าย (global)**: `positions` + `position_assignments` (รายงาน) · 1 คนมีหลายตำแหน่งได้
+  · seed **"ขึ้นนั่ง"** (derive จาก `seat_rosters`) + **"สำรอง"** (ตำแหน่งพิเศษ เพิ่ม/ถอดได้)
+- **สลับสำรอง ↔ ขึ้นนั่ง**: `POST /events/{id}/positions/swap` — สลับแถวที่นั่ง + assignment
+  ใน transaction เดียว (`FOR UPDATE`) · ฝ่ายอื่นของแต่ละคนคงเดิม · bump event version
+- **หน้าจัดการนักเรียนรายห้อง** `/admin/students`: เลือกงาน → ระดับชั้น → ห้อง (จาก PIRIvoice)
+  → รายชื่อ + เลขที่นั่ง + ติ๊กตำแหน่งรายคน (optimistic update)
+- **หน้าจัดการตำแหน่ง/ฝ่าย** `/admin/positions`: CRUD global + สมาชิกรายงาน + ค้นหา/เพิ่มจาก PIRIvoice
+- **Export Excel** `/admin/positions/export`: ฟอร์มเลือกคอลัมน์ (ยึด Classroom Management) →
+  ชีต `สรุป` + 1 ชีตต่อห้อง · มีคอลัมน์ `ขึ้นนั่ง (เลขที่นั่ง)` · คอลัมน์ต่อตำแหน่งใส่ `✓`
+  · ดาวน์โหลดตรงจาก backend (ไม่ผ่าน ARQ — worker เข้าไม่ถึง PIRIvoice)
+- **PIRIvoice internal roster API** (repo `prsc_portal`): `GET /api/internal/roster/levels`,
+  `GET /api/internal/roster/grade?level=` (shared-secret เดียวกับ SSO · คืน `has_account`)
+
+**Migration:** `027_pixel_positions`
+
+> ⚠️ deploy PIRIvoice ก่อน Pixel (Pixel เรียก internal roster endpoint ใหม่)
+
 ## [0.5.0] — 2026-11-28 — Security & deploy hardening + JWT access/refresh + P3 features
 
 ### Fix — Wave 1 (บั๊ก + security) (2026-11-28)

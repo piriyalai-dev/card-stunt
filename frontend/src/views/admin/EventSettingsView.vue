@@ -32,7 +32,6 @@ const settings = reactive({
   viewer_locked: false,
   viewer_access_start: '',
   viewer_access_end: '',
-  showcase_enabled: false,
   palette_a_id: null as number | null,
   palette_b_id: null as number | null,
 })
@@ -62,7 +61,6 @@ function syncSettings() {
   settings.viewer_locked = event.value.viewer_locked
   settings.viewer_access_start = toLocalDateTime(event.value.viewer_access_start)
   settings.viewer_access_end = toLocalDateTime(event.value.viewer_access_end)
-  settings.showcase_enabled = event.value.showcase_enabled
   settings.palette_a_id = event.value.palette_a_id
   settings.palette_b_id = event.value.palette_b_id
 }
@@ -97,7 +95,6 @@ async function saveSettings() {
       public_access_enabled: settings.public_access_enabled,
       watermark_enabled: settings.watermark_enabled,
       viewer_locked: settings.viewer_locked,
-      showcase_enabled: settings.showcase_enabled,
       viewer_access_start: settings.viewer_access_start
         ? new Date(settings.viewer_access_start).toISOString()
         : null,
@@ -251,34 +248,6 @@ async function saveSettings() {
             </div>
           </div>
           <p class="text-caption text-ink-3">เว้นว่าง = ไม่จำกัดเวลา · นอกช่วงเวลา ผู้ชมจะเห็นข้อความแจ้งแทนโพย</p>
-
-          <label class="flex items-center justify-between gap-3 rounded-control border border-line px-3 py-3">
-            <span>
-              <span class="block text-sm font-medium">แกลเลอรีหลังจบงาน (showcase)</span>
-              <span class="block text-caption text-ink-3">เปิดให้ดูแอนิเมชันรวมได้โดยไม่ต้องมีชื่อในรายชื่อ</span>
-            </span>
-            <button
-              type="button"
-              role="switch"
-              aria-label="แกลเลอรีหลังจบงาน"
-              :aria-checked="settings.showcase_enabled"
-              class="relative h-6 w-11 shrink-0 rounded-full transition-colors"
-              :class="settings.showcase_enabled ? 'bg-brand' : 'bg-line'"
-              @click="settings.showcase_enabled = !settings.showcase_enabled"
-            >
-              <span
-                class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform"
-                :class="settings.showcase_enabled ? 'translate-x-5' : ''"
-              />
-            </button>
-          </label>
-          <RouterLink
-            v-if="settings.showcase_enabled"
-            :to="`/showcase/${event.slug}`"
-            class="inline-flex items-center gap-1 text-caption font-semibold text-brand hover:underline"
-          >
-            <i class="bi bi-box-arrow-up-right" aria-hidden="true" /> เปิดหน้าแกลเลอรี
-          </RouterLink>
         </div>
       </AppCard>
 

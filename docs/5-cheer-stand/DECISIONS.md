@@ -28,7 +28,7 @@
 - FK ภายใน schema `stand` เท่านั้น
 - อ้าง `public.users(id)` ได้เฉพาะคอลัมน์ identity เช่น `created_by`, `members.user_id` (ไม่ join ตารางโดเมนอื่นของ Pixel)
 - ห้าม FK ไป `public.events`, `public.stands`, `public.sections`, `public.frames`, ฯลฯ
-- migration ใหม่ใช้ runner เดิม เริ่มที่ `022_stand_*.py`
+- migration ใหม่ใช้ runner เดิม เริ่มที่ `023_stand_*.py` (022 ถูกใช้โดย Pixel แล้ว)
 - queries ใช้ชื่อ qualified `stand.<table>` เสมอ
 
 **Consequences.** ลบ/ย้ายระบบทีหลังทำได้ด้วย `DROP SCHEMA stand CASCADE` · ต้องแก้ `init_db.py`/runner ให้สร้าง schema ก่อนตาราง · backup/restore ยังเป็น DB เดียว
@@ -198,3 +198,44 @@
 - ฟอนต์ fallback: `system-ui, sans-serif` / `ui-monospace, monospace`
 
 **Consequences.** หน้า stand มี visual identity ของตัวเอง · ต้องโหลดฟอนต์จาก origin ตัวเอง (ออฟไลน์ได้) · ห้ามใช้ `bg-brand`/`ink-*` ของ Pixel ใน stand
+
+---
+
+## ADR-013 — ธีม stand ใช้ชุดเดียวกับ Pixel (supersedes ADR-012 ส่วนธีม)
+
+**Date.** 2026-12-02 · **Status.** Accepted (เจ้าของสั่ง)
+
+**Context.** เจ้าของต้องการให้สองระบบ "มีธีมเดียวกัน แค่แยกกันเข้าคนละระบบ"
+ไม่ต้องมี visual identity คนละชุด (Dark Stage) — ใช้หน้าตาขาวของ Pixel ทั้งคู่
+
+**Decision.**
+- `styles/stand.css` ใช้ค่า token ชุดเดียวกับ `tailwind.config.js`:
+  `canvas #F7F7F8`, `surface #FFF`, `line #E7E7EA`, `ink-1/2/3`, `brand #B91C1C`
+- ฟอนต์ UI ใช้ `Noto Sans Thai` ของระบบ · `JetBrains Mono` เก็บไว้เฉพาะตัวเลข/รหัส (mono)
+- ยังคง **แยก component/layout** ของ stand (SEP-5) — ไม่ import `views/admin/**`,
+  `components/ui/**`, `DashboardLayout`, `EventWorkspaceLayout`
+- App launcher (`/launcher`) และทางเข้า (`/`) ก็ใช้ธีมขาว
+
+**Consequences.** UI-SPEC §2 (Dark Stage tokens) เป็น reference เดิม ไม่ใช้กับ implementation
+· หน้า stand ดูกลมกลืนกับ Pixel แต่ยังแยก route/API/schema/entry โดยสมบูรณ์
+
+---
+
+## ADR-014 — ถอด cheering เดิมออกจาก Pixel (เก็บตาราง/ข้อมูลไว้)
+
+**Date.** 2026-12-02 · **Status.** Accepted (เจ้าของสั่ง)
+
+**Context.** หลังแยก Stand ใหม่แล้ว Pixel ยังมี creation option (`project_mode='cheering_stand'`),
+route/หน้า/endpoint/viewer ของ cheering เดิมค้างอยู่ ทำให้ผู้ใช้สับสนว่าเป็นระบบเดียวกัน
+
+**Decision.**
+- Pixel สร้าง/อ่าน/แก้ event เฉพาะ `project_mode='card_stunt'` (filter ที่ service)
+- ลบ route/หน้า/nav/service/endpoint/test ของ cheering ออกจาก Pixel
+  (`event-sections/props/actions/analytics/conductor`, `section-studio`,
+  viewer `my-cues`/`showcase`/`cheering-live`)
+- **ไม่ drop** ตาราง `public.*` ของ cheering และไม่ลบข้อมูล — รอ importer ใน Phase 7
+- generic viewer security (watermark/kill switch/access window) คงไว้กับ Pixel viewer
+- `events.project_mode` คงใน DB เพื่อให้ข้อมูลเก่าระบุได้ แต่ API ไม่รับ/ไม่ส่งค่านี้
+
+**Consequences.** Pixel เป็น Pixel-only; ข้อมูล cheering เก่าเข้าถึงผ่าน UI/API ไม่ได้ชั่วคราว
+· ถ้าจะ drop ตารางในอนาคตต้อง `pg_dump` + สำรองไฟล์เสียงก่อน · importer ต้องอ่านจาก `public.*` ตรง ๆ

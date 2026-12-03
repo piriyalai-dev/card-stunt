@@ -18,9 +18,9 @@ from routers import (
     auth_router, users_router, events_router, stands_router, palettes_router,
     stunts_router, rosters_router, exports_router, live_router,
     audit_router, version_router, media_router, queue_router, viewer_router,
-    pirivoice_users_router, sections_router, props_router, actions_router,
-    timeline_router,
+    pirivoice_users_router, positions_router,
 )
+from routers.stand import stand_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("API_MAIN")
@@ -125,10 +125,12 @@ app.include_router(pirivoice_users_router.router, prefix="/api/v1")
 app.include_router(media_router.router, prefix="/api/v1")
 app.include_router(audit_router.router, prefix="/api/v1")
 app.include_router(version_router.router, prefix="/api/v1")
-app.include_router(sections_router.router, prefix="/api/v1")
-app.include_router(props_router.router, prefix="/api/v1")
-app.include_router(actions_router.router, prefix="/api/v1")
-app.include_router(timeline_router.router, prefix="/api/v1")
+# 📍 ตำแหน่ง/ฝ่าย — global CRUD + ผูกคนราย event + export
+app.include_router(positions_router.router, prefix="/api/v1")
+app.include_router(positions_router.event_router, prefix="/api/v1")
+app.include_router(positions_router.student_router, prefix="/api/v1")
+# 🎭 ระบบแสตนเชียร์ — module แยก namespace `/api/v1/stand` (ADR-009)
+app.include_router(stand_router, prefix="/api/v1")
 
 
 @app.get("/health", tags=["Health"])

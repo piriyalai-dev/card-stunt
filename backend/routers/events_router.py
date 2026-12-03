@@ -8,12 +8,9 @@ from models.event_schemas import EventCreate, EventUpdate, EventOut, DuplicateRe
 from models.stand_schemas import StandCreate, StandUpdate, StandOut
 from models.palette_schemas import PaletteCreate, PaletteOut
 from models.stunt_schemas import StuntCreate, StuntOut, ReorderRequest
-from models.section_schemas import SectionCreate, SectionOut, SectionReorderRequest, CheeringLiveUpdate
-from models.prop_schemas import PropCreate, PropOut, PropReorderRequest
-from models.action_schemas import ActionCreate, ActionOut, ActionReorderRequest
 from models.roster_schemas import RosterCreate, RosterOut
 from models.export_schemas import ExportCreate, ExportOut
-from services import events_service, stands_service, palettes_service, stunts_service, rosters_service, exports_service, sections_service, props_service, actions_service, analytics_service, cheering_live_service
+from services import events_service, stands_service, palettes_service, stunts_service, rosters_service, exports_service
 from routers._common import map_err, ensure_user, require_event_view
 
 router = APIRouter(prefix="/events", tags=["Events"])
@@ -158,124 +155,6 @@ async def reorder_stunts(event_id: int, req: ReorderRequest, user_ctx: dict = De
     uid = ensure_user(user_ctx)
     try:
         await stunts_service.reorder_stunts(pool, uid, event_id, req.order)
-        return {"status": "ok"}
-    except Exception as e:
-        raise map_err(e)
-
-
-# ── sections (nested ใต้ event — โหมด cheering) ─────────────────────
-
-@router.get("/{event_id}/sections", response_model=list[SectionOut])
-async def list_sections(event_id: int, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
-    uid = ensure_user(user_ctx)
-    await require_event_view(pool, uid, event_id, "VIEW_STUNTS")
-    return await sections_service.list_sections(pool, event_id)
-
-
-@router.post("/{event_id}/sections", response_model=SectionOut)
-async def create_section(event_id: int, req: SectionCreate, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
-    uid = ensure_user(user_ctx)
-    try:
-        return await sections_service.create_section(pool, uid, event_id, req.model_dump())
-    except Exception as e:
-        raise map_err(e)
-
-
-@router.patch("/{event_id}/sections/reorder", response_model=dict)
-async def reorder_sections(event_id: int, req: SectionReorderRequest, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
-    uid = ensure_user(user_ctx)
-    try:
-        await sections_service.reorder_sections(pool, uid, event_id, req.order)
-        return {"status": "ok"}
-    except Exception as e:
-        raise map_err(e)
-
-
-# ── cheering live (คุมซ้อมเรียลไทม์) ───────────────────────────────
-
-@router.post("/{event_id}/cheering-live")
-async def set_cheering_live(event_id: int, req: CheeringLiveUpdate, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
-    uid = ensure_user(user_ctx)
-    try:
-        return await cheering_live_service.set_state(
-            pool, uid, event_id, req.section_id, req.frame_index, req.is_active,
-        )
-    except Exception as e:
-        raise map_err(e)
-
-
-@router.get("/{event_id}/cheering-live")
-async def get_cheering_live(event_id: int, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
-    uid = ensure_user(user_ctx)
-    await require_event_view(pool, uid, event_id, "VIEW_STUNTS")
-    try:
-        return await cheering_live_service.get_state_for_event(pool, event_id)
-    except Exception as e:
-        raise map_err(e)
-
-
-# ── analytics (cheering — inventory / packing / swaps / heatmap / readiness) ──
-
-@router.get("/{event_id}/analytics")
-async def analytics(event_id: int, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
-    uid = ensure_user(user_ctx)
-    try:
-        return await analytics_service.analytics_summary(pool, uid, event_id)
-    except Exception as e:
-        raise map_err(e)
-
-
-# ── props (nested ใต้ event — โหมด cheering) ────────────────────────
-
-@router.get("/{event_id}/props", response_model=list[PropOut])
-async def list_props(event_id: int, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
-    uid = ensure_user(user_ctx)
-    await require_event_view(pool, uid, event_id, "VIEW_STUNTS")
-    return await props_service.list_props(pool, event_id)
-
-
-@router.post("/{event_id}/props", response_model=PropOut)
-async def create_prop(event_id: int, req: PropCreate, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
-    uid = ensure_user(user_ctx)
-    try:
-        return await props_service.create_prop(pool, uid, event_id, req.model_dump())
-    except Exception as e:
-        raise map_err(e)
-
-
-@router.patch("/{event_id}/props/reorder", response_model=dict)
-async def reorder_props(event_id: int, req: PropReorderRequest, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
-    uid = ensure_user(user_ctx)
-    try:
-        await props_service.reorder_props(pool, uid, event_id, req.order)
-        return {"status": "ok"}
-    except Exception as e:
-        raise map_err(e)
-
-
-# ── actions (nested ใต้ event — โหมด cheering) ─────────────────────
-
-@router.get("/{event_id}/actions", response_model=list[ActionOut])
-async def list_actions(event_id: int, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
-    uid = ensure_user(user_ctx)
-    await require_event_view(pool, uid, event_id, "VIEW_STUNTS")
-    return await actions_service.list_actions(pool, event_id)
-
-
-@router.post("/{event_id}/actions", response_model=ActionOut)
-async def create_action(event_id: int, req: ActionCreate, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
-    uid = ensure_user(user_ctx)
-    try:
-        return await actions_service.create_action(pool, uid, event_id, req.model_dump())
-    except Exception as e:
-        raise map_err(e)
-
-
-@router.patch("/{event_id}/actions/reorder", response_model=dict)
-async def reorder_actions(event_id: int, req: ActionReorderRequest, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
-    uid = ensure_user(user_ctx)
-    try:
-        await actions_service.reorder_actions(pool, uid, event_id, req.order)
         return {"status": "ok"}
     except Exception as e:
         raise map_err(e)

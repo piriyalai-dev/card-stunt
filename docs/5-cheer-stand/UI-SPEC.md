@@ -1,8 +1,13 @@
-# UI-SPEC — Dark Stage (ระบบแสตนเชียร์)
+# UI-SPEC — ระบบแสตนเชียร์
 
+> ⚠️ **อัปเดต 2026-12-02 (เจ้าของสั่ง):** implementation จริงใช้ **ธีมขาวชุดเดียวกับ Pixel**
+> (token `canvas/surface/line/ink-*/brand`) ตาม ADR-013 — ตาราง "Dark Stage" ด้านล่างเป็นสเปกเดิม
+> ที่ถูก supersede แล้ว เก็บไว้เป็น reference · ยังแยก component/layout ของ stand ตาม SEP-5
+>
 > **เป้าหมาย:** หน้าจอต้อง "เหมือนระบบแสตน" ไม่ใช่หน้าฟอร์มแอดมินของ Pixel Stand
-> ยึดภาษาภาพจาก `stand-green.singto1597.xyz` (zinc dark, แบนเรียบ, hairline, mono metadata)
-> **ขอบเขต:** หน้าใหม่ทั้งหมดใต้ `/stand/**` — ห้ามใช้ layout/component/ธีมของ Pixel (SEP-5/6)
+> ยึดภาษาภาพเดิมจาก `stand-green.singto1597.xyz` (zinc dark, แบนเรียบ, hairline, mono metadata)
+> **ขอบเขต:** หน้าใหม่ทั้งหมดใต้ `/stand/**` — ห้ามใช้ layout/component ของ Pixel (SEP-5)
+> (ธีมสี/ฟอนต์ใช้ชุดเดียวกับ Pixel ได้ตาม ADR-013)
 
 ---
 
@@ -119,6 +124,7 @@
 
 | path | หน้า | ใคร |
 |---|---|---|
+| `/launcher` | App picker (Pixel / Stand) | non-student — ครั้งแรก + เปิดจากเมนูได้ตลอด |
 | `/stand` | ProjectHome (งานของฉัน) | ทุกคนที่ล็อกอิน |
 | `/stand/:projectId/stand` | StandView (แท็บ 1) | membership |
 | `/stand/:projectId/songs` | SongbookView (แท็บ 2) | membership |
@@ -131,6 +137,10 @@
 | `/stand/:projectId/cinema` | CinemaPlayer (fullscreen) | membership |
 | `/stand/e/:slug` | StudentStandView (3 แท็บ) | student |
 | `/stand/showcase/:slug` | ShowcaseView | student (lifecycle showcase) |
+
+> **App picker:** ผู้ใช้ admin/designer/staff เห็นหน้าเลือก Pixel vs Stand ครั้งแรกหลังล็อกอิน
+> จำ choice ต่อบัญชีใน localStorage (ครั้งแรกครั้งเดียว) และสลับได้จากเมนูของทั้งสองฝั่ง
+> `/` จะพาไปฝั่งที่จำไว้ · `/admin` และ `/stand` เข้าฝั่งนั้นตรง ๆ ได้
 
 ### 3.4 Lifecycle badge (ทุกหน้า)
 

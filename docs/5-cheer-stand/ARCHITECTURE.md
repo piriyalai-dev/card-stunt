@@ -21,7 +21,7 @@
 
 ┌──────────────────────────── Vue app เดิม (frontend/) ────────────────────────────────┐
 │  routes เดิม /admin, /e ...          │  routes ใหม่ /stand/** (StandShell/Fullscreen) │
-│  layouts/ธีม light เดิม              │  หน้าใหม่ทั้งหมด + styles/stand.css (dark)      │
+│  layouts/ธีม light เดิม              │  หน้าใหม่ทั้งหมด + styles/stand.css (light)     │
 │  stores/auth (ใช้ร่วม)               │  components/stand/** (ใหม่ ไม่ใช้ของ Pixel)     │
 └─────────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -64,10 +64,11 @@ backend/
     live_service.py     analytics_service.py gallery_service.py
     exports_service.py  imports_service.py viewer_service.py
   migrations/
-    022_stand_core.py    # CREATE SCHEMA stand + projects/members/layouts/zones
-    023_stand_songs.py   # props/actions/songs/patterns/frames/tracks/clips/lyrics
-    024_stand_roster.py  # roster_members/swap_batches/seat_assignments/live_state
+    023_stand_core.py    # CREATE SCHEMA stand + projects/members/layouts/zones
+    024_stand_songs.py   # props/actions/songs/patterns/frames/tracks/clips/lyrics
     025_stand_ops.py     # import_batches/import_rows/export_jobs + indexes
+    026_stand_roster.py  # roster_members/swap_batches/seat_assignments/live_state
+    # ⚠️ 022 ถูกใช้โดย Pixel (022_remove_houses); ops ต้องมาก่อน roster เพราะ FK
   workers/
     stand_export.py      # job generate_stand_export (ลงทะเบียนใน worker เดิม)
   config/
@@ -89,8 +90,13 @@ backend/
 frontend/src/
   router/
     stand.ts            # route tree /stand/** (exported array) — merge ใน router/index.ts
+  views/
+    AppEntry.vue        # ทางเข้า `/` — จำ choice หรือครั้งแรก → launcher
+    launcher/AppLauncher.vue # app picker Pixel/Stand (ใช้ได้ตลอดจากเมนู)
+  lib/
+    appChoice.ts        # ความจำ Pixel/Stand ต่อผู้ใช้ (localStorage)
   layouts/stand/
-    StandShell.vue      # shell ของ 5 แท็บ (sidebar/bottom nav, dark)
+    StandShell.vue      # shell ของ 5 แท็บ (sidebar/bottom nav, ธีมขาวเหมือน Pixel)
     StandFullscreen.vue # Studio/Conductor/Cinema เต็มจอ
   views/stand/
     ProjectHome.vue     # รายการงานของฉัน
@@ -129,6 +135,11 @@ frontend/src/
 - student ถูกอนุญาตให้เข้า `stand-viewer`/`stand-showcase` (ไม่เด้งไป `/e` ของ Pixel)
 - student ที่เปิด `/stand` (workspace) → redirect ไป `/stand/e`
 
+**App launcher:** non-student ที่ยังไม่เคยเลือกฝั่ง → `/launcher` (ครั้งแรกครั้งเดียว)
+· เก็บ choice ต่อ user id ใน localStorage (`pixelstand:app-choice:v1:{userId}`)
+· `/` → `AppEntry` ตัดสินใจตาม choice · `/admin` ยังหมายถึง Pixel ชัดเจน
+· สลับฝั่งได้ตลอดจากเมนูของ `DashboardLayout`, `EventWorkspaceLayout` และ `StandShell`
+
 ---
 
 ## 3. Runtime & auth
@@ -148,7 +159,7 @@ frontend/src/
 
 ## 4. Database & migrations
 
-- `022_stand_core.py` ขึ้นต้นด้วย `CREATE SCHEMA IF NOT EXISTS stand;`
+- `023_stand_core.py` ขึ้นต้นด้วย `CREATE SCHEMA IF NOT EXISTS stand;`
 - ตารางทั้งหมด qualified `stand.*` (ดู `DATA-MODEL.md`)
 - `init_db.py` เพิ่มรายชื่อตาราง stand ใน `_TABLES` ของ test harness (หรือมี helper `list_stand_tables()`)
 - FK ภายใน `stand`; `public.users` เฉพาะ identity
@@ -176,7 +187,9 @@ Conductor (PUT /stand/projects/{id}/layouts/{layout}/live)
 
 ## 6. Frontend integration
 
-- **ธีม**: `.stand-root` ห่อทุกหน้า stand; CSS variables ใน `styles/stand.css`; **ห้าม** ตั้ง global `body`/Tailwind ของ Pixel
+- **ธีม**: `.stand-root` ห่อทุกหน้า stand; CSS variables ใน `styles/stand.css`
+  ใช้ **ค่า token ชุดเดียวกับ Pixel** (canvas/surface/line/ink-*/brand) ตาม ADR-013
+  · ยังห้ามตั้ง global `body` แต่ใช้สี/ฟอนต์ระบบเดียวกับ Pixel ได้
 - **ฟอนต์**: self-host Prompt/JetBrains Mono (ADR-012); `@font-face` ใต้ stand.css
 - **UI primitives**: สร้างใหม่ใน `components/stand/**` — ห้าม import `components/ui/**`, `layouts/DashboardLayout.vue`, `EventWorkspaceLayout.vue`, `views/admin/**`
 - **State**: ใช้ `stores/auth` เดิม; state อื่นของ stand อยู่ใน component/composable ของ stand (ไม่ต้องเพิ่ม Pinia store ใน v1)
@@ -228,7 +241,7 @@ npm run test:e2e          # Playwright mock API (ไม่ต้อง backend)
 ```
 
 Test harness:
-- `conftest.py` สร้าง DB สุ่มต่อ session + รัน migrations (รวม 022–025)
+- `conftest.py` สร้าง DB สุ่มต่อ session + รัน migrations (รวม 023–026)
 - assert ตาราง stand ครบ (`list_stand_tables()`)
 - mint session ผ่าน `POST /auth/test-session` เดิม
 - fixture: project/layout 15×10, props, actions, songs, patterns, roster
@@ -247,7 +260,7 @@ Test harness:
 ## 10. Deploy (ไม่เปลี่ยน stack)
 
 - ไม่เพิ่ม service/compose; ใช้ image backend/frontend/worker เดิม
-- migration 022–025 รันตอน backend start (runner เดิม)
+- migration 023–026 รันตอน backend start (runner เดิม)
 - ไฟล์ export/audio อยู่ใต้ volume เดิม (`{ENV_NAME}_export_data`, `{ENV_NAME}_media_data`) ในโฟลเดอร์ย่อย `stand/`
 - frontend build เดียว (Vite) — route stand ถูก code-split แบบ lazy
 - rollback: image tag เดิม; ถ้า migration ใหม่มีปัญหา → forward-fix (ห้าม rollback schema แบบ manual)

@@ -6,15 +6,12 @@ import AppCard from '@/components/ui/AppCard.vue'
 import QrCode from '@/components/QrCode.vue'
 import { useEventContext } from '@/composables/eventContext'
 import { errorMessage, formatDate, formatDateTime, formatNumber } from '@/lib/format'
-import * as actionsService from '@/services/actions'
 import * as eventsService from '@/services/events'
 import * as palettesService from '@/services/palettes'
-import * as propsService from '@/services/props'
-import * as sectionsService from '@/services/sections'
 import * as standsService from '@/services/stands'
 import * as stuntsService from '@/services/stunts'
 import { useAuthStore } from '@/stores/auth'
-import type { Action, PaletteOut, Prop, SectionOut, StandOut, StuntOut } from '@/types/domain'
+import type { PaletteOut, StandOut, StuntOut } from '@/types/domain'
 
 const authStore = useAuthStore()
 const router = useRouter()
@@ -29,19 +26,11 @@ const actionMessage = ref('')
 const stands = ref<StandOut[]>([])
 const palettes = ref<PaletteOut[]>([])
 const stunts = ref<StuntOut[]>([])
-const sections = ref<SectionOut[]>([])
-const props = ref<Prop[]>([])
-const actions = ref<Action[]>([])
-
-const isCheering = computed(() => event?.value?.project_mode === 'cheering_stand')
 
 const canPublish = computed(() => authStore.hasPermission('PUBLISH_STUNTS'))
 const canStands = computed(() => authStore.hasPermission('MANAGE_STANDS'))
 const canPalettes = computed(() => authStore.hasPermission('MANAGE_PALETTES'))
 const canStunts = computed(() => authStore.hasPermission('MANAGE_STUNTS'))
-const canSections = computed(() => authStore.hasPermission('MANAGE_SECTIONS'))
-const canProps = computed(() => authStore.hasPermission('MANAGE_PROPS'))
-const canActions = computed(() => authStore.hasPermission('MANAGE_ACTIONS'))
 
 // ── ลิงก์ผู้ชม + QR ────────────────────────────────────────────────
 const viewerUrl = computed(() => {
@@ -74,56 +63,13 @@ const stats = computed(() => {
     stunts: stunts.value.length,
     colorSets: palettes.value.length,
     publishedStunts: stunts.value.filter((s) => s.status === 'published').length,
-    sections: sections.value.length,
-    publishedSections: sections.value.filter((s) => s.status === 'published').length,
-    props: props.value.length,
-    actions: actions.value.length,
   }
 })
 
-/** จำนวนเนื้อหาหลักที่ publish ได้ — ฉาก (card) หรือใบเพลง (cheering) */
-const contentCount = computed(() => (isCheering.value ? stats.value.sections : stats.value.stunts))
+const contentCount = computed(() => stats.value.stunts)
 
 // ── ขั้นตอนเตรียมงาน (stepper) ────────────────────────────────────
 const steps = computed(() => {
-  if (isCheering.value) {
-    return [
-      {
-        name: 'event-stands',
-        title: 'ตั้งค่าแสตน',
-        done: stats.value.stands > 0,
-        can: canStands.value,
-        desc:
-          stats.value.stands > 0
-            ? `${stats.value.stands} แสตน · ${stats.value.seats} ที่นั่ง`
-            : 'ยังไม่มีแสตน — กดเพื่อตั้งค่า',
-      },
-      {
-        name: 'event-sections',
-        title: 'สร้างใบเพลง',
-        done: stats.value.sections > 0,
-        can: canSections.value,
-        desc:
-          stats.value.sections > 0
-            ? `${stats.value.sections} ใบเพลง`
-            : 'ยังไม่มีใบเพลง — สร้างและใส่เฟรม/ไทม์ไลน์',
-      },
-      {
-        name: 'event-props',
-        title: 'คลังอุปกรณ์',
-        done: stats.value.props > 0,
-        can: canProps.value,
-        desc: stats.value.props > 0 ? `${stats.value.props} อุปกรณ์` : 'ยังไม่มีอุปกรณ์ — เพิ่มสีถุงมือ/ป้าย',
-      },
-      {
-        name: 'event-actions',
-        title: 'คลังท่าทาง',
-        done: stats.value.actions > 0,
-        can: canActions.value,
-        desc: stats.value.actions > 0 ? `${stats.value.actions} ท่าทาง` : 'ยังไม่มีท่าทาง — เพิ่มท่าก้ม/โบก',
-      },
-    ]
-  }
   return [
     {
       name: 'event-stands',
@@ -164,23 +110,12 @@ async function load() {
   const id = event.value.id
   try {
     stands.value = await standsService.listStands(id)
-    if (event.value.project_mode === 'cheering_stand') {
-      const [sec, pr, ac] = await Promise.all([
-        sectionsService.listSections(id),
-        propsService.listProps(id),
-        actionsService.listActions(id),
-      ])
-      sections.value = sec
-      props.value = pr
-      actions.value = ac
-    } else {
-      const [p, st] = await Promise.all([
-        palettesService.listPalettes(id),
-        stuntsService.listStunts(id),
-      ])
-      palettes.value = p
-      stunts.value = st
-    }
+    const [p, st] = await Promise.all([
+      palettesService.listPalettes(id),
+      stuntsService.listStunts(id),
+    ])
+    palettes.value = p
+    stunts.value = st
   } catch (e) {
     error.value = errorMessage(e)
   } finally {
@@ -198,11 +133,8 @@ const publishing = ref(false)
 async function publish() {
   if (!event?.value) return
   const ok = window.confirm(
-    isCheering.value
-      ? `เผยแพร่ให้ผู้ชมเห็น (${stats.value.sections} ใบเพลง — เฉพาะที่ตั้งสถานะ published)?\n` +
-          'ผู้ชมจะเห็นเวอร์ชันนี้ทันที'
-      : `เผยแพร่ทุกฉาก (${stats.value.stunts} ฉาก) ให้ผู้ชมเห็น และเริ่ม live ที่ฉากแรก?\n` +
-          'ผู้ชมจะเห็นเวอร์ชันนี้ทันที',
+    `เผยแพร่ทุกฉาก (${stats.value.stunts} ฉาก) ให้ผู้ชมเห็น และเริ่ม live ที่ฉากแรก?\n` +
+      'ผู้ชมจะเห็นเวอร์ชันนี้ทันที',
   )
   if (!ok) return
   publishing.value = true
@@ -263,7 +195,7 @@ function go(name: string) {
           @click="publish"
         >
           <template #icon><i class="bi bi-send" aria-hidden="true" /></template>
-          {{ isCheering ? 'เผยแพร่ให้ผู้ชม' : 'เผยแพร่ทุกฉาก' }}
+          เผยแพร่ทุกฉาก
         </AppButton>
       </div>
     </AppCard>
@@ -271,24 +203,12 @@ function go(name: string) {
     <!-- สถิติ (2×2 compact) -->
     <div class="grid grid-cols-2 gap-3">
       <AppCard class="!p-4">
-        <template v-if="isCheering">
-          <div class="text-xl font-bold tabular-nums">{{ formatNumber(stats.sections) }}</div>
-          <div class="mt-0.5 text-caption text-ink-2">ใบเพลง · เผยแพร่แล้ว {{ stats.publishedSections }}</div>
-        </template>
-        <template v-else>
-          <div class="text-xl font-bold tabular-nums">{{ formatNumber(stats.stunts) }}</div>
-          <div class="mt-0.5 text-caption text-ink-2">ฉาก · เผยแพร่แล้ว {{ stats.publishedStunts }}</div>
-        </template>
+        <div class="text-xl font-bold tabular-nums">{{ formatNumber(stats.stunts) }}</div>
+        <div class="mt-0.5 text-caption text-ink-2">ฉาก · เผยแพร่แล้ว {{ stats.publishedStunts }}</div>
       </AppCard>
       <AppCard class="!p-4">
-        <template v-if="isCheering">
-          <div class="text-xl font-bold tabular-nums">{{ formatNumber(stats.props) }}</div>
-          <div class="mt-0.5 text-caption text-ink-2">อุปกรณ์ · {{ stats.actions }} ท่าทาง</div>
-        </template>
-        <template v-else>
-          <div class="text-xl font-bold tabular-nums">{{ formatNumber(stats.colorSets) }}</div>
-          <div class="mt-0.5 text-caption text-ink-2">ชุดสี · {{ stats.colors }} สีรวม</div>
-        </template>
+        <div class="text-xl font-bold tabular-nums">{{ formatNumber(stats.colorSets) }}</div>
+        <div class="mt-0.5 text-caption text-ink-2">ชุดสี · {{ stats.colors }} สีรวม</div>
       </AppCard>
       <AppCard class="!p-4">
         <div class="text-xl font-bold tabular-nums">{{ formatNumber(stats.seats) }}</div>

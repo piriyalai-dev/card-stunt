@@ -9,6 +9,7 @@ import * as eventsService from '@/services/events'
 import { useAuthStore } from '@/stores/auth'
 import { PIRIVOICE_WEB_ORIGIN } from '@/constants/pirivoice'
 import { sendToParent } from '@/services/hostBridge'
+import { setAppChoice } from '@/lib/appChoice'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppDropdown from '@/components/ui/AppDropdown.vue'
 import EventBottomNav from '@/components/EventBottomNav.vue'
@@ -47,30 +48,21 @@ interface EventNavItem {
   label: string
   icon: string
   permission: string | null
-  /** แสดงเฉพาะงานโหมดนี้ (ไม่ระบุ = ทุกโหมด) */
-  mode?: 'cheering_stand' | 'card_stunt'
 }
 
 const NAV_ITEMS: EventNavItem[] = [
   { name: 'event-overview', label: 'ภาพรวม', icon: 'bi-house-door', permission: null },
   { name: 'event-stands', label: 'ตั้งค่าแสตน', icon: 'bi-grid-3x3-gap', permission: 'MANAGE_STANDS' },
-  { name: 'event-palettes', label: 'ชุดสี', icon: 'bi-palette', permission: 'MANAGE_PALETTES', mode: 'card_stunt' },
-  { name: 'event-stunts', label: 'ฉาก', icon: 'bi-easel2', permission: 'MANAGE_STUNTS', mode: 'card_stunt' },
-  { name: 'event-sections', label: 'ใบเพลง', icon: 'bi-music-note-list', permission: 'MANAGE_SECTIONS', mode: 'cheering_stand' },
-  { name: 'event-props', label: 'อุปกรณ์', icon: 'bi-hand-index-thumb', permission: 'MANAGE_PROPS', mode: 'cheering_stand' },
-  { name: 'event-actions', label: 'ท่าทาง', icon: 'bi-person-arms-up', permission: 'MANAGE_ACTIONS', mode: 'cheering_stand' },
-  { name: 'event-analytics', label: 'วิเคราะห์', icon: 'bi-graph-up-arrow', permission: 'VIEW_STUNTS', mode: 'cheering_stand' },
-  { name: 'event-conductor', label: 'คุมแสตน', icon: 'bi-megaphone', permission: 'CONTROL_LIVE', mode: 'cheering_stand' },
-  { name: 'event-live', label: 'คิวสด', icon: 'bi-broadcast', permission: 'CONTROL_LIVE', mode: 'card_stunt' },
+  { name: 'event-palettes', label: 'ชุดสี', icon: 'bi-palette', permission: 'MANAGE_PALETTES' },
+  { name: 'event-stunts', label: 'ฉาก', icon: 'bi-easel2', permission: 'MANAGE_STUNTS' },
+  { name: 'event-live', label: 'คิวสด', icon: 'bi-broadcast', permission: 'CONTROL_LIVE' },
   { name: 'event-exports', label: 'รายชื่อ & ส่งออก', icon: 'bi-file-earmark-arrow-down', permission: 'EXPORT' },
   { name: 'event-settings', label: 'ตั้งค่างาน', icon: 'bi-gear', permission: 'MANAGE_EVENTS' },
 ]
 
 const navItems = computed(() =>
   NAV_ITEMS.filter(
-    (i) =>
-      (!i.permission || authStore.hasPermission(i.permission)) &&
-      (!i.mode || event.value?.project_mode === i.mode),
+    (item) => !item.permission || authStore.hasPermission(item.permission),
   ),
 )
 
@@ -101,6 +93,11 @@ function handleLogout() {
   authStore.logout()
 }
 
+function switchToStand() {
+  setAppChoice('stand', authStore.user?.id)
+  void router.push({ name: 'stand-home' })
+}
+
 function goBackToPirivoice() {
   if (sendToParent({ type: 'PIXEL_EXIT' })) return
   window.location.href = `${PIRIVOICE_WEB_ORIGIN}/app/home`
@@ -120,25 +117,6 @@ const menuItems = computed<DropdownItem[]>(() => {
       to: { name: 'event-exports', params: { eventId: eventId.value } },
     })
   }
-  // 🎬 เมนูแสตนเชียร์ — มือถือเข้าถึงผ่าน ⋮ (bottom nav มีแค่ 5 แท็บหลัก)
-  if (event.value?.project_mode === 'cheering_stand') {
-    const cheeringItems = [
-      { label: 'ใบเพลง', icon: 'bi-music-note-list', name: 'event-sections', permission: 'MANAGE_SECTIONS' },
-      { label: 'อุปกรณ์', icon: 'bi-hand-index-thumb', name: 'event-props', permission: 'MANAGE_PROPS' },
-      { label: 'ท่าทาง', icon: 'bi-person-arms-up', name: 'event-actions', permission: 'MANAGE_ACTIONS' },
-      { label: 'วิเคราะห์', icon: 'bi-graph-up-arrow', name: 'event-analytics', permission: 'VIEW_STUNTS' },
-      { label: 'คุมแสตน', icon: 'bi-megaphone', name: 'event-conductor', permission: 'CONTROL_LIVE' },
-    ]
-    for (const item of cheeringItems) {
-      if (authStore.hasPermission(item.permission)) {
-        items.push({
-          label: item.label,
-          icon: item.icon,
-          to: { name: item.name, params: { eventId: eventId.value } },
-        })
-      }
-    }
-  }
   // 👥 ทางลัดไปหน้าจัดที่นั่งแสตน (หน้านี้อยู่นอก event workspace — เลือกงานข้างในเอง)
   if (authStore.hasPermission('VIEW_ROSTERS')) {
     items.push({
@@ -150,6 +128,7 @@ const menuItems = computed<DropdownItem[]>(() => {
   if (publicPath.value) {
     items.push({ label: 'เปิดหน้าผู้ชม', icon: 'bi-box-arrow-up-right', onClick: openPublic })
   }
+  items.push({ label: 'ไประบบแสตน', icon: 'bi-music-note-beamed', onClick: switchToStand })
   items.push({ label: 'กลับ PIRIvoice', icon: 'bi-arrow-left', onClick: goBackToPirivoice })
   items.push({ label: 'ออกจากระบบ', icon: 'bi-box-arrow-right', danger: true, onClick: handleLogout })
   return items
@@ -222,6 +201,7 @@ const menuItems = computed<DropdownItem[]>(() => {
       <div class="border-t border-line px-5 py-4">
         <div class="text-sm font-semibold">{{ displayName }}</div>
         <div class="text-caption text-ink-2">{{ roleText }}</div>
+        <button type="button" class="mt-2 block text-sm text-ink-2 hover:text-brand" @click="switchToStand">ไประบบแสตน →</button>
         <button type="button" class="mt-2 block text-sm text-ink-2 hover:text-brand" @click="goBackToPirivoice">← กลับ PIRIvoice</button>
         <button type="button" class="mt-2 block text-sm text-ink-2 hover:text-brand" @click="handleLogout">ออกจากระบบ</button>
       </div>
@@ -284,6 +264,6 @@ const menuItems = computed<DropdownItem[]>(() => {
     </div>
 
     <!-- 📱 Bottom nav (มือถือ) — fixed อยู่ล่าง · <main> จองพื้นที่แล้ว -->
-    <EventBottomNav v-if="event" :event-id="event.id" :mode="event.project_mode" />
+    <EventBottomNav v-if="event" :event-id="event.id" />
   </div>
 </template>
