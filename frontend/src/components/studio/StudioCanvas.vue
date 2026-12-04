@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { BRAND } from '@/constants/brand'
 import type { CanvasCellEvent } from '@/components/studio/types'
 import type { Grid, Region } from '@/lib/grid'
@@ -22,6 +22,7 @@ import {
   type GestureAction,
   type GesturePointerInput,
 } from '@/lib/gestures'
+import { LOUPE_SIZE, loupeLayout } from '@/lib/loupe'
 
 /**
  * 🖼 Canvas หลายชั้นของ Pixel Studio
@@ -40,6 +41,8 @@ const props = defineProps<{
   width: number
   height: number
   lookup: ReadonlyMap<number, string>
+  /** id สี → รหัสสี (เช่น A7) สำหรับ loupe */
+  colorCodes?: ReadonlyMap<number, string>
   geometry: Geometry
   labels: LabelStyleSpec
   blocked: ReadonlySet<string>
@@ -65,6 +68,13 @@ const emit = defineEmits<{
   'cell-cancel': []
   /** ตรวจพบปากกาครั้งแรก — parent ใช้ชวนเปิด stylus-only */
   'pen-detected': []
+  /** 2 นิ้วแตะ / 3 นิ้วแตะ */
+  undo: []
+  redo: []
+  /** quick pinch — parent/เด็กเรียก fit เอง */
+  fit: []
+  /** long-press eyedropper ปล่อยนิ้ว — parent เก็บสี */
+  'pick-color': [event: CanvasCellEvent]
   hover: [{ x: number; y: number; inside: boolean } | null]
 }>()
 
@@ -91,6 +101,13 @@ let inertia: { vx: number; vy: number } | null = null
 let inertiaLastTs = 0
 let penEmitted = false
 let modifiers = { altKey: false, shiftKey: false }
+
+// ── loupe ───────────────────────────────────────────────────────
+const loupeVisible = ref(false)
+const loupeStyle = ref<{ left: string; top: string }>({ left: '0px', top: '0px' })
+const loupeLabel = ref('')
+const loupeCanvas = ref<HTMLCanvasElement | null>(null)
+let loupeCell = { x: -1, y: -1, inside: false }
 
 let resizeObserver: ResizeObserver | null = null
 
@@ -206,7 +223,13 @@ function frame(now: number): void {
     overlayDirty = false
   }
 
-  if (fitAnim || inertia || recognizer.currentState === 'pending-stroke') requestRender()
+  const gestureState = recognizer.currentState
+  const needsTick =
+    gestureState === 'pending-stroke' ||
+    gestureState === 'pending-pan' ||
+    gestureState === 'drawing' ||
+    gestureState === 'camera'
+  if (fitAnim || inertia || needsTick) requestRender()
 }
 
 // ── pixel layer (1 px/ช่อง + CSS transform) ─────────────────────
@@ -228,6 +251,7 @@ function rebuildPixelLayer(): void {
   if (!el) return
   renderGridToCanvas(el, props.grid, props.width, props.height, props.lookup)
   applyPixelTransform()
+  if (loupeVisible.value) renderLoupe()
 }
 
 // ── backdrop: checker + reference ───────────────────────────────
@@ -470,6 +494,7 @@ function resize(): void {
   // context ถูก reset หลังเปลี่ยนขนาด — pattern cache ต้องล้าง
   checkerPattern = null
   checkerForCtx = null
+  hideLoupe()
   if (!viewInitialized.value) fit(false)
   else markAllDirty()
   requestRender()
@@ -513,6 +538,86 @@ function cellFromClient(clientX: number, clientY: number): CanvasCellEvent {
 
 function toCell(event: PointerEvent): CanvasCellEvent {
   return cellFromClient(event.clientX, event.clientY)
+}
+
+// ── loupe (long-press eyedropper) ───────────────────────────────
+function hideLoupe(): void {
+  loupeVisible.value = false
+}
+
+function showLoupe(clientX: number, clientY: number): void {
+  const c = canvas.value
+  if (!c) return
+  const rect = c.getBoundingClientRect()
+  const localX = clientX - rect.left
+  const localY = clientY - rect.top
+  const t = transform.value
+  const cell = pointToCell(localX, localY, t, props.width, props.height)
+  const layout = loupeLayout(localX, localY, cssW.value, cssH.value)
+  loupeStyle.value = { left: `${layout.x}px`, top: `${layout.y}px` }
+  loupeCell = { x: cell.col, y: cell.row, inside: cell.inside }
+
+  if (!cell.inside) {
+    loupeLabel.value = 'นอกกรอบ'
+  } else {
+    const value = props.grid[cell.row * props.width + cell.col]
+    loupeLabel.value =
+      value === undefined || value < 0 ? 'ว่าง' : props.colorCodes?.get(value) ?? 'สี'
+  }
+
+  const wasVisible = loupeVisible.value
+  loupeVisible.value = true
+  if (wasVisible) {
+    renderLoupe()
+  } else {
+    // canvas ยังไม่ถูก mount ในรอบแรก — วาดหลัง DOM อัปเดต
+    void nextTick(() => {
+      if (loupeVisible.value) renderLoupe()
+    })
+  }
+}
+
+function renderLoupe(): void {
+  const c = loupeCanvas.value
+  if (!c) return
+  const size = LOUPE_SIZE
+  const dpr = 2
+  if (c.width !== size * dpr || c.height !== size * dpr) {
+    c.width = size * dpr
+    c.height = size * dpr
+  }
+  const ctx = c.getContext('2d')
+  if (!ctx) return
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  ctx.clearRect(0, 0, size, size)
+
+  // checker พื้นหลัง (ช่องว่าง/นอกกรอบ)
+  ctx.fillStyle = '#FFFFFF'
+  ctx.fillRect(0, 0, size, size)
+  ctx.fillStyle = '#F1F2F4'
+  const tile = 8
+  for (let y = 0; y < size; y += tile) {
+    for (let x = 0; x < size; x += tile) {
+      if (((x / tile + y / tile) & 1) === 0) ctx.fillRect(x, y, tile, tile)
+    }
+  }
+
+  const src = pixelCanvas.value
+  if (src && loupeCell.inside) {
+    const step = size / 9
+    ctx.save()
+    ctx.imageSmoothingEnabled = false
+    ctx.translate(size / 2, size / 2)
+    ctx.scale(step, step)
+    ctx.translate(-(loupeCell.x + 0.5), -(loupeCell.y + 0.5))
+    ctx.drawImage(src, 0, 0)
+    ctx.restore()
+
+    // กรอบช่องกลาง
+    ctx.strokeStyle = BRAND
+    ctx.lineWidth = 2
+    ctx.strokeRect(size / 2 - step / 2, size / 2 - step / 2, step, step)
+  }
 }
 
 function processActions(actions: GestureAction[]): void {
@@ -559,6 +664,28 @@ function processActions(actions: GestureAction[]): void {
           penEmitted = true
           emit('pen-detected')
         }
+        break
+      case 'undo':
+        emit('undo')
+        break
+      case 'redo':
+        emit('redo')
+        break
+      case 'fit':
+        fit()
+        break
+      case 'loupe-show':
+        showLoupe(action.x, action.y)
+        break
+      case 'loupe-move':
+        showLoupe(action.x, action.y)
+        break
+      case 'loupe-hide':
+        hideLoupe()
+        break
+      case 'pick-color':
+        emit('pick-color', cellFromClient(action.x, action.y))
+        hideLoupe()
         break
     }
   }
@@ -640,6 +767,7 @@ function cancelAll(): void {
   processActions(recognizer.reset(performance.now()))
   stopInertia()
   cancelFit()
+  hideLoupe()
   hoverCell.value = { x: -1, y: -1, inside: false }
   emit('hover', null)
   overlayDirty = true
@@ -799,6 +927,19 @@ onBeforeUnmount(() => {
       @contextmenu="onContextMenu"
       @wheel="onWheel"
     />
+    <!-- Loupe (long-press eyedropper) -->
+    <div v-if="loupeVisible" class="pointer-events-none absolute z-20" :style="loupeStyle">
+      <div
+        class="relative h-[132px] w-[132px] overflow-hidden rounded-full border-2 border-brand bg-surface shadow-sheet"
+      >
+        <canvas ref="loupeCanvas" class="block h-[132px] w-[132px]" aria-hidden="true" />
+      </div>
+      <div
+        class="absolute inset-x-0 -bottom-1 mx-auto w-max max-w-[132px] truncate rounded-full bg-ink-1/90 px-2 py-0.5 text-center text-[11px] font-bold text-white"
+      >
+        {{ loupeLabel }}
+      </div>
+    </div>
     <div class="pointer-events-none absolute bottom-2 left-2 rounded bg-surface/90 px-2 py-1 text-[11px] text-ink-2">
       {{ Math.round(cellSize * 10) / 10 }} px/ช่อง
       <span v-if="spacePressed || panMode"> · ลากเพื่อเลื่อน</span>

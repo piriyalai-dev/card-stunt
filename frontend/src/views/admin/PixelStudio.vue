@@ -10,6 +10,7 @@ import StudioCanvas from '@/components/studio/StudioCanvas.vue'
 import type { CanvasCellEvent } from '@/components/studio/types'
 import type { DropdownItem } from '@/components/ui/types'
 import { cellToSeat, geometryOf, labelStyleOf, seatLabels } from '@/lib/geometry'
+import { HAPTIC, vibrate } from '@/lib/haptics'
 import { errorMessage, formatDateTime, formatNumber } from '@/lib/format'
 import {
   EMPTY,
@@ -161,6 +162,7 @@ const paletteId = computed(() =>
 const palette = computed(() => palettes.value.find((p) => p.id === paletteId.value) ?? null)
 const colors = computed(() => palette.value?.colors ?? [])
 const lookup = computed(() => lookupFromColors(colors.value))
+const colorCodes = computed(() => new Map(colors.value.map((c) => [c.id, c.code])))
 const canEdit = computed(() => !!palette.value && colors.value.length > 0)
 
 const geometry = computed(() => (stand.value ? geometryOf(stand.value) : null))
@@ -523,24 +525,32 @@ function commitChange(change: GridChange | null) {
   scheduleDraftSave()
 }
 
-function undo() {
-  if (history.undo(currentGrid())) {
-    historyTick.value += 1
-    countsTick.value += 1
-    revision.value += 1
-    dirty.value = true
-    scheduleDraftSave()
-  }
+function undo(): boolean {
+  if (!history.undo(currentGrid())) return false
+  historyTick.value += 1
+  countsTick.value += 1
+  revision.value += 1
+  dirty.value = true
+  scheduleDraftSave()
+  return true
 }
 
-function redo() {
-  if (history.redo(currentGrid())) {
-    historyTick.value += 1
-    countsTick.value += 1
-    revision.value += 1
-    dirty.value = true
-    scheduleDraftSave()
-  }
+function redo(): boolean {
+  if (!history.redo(currentGrid())) return false
+  historyTick.value += 1
+  countsTick.value += 1
+  revision.value += 1
+  dirty.value = true
+  scheduleDraftSave()
+  return true
+}
+
+function onGestureUndo() {
+  if (undo()) vibrate(HAPTIC.undo)
+}
+
+function onGestureRedo() {
+  if (redo()) vibrate(HAPTIC.redo)
 }
 
 // ── pointer tools ───────────────────────────────────────────────
@@ -743,6 +753,16 @@ function pickColor(event: CanvasCellEvent) {
     selectedColorId.value = value
     tool.value = 'brush'
   }
+}
+
+/** long-press eyedropper — เก็บสีโดยไม่สลับเครื่องมือ */
+function onPickColor(event: CanvasCellEvent) {
+  if (!event.inside || gridW.value === 0) return
+  const value = currentGrid()[event.y * gridW.value + event.x]
+  if (value === undefined || value < 0) return
+  if (!colors.value.some((c) => c.id === value)) return
+  selectedColorId.value = value
+  vibrate(HAPTIC.pick)
 }
 
 function onCellDown(event: CanvasCellEvent) {
@@ -1409,6 +1429,7 @@ function onDocPointerDown(event: PointerEvent): void {
             :width="gridW"
             :height="gridH"
             :lookup="lookup"
+            :color-codes="colorCodes"
             :geometry="displayGeometry"
             :labels="labelsSpec"
             :blocked="blocked"
@@ -1427,6 +1448,9 @@ function onDocPointerDown(event: PointerEvent): void {
             @cell-up="onCellUp"
             @cell-cancel="onCellCancel"
             @pen-detected="onPenDetected"
+            @undo="onGestureUndo"
+            @redo="onGestureRedo"
+            @pick-color="onPickColor"
             @hover="hoverCell = $event"
           />
 

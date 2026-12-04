@@ -251,3 +251,148 @@ describe('cancel / reset / mouse', () => {
     expect(pan.pointerMove(mouse(1, 10, 5, 1), 10)).toEqual([{ type: 'pan', dx: 10, dy: 5 }])
   })
 })
+
+describe('tap gestures + hold repeat + quick pinch', () => {
+  function twoFingerDown(r: GestureRecognizer, now = 0): void {
+    r.pointerDown(touch(1, 100, 100), { now })
+    r.pointerDown(touch(2, 140, 100), { now: now + 10 })
+  }
+
+  it('2 นิ้วแตะ → undo ตอนปล่อยนิ้วสุดท้าย', () => {
+    const r = new GestureRecognizer()
+    twoFingerDown(r)
+    expect(r.pointerUp(touch(1, 100, 100), 60)).toEqual([])
+    expect(r.pointerUp(touch(2, 140, 100), 80)).toContainEqual({ type: 'undo' })
+    expect(r.currentState).toBe('idle')
+  })
+
+  it('3 นิ้วแตะ → redo', () => {
+    const r = new GestureRecognizer()
+    r.pointerDown(touch(1, 100, 100), { now: 0 })
+    r.pointerDown(touch(2, 130, 100), { now: 10 })
+    r.pointerDown(touch(3, 160, 100), { now: 20 })
+    r.pointerUp(touch(1, 100, 100), 60)
+    r.pointerUp(touch(2, 130, 100), 70)
+    expect(r.pointerUp(touch(3, 160, 100), 80)).toContainEqual({ type: 'redo' })
+  })
+
+  it('แตะแล้วขยับ → ไม่ undo', () => {
+    const r = new GestureRecognizer()
+    twoFingerDown(r)
+    r.pointerMove(touch(1, 125, 100), 30)
+    r.pointerUp(touch(1, 125, 100), 60)
+    expect(r.pointerUp(touch(2, 140, 100), 80)).not.toContainEqual({ type: 'undo' })
+  })
+
+  it('ถือ 2 นิ้วค้าง → undo ซ้ำทุก 140ms และไม่ undo เพิ่มตอนปล่อย', () => {
+    const r = new GestureRecognizer()
+    twoFingerDown(r)
+    expect(r.tick(459)).toEqual([])
+    expect(r.tick(460)).toEqual([{ type: 'undo' }])
+    expect(r.tick(600)).toEqual([{ type: 'undo' }])
+    expect(r.tick(700)).toEqual([])
+    expect(r.tick(750)).toEqual([{ type: 'undo' }])
+    r.pointerUp(touch(1, 100, 100), 760)
+    expect(r.pointerUp(touch(2, 140, 100), 770)).not.toContainEqual({ type: 'undo' })
+  })
+
+  it('ถือ 3 นิ้วค้าง → redo', () => {
+    const r = new GestureRecognizer()
+    r.pointerDown(touch(1, 100, 100), { now: 0 })
+    r.pointerDown(touch(2, 130, 100), { now: 10 })
+    r.pointerDown(touch(3, 160, 100), { now: 20 })
+    expect(r.tick(470)).toContainEqual({ type: 'redo' })
+  })
+
+  it('จีบนิ้วเร็ว (spread หด) → fit', () => {
+    const r = new GestureRecognizer()
+    twoFingerDown(r)
+    r.pointerMove(touch(1, 125, 100), 100)
+    r.pointerUp(touch(1, 125, 100), 110)
+    expect(r.pointerUp(touch(2, 140, 100), 120)).toContainEqual({ type: 'fit' })
+  })
+
+  it('จีบช้า (>300ms) → ไม่ fit', () => {
+    const r = new GestureRecognizer()
+    twoFingerDown(r)
+    r.pointerMove(touch(1, 125, 100), 200)
+    r.pointerUp(touch(1, 125, 100), 400)
+    const actions = r.pointerUp(touch(2, 140, 100), 420)
+    expect(actions.some((a) => a.type === 'fit')).toBe(false)
+  })
+})
+
+describe('long-press eyedropper + loupe', () => {
+  it('กดค้าง 350ms → rollback stroke + loupe-show, ปล่อย = pick', () => {
+    const r = new GestureRecognizer()
+    r.pointerDown(touch(1, 100, 100), { now: 0 })
+    r.tick(45)
+    expect(r.currentState).toBe('drawing')
+    expect(r.tick(349)).toEqual([])
+    const show = r.tick(350)
+    expect(show).toContainEqual({ type: 'stroke-cancel' })
+    expect(show).toContainEqual({ type: 'loupe-show', x: 100, y: 100 })
+    expect(r.currentState).toBe('eyedropper')
+
+    expect(r.pointerMove(touch(1, 102, 101), 400)).toContainEqual({
+      type: 'loupe-move',
+      x: 102,
+      y: 101,
+    })
+    const up = r.pointerUp(touch(1, 102, 101), 450)
+    expect(up).toContainEqual({ type: 'pick-color', x: 102, y: 101 })
+    expect(up).toContainEqual({ type: 'loupe-hide' })
+    expect(r.currentState).toBe('idle')
+  })
+
+  it('ขยับเกิน 8px ก่อน 350ms → ไม่เป็น eyedropper', () => {
+    const r = new GestureRecognizer()
+    r.pointerDown(touch(1, 100, 100), { now: 0 })
+    r.tick(45)
+    r.pointerMove(touch(1, 120, 100), 200)
+    expect(r.tick(400).some((a) => a.type === 'loupe-show')).toBe(false)
+    expect(r.currentState).toBe('drawing')
+  })
+
+  it('stylus-only: นิ้วถือค้าง → eyedropper (ไม่มี stroke ให้ rollback)', () => {
+    const r = new GestureRecognizer()
+    r.pointerDown(touch(1, 100, 100), { now: 0, stylusOnly: true })
+    const actions = r.tick(350)
+    expect(actions).toEqual([{ type: 'loupe-show', x: 100, y: 100 }])
+    expect(r.currentState).toBe('eyedropper')
+  })
+
+  it('ปากกาถือค้าง → eyedropper และปล่อยเก็บสี', () => {
+    const r = new GestureRecognizer()
+    r.pointerDown(pen(1, 50, 60), { now: 0 })
+    const show = r.tick(350)
+    expect(show).toContainEqual({ type: 'stroke-cancel' })
+    expect(show).toContainEqual({ type: 'loupe-show', x: 50, y: 60 })
+    expect(r.pointerUp(pen(1, 50, 60), 400)).toContainEqual({ type: 'pick-color', x: 50, y: 60 })
+  })
+
+  it('mouse ไม่ long-press', () => {
+    const r = new GestureRecognizer()
+    r.pointerDown(mouse(1, 0, 0), { now: 0 })
+    expect(r.tick(400).some((a) => a.type === 'loupe-show')).toBe(false)
+  })
+
+  it('นิ้วที่ 2 ระหว่าง loupe → ยกเลิกไม่ pick', () => {
+    const r = new GestureRecognizer()
+    r.pointerDown(touch(1, 100, 100), { now: 0, stylusOnly: true })
+    r.tick(350)
+    const actions = r.pointerDown(touch(2, 150, 100), { now: 400 })
+    expect(actions).toContainEqual({ type: 'loupe-hide' })
+    expect(actions.some((a) => a.type === 'pick-color')).toBe(false)
+    expect(r.currentState).toBe('camera')
+  })
+
+  it('pointercancel ระหว่าง loupe → hide ไม่ pick', () => {
+    const r = new GestureRecognizer()
+    r.pointerDown(touch(1, 100, 100), { now: 0, stylusOnly: true })
+    r.tick(350)
+    const actions = r.pointerCancel(touch(1, 100, 100), 400)
+    expect(actions).toEqual([{ type: 'loupe-hide' }])
+    expect(r.currentState).toBe('idle')
+  })
+})

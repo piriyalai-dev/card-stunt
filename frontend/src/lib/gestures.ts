@@ -18,6 +18,7 @@ export type GestureState =
   | 'pending-pan'
   | 'panning'
   | 'camera'
+  | 'eyedropper'
 
 export interface GesturePointerInput {
   id: number
@@ -52,6 +53,13 @@ export type GestureAction =
   | { type: 'pinch'; prev: PinchBaseline; next: PinchBaseline }
   | { type: 'inertia-start'; vx: number; vy: number }
   | { type: 'pen-detected' }
+  | { type: 'undo' }
+  | { type: 'redo' }
+  | { type: 'fit' }
+  | { type: 'loupe-show'; x: number; y: number }
+  | { type: 'loupe-move'; x: number; y: number }
+  | { type: 'loupe-hide' }
+  | { type: 'pick-color'; x: number; y: number }
 
 export interface GestureConfig {
   strokeStartDelayTouchMs: number
@@ -66,6 +74,15 @@ export interface GestureConfig {
   inertiaStartPxPerMs: number
   inertiaMaxPxPerMs: number
   inertiaRecentMs: number
+  tapMaxMs: number
+  tapMaxMovePx: number
+  holdRepeatMs: number
+  holdRepeatIntervalMs: number
+  longPressMs: number
+  longPressMovePx: number
+  quickFitMaxMs: number
+  quickFitSpreadRatio: number
+  quickFitCentroidPx: number
 }
 
 export const GESTURE_DEFAULTS: GestureConfig = {
@@ -81,6 +98,15 @@ export const GESTURE_DEFAULTS: GestureConfig = {
   inertiaStartPxPerMs: 0.12,
   inertiaMaxPxPerMs: 4,
   inertiaRecentMs: 80,
+  tapMaxMs: 250,
+  tapMaxMovePx: 12,
+  holdRepeatMs: 450,
+  holdRepeatIntervalMs: 140,
+  longPressMs: 350,
+  longPressMovePx: 8,
+  quickFitMaxMs: 300,
+  quickFitSpreadRatio: 0.65,
+  quickFitCentroidPx: 24,
 }
 
 export interface PointerDownOptions {
@@ -123,6 +149,19 @@ export class GestureRecognizer {
   private pinchPrev: PinchBaseline | null = null
   private pinchStart: PinchBaseline | null = null
   private pinchMoved = false
+
+  // camera tap / hold / quick-pinch fit
+  private cameraStartedAt = 0
+  private cameraMaxTouches = 0
+  private cameraMoved = false
+  private cameraMaxMove = 0
+  private cameraStartBase: PinchBaseline | null = null
+  private cameraLastBase: PinchBaseline | null = null
+  private holdBaseAt = 0
+  private holdRepeated = false
+  private lastHoldAt = 0
+
+  private eyedropperPointerId: number | null = null
 
   private vx = 0
   private vy = 0
@@ -186,12 +225,16 @@ export class GestureRecognizer {
     }
 
     if (kind === 'touch') {
-      if (this.touchCount() >= 2) {
-        this.enterCamera(now, actions)
+      const touches = this.touchCount()
+      if (this.state === 'camera') {
+        // นิ้วที่ 3+ ระหว่าง camera — rebase โดยไม่รีเซ็ต tap classification
+        this.cameraMaxTouches = Math.max(this.cameraMaxTouches, touches)
+        this.resetHold(now)
+        this.rebaseCamera(now)
         return actions
       }
-      if (this.state === 'camera') {
-        this.rebaseCamera(now)
+      if (touches >= 2 || this.state === 'eyedropper') {
+        this.enterCamera(now, actions)
         return actions
       }
       if (this.state !== 'idle') {
@@ -230,6 +273,9 @@ export class GestureRecognizer {
     p.y = input.clientY
     p.samples += 1
     p.maxDisp = Math.max(p.maxDisp, distance(p.startX, p.startY, p.x, p.y))
+    if (this.state === 'camera' && p.kind === 'touch') {
+      this.cameraMaxMove = Math.max(this.cameraMaxMove, p.maxDisp)
+    }
     const actions: GestureAction[] = []
 
     switch (this.state) {
@@ -278,6 +324,12 @@ export class GestureRecognizer {
         this.handleCameraMove(now, actions)
         break
 
+      case 'eyedropper':
+        if (p.id === this.eyedropperPointerId) {
+          actions.push({ type: 'loupe-move', x: p.x, y: p.y })
+        }
+        break
+
       default:
         break
     }
@@ -321,10 +373,19 @@ export class GestureRecognizer {
 
       case 'camera':
         if (this.touchCount() === 0) {
-          this.maybeInertia(now, actions)
+          this.finishCamera(now, actions)
           this.resetToIdle()
         } else {
+          this.resetHold(now)
           this.rebaseCamera(now)
+        }
+        break
+
+      case 'eyedropper':
+        if (p.id === this.eyedropperPointerId) {
+          actions.push({ type: 'pick-color', x: p.x, y: p.y })
+          actions.push({ type: 'loupe-hide' })
+          this.resetToIdle()
         }
         break
 
@@ -344,12 +405,20 @@ export class GestureRecognizer {
 
   tick(now: number): GestureAction[] {
     const actions: GestureAction[] = []
-    if (this.state === 'pending-stroke' && this.pendingPointerId !== null) {
-      const p = this.pointers.get(this.pendingPointerId)
-      if (p && now - p.startedAt >= this.config.strokeStartDelayTouchMs) {
-        this.beginStroke(p, now, actions, p.x, p.y)
+
+    // กดค้าง 350ms นิ่งๆ → ดูดสี + loupe (ยกเลิกจุดที่เผลอวาดถ้ามี)
+    if (!this.tryEnterEyedropper(now, actions)) {
+      if (this.state === 'pending-stroke' && this.pendingPointerId !== null) {
+        const p = this.pointers.get(this.pendingPointerId)
+        if (p && now - p.startedAt >= this.config.strokeStartDelayTouchMs) {
+          this.beginStroke(p, now, actions, p.x, p.y)
+        }
       }
     }
+
+    // 2 นิ้วถือค้าง = undo รัว, 3 นิ้ว = redo รัว
+    this.tickHold(now, actions)
+
     return actions
   }
 
@@ -413,6 +482,10 @@ export class GestureRecognizer {
   }
 
   private enterCamera(now: number, actions: GestureAction[]): void {
+    if (this.state === 'eyedropper') {
+      actions.push({ type: 'loupe-hide' })
+      this.eyedropperPointerId = null
+    }
     if (this.state === 'drawing' && this.drawPointerId !== null) {
       const p = this.pointers.get(this.drawPointerId)
       if (p) {
@@ -433,9 +506,17 @@ export class GestureRecognizer {
     this.drawPointerId = null
     this.pendingPointerId = null
     this.panPointerId = null
+    this.eyedropperPointerId = null
     this.lastPanX = 0
     this.lastPanY = 0
+    this.cameraStartedAt = now
+    this.cameraMaxTouches = this.touchCount()
+    this.cameraMoved = false
+    this.cameraMaxMove = 0
+    this.resetHold(now)
     this.rebaseCamera(now)
+    this.cameraStartBase = this.pinchStart
+    this.cameraLastBase = this.pinchStart
   }
 
   private rebaseCamera(now: number): void {
@@ -450,6 +531,7 @@ export class GestureRecognizer {
     this.pinchPrev = base
     this.pinchStart = base
     this.pinchMoved = false
+    if (touches.length >= 2) this.cameraLastBase = base
     if (touches.length === 1) {
       this.lastPanX = touches[0]!.x
       this.lastPanY = touches[0]!.y
@@ -465,6 +547,7 @@ export class GestureRecognizer {
 
     if (touches.length === 1) {
       const p = touches[0]!
+      this.cameraMoved = true
       actions.push({ type: 'pan', dx: p.x - this.lastPanX, dy: p.y - this.lastPanY })
       this.lastPanX = p.x
       this.lastPanY = p.y
@@ -473,6 +556,7 @@ export class GestureRecognizer {
     }
 
     const next = pinchBaseline(touches.map((p) => ({ x: p.x, y: p.y })))
+    this.cameraLastBase = next
     if (!this.pinchMoved && this.pinchStart) {
       const moved =
         distance(this.pinchStart.anchorX, this.pinchStart.anchorY, next.anchorX, next.anchorY) >
@@ -482,6 +566,7 @@ export class GestureRecognizer {
     }
     if (!this.pinchMoved) return
 
+    this.cameraMoved = true
     const prev = this.pinchPrev ?? next
     actions.push({ type: 'pinch', prev, next })
     this.pinchPrev = next
@@ -494,6 +579,94 @@ export class GestureRecognizer {
     if (speed < this.config.inertiaStartPxPerMs) return
     const scale = Math.min(1, this.config.inertiaMaxPxPerMs / speed)
     actions.push({ type: 'inertia-start', vx: this.vx * scale, vy: this.vy * scale })
+  }
+
+  /** จบ camera: แยก 2 นิ้วแตะ = undo, 3 นิ้ว = redo, จีบเร็ว = fit, ไม่งั้น inertia */
+  private finishCamera(now: number, actions: GestureAction[]): void {
+    const duration = now - this.cameraStartedAt
+    const start = this.cameraStartBase
+    const last = this.cameraLastBase
+    // ใช้การขยับของนิ้วแต่ละนิ้ว (ไม่ขึ้นกับ centroid ที่เปลี่ยนตอนนิ้วหลุด)
+    const tapLike =
+      !this.holdRepeated &&
+      duration <= this.config.tapMaxMs &&
+      this.cameraMaxMove <= this.config.tapMaxMovePx
+
+    if (tapLike && this.cameraMaxTouches === 2) {
+      actions.push({ type: 'undo' })
+      return
+    }
+    if (tapLike && this.cameraMaxTouches === 3) {
+      actions.push({ type: 'redo' })
+      return
+    }
+
+    if (
+      this.cameraMaxTouches === 2 &&
+      this.cameraMoved &&
+      duration <= this.config.quickFitMaxMs &&
+      start &&
+      last &&
+      last.spread / Math.max(start.spread, 1e-6) <= this.config.quickFitSpreadRatio &&
+      distance(start.anchorX, start.anchorY, last.anchorX, last.anchorY) <=
+        this.config.quickFitCentroidPx
+    ) {
+      actions.push({ type: 'fit' })
+      return
+    }
+
+    this.maybeInertia(now, actions)
+  }
+
+  private tryEnterEyedropper(now: number, actions: GestureAction[]): boolean {
+    if (
+      this.state !== 'pending-stroke' &&
+      this.state !== 'pending-pan' &&
+      this.state !== 'drawing'
+    ) {
+      return false
+    }
+    const id = this.state === 'drawing' ? this.drawPointerId : this.pendingPointerId
+    if (id === null) return false
+    const p = this.pointers.get(id)
+    if (!p || p.kind === 'mouse') return false
+    if (now - p.startedAt < this.config.longPressMs) return false
+    if (p.maxDisp > this.config.longPressMovePx) return false
+
+    if (this.state === 'drawing') actions.push({ type: 'stroke-cancel' })
+    this.state = 'eyedropper'
+    this.eyedropperPointerId = p.id
+    this.drawPointerId = null
+    this.pendingPointerId = null
+    this.panPointerId = null
+    actions.push({ type: 'loupe-show', x: p.x, y: p.y })
+    this.resetVelocity(p.x, p.y, now)
+    return true
+  }
+
+  private tickHold(now: number, actions: GestureAction[]): void {
+    if (this.state !== 'camera' || this.cameraMoved) return
+    // ใช้จำนวนนิ้วที่ยังลงอยู่ — ถ้านิ้วหลุด เหลือนิ้วเดียว = หยุด repeat
+    const count = this.touchCount()
+    if (count !== 2 && count !== 3) return
+    if (now - this.holdBaseAt < this.config.holdRepeatMs) return
+
+    if (!this.holdRepeated) {
+      actions.push({ type: count === 2 ? 'undo' : 'redo' })
+      this.holdRepeated = true
+      this.lastHoldAt = now
+      return
+    }
+    if (now - this.lastHoldAt >= this.config.holdRepeatIntervalMs) {
+      actions.push({ type: count === 2 ? 'undo' : 'redo' })
+      this.lastHoldAt = now
+    }
+  }
+
+  private resetHold(now: number): void {
+    this.holdBaseAt = now
+    this.holdRepeated = false
+    this.lastHoldAt = 0
   }
 
   private trackVelocity(x: number, y: number, now: number): void {
@@ -547,6 +720,11 @@ export class GestureRecognizer {
       this.resetToIdle()
       return
     }
+    if (this.state === 'eyedropper' && id === this.eyedropperPointerId) {
+      actions.push({ type: 'loupe-hide' })
+      this.resetToIdle()
+      return
+    }
     if (this.state === 'camera') {
       if (this.touchCount() === 0) this.resetToIdle()
       else this.rebaseCamera(now)
@@ -558,9 +736,16 @@ export class GestureRecognizer {
     this.pendingPointerId = null
     this.drawPointerId = null
     this.panPointerId = null
+    this.eyedropperPointerId = null
     this.pinchPrev = null
     this.pinchStart = null
     this.pinchMoved = false
+    this.cameraStartBase = null
+    this.cameraLastBase = null
+    this.cameraMoved = false
+    this.cameraMaxMove = 0
+    this.cameraMaxTouches = 0
+    this.holdRepeated = false
   }
 
   private touchPointers(): GesturePointer[] {
