@@ -8,6 +8,7 @@ class ExportCreate(BaseModel):
     format: str = Field(..., pattern="^(pdf|csv|zip|sheet)$")
     scope: Literal["event", "stand"] = "event"
     stand_id: Optional[int] = None
+    viewer_origin: Optional[str] = Field(None, max_length=300)
 
 
 class ExportOut(BaseModel):

@@ -11,7 +11,8 @@ export async function createExport(
   eventId: number,
   body: { format: ExportFormat; stand_id?: number | null; scope?: 'event' | 'stand' },
 ): Promise<ExportJob> {
-  return (await api.post(`${BASE}/events/${eventId}/exports`, body)) as unknown as ExportJob
+  const payload = body.format === 'pdf' ? { ...body, viewer_origin: window.location.origin } : body
+  return (await api.post(`${BASE}/events/${eventId}/exports`, payload)) as unknown as ExportJob
 }
 
 export async function getExport(jobId: number): Promise<ExportJob> {

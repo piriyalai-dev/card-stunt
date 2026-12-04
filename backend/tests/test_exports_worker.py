@@ -8,7 +8,7 @@ import zipfile
 import pytest
 
 from core.config import settings
-from services import exports_service, export_sheet
+from services import export_builders, exports_service, export_sheet
 
 AUTH = lambda token: {"Authorization": f"Bearer {token}"}  # noqa: E731
 
@@ -26,7 +26,7 @@ def _prepare_published(client, admin, event_row, stand_row, palette_row):
 
     stunt = client.post(
         f"/api/v1/events/{event_row['id']}/stunts",
-        json={"code": "S1", "title": "เปิดตัว", "stand_id": stand_row["id"], "side": "A"},
+        json={"code": "S1", "title": "เปิดตัว", "stand_id": stand_row["id"], "side": "A", "is_main": True},
         headers=headers,
     ).json()
     cells = stand_row["rows"] * stand_row["sub_rows"] * stand_row["cols"] * stand_row["sub_cols"]
@@ -51,10 +51,10 @@ def _prepare_published(client, admin, event_row, stand_row, palette_row):
     return stunt
 
 
-async def _run(client, admin, db_pool, event_row, fmt: str) -> tuple[int, bytes]:
+async def _run(client, admin, db_pool, event_row, fmt: str, **options) -> tuple[int, bytes]:
     job = client.post(
         f"/api/v1/events/{event_row['id']}/exports",
-        json={"format": fmt}, headers=AUTH(admin["token"]),
+        json={"format": fmt, **options}, headers=AUTH(admin["token"]),
     ).json()
     await exports_service.run_export(db_pool, job["id"])
 
@@ -68,11 +68,43 @@ async def _run(client, admin, db_pool, event_row, fmt: str) -> tuple[int, bytes]
 
 
 @pytest.mark.asyncio
-async def test_pdf_export_generates_valid_file(client, admin, db_pool, event_row, stand_row, palette_row):
-    _prepare_published(client, admin, event_row, stand_row, palette_row)
-    _, content = await _run(client, admin, db_pool, event_row, "pdf")
+async def test_pdf_export_prints_one_page_per_seat_with_main_cues_and_viewer_qr(
+    client, admin, db_pool, event_row, palette_row, monkeypatch,
+):
+    headers = AUTH(admin["token"])
+    base = f"/api/v1/events/{event_row['id']}"
+    stand = client.post(
+        f"{base}/stands",
+        json={"name": "โซนกลาง", "rows": 1, "cols": 3, "blocked_seats": [{"r": 0, "c": 1}]},
+        headers=headers,
+    )
+    assert stand.status_code == 200, stand.text
+    _prepare_published(client, admin, event_row, stand.json(), palette_row)
+    extra = client.post(
+        f"{base}/stunts",
+        json={"code": "X1", "title": "ฉากเสริม", "stand_id": stand.json()["id"]},
+        headers=headers,
+    )
+    assert extra.status_code == 200, extra.text
+    await db_pool.execute("UPDATE stunts SET status = 'published' WHERE id = $1", extra.json()["id"])
+
+    original = export_builders.build_pdf
+    expected_origin = "https://audience.example.test"
+    expected_url = f"{expected_origin}/e/{event_row['slug']}"
+    monkeypatch.setattr(settings, "PUBLIC_WEB_ORIGIN", "https://fallback.example.test")
+
+    def check_inputs(event, records, palettes, watermark, *, viewer_url):
+        assert viewer_url == expected_url
+        assert [rec["seat_label"] for rec in records] == ["1", "3"]
+        assert [rec["student_name"] for rec in records] == ["นาย ตัวอย่าง", None]
+        assert [[cue["code"] for cue in rec["cues"]] for rec in records] == [["S1"], ["S1"]]
+        return original(event, records, palettes, watermark, viewer_url=viewer_url)
+
+    monkeypatch.setattr(export_builders, "build_pdf", check_inputs)
+    job_id, content = await _run(client, admin, db_pool, event_row, "pdf", viewer_origin=expected_origin)
     assert content[:4] == b"%PDF"
-    assert len(content) > 10_000  # การ์ด 2 ใบขึ้นไป พร้อมภาพ
+    assert content.count(b"/Type /Page\n") == 2
+    assert await db_pool.fetchval("SELECT viewer_origin FROM export_jobs WHERE id = $1", job_id) == expected_origin
 
 
 @pytest.mark.asyncio

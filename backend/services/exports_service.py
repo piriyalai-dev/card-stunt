@@ -10,6 +10,7 @@ import shutil
 import time
 import uuid
 from datetime import datetime
+from urllib.parse import urlsplit
 
 import asyncpg
 
@@ -25,7 +26,7 @@ logger = logging.getLogger("EXPORTS")
 
 EXPORT_COLS = (
     "id, event_id, stand_id, format, scope, status, file_path, error,"
-    " requested_by, created_at, completed_at"
+    " requested_by, created_at, completed_at, viewer_origin"
 )
 
 _MEDIA_TYPES = {
@@ -35,6 +36,24 @@ _MEDIA_TYPES = {
     "sheet": "application/pdf",
 }
 _EXTENSIONS = {"pdf": "pdf", "csv": "csv", "zip": "zip", "sheet": "pdf"}
+
+
+def _viewer_origin(value: str | None) -> str | None:
+    if not value:
+        return None
+    value = value.strip().removesuffix("/")
+    if any(char.isspace() or ord(char) < 32 or char in "\\?#" for char in value):
+        return None
+    try:
+        url = urlsplit(value)
+        # อ่าน port เพื่อให้ urlsplit ตรวจช่วงและรูปแบบของเลข port ด้วย
+        port = url.port
+        if url.scheme in {"https", "http"} and url.hostname and not (url.path or url.username is not None):
+            if port != 0:
+                return f"{url.scheme}://{url.netloc}"
+    except ValueError:
+        pass
+    return None
 
 
 # ── create / list / retry ───────────────────────────────────────────
@@ -57,10 +76,17 @@ async def create_export(pool: asyncpg.Pool, actor_id: int, event_id: int, data: 
                 )
                 if not sok:
                     raise ValidationError("stand ไม่อยู่ใน event นี้")
+            viewer_origin = None
+            if data["format"] == "pdf":
+                viewer_origin = _viewer_origin(data.get("viewer_origin"))
+                if data.get("viewer_origin") is not None and viewer_origin is None:
+                    raise ValidationError("โดเมนของลิงก์แจกผู้ชมต้องเป็น HTTP หรือ HTTPS")
+                if viewer_origin is None:
+                    viewer_origin = _viewer_origin(settings.PUBLIC_WEB_ORIGIN)
             jid = await conn.fetchval(
-                "INSERT INTO export_jobs (event_id, stand_id, format, scope, requested_by)"
-                " VALUES ($1,$2,$3,$4,$5) RETURNING id",
-                event_id, data.get("stand_id"), data["format"], data.get("scope", "event"), actor_id,
+                "INSERT INTO export_jobs (event_id, stand_id, format, scope, requested_by, viewer_origin)"
+                " VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
+                event_id, data.get("stand_id"), data["format"], data.get("scope", "event"), actor_id, viewer_origin,
             )
             await AuditLogger("exports").log(
                 conn, "CREATE_EXPORT", str(actor_id), "web",
@@ -281,21 +307,25 @@ async def _render(job: dict, data: dict) -> tuple[bytes, str]:
         stamp = datetime.now().strftime("%d/%m/%Y %H:%M")
         watermark = f"{event.get('requester') or 'Pixel Stand'} · {stamp}"
 
-    records = export_builders.seat_records(event, stands, palettes, stunts, rosters)
-
     if job["format"] == "pdf":
+        main_stunts = [stunt for stunt in stunts if stunt["is_main"]]
+        records = export_builders.seat_records(event, stands, palettes, main_stunts, rosters)
         if len(records) > settings.EXPORT_MAX_SEATS_PDF:
             raise ValidationError(
                 f"ที่นั่ง {len(records)} เกินเพดาน PDF {settings.EXPORT_MAX_SEATS_PDF}"
                 " — เลือก export เฉพาะ stand"
             )
-        return export_builders.build_pdf(event, records, palettes, watermark), "pdf"
+        origin = job.get("viewer_origin") or _viewer_origin(settings.PUBLIC_WEB_ORIGIN)
+        viewer_url = f"{origin}/e/{event['slug']}" if origin else None
+        return export_builders.build_pdf(event, records, palettes, watermark, viewer_url=viewer_url), "pdf"
+    if job["format"] == "sheet":
+        return await export_sheet.build_sheet(event, stands, palettes, stunts, watermark), "pdf"
+
+    records = export_builders.seat_records(event, stands, palettes, stunts, rosters)
     if job["format"] == "csv":
         return export_builders.build_csv(records, palettes), "csv"
     if job["format"] == "zip":
         return export_builders.build_zip(event, stands, palettes, stunts, records, watermark), "zip"
-    if job["format"] == "sheet":
-        return await export_sheet.build_sheet(event, stands, palettes, stunts, watermark), "pdf"
     raise ValidationError(f"ไม่รู้จัก format: {job['format']}")
 
 
