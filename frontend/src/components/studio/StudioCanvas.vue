@@ -4,15 +4,27 @@ import { BRAND } from '@/constants/brand'
 import type { CanvasCellEvent } from '@/components/studio/types'
 import type { Grid, Region } from '@/lib/grid'
 import { seatLabels, type Geometry, type LabelStyleSpec } from '@/lib/geometry'
-import { createGridCanvas, drawBlockedSeats, drawGeometryOverlay, pointToCell } from '@/lib/renderer'
+import { drawBlockedSeats, drawGeometryOverlay, renderGridToCanvas } from '@/lib/renderer'
+import {
+  fitCamera,
+  interpolateCamera,
+  originOf,
+  pointToCell,
+  zoomAt,
+  type Camera,
+  type Viewport,
+} from '@/lib/camera'
 
 /**
  * 🖼 Canvas หลายชั้นของ Pixel Studio
  *
- * ชั้นล่าง → บน: พื้นตารางหมากรุก / ภาพอ้างอิง / พิกเซลสี / กริด+ที่นั่ง / ช่องบล็อก / preview / hover
+ * ชั้นล่าง → บน:
+ *  1. backdrop — พื้นตารางหมากรุก + ภาพอ้างอิง (viewport canvas, DPR)
+ *  2. pixel    — พิกเซล 1 px/ช่อง (bitmap สร้างใหม่เฉพาะ revision) แล้ว CSS transform ขยาย
+ *  3. overlay  — กริด/ที่นั่ง/preview/selection/hover (viewport canvas, DPR) รับ pointer
  *
- * ⚡ ภาพพิกเซลสร้างเป็น `ImageData` 1 px ต่อช่อง **ครั้งเดียวต่อ revision** แล้ว `drawImage`
- *   ขยายด้วย nearest-neighbor — 100,000 ช่อง (250×400) ยังลื่น
+ * ⚡ pan/zoom ระหว่างทางขยับแค่ CSS transform ของ pixel layer — **ไม่ rebuild ImageData**
+ *    ทุก pointer event ถูก coalesce ด้วย requestAnimationFrame
  */
 const props = defineProps<{
   grid: Grid
@@ -42,8 +54,13 @@ const emit = defineEmits<{
   hover: [{ x: number; y: number; inside: boolean } | null]
 }>()
 
+const FIT_DURATION_MS = 240
+
 const wrap = ref<HTMLDivElement | null>(null)
+/** overlay canvas — ตัวรับ pointer/wheel */
 const canvas = ref<HTMLCanvasElement | null>(null)
+const backdropCanvas = ref<HTMLCanvasElement | null>(null)
+const pixelCanvas = ref<HTMLCanvasElement | null>(null)
 
 const cssW = ref(1)
 const cssH = ref(1)
@@ -59,17 +76,119 @@ const painting = ref(false)
 
 let lastPointer = { x: 0, y: 0 }
 let resizeObserver: ResizeObserver | null = null
-let gridCanvas: HTMLCanvasElement | null = null
-let gridCanvasRev = -1
-let gridCanvasLookup: ReadonlyMap<number, string> | null = null
 
-const transform = computed(() => ({
-  originX: (cssW.value - props.width * cellSize.value) / 2 + panX.value,
-  originY: (cssH.value - props.height * cellSize.value) / 2 + panY.value,
+// ── dirty flags + rAF (แยก raster ออกจาก camera) ───────────────
+let rafId: number | null = null
+let rasterDirty = true
+let backdropDirty = true
+let overlayDirty = true
+let cameraDirty = true
+let fitAnim: { from: Camera; to: Camera; startedAt: number } | null = null
+
+const viewport = computed<Viewport>(() => ({ width: cssW.value, height: cssH.value }))
+const camera = computed<Camera>(() => ({
   cellSize: cellSize.value,
+  panX: panX.value,
+  panY: panY.value,
 }))
 
-// ── พื้นหลังหมากรุกสำหรับช่องว่าง ───────────────────────────────
+const transform = computed(() => {
+  const origin = originOf(camera.value, viewport.value, props.width, props.height)
+  return { originX: origin.x, originY: origin.y, cellSize: cellSize.value }
+})
+
+function requestRender(): void {
+  if (rafId !== null) return
+  rafId = requestAnimationFrame(frame)
+}
+
+function markAllDirty(): void {
+  rasterDirty = true
+  backdropDirty = true
+  overlayDirty = true
+  cameraDirty = true
+}
+
+function cancelFit(): void {
+  fitAnim = null
+}
+
+function applyCameraState(next: Camera): void {
+  cellSize.value = next.cellSize
+  panX.value = next.panX
+  panY.value = next.panY
+  cameraDirty = true
+}
+
+function frame(now: number): void {
+  rafId = null
+
+  if (fitAnim) {
+    const progress = (now - fitAnim.startedAt) / FIT_DURATION_MS
+    if (progress >= 1) {
+      applyCameraState(fitAnim.to)
+      fitAnim = null
+    } else {
+      applyCameraState(
+        interpolateCamera(
+          fitAnim.from,
+          fitAnim.to,
+          progress,
+          viewport.value,
+          props.width,
+          props.height,
+        ),
+      )
+    }
+  }
+
+  if (cameraDirty) {
+    applyPixelTransform()
+    backdropDirty = true
+    overlayDirty = true
+    cameraDirty = false
+  }
+
+  if (rasterDirty) {
+    rebuildPixelLayer()
+    rasterDirty = false
+  }
+
+  if (backdropDirty) {
+    drawBackdrop()
+    backdropDirty = false
+  }
+
+  if (overlayDirty) {
+    drawOverlay()
+    overlayDirty = false
+  }
+
+  if (fitAnim) requestRender()
+}
+
+// ── pixel layer (1 px/ช่อง + CSS transform) ─────────────────────
+function applyPixelTransform(): void {
+  const el = pixelCanvas.value
+  if (!el) return
+  const t = transform.value
+  el.style.width = `${Math.max(0, props.width)}px`
+  el.style.height = `${Math.max(0, props.height)}px`
+  el.style.transform = `translate3d(${t.originX}px, ${t.originY}px, 0) scale(${t.cellSize})`
+  // filter ถูก scale ตาม transform ⇒ แปลง blur ให้ได้ผลลัพธ์ระดับ viewport เท่าเดิม
+  el.style.filter = props.distanceMode
+    ? `blur(${Math.max(0.18, 0.6 / Math.max(t.cellSize, 0.01))}px)`
+    : ''
+}
+
+function rebuildPixelLayer(): void {
+  const el = pixelCanvas.value
+  if (!el) return
+  renderGridToCanvas(el, props.grid, props.width, props.height, props.lookup)
+  applyPixelTransform()
+}
+
+// ── backdrop: checker + reference ───────────────────────────────
 let checkerPattern: CanvasPattern | null = null
 let checkerForCtx: CanvasRenderingContext2D | null = null
 
@@ -90,38 +209,41 @@ function getChecker(ctx: CanvasRenderingContext2D): CanvasPattern | null {
   return checkerPattern
 }
 
-function fit() {
-  if (props.width <= 0 || props.height <= 0) return
-  const scale = Math.min(
-    (cssW.value * 0.88) / props.width,
-    (cssH.value * 0.88) / props.height,
-  )
-  cellSize.value = Math.min(40, Math.max(1, scale))
-  panX.value = 0
-  panY.value = 0
-  userAdjusted.value = false
-  viewInitialized.value = true
-  draw()
-}
-
-function resize() {
-  const el = wrap.value
-  const c = canvas.value
-  if (!el || !c) return
-  const rect = el.getBoundingClientRect()
-  if (rect.width < 2 || rect.height < 2) return
-  cssW.value = rect.width
-  cssH.value = rect.height
+function drawBackdrop(): void {
+  const c = backdropCanvas.value
+  if (!c) return
+  const ctx = c.getContext('2d')
+  if (!ctx) return
   const dpr = window.devicePixelRatio || 1
-  c.width = Math.round(rect.width * dpr)
-  c.height = Math.round(rect.height * dpr)
-  c.style.width = `${rect.width}px`
-  c.style.height = `${rect.height}px`
-  if (!viewInitialized.value) fit()
-  else draw()
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  ctx.clearRect(0, 0, cssW.value, cssH.value)
+  if (props.width <= 0 || props.height <= 0) return
+
+  const t = transform.value
+  const gw = props.width * t.cellSize
+  const gh = props.height * t.cellSize
+
+  const checker = getChecker(ctx)
+  if (checker) {
+    ctx.fillStyle = checker
+    ctx.fillRect(t.originX, t.originY, gw, gh)
+  } else {
+    ctx.fillStyle = '#FFFFFF'
+    ctx.fillRect(t.originX, t.originY, gw, gh)
+  }
+
+  if (props.showReference && props.reference) {
+    ctx.save()
+    ctx.globalAlpha = props.referenceOpacity
+    ctx.imageSmoothingEnabled = true
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(props.reference, t.originX, t.originY, gw, gh)
+    ctx.restore()
+  }
 }
 
-function draw() {
+// ── overlay: grid / labels / blocked / preview / selection / hover ──
+function drawOverlay(): void {
   const c = canvas.value
   if (!c) return
   const ctx = c.getContext('2d')
@@ -129,49 +251,13 @@ function draw() {
   const dpr = window.devicePixelRatio || 1
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.clearRect(0, 0, cssW.value, cssH.value)
+  if (props.distanceMode || props.width <= 0 || props.height <= 0) return
 
   const t = transform.value
   const gx = t.originX
   const gy = t.originY
   const gw = props.width * t.cellSize
   const gh = props.height * t.cellSize
-
-  // พื้นหลังพื้นที่กริด
-  const checker = getChecker(ctx)
-  if (checker) {
-    ctx.fillStyle = checker
-    ctx.fillRect(gx, gy, gw, gh)
-  } else {
-    ctx.fillStyle = '#FFFFFF'
-    ctx.fillRect(gx, gy, gw, gh)
-  }
-
-  // ชั้นภาพอ้างอิง (ใต้พิกเซล)
-  if (props.showReference && props.reference) {
-    ctx.save()
-    ctx.globalAlpha = props.referenceOpacity
-    ctx.imageSmoothingEnabled = true
-    ctx.imageSmoothingQuality = 'high'
-    ctx.drawImage(props.reference, gx, gy, gw, gh)
-    ctx.restore()
-  }
-
-  // ชั้นพิกเซล — cache ต่อ revision
-  if (!gridCanvas || gridCanvasRev !== props.revision || gridCanvasLookup !== props.lookup) {
-    gridCanvas = createGridCanvas(props.grid, props.width, props.height, props.lookup)
-    gridCanvasRev = props.revision
-    gridCanvasLookup = props.lookup
-  }
-  ctx.save()
-  ctx.imageSmoothingEnabled = false
-  if (props.distanceMode) {
-    ctx.filter = `blur(${Math.max(0.6, t.cellSize * 0.18)}px)`
-  }
-  ctx.drawImage(gridCanvas, gx, gy, gw, gh)
-  ctx.filter = 'none'
-  ctx.restore()
-
-  if (props.distanceMode) return
 
   // กริด/ขอบที่นั่ง
   if (props.showGrid) {
@@ -220,7 +306,7 @@ function draw() {
     ctx.restore()
   }
 
-  //  hover
+  // hover
   if (hoverCell.value.inside) {
     ctx.strokeStyle = BRAND
     ctx.lineWidth = 1.5
@@ -271,6 +357,69 @@ function drawLabels(
   ctx.restore()
 }
 
+// ── camera controls ─────────────────────────────────────────────
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+function fit(animate = true): void {
+  if (props.width <= 0 || props.height <= 0 || cssW.value < 2 || cssH.value < 2) return
+  const target = fitCamera(viewport.value, props.width, props.height)
+  userAdjusted.value = false
+  viewInitialized.value = true
+  fitAnim = null
+  if (animate && !prefersReducedMotion()) {
+    fitAnim = { from: camera.value, to: target, startedAt: performance.now() }
+    requestRender()
+    return
+  }
+  applyCameraState(target)
+  requestRender()
+}
+
+function zoomBy(factor: number): void {
+  if (props.width <= 0 || props.height <= 0) return
+  cancelFit()
+  applyCameraState(
+    zoomAt(
+      camera.value,
+      factor,
+      cssW.value / 2,
+      cssH.value / 2,
+      viewport.value,
+      props.width,
+      props.height,
+    ),
+  )
+  userAdjusted.value = true
+  requestRender()
+}
+
+// ── resize ──────────────────────────────────────────────────────
+function resize(): void {
+  const el = wrap.value
+  if (!el) return
+  const rect = el.getBoundingClientRect()
+  if (rect.width < 2 || rect.height < 2) return
+  cssW.value = rect.width
+  cssH.value = rect.height
+  const dpr = window.devicePixelRatio || 1
+  for (const c of [backdropCanvas.value, canvas.value]) {
+    if (!c) continue
+    c.width = Math.round(rect.width * dpr)
+    c.height = Math.round(rect.height * dpr)
+    c.style.width = `${rect.width}px`
+    c.style.height = `${rect.height}px`
+  }
+  // context ถูก reset หลังเปลี่ยนขนาด — pattern cache ต้องล้าง
+  checkerPattern = null
+  checkerForCtx = null
+  if (!viewInitialized.value) fit(false)
+  else markAllDirty()
+  requestRender()
+}
+
 // ── pointer ─────────────────────────────────────────────────────
 const hoverCell = ref({ x: -1, y: -1, inside: false })
 
@@ -300,10 +449,14 @@ function updateHover(event: PointerEvent) {
   const cell = toCell(event)
   hoverCell.value = { x: cell.x, y: cell.y, inside: cell.inside }
   emit('hover', cell.inside ? { x: cell.x, y: cell.y, inside: true } : null)
-  if (!panning.value && !painting.value) draw()
+  if (!panning.value && !painting.value) {
+    overlayDirty = true
+    requestRender()
+  }
 }
 
 function onPointerDown(event: PointerEvent) {
+  cancelFit()
   if (props.panMode || event.button === 1 || spacePressed.value) {
     panning.value = true
     lastPointer = { x: event.clientX, y: event.clientY }
@@ -324,7 +477,8 @@ function onPointerMove(event: PointerEvent) {
     panY.value += event.clientY - lastPointer.y
     lastPointer = { x: event.clientX, y: event.clientY }
     userAdjusted.value = true
-    draw()
+    cameraDirty = true
+    requestRender()
     return
   }
   updateHover(event)
@@ -338,7 +492,7 @@ function onPointerUp(event: PointerEvent) {
   }
   painting.value = false
   emit('cell-up', toCell(event))
-  draw()
+  requestRender()
 }
 
 function onPointerLeave(event: PointerEvent) {
@@ -350,44 +504,26 @@ function onPointerLeave(event: PointerEvent) {
   hoverCell.value = { x: -1, y: -1, inside: false }
   emit('hover', null)
   if (event.buttons & 1) emit('cell-up', toCell(event))
-  draw()
+  overlayDirty = true
+  requestRender()
 }
 
 function onWheel(event: WheelEvent) {
   if (!(event.ctrlKey || event.metaKey)) return
   event.preventDefault()
+  if (props.width <= 0 || props.height <= 0) return
   const c = canvas.value
   if (!c) return
   const rect = c.getBoundingClientRect()
   const mx = event.clientX - rect.left
   const my = event.clientY - rect.top
-  const t = transform.value
-  const cx = (mx - t.originX) / t.cellSize
-  const cy = (my - t.originY) / t.cellSize
   const factor = event.deltaY < 0 ? 1.15 : 1 / 1.15
-  const next = Math.min(48, Math.max(0.5, t.cellSize * factor))
-  // รักษาจุดใต้ cursor ให้อยู่ที่เดิม
-  const newOriginX = mx - cx * next
-  const newOriginY = my - cy * next
-  cellSize.value = next
-  panX.value = newOriginX - (cssW.value - props.width * next) / 2
-  panY.value = newOriginY - (cssH.value - props.height * next) / 2
+  cancelFit()
+  applyCameraState(
+    zoomAt(camera.value, factor, mx, my, viewport.value, props.width, props.height),
+  )
   userAdjusted.value = true
-  draw()
-}
-
-function zoomBy(factor: number) {
-  const cx = cssW.value / 2
-  const cy = cssH.value / 2
-  const t = transform.value
-  const gx = (cx - t.originX) / t.cellSize
-  const gy = (cy - t.originY) / t.cellSize
-  const next = Math.min(48, Math.max(0.5, t.cellSize * factor))
-  cellSize.value = next
-  panX.value = cx - gx * next - (cssW.value - props.width * next) / 2
-  panY.value = cy - gy * next - (cssH.value - props.height * next) / 2
-  userAdjusted.value = true
-  draw()
+  requestRender()
 }
 
 defineExpose({ fit, zoomBy })
@@ -412,12 +548,16 @@ function onKeyUp(event: KeyboardEvent) {
 }
 
 watch(
+  () => [props.revision, props.grid, props.lookup, props.width, props.height],
+  () => {
+    rasterDirty = true
+    overlayDirty = true
+    requestRender()
+  },
+)
+
+watch(
   () => [
-    props.revision,
-    props.grid,
-    props.lookup,
-    props.width,
-    props.height,
     props.showGrid,
     props.distanceMode,
     props.showReference,
@@ -429,15 +569,21 @@ watch(
     props.selection,
   ],
   () => {
-    draw()
+    cameraDirty = true
+    backdropDirty = true
+    overlayDirty = true
+    requestRender()
   },
 )
 
 watch(
   () => [props.width, props.height],
   () => {
-    if (!userAdjusted.value) fit()
-    else draw()
+    if (!userAdjusted.value) fit(false)
+    else {
+      markAllDirty()
+      requestRender()
+    }
   },
 )
 
@@ -453,6 +599,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('keyup', onKeyUp)
   resizeObserver?.disconnect()
+  if (rafId !== null) cancelAnimationFrame(rafId)
+  rafId = null
 })
 </script>
 
@@ -462,9 +610,23 @@ onBeforeUnmount(() => {
     class="relative h-full min-h-[320px] w-full overflow-hidden bg-canvas"
     :class="spacePressed || panMode ? 'cursor-grab' : 'cursor-crosshair'"
   >
+    <!-- 1) backdrop: checker + reference -->
+    <canvas
+      ref="backdropCanvas"
+      class="pointer-events-none absolute left-0 top-0"
+      aria-hidden="true"
+    />
+    <!-- 2) pixel layer: bitmap 1px/ช่อง + CSS transform (ไม่ rebuild ตอน pan/zoom) -->
+    <canvas
+      ref="pixelCanvas"
+      class="pointer-events-none absolute left-0 top-0 origin-top-left"
+      style="image-rendering: pixelated; will-change: transform"
+      aria-hidden="true"
+    />
+    <!-- 3) overlay: กริด/preview/selection/hover + รับ pointer -->
     <canvas
       ref="canvas"
-      class="block touch-none"
+      class="absolute left-0 top-0 touch-none"
       @pointerdown="onPointerDown"
       @pointermove="onPointerMove"
       @pointerup="onPointerUp"

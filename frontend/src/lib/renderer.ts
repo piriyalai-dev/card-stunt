@@ -40,20 +40,27 @@ function rgbFor(lookup: ColorLookup, id: number): [number, number, number] | nul
 }
 
 /**
- * สร้าง canvas ขนาด `width × height` (1 px = 1 ช่อง) — ช่องว่างโปร่งใส
- * ผู้เรียกเอา canvas นี้ไป `drawImage` ขยายต่อ (ด้วย smoothing ปิด)
+ * เขียน grid (1 px = 1 ช่อง) ลง canvas เป้าหมาย — ช่องว่างโปร่งใส
+ *
+ * ใช้กับ pixel layer ที่ถูก CSS transform ขยายใน `StudioCanvas`
+ * (bitmap ถูกสร้างใหม่เฉพาะเมื่อ revision/lookup/ขนาดเปลี่ยน)
  */
-export function createGridCanvas(
+export function renderGridToCanvas(
+  target: HTMLCanvasElement,
   grid: Grid,
   width: number,
   height: number,
   lookup: ColorLookup,
-): HTMLCanvasElement {
-  const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return canvas
+): void {
+  if (width <= 0 || height <= 0) {
+    if (target.width !== 1) target.width = 1
+    if (target.height !== 1) target.height = 1
+    return
+  }
+  if (target.width !== width) target.width = width
+  if (target.height !== height) target.height = height
+  const ctx = target.getContext('2d')
+  if (!ctx) return
 
   const image = ctx.createImageData(width, height)
   const data = image.data
@@ -69,6 +76,20 @@ export function createGridCanvas(
     data[p + 3] = 255
   }
   ctx.putImageData(image, 0, 0)
+}
+
+/**
+ * สร้าง canvas ขนาด `width × height` (1 px = 1 ช่อง) — ช่องว่างโปร่งใส
+ * ผู้เรียกเอา canvas นี้ไป `drawImage` ขยายต่อ (ด้วย smoothing ปิด)
+ */
+export function createGridCanvas(
+  grid: Grid,
+  width: number,
+  height: number,
+  lookup: ColorLookup,
+): HTMLCanvasElement {
+  const canvas = document.createElement('canvas')
+  renderGridToCanvas(canvas, grid, width, height, lookup)
   return canvas
 }
 
