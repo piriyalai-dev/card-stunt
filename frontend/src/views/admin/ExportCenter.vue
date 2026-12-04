@@ -312,7 +312,7 @@ onUnmounted(stopPolling)
         <div class="min-w-0 flex-1">
           <h3 class="font-display text-title-m font-bold">เอกสารโพย & ภาพกริด</h3>
           <p class="mt-0.5 text-caption text-ink-2">
-            PDF โพยรายที่นั่ง (1 ที่นั่งต่อ A4 · เฉพาะโค้ดหลัก) · แผ่นโค้ด (ตาราง 4×4 + QR) · CSV ตารางรวม · ZIP ภาพกริดทุกฉาก
+            PDF โพยรายที่นั่ง (1 ที่นั่งต่อ A4 · เฉพาะฉากหลักที่เผยแพร่แล้ว) · แผ่นโค้ด (ตาราง 4×4 + QR) · CSV ตารางรวม · ZIP ภาพกริดทุกฉาก
           </p>
         </div>
         <label class="w-full sm:w-56">
