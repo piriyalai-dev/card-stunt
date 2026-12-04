@@ -2,7 +2,7 @@
 
 ## Stack
 
-Vue 3.5 + Vite 8 + TS 6 + Tailwind 3 + Pinia + manual PWA (ไม่มี plugin)
+Vue 3.5 + Vite 8 + TS 6 + Tailwind 3 + Pinia
 Composition API `<script setup lang="ts">` · **ห้าม `any`**
 
 ## โครงสร้าง (Layer)
@@ -27,7 +27,7 @@ Composition API `<script setup lang="ts">` · **ห้าม `any`**
 
 ## API / State
 
-- `services/api.ts` axios instance + `queryCache` (stale-while-revalidate) — **ห้าม cache `/api` ใน SW**
+- `services/api.ts` axios instance + `queryCache` (stale-while-revalidate) · ดู [Browser และ Vite](../../.agents/skills/frontend-vue/references/browser-build.md) เมื่อต้องแก้ cache หรือ static delivery
 - `stores/auth.ts` = ตัวตนเดียว (login/loadMe/logout/hasPermission)
 
 ## Loading / ว่าง / พัง

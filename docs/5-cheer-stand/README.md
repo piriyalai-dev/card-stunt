@@ -97,7 +97,7 @@
 | แหล่ง | ใช้เป็น |
 |---|---|
 | `stand-green.singto1597.xyz` | UX เป้าหมาย (5 แท็บ, โรงหนัง, ฟิล์มเฟรม, แกลเลอรี) |
-| `~/ops/deploy/piriyalai-green-cheer-stand/` | ข้อมูล legacy + timing lessons (`CLAUDE.md`, `docs/skills.md`, `tools/data/README.md`, `assets/css/app.css`) |
+| `~/ops/deploy/piriyalai-green-cheer-stand/` | ข้อมูล legacy และบทเรียนกติกาเวลาใน repo `piriyalai-green-cheer-stand` (ดูหัวข้อ 9 ใน [สเปกแสตนเชียร์](SPEC.md)) พร้อม `CLAUDE.md`, `tools/data/README.md` และ `assets/css/app.css` |
 | `backend/core/init_db.py` (014–021) | ตาราง cheering เดิมที่ต้อง map/แทนที่ |
 | `backend/services/viewer_service.py`, `backend/core/cheering.py` | พฤติกรรม seat-scoped/dual-hand ที่ต้องรักษา |
 | `frontend/src/views/admin/TimelineStudio.vue`, `views/viewer/*` | ฟีเจอร์แก้ไข/viewer เดิมที่ต้องเขียนใหม่ |

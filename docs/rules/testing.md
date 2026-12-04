@@ -28,10 +28,9 @@
 - vitest (`npm run test:unit`) · ไฟล์ใน `src/__tests__/*.spec.ts`
 - `npm run type-check` (vue-tsc) + `npm run lint` (oxlint + eslint) + `npm run build`
 
-## Logging ลง skills.md (บังคับ)
+## บันทึกข้อค้นพบจากการทดสอบ
 
-- เจอบั๊ก/รูปแบบไม่ชัด → บันทึกลง `docs/skills.md` เป็น entry `### 🛠️` **ทันที** (ก่อน/หลัง fix)
-- หัวข้อบอก **อาการ** ไม่ใช่ชื่อโมดูล · ก่อนเขียน grep หัวข้อเดิมก่อน (แก้ entry เดิม ไม่เพิ่มอันซ้ำ)
+ใช้ [Anti-bloat contract](../../CLAUDE.md#anti-bloat-contract) สำหรับการบันทึกกฎที่ยังมีผล และ [Test verification](../../.agents/skills/test-verification/SKILL.md) สำหรับการเลือกเทสต์และวินิจฉัยผล
 
 ## หลัก
 

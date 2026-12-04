@@ -1,69 +1,26 @@
 # CLAUDE.md — Pixel Stand (card-stunt)
 
-ระบบแปรอักษรกีฬาสี · FastAPI + Vue 3 · template มาจาก `prsc_portal` (KEEP โครงสร้าง / ADAPT ชื่อ / DROP domain)
+ระบบแปรอักษรกีฬาสีของโรงเรียน ใช้ FastAPI, PostgreSQL และ Vue 3
 
-## Layer (backend — กฎตายตัว)
+## Repo-wide rules
 
-`routers/` (thin: parse Pydantic + `Depends` + map exception→HTTP) → `services/` (business logic, `pool` arg แรก,
-`async with pool.acquire()` + `conn.transaction()`, raise domain exception) → raw asyncpg · `models/` = Pydantic เท่านั้น
-**ไม่มี ORM** · backend เท่านั้นที่แตะ DB
+1. ให้ frontend ติดต่อผ่าน API และให้ backend ติดต่อ DB ผ่าน services กับ raw asyncpg. Router รับ input และแปลงผลเป็น HTTP.
+2. รักษาสัญญา input/output และ type ของ production. เมื่อ payload เปลี่ยน ให้ปรับ fixture ให้ตรงกับ payload จริง.
+3. ค้นผู้เรียกและผู้ใช้ข้อมูลของโมดูลก่อนเปลี่ยนชื่อ รูปแบบข้อมูล หรือพฤติกรรม. ตรวจสัญญาข้ามภาษาและ URL ที่ส่งระหว่าง producer กับ consumer.
+4. ตรวจชื่อ field, route, คำสั่ง และจำนวนจาก source/config ของ revision ที่แก้. เมื่อแผนต่างจากโค้ด ให้แจ้งผลกระทบและปรับแผนตามหลักฐาน.
+5. จำกัดการแก้และการจัดรูปแบบไว้ที่ไฟล์ที่เกี่ยวกับงาน. ตรวจ diff ก่อน commit.
+6. เลือก verification จากเส้นทางที่เปลี่ยนและผู้บริโภคของมัน. งาน frontend ใช้ type-check และ build ร่วมกับเทสต์ที่เกี่ยวข้อง.
+7. บันทึกข้อยกเว้นที่ยังมีผลไว้ใกล้กฎหรือส่วนที่พึ่งพามัน พร้อมเหตุผลและเงื่อนไขที่ต้องทบทวน.
+8. ตรวจ environment และขอบเขตสิทธิ์ก่อนดำเนินงานกับระบบภายนอก. รักษา credentials ให้อยู่ในระบบที่ใช้งาน.
 
-## จุดต่างจาก prsc_portal (สำคัญ)
+## Anti-bloat contract
 
-- **multi-env** — มี `ENV_NAME` (staging/production): image/stack/volume/network ขับด้วย `${ENV_NAME}` (ตาม prsc_portal)
-- **role อยู่บน `users`** (`users.role`) — ไม่มีตาราง `students`/`rooms` (3 บทบาท admin/designer/staff ไม่มีห้อง/ระดับชั้น)
-- **RBAC** ใน `core/rbac.py` → `require_permission(conn, user_id, perm)` อ่าน `config/roles.json`
-- **มีแล้ว**: ARQ export worker (PDF/CSV/ZIP), signed media URL, audit_logs + SSE live sync (Phase 3/5)
+ค้นกฎเดิมและอ่านปลายทางก่อนเพิ่มเอกสาร. ให้แต่ละกฎมีแหล่งอ้างอิงหลักหนึ่งแห่งและใช้ลิงก์เชื่อมจากจุดอื่น. เก็บคำสั่งที่ใช้ตามงานไว้ใน skill, รายละเอียดไว้ใน references และสัญญาผลิตภัณฑ์ไว้ใน domain docs. เพิ่มเฉพาะกฎหรือกับดักที่ยังเปลี่ยนการตัดสินใจในอนาคต. ให้เหตุการณ์เก่าอยู่ใน archive และเก็บ `SKILL.md` แต่ละไฟล์ไม่เกิน 200 บรรทัด.
 
-## คำสั่ง
+## เอกสารตามงาน
 
-```bash
-docker compose -f docker-compose.test.yml run --rm test_runner   # backend tests
-cd frontend && npm run type-check && npm run lint && npm run test:unit && npm run test:e2e && npm run build
-```
-
-## Naming (multi-env — ขับด้วย ENV_NAME)
-
-| | ค่า |
-|---|---|
-| ENV_NAME | `pixelstand_production` / `pixelstand_staging` |
-| stacks / images | `${ENV_NAME}_infra` `${ENV_NAME}_app` / `pixelstand-${ENV_NAME}-backend` `-frontend` |
-| internal net | `pixelstand-internal-${ENV_NAME}` |
-| DB / user / redis db | `${ENV_NAME}_db` / `pixelstand` / `1` |
-| ARQ queue / PG NOTIFY | `pixelstand:queue:export` / `pixelstand_live` (Phase 3/5) |
-| test pg port | `5436` |
-
-## Phase status
-
-Phase 2 (scaffold) เสร็จ · Phase 3 (Backend Core) เสร็จ · Phase 4 (Frontend Admin + Engine) เสร็จ ·
-**Phase 5 (Viewer PWA + ARQ Export + Media + Docs + Playwright E2E) เสร็จ** · เหลือ deploy swarm จริง
-
-## Frontend (Phase 4) — สิ่งที่ควรรู้ก่อนแก้
-
-- **Route ผูกกับ event:** `/admin/events/:eventId/{stands,palettes,stunts}` อยู่ใน `EventWorkspace` (แท็บ + `provide/inject` event context)
-  · Studio/Converter อยู่นอก workspace: `/admin/stunts/:stuntId/{studio,convert}` (โหลด stunt/stand/palettes เอง)
-- **Engine เป็น pure modules ใน `frontend/src/lib/`** — `geometry` (ตรง `core/grid.py`), `color` (CIELAB/ΔE2000/WCAG),
-  `grid` (typed array, RLE, undo diff, region), `quantize` (ปรับภาพ + dither), `crop`, `renderer` — เทสต์ใน `src/__tests__/`
-- **Canvas:** 1 px/ช่อง → `ImageData` → `drawImage` nearest-neighbor · **ห้าม** วาด `fillRect` ต่อช่องหรือ `v-for` div
-  (250×400 = 100k ช่อง ยัง ~60fps) · grid เก็บ `Int32Array` โดย `-1 = ว่าง`, แปลง null ที่ขอบ API
-- **Undo = diff** (`GridChange`) 60 ขั้น · draft autosave RLE ใน localStorage (`pixelstand:draft:{id}`)
-  · converter ส่งผลผ่าน `sessionStorage` key `pixelstand:pending-import:{id}` แล้ว Studio ดันเป็น 1 undo step
-- **FormData upload:** axios instance ตั้ง `Content-Type: application/json` ⇒ ต้องส่ง `headers: { 'Content-Type': 'multipart/form-data' }`
-  ไม่งั้น axios จะ `JSON.stringify(FormData)` และ backend ตอบ 422 (เจอจริงกับ reference image)
-- **Grid เต็มไม่ได้อยู่ใน `StuntOut`** — ใช้ `GET /stunts/{id}/grid` / `PUT /stunts/{id}/grid` เท่านั้น (payload ~1MB)
-
-## Phase 5 (เสร็จ) — สิ่งที่ควรรู้ก่อนแก้
-
-- **Viewer PWA** `/e/:slug?` อยู่นอก MainLayout · `StudentViewer` = picker → cue list → focus
-  · component ใน `components/viewer/` · helper pure functions ใน `lib/seatView.ts`
-  · cache offline ใน `localStorage` (`services/publicCache.ts`) — **ห้าม cache `/api` ใน `sw.js`**
-  · manifest `start_url=/e` ⇒ เปิดจาก home screen กลับงานล่าสุด
-- **Public API ต้องไม่ใช้ axios instance ของ admin** — `services/publicApi.ts` ใช้ `fetch`
-  (interceptor 401 ของ admin จะเด้งผู้ชมออกจากหน้าโฟกัส)
-- **Media:** `GET /api/v1/stunts/{id}/media-urls` → signed URL (HMAC, ~15 นาที)
-  · `<img>`/overlay ต้องตั้ง `crossOrigin='anonymous'` ก่อน `src` ไม่งั้น canvas taint
-- **Export:** `POST /events/{id}/exports` → ARQ `generate_export` → `workers/export_worker.py`
-  · builder pure functions ใน `services/export_builders.py` (PDF ใช้ Pillow+Raqm ไม่ใช่ reportlab)
-  · compose มี service `worker` (image เดียวกับ backend) + volume `pixelstand_export_data`
-- **Admin tabs:** `event-live` (`CONTROL_LIVE`) + `event-exports` (`EXPORT`) ใน `EventWorkspace`
-- **E2E:** Playwright mock API (`frontend/e2e/`) — `npm run test:e2e` ไม่ต้องมี backend
+- [Backend API และ PostgreSQL](.agents/skills/backend-api-data/SKILL.md)
+- [Vue, UI และ browser](.agents/skills/frontend-vue/SKILL.md)
+- [การทดสอบ](.agents/skills/test-verification/SKILL.md)
+- [Swarm และ export worker](.agents/skills/swarm-operations/SKILL.md)
+- [Developer playbook](docs/4-developer-playbook/README.md)

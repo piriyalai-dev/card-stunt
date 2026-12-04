@@ -278,7 +278,9 @@ Project (งาน/คณะสี/ปี)
 
 ---
 
-## 9. กติกาเวลา/บีต (จาก `docs/skills.md` ของ stand-green)
+## 9. กติกาเวลาและบีต
+
+ที่มา: บทเรียนกติกาเวลาใน repo `piriyalai-green-cheer-stand` (stand-green)
 
 1. `frame_ms = beats × 60000 / bpm` (beats ระดับเฟรม, bpm ระดับเพลง)
 2. `SUM(effective_beats) % 4 == 0` ต่อ song (บาร์ไม่เลื่อนข้ามเพลง) — บังคับตอน publish
