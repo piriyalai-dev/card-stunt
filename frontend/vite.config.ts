@@ -8,12 +8,8 @@ import vueJsx from '@vitejs/plugin-vue-jsx'
 import vueDevTools from 'vite-plugin-vue-devtools'
 
 /**
- * รหัสของ build นี้ — ใช้ต่อท้าย URL ของ service worker (`/sw.js?v=<id>`)
- *
- * ⚠️ **จำเป็น ไม่ใช่ของประดับ** — Cloudflare แทนที่ `Cache-Control` จาก origin
- *    ด้วย `max-age=14400` ของตัวเอง ⇒ `/sw.js` ตรง ๆ ค้างได้ถึง 4 ชม. แม้ nginx
- *    จะส่ง `no-cache, must-revalidate` (ดู docs/skills.md) การเปลี่ยน URL ทุก build
- *    ทำให้ CDN ไม่มี URL เก่าให้เสิร์ฟ ⇒ SW อัปเดตถึงมือผู้ใช้เสมอ
+ * รหัสของ build นี้ใช้ version URL ของ iframe Stadium Preview (`stadium-viewer.html?v=<id>`).
+ * ดู static asset caching ใน .agents/skills/swarm-operations/references/swarm.md#static-delivery
  */
 function buildId(): string {
   try {
