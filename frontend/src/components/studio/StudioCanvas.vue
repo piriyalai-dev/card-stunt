@@ -276,14 +276,20 @@ const hoverCell = ref({ x: -1, y: -1, inside: false })
 
 function toCell(event: PointerEvent): CanvasCellEvent {
   const c = canvas.value
-  if (!c) return { x: -1, y: -1, inside: false, altKey: event.altKey, shiftKey: event.shiftKey }
+  if (!c) return { x: -1, y: -1, gx: -1, gy: -1, inside: false, altKey: event.altKey, shiftKey: event.shiftKey }
   const rect = c.getBoundingClientRect()
   const x = event.clientX - rect.left
   const y = event.clientY - rect.top
-  const cell = pointToCell(x, y, transform.value, props.width, props.height)
+  const t = transform.value
+  const cell = pointToCell(x, y, t, props.width, props.height)
+  // พิกัดต่อเนื่อง (float) — ให้ parent clip เส้นที่ขอบกรอบได้แบบไม่ต่อเส้นข้ามผัง
+  const gx = (x - t.originX) / t.cellSize
+  const gy = (y - t.originY) / t.cellSize
   return {
     x: cell.col,
     y: cell.row,
+    gx,
+    gy,
     inside: cell.inside,
     altKey: event.altKey,
     shiftKey: event.shiftKey,
@@ -337,6 +343,9 @@ function onPointerUp(event: PointerEvent) {
 
 function onPointerLeave(event: PointerEvent) {
   if (panning.value) return
+  // touch/pen ถูกจับด้วย pointer capture — ปล่อยให้ pointerup/cancel จบ stroke
+  // (ถ้าจบตอน leave จะทำให้ลากออกนอกกรอบแล้วกลับเข้ามาไม่ได้)
+  if (event.pointerType !== 'mouse') return
   painting.value = false
   hoverCell.value = { x: -1, y: -1, inside: false }
   emit('hover', null)

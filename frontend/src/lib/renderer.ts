@@ -10,6 +10,7 @@
 import { EMPTY, type Grid } from './grid'
 import { hexToRgb } from './color'
 import { gridSize, type Geometry } from './geometry'
+import { pointToCell, type ViewTransform } from './camera'
 
 export type ColorLookup = ReadonlyMap<number, string>
 
@@ -93,26 +94,10 @@ export function exportGridPngDataUrl(
   return out.toDataURL('image/png')
 }
 
-export interface ViewTransform {
-  /** จุดซ้ายบนของกริดบน canvas (CSS px) */
-  originX: number
-  originY: number
-  /** ขนาด 1 ช่อง (CSS px) */
-  cellSize: number
-}
+// Camera/พิกัดอยู่ที่ `lib/camera.ts` — re-export เพื่อให้ import เดิมยังใช้ได้
+export { pointToCell }
+export type { ViewTransform }
 
-/** แปลงพิกัดเมาส์ (CSS px ใน canvas) → ช่อง grid (อาจอยู่นอกกริด) */
-export function pointToCell(
-  x: number,
-  y: number,
-  transform: ViewTransform,
-  width: number,
-  height: number,
-): { col: number; row: number; inside: boolean } {
-  const col = Math.floor((x - transform.originX) / transform.cellSize)
-  const row = Math.floor((y - transform.originY) / transform.cellSize)
-  return { col, row, inside: col >= 0 && row >= 0 && col < width && row < height }
-}
 
 /** วาดเส้นกริดย่อย + เส้นขอบที่นั่ง — เรียกจาก StudioCanvas หลัง drawImage ภาพ */
 export function drawGeometryOverlay(

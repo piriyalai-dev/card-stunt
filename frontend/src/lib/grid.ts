@@ -131,6 +131,34 @@ export class GridEditor {
     this.set(y * width + x, value)
   }
 
+  /**
+   * คืนช่องที่ editor นี้เคยแก้กลับค่าเดิม (เช่น pixel-perfect ถอดมุม L)
+   * @returns true ถ้ามีการเปลี่ยนค่าจริง — false ถ้าไม่ได้แตะช่องนี้ หรือค่ากลับเท่าเดิม
+   */
+  restore(index: number): boolean {
+    const old = this.touched.get(index)
+    if (old === undefined) return false
+    this.touched.delete(index)
+    if (this.grid[index] === old) return false
+    this.grid[index] = old
+    return true
+  }
+
+  /**
+   * คืนทุกช่องที่แก้ไว้ (ไม่ push history) — ใช้เมื่อ stroke ถูกยกเลิก
+   * @returns true ถ้ามีการเปลี่ยนค่าจริงอย่างน้อยหนึ่งช่อง
+   */
+  rollback(): boolean {
+    if (this.touched.size === 0) return false
+    let changed = false
+    for (const [index, old] of this.touched) {
+      if (this.grid[index] !== old) changed = true
+      this.grid[index] = old
+    }
+    this.touched.clear()
+    return changed
+  }
+
   commit(): GridChange | null {
     if (this.touched.size === 0) return null
     const n = this.touched.size
@@ -237,6 +265,55 @@ export function bresenham(
     }
   }
   return points
+}
+
+/**
+ * ตัดท่อนเส้นตรงให้อยู่ในกรอบ `[0,width] × [0,height]` (Liang–Barsky)
+ *
+ * ใช้ตอนลากพู่กันออกนอกกรอบ grid: อยู่นอกกรอบ = หยุดวาดที่ขอบ;
+ * กลับเข้ามา = เริ่มวาดจากขอบที่เข้ามา — ไม่ลากเส้นเชื่อมข้ามผัง
+ *
+ * พิกัดเป็นหน่วย "ช่อง" แบบต่อเนื่อง (float) ไม่ใช่ pixel
+ * @returns ท่อนที่อยู่ในกรอบ หรือ `null` ถ้าเส้นไม่ผ่านกรอบเลย
+ */
+export function clipSegmentToRect(
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  width: number,
+  height: number,
+): { x0: number; y0: number; x1: number; y1: number } | null {
+  if (width <= 0 || height <= 0) return null
+  const dx = x1 - x0
+  const dy = y1 - y0
+  const p = [-dx, dx, -dy, dy]
+  const q = [x0, width - x0, y0, height - y0]
+  let t0 = 0
+  let t1 = 1
+  for (let i = 0; i < 4; i += 1) {
+    const pi = p[i]!
+    const qi = q[i]!
+    if (pi === 0) {
+      // ขนานกับขอบ: ถ้าอยู่นอกด้านนั้นทั้งเส้น = ไม่ตัดผ่านกรอบ
+      if (qi < 0) return null
+      continue
+    }
+    const r = qi / pi
+    if (pi < 0) {
+      if (r > t1) return null
+      if (r > t0) t0 = r
+    } else {
+      if (r < t0) return null
+      if (r < t1) t1 = r
+    }
+  }
+  return {
+    x0: x0 + t0 * dx,
+    y0: y0 + t0 * dy,
+    x1: x0 + t1 * dx,
+    y1: y0 + t1 * dy,
+  }
 }
 
 export function stampCircle(

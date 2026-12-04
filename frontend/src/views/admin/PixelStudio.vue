@@ -16,6 +16,7 @@ import {
   GridEditor,
   GridHistory,
   colorCounts,
+  clipSegmentToRect,
   decodeRle,
   despeckle,
   diffGrids,
@@ -543,6 +544,8 @@ interface Stroke {
   tool: Tool
   editor: GridEditor | null
   last: { x: number; y: number }
+  /** พิกัดช่องแบบต่อเนื่องล่าสุด — อัปเดตแม้อยู่นอกกรอบ เพื่อ clip segment ที่ขอบ */
+  lastContinuous: { gx: number; gy: number }
   start: { x: number; y: number }
 }
 let stroke: Stroke | null = null
@@ -752,7 +755,13 @@ function onCellDown(event: CanvasCellEvent) {
   if (tool.value === 'brush' || tool.value === 'eraser') {
     const editor = new GridEditor(currentGrid())
     paintLine(editor, gridW.value, gridH.value, event.x, event.y, event.x, event.y, value, brushSize.value)
-    stroke = { tool: tool.value, editor, last: { x: event.x, y: event.y }, start: { x: event.x, y: event.y } }
+    stroke = {
+      tool: tool.value,
+      editor,
+      last: { x: event.x, y: event.y },
+      lastContinuous: { gx: event.gx, gy: event.gy },
+      start: { x: event.x, y: event.y },
+    }
     revision.value += 1
     return
   }
@@ -765,6 +774,7 @@ function onCellDown(event: CanvasCellEvent) {
     tool: tool.value,
     editor: null,
     last: { x: event.x, y: event.y },
+    lastContinuous: { gx: event.gx, gy: event.gy },
     start: { x: event.x, y: event.y },
   }
   updatePreview(event.x, event.y)
@@ -776,26 +786,48 @@ function onCellMove(event: CanvasCellEvent) {
     return
   }
   if (!stroke) return
-  if (!event.inside) return
+
   if (stroke.tool === 'brush' || stroke.tool === 'eraser') {
+    // Clip ที่ขอบกรอบ: ออกนอกกรอบ = หยุดวาดที่ขอบ, กลับเข้า = เริ่มจากขอบที่เข้ามา
+    // (ไม่ลาก Bresenham เชื่อมจากช่องสุดท้ายในกรอบไปช่องที่กลับเข้ามา)
+    const prev = stroke.lastContinuous
+    const segment = clipSegmentToRect(
+      prev.gx,
+      prev.gy,
+      event.gx,
+      event.gy,
+      gridW.value,
+      gridH.value,
+    )
+    stroke.lastContinuous = { gx: event.gx, gy: event.gy }
+    stroke.last = { x: event.x, y: event.y }
+    if (!segment) return
+
+    const maxX = gridW.value - 1
+    const maxY = gridH.value - 1
+    const x0 = Math.min(maxX, Math.max(0, Math.floor(segment.x0)))
+    const y0 = Math.min(maxY, Math.max(0, Math.floor(segment.y0)))
+    const x1 = Math.min(maxX, Math.max(0, Math.floor(segment.x1)))
+    const y1 = Math.min(maxY, Math.max(0, Math.floor(segment.y1)))
     const value = stroke.tool === 'eraser' ? EMPTY : selectedColorId.value ?? EMPTY
     paintLine(
       stroke.editor!,
       gridW.value,
       gridH.value,
-      stroke.last.x,
-      stroke.last.y,
-      event.x,
-      event.y,
+      x0,
+      y0,
+      x1,
+      y1,
       value,
       brushSize.value,
     )
-    stroke.last = { x: event.x, y: event.y }
     revision.value += 1
-  } else {
-    stroke.last = { x: event.x, y: event.y }
-    updatePreview(event.x, event.y)
+    return
   }
+
+  if (!event.inside) return
+  stroke.last = { x: event.x, y: event.y }
+  updatePreview(event.x, event.y)
 }
 
 function onCellUp(event: CanvasCellEvent) {

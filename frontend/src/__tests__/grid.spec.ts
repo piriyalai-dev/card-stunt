@@ -4,6 +4,7 @@ import {
   GridEditor,
   GridHistory,
   bresenham,
+  clipSegmentToRect,
   colorCounts,
   createGrid,
   cropOrPad,
@@ -228,5 +229,119 @@ describe('raster ops', () => {
     expect(counts.get(1)).toBe(2)
     expect(counts.get(2)).toBe(1)
     expect(counts.has(EMPTY)).toBe(false)
+  })
+})
+
+describe('GridEditor restore/rollback (stroke ยกเลิก/pixel-perfect)', () => {
+  it('restore คืนช่องเดียวและ commit เหลือเฉพาะช่องอื่น', () => {
+    const grid = createGrid(4, 1)
+    const editor = new GridEditor(grid)
+    editor.set(1, 5)
+    editor.set(2, 6)
+    expect(Array.from(grid)).toEqual([EMPTY, 5, 6, EMPTY])
+    expect(editor.restore(1)).toBe(true)
+    expect(Array.from(grid)).toEqual([EMPTY, EMPTY, 6, EMPTY])
+    expect(Array.from(editor.commit()!.indices)).toEqual([2])
+  })
+
+  it('restore ช่องที่ไม่ได้แตะ (หรือค่าเดิมอยู่แล้ว) → false', () => {
+    const grid = fromApiGrid([1, 2], 2, 1)
+    const editor = new GridEditor(grid)
+    editor.set(0, 1) // ค่าเดิม → ไม่ถูกบันทึกใน touched
+    expect(editor.restore(0)).toBe(false)
+    expect(editor.restore(99)).toBe(false)
+    expect(editor.commit()).toBeNull()
+  })
+
+  it('rollback คืนทุกช่องและไม่เหลือ diff', () => {
+    const grid = fromApiGrid([1, 2, 3], 3, 1)
+    const editor = new GridEditor(grid)
+    editor.set(0, 9)
+    editor.set(2, EMPTY)
+    expect(Array.from(grid)).toEqual([9, 2, EMPTY])
+    expect(editor.rollback()).toBe(true)
+    expect(Array.from(grid)).toEqual([1, 2, 3])
+    expect(editor.commit()).toBeNull()
+  })
+
+  it('rollback เมื่อไม่มีอะไรเปลี่ยน → false', () => {
+    const grid = fromApiGrid([1, 2, 3], 3, 1)
+    const editor = new GridEditor(grid)
+    editor.set(0, 1)
+    expect(editor.rollback()).toBe(false)
+  })
+
+  it('set → restore → set ใหม่: before ยังเป็นค่าก่อน stroke', () => {
+    const grid = fromApiGrid([1, 2], 2, 1)
+    const editor = new GridEditor(grid)
+    editor.set(0, 9)
+    editor.restore(0)
+    editor.set(0, 8)
+    const change = editor.commit()!
+    expect(Array.from(change.before)).toEqual([1])
+    expect(Array.from(change.after)).toEqual([8])
+  })
+})
+
+describe('clipSegmentToRect (stroke clipping ที่ขอบกรอบ)', () => {
+  function expectSegment(
+    actual: { x0: number; y0: number; x1: number; y1: number } | null,
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+  ): void {
+    expect(actual).not.toBeNull()
+    expect(actual!.x0).toBeCloseTo(x0)
+    expect(actual!.y0).toBeCloseTo(y0)
+    expect(actual!.x1).toBeCloseTo(x1)
+    expect(actual!.y1).toBeCloseTo(y1)
+  }
+
+  it('เส้นอยู่ในกรอบทั้งหมด — คืนค่าเดิม', () => {
+    expectSegment(clipSegmentToRect(1, 2, 4, 3, 10, 10), 1, 2, 4, 3)
+  })
+
+  it('ออกขอบขวา/ซ้าย — ตัดที่ขอบ', () => {
+    expectSegment(clipSegmentToRect(8, 2, 20, 2, 10, 10), 8, 2, 10, 2)
+    expectSegment(clipSegmentToRect(2, 2, -5, 2, 10, 10), 2, 2, 0, 2)
+  })
+
+  it('ออกขอบบน/ล่าง — ตัดที่ขอบ', () => {
+    expectSegment(clipSegmentToRect(1, 1, 1, -4, 10, 10), 1, 1, 1, 0)
+    expectSegment(clipSegmentToRect(1, 8, 1, 15, 10, 10), 1, 8, 1, 10)
+  })
+
+  it('นอกกรอบทั้งเส้นและไม่ตัดผ่าน — null', () => {
+    expect(clipSegmentToRect(-2, -2, -1, -1, 10, 10)).toBeNull()
+    expect(clipSegmentToRect(12, 2, 15, 2, 10, 10)).toBeNull()
+  })
+
+  it('นอก→นอกแต่ตัดผ่านกรอบ — คืนเฉพาะช่วงในกรอบ', () => {
+    expectSegment(clipSegmentToRect(-5, 5, 15, 5, 10, 10), 0, 5, 10, 5)
+  })
+
+  it('เส้นทแยงผ่านมุม', () => {
+    expectSegment(clipSegmentToRect(-1, -1, 11, 11, 10, 10), 0, 0, 10, 10)
+  })
+
+  it('จุดเดียว: ในกรอบคืนจุดเดิม, นอกกรอบคืน null', () => {
+    expectSegment(clipSegmentToRect(3, 4, 3, 4, 10, 10), 3, 4, 3, 4)
+    expect(clipSegmentToRect(-1, 4, -1, 4, 10, 10)).toBeNull()
+  })
+
+  it('กรอบขนาด 0 — null', () => {
+    expect(clipSegmentToRect(0, 0, 1, 1, 0, 10)).toBeNull()
+    expect(clipSegmentToRect(0, 0, 1, 1, 10, 0)).toBeNull()
+  })
+
+  it('ออกนอกกรอบแล้วกลับเข้ามา — ไม่มีเส้นเชื่อม (จำลอง 2 segment)', () => {
+    // ออกจาก (5,5) ไปนอกกรอบล่าง แล้วกลับเข้าที่ (5,9)
+    const exit = clipSegmentToRect(5, 5, 5, -2, 10, 10)
+    const outside = clipSegmentToRect(5, -2, -3, -2, 10, 10)
+    const reenter = clipSegmentToRect(-3, -2, 5, 9, 10, 10)
+    expectSegment(exit, 5, 5, 5, 0)
+    expect(outside).toBeNull()
+    expectSegment(reenter, 0, 2.125, 5, 9)
   })
 })
