@@ -7,9 +7,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # System deps: libpq-dev สำหรับ asyncpg, build-essential สำหรับ bcrypt/cffi
+# Pillow ใช้ FriBidi ตอนวาดสระและวรรณยุกต์ไทยใน PDF ผ่าน Raqm
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     libpq-dev \
+    libfribidi0 \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
