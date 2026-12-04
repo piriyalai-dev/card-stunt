@@ -324,7 +324,8 @@ def _draw_plate(draw: ImageDraw.ImageDraw, plate: list, colors: dict[int, dict],
                 continue
 
             ink = _label_ink(fill)
-            code = _single_line(str(color["code"])) if color else f"#{value}"
+            code = _single_line(str(color["code"])).lstrip("#").strip() if color else ""
+            code = code or str(value)
             lines, size = _color_label(code, cell)
             draw.text((cx, y0 + cell * 0.24), side, font=side_font, fill=ink, anchor="mm")
             step = size * 1.15
