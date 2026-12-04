@@ -30,10 +30,10 @@ import { LOUPE_SIZE, loupeLayout } from '@/lib/loupe'
  *
  * ชั้นล่าง → บน:
  *  1. backdrop — พื้นตารางหมากรุก + ภาพอ้างอิง (viewport canvas, DPR)
- *  2. pixel    — พิกเซล 1 px/ช่อง (bitmap สร้างใหม่เฉพาะ revision) แล้ว CSS transform ขยาย
- *  3. overlay  — กริด/ที่นั่ง/preview/selection/hover (viewport canvas, DPR) รับ pointer
+ *  2. main     — พิกเซล 1 px/ช่อง (bitmap cache) + กริด/ที่นั่ง/preview/selection/hover
+ *                วาดใน canvas เดียวกัน ⇒ ขอบภาพกับเส้นกริดตรงกันเป๊ะ
  *
- * ⚡ pan/zoom ระหว่างทางขยับแค่ CSS transform ของ pixel layer — **ไม่ rebuild ImageData**
+ * ⚡ pan/zoom ไม่ rebuild ImageData — แค่ drawImage bitmap ที่ cache ไว้ + เส้นกริดใหม่
  *    ทุก pointer event ถูก coalesce ด้วย requestAnimationFrame
  */
 const props = defineProps<{
@@ -86,7 +86,8 @@ const wrap = ref<HTMLDivElement | null>(null)
 /** overlay canvas — ตัวรับ pointer/wheel */
 const canvas = ref<HTMLCanvasElement | null>(null)
 const backdropCanvas = ref<HTMLCanvasElement | null>(null)
-const pixelCanvas = ref<HTMLCanvasElement | null>(null)
+/** offscreen bitmap 1px/ช่อง — วาดลง overlay ด้วย transform เดียวกับเส้นกริด */
+let pixelCanvas: HTMLCanvasElement | null = null
 
 const cssW = ref(1)
 const cssH = ref(1)
@@ -204,7 +205,6 @@ function frame(now: number): void {
   }
 
   if (cameraDirty) {
-    applyPixelTransform()
     backdropDirty = true
     overlayDirty = true
     cameraDirty = false
@@ -213,6 +213,7 @@ function frame(now: number): void {
   if (rasterDirty) {
     rebuildPixelLayer()
     rasterDirty = false
+    overlayDirty = true
   }
 
   if (backdropDirty) {
@@ -234,25 +235,15 @@ function frame(now: number): void {
   if (fitAnim || inertia || needsTick) requestRender()
 }
 
-// ── pixel layer (1 px/ช่อง + CSS transform) ─────────────────────
-function applyPixelTransform(): void {
-  const el = pixelCanvas.value
-  if (!el) return
-  const t = transform.value
-  el.style.width = `${Math.max(0, props.width)}px`
-  el.style.height = `${Math.max(0, props.height)}px`
-  el.style.transform = `translate3d(${t.originX}px, ${t.originY}px, 0) scale(${t.cellSize})`
-  // filter ถูก scale ตาม transform ⇒ แปลง blur ให้ได้ผลลัพธ์ระดับ viewport เท่าเดิม
-  el.style.filter = props.distanceMode
-    ? `blur(${Math.max(0.18, 0.6 / Math.max(t.cellSize, 0.01))}px)`
-    : ''
+// ── pixel layer (offscreen bitmap 1px/ช่อง) ─────────────────────
+function ensurePixelCanvas(): HTMLCanvasElement {
+  if (!pixelCanvas) pixelCanvas = document.createElement('canvas')
+  return pixelCanvas
 }
 
 function rebuildPixelLayer(): void {
-  const el = pixelCanvas.value
-  if (!el) return
+  const el = ensurePixelCanvas()
   renderGridToCanvas(el, props.grid, props.width, props.height, props.lookup)
-  applyPixelTransform()
   if (loupeVisible.value) renderLoupe()
 }
 
@@ -319,13 +310,27 @@ function drawOverlay(): void {
   const dpr = window.devicePixelRatio || 1
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.clearRect(0, 0, cssW.value, cssH.value)
-  if (props.distanceMode || props.width <= 0 || props.height <= 0) return
+  if (props.width <= 0 || props.height <= 0) return
 
   const t = transform.value
   const gx = t.originX
   const gy = t.originY
   const gw = props.width * t.cellSize
   const gh = props.height * t.cellSize
+
+  // ชั้นพิกเซล — cache bitmap 1px/ช่อง แล้ววาดด้วย transform เดียวกับเส้นกริด
+  // (ไม่ rebuild ImageData ตอน pan/zoom แต่การวาดซ้ำทำให้ขอบตรงกันเป๊ะ)
+  if (pixelCanvas) {
+    ctx.save()
+    ctx.imageSmoothingEnabled = false
+    if (props.distanceMode) {
+      ctx.filter = `blur(${Math.max(0.6, t.cellSize * 0.18)}px)`
+    }
+    ctx.drawImage(pixelCanvas, gx, gy, gw, gh)
+    ctx.filter = 'none'
+    ctx.restore()
+  }
+  if (props.distanceMode) return
 
   const levels = gridOverlayLevels(t.cellSize, props.geometry.subCols * t.cellSize)
 
@@ -351,12 +356,11 @@ function drawOverlay(): void {
     for (const index of props.preview) {
       const x = index % props.width
       const y = (index - x) / props.width
-      ctx.fillRect(
-        gx + x * t.cellSize,
-        gy + y * t.cellSize,
-        Math.ceil(t.cellSize),
-        Math.ceil(t.cellSize),
-      )
+      const x0 = Math.round(gx + x * t.cellSize)
+      const y0 = Math.round(gy + y * t.cellSize)
+      const x1 = Math.round(gx + (x + 1) * t.cellSize)
+      const y1 = Math.round(gy + (y + 1) * t.cellSize)
+      ctx.fillRect(x0, y0, x1 - x0, y1 - y0)
     }
     ctx.restore()
   }
@@ -364,36 +368,41 @@ function drawOverlay(): void {
   // selection (marquee)
   if (props.selection) {
     const s = props.selection
-    const sx = gx + s.x * t.cellSize
-    const sy = gy + s.y * t.cellSize
-    const sw = Math.max(1, s.w * t.cellSize)
-    const sh = Math.max(1, s.h * t.cellSize)
+    const left = Math.round(gx + s.x * t.cellSize)
+    const top = Math.round(gy + s.y * t.cellSize)
+    const right = Math.round(gx + (s.x + s.w) * t.cellSize)
+    const bottom = Math.round(gy + (s.y + s.h) * t.cellSize)
+    const sw = Math.max(1, right - left)
+    const sh = Math.max(1, bottom - top)
     ctx.save()
     ctx.fillStyle = 'rgba(185,28,28,.08)'
-    ctx.fillRect(sx, sy, sw, sh)
+    ctx.fillRect(left, top, sw, sh)
     ctx.strokeStyle = BRAND
     ctx.lineWidth = 1.5
     ctx.setLineDash([4, 3])
-    ctx.strokeRect(Math.round(sx) + 0.5, Math.round(sy) + 0.5, sw, sh)
+    ctx.strokeRect(left + 0.5, top + 0.5, sw, sh)
     ctx.restore()
   }
 
-  // hover
+  // hover — ใช้ขอบช่องแบบปัดเศษเดียวกับเส้นกริด
   if (hoverCell.value.inside) {
+    const x0 = Math.round(gx + hoverCell.value.x * t.cellSize) + 0.5
+    const y0 = Math.round(gy + hoverCell.value.y * t.cellSize) + 0.5
+    const x1 = Math.round(gx + (hoverCell.value.x + 1) * t.cellSize) + 0.5
+    const y1 = Math.round(gy + (hoverCell.value.y + 1) * t.cellSize) + 0.5
     ctx.strokeStyle = BRAND
     ctx.lineWidth = 1.5
-    ctx.strokeRect(
-      Math.round(gx + hoverCell.value.x * t.cellSize) + 0.5,
-      Math.round(gy + hoverCell.value.y * t.cellSize) + 0.5,
-      Math.ceil(t.cellSize),
-      Math.ceil(t.cellSize),
-    )
+    ctx.strokeRect(x0, y0, x1 - x0, y1 - y0)
   }
 
-  // ขอบกริด
+  // ขอบกริด — ใช้ขอบขวา/ล่างแบบปัดเศษอิสระ ไม่ใช้ round(width)
+  const left = Math.round(gx) + 0.5
+  const top = Math.round(gy) + 0.5
+  const right = Math.round(gx + gw) + 0.5
+  const bottom = Math.round(gy + gh) + 0.5
   ctx.strokeStyle = `rgba(31,35,40,${levels.borderAlpha})`
   ctx.lineWidth = 1
-  ctx.strokeRect(Math.round(gx) + 0.5, Math.round(gy) + 0.5, Math.round(gw), Math.round(gh))
+  ctx.strokeRect(left, top, right - left, bottom - top)
 }
 
 function drawLabels(
@@ -611,7 +620,7 @@ function renderLoupe(): void {
     }
   }
 
-  const src = pixelCanvas.value
+  const src = pixelCanvas
   if (src && loupeCell.inside) {
     const step = size / 9
     ctx.save()
@@ -925,14 +934,7 @@ onBeforeUnmount(() => {
       class="pointer-events-none absolute left-0 top-0"
       aria-hidden="true"
     />
-    <!-- 2) pixel layer: bitmap 1px/ช่อง + CSS transform (ไม่ rebuild ตอน pan/zoom) -->
-    <canvas
-      ref="pixelCanvas"
-      class="pointer-events-none absolute left-0 top-0 origin-top-left"
-      style="image-rendering: pixelated; will-change: transform"
-      aria-hidden="true"
-    />
-    <!-- 3) overlay: กริด/preview/selection/hover + รับ pointer -->
+    <!-- 2) overlay: pixel bitmap (cache) + กริด/preview/selection/hover + รับ pointer -->
     <canvas
       ref="canvas"
       class="absolute left-0 top-0 touch-none"
