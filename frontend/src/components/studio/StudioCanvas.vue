@@ -49,8 +49,6 @@ const props = defineProps<{
   blocked: ReadonlySet<string>
   showGrid: boolean
   distanceMode: boolean
-  /** โหมดเลื่อนผัง (ไม่วาด) — สำหรับมือถือที่อยากเลื่อนดูผังโดยไม่เผลอวาด */
-  panMode?: boolean
   /** ใช้ปากกาวาดอย่างเดียว — นิ้ว/สองนิ้วมีหน้าที่เลื่อน/ซูมเท่านั้น */
   stylusOnly?: boolean
   reference: CanvasImageSource | null
@@ -76,6 +74,9 @@ const emit = defineEmits<{
   fit: []
   /** long-press eyedropper ปล่อยนิ้ว — parent เก็บสี */
   'pick-color': [event: CanvasCellEvent]
+  /** gesture เริ่ม/จบ — parent ใช้ fade HUD */
+  'interaction-start': []
+  'interaction-end': []
   hover: [{ x: number; y: number; inside: boolean } | null]
 }>()
 
@@ -714,12 +715,13 @@ function onPointerDown(event: PointerEvent) {
   processActions(
     recognizer.pointerDown(pointerInput(event), {
       now: performance.now(),
-      forcePan: props.panMode === true || spacePressed.value || event.button === 1,
+      forcePan: spacePressed.value || event.button === 1,
       stylusOnly: props.stylusOnly === true,
     }),
   )
   // ต้องมีเฟรมถัดไปเสมอ เพื่อให้ tick() ปลดล็อก stroke ที่รอ 45ms
   requestRender()
+  if (recognizer.isGestureActive) emit('interaction-start')
   event.preventDefault()
 }
 
@@ -739,10 +741,12 @@ function onPointerUp(event: PointerEvent) {
   if (canvas.value?.hasPointerCapture(event.pointerId)) {
     canvas.value.releasePointerCapture(event.pointerId)
   }
+  if (!recognizer.isGestureActive) emit('interaction-end')
 }
 
 function onPointerCancel(event: PointerEvent) {
   processActions(recognizer.pointerCancel(pointerInput(event), performance.now()))
+  if (!recognizer.isGestureActive) emit('interaction-end')
 }
 
 function onLostPointerCapture(event: PointerEvent) {
@@ -750,6 +754,7 @@ function onLostPointerCapture(event: PointerEvent) {
   if (recognizer.hasPointer(event.pointerId)) {
     processActions(recognizer.pointerCancel(pointerInput(event), performance.now()))
   }
+  if (!recognizer.isGestureActive) emit('interaction-end')
 }
 
 function onPointerLeave(event: PointerEvent) {
@@ -773,6 +778,7 @@ function cancelAll(): void {
   stopInertia()
   cancelFit()
   hideLoupe()
+  if (!recognizer.isGestureActive) emit('interaction-end')
   hoverCell.value = { x: -1, y: -1, inside: false }
   emit('hover', null)
   overlayDirty = true
@@ -904,7 +910,7 @@ onBeforeUnmount(() => {
     ref="wrap"
     class="relative h-full min-h-[320px] w-full touch-none select-none overflow-hidden overscroll-none bg-canvas"
     style="-webkit-touch-callout: none"
-    :class="spacePressed || panMode ? 'cursor-grab' : 'cursor-crosshair'"
+    :class="spacePressed ? 'cursor-grab' : 'cursor-crosshair'"
   >
     <!-- 1) backdrop: checker + reference -->
     <canvas
@@ -947,7 +953,7 @@ onBeforeUnmount(() => {
     </div>
     <div class="pointer-events-none absolute bottom-2 left-2 rounded bg-surface/90 px-2 py-1 text-[11px] text-ink-2">
       {{ Math.round(cellSize * 10) / 10 }} px/ช่อง
-      <span v-if="spacePressed || panMode"> · ลากเพื่อเลื่อน</span>
+      <span v-if="spacePressed"> · ลากเพื่อเลื่อน</span>
     </div>
   </div>
 </template>

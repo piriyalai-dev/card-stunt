@@ -7,6 +7,8 @@ import AppEmptyState from '@/components/ui/AppEmptyState.vue'
 import AppSheet from '@/components/ui/AppSheet.vue'
 import IconButton from '@/components/ui/IconButton.vue'
 import StudioCanvas from '@/components/studio/StudioCanvas.vue'
+import BrushSizeRail from '@/components/studio/BrushSizeRail.vue'
+import NudgeControls from '@/components/studio/NudgeControls.vue'
 import type { CanvasCellEvent } from '@/components/studio/types'
 import type { DropdownItem } from '@/components/ui/types'
 import { cellToSeat, geometryOf, labelStyleOf, seatLabels } from '@/lib/geometry'
@@ -105,18 +107,39 @@ const previousColorId = ref<number | null>(null)
 const pixelPerfect = ref(false)
 const showGrid = ref(true)
 const distanceMode = ref(false)
-/** โหมดเลื่อนผัง (✋) — สลับกับโหมดวาด (🖌) บนมือถือ · ส่งเป็น `pan-mode` ให้ StudioCanvas */
-const panMode = ref(false)
 /** โหมดปากกา: เมื่อเปิด ปากกาวาดอย่างเดียว นิ้วเลื่อน/ซูม */
 const stylusOnly = ref(false)
 /** ชวนเปิด stylus-only เมื่อตรวจพบปากกาครั้งแรก */
 const penSuggestion = ref(false)
+/** HUD ลอยจางระหว่าง gesture แล้วคืนหลังปล่อยนิ้ว 900ms */
+const hudVisible = ref(true)
+/** gesture กำลังทำงานอยู่จริง (ใช้ dim brush rail ทันที ไม่รอ 900ms) */
+const gestureActive = ref(false)
+let hudTimer: number | null = null
+
+function onInteractionStart() {
+  gestureActive.value = true
+  if (hudTimer !== null) {
+    window.clearTimeout(hudTimer)
+    hudTimer = null
+  }
+  hudVisible.value = false
+}
+
+function onInteractionEnd() {
+  gestureActive.value = false
+  if (hudTimer !== null) window.clearTimeout(hudTimer)
+  hudTimer = window.setTimeout(() => {
+    hudVisible.value = true
+    hudTimer = null
+  }, 900)
+}
 /** แผ่น inspector บนมือถือ (ภาพอ้างอิง / จำนวนช่อง / ข้อความ / ประวัติ) */
 const inspectorOpen = ref(false)
 /** แท็บแถบขวาบนเดสก์ท็อป — ไม่ให้จำนวนช่องเบียดภาพอ้างอิงหลุดจอ */
 const inspectorTab = ref<'paint' | 'info' | 'history'>('paint')
 /** ป๊อปอัปที่เปิดอยู่ในแถบเครื่องมือล่าง (mobile) */
-type DockPopover = 'size' | 'shapes' | 'move' | null
+type DockPopover = 'shapes' | null
 const dockPopover = ref<DockPopover>(null)
 const dockRef = ref<HTMLElement | null>(null)
 
@@ -320,6 +343,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', onBeforeUnload)
   document.removeEventListener('pointerdown', onDocPointerDown)
   if (draftTimer) window.clearTimeout(draftTimer)
+  if (hudTimer !== null) window.clearTimeout(hudTimer)
   if (referenceUrl.value) URL.revokeObjectURL(referenceUrl.value)
 })
 
@@ -1337,7 +1361,6 @@ function openConverter() {
 
 function setTool(next: Tool) {
   tool.value = next
-  panMode.value = false
   if (next !== 'line' && next !== 'rect' && next !== 'ellipse') {
     preview.value = null
   }
@@ -1373,6 +1396,7 @@ function toggleStylusOnly() {
 const studioMenu = computed<DropdownItem[]>(() => [
   { label: 'แปลงรูป', icon: 'bi-image', onClick: openConverter },
   { label: 'ส่งออก PNG', icon: 'bi-download', onClick: downloadPng },
+  { label: 'ทำซ้ำ (Redo)', icon: 'bi-arrow-clockwise', onClick: redo },
   {
     label: stylusOnly.value ? 'ปิดโหมดปากกา (นิ้ววาดได้)' : 'ใช้ปากกาวาดเท่านั้น',
     icon: 'bi-pen',
@@ -1413,20 +1437,21 @@ function onDocPointerDown(event: PointerEvent): void {
   <!-- 🎨 เต็มจอแบบล็อก — ไม่มี scrollbar ของหน้า · top bar + stage + dock เรียงใน 100dvh -->
   <div class="flex h-[100dvh] flex-col overflow-hidden bg-canvas">
     <!-- แถบหัว slim 52px -->
-    <header class="flex h-[52px] shrink-0 items-center gap-1.5 border-b border-line bg-surface px-2 sm:px-3">
-      <IconButton icon="bi-arrow-left" label="กลับไปฉาก" @click="backToStunts" />
+    <header class="flex h-[52px] shrink-0 items-center gap-1 border-b border-line bg-surface px-2 sm:gap-1.5 sm:px-3">
+      <IconButton icon="bi-arrow-left" label="กลับไปฉาก" class="shrink-0" @click="backToStunts" />
 
-      <div class="min-w-0 flex-1">
-        <div class="flex items-center gap-2">
-          <span class="truncate text-sm font-bold text-ink-1">
+      <div class="min-w-0 flex-1 overflow-hidden">
+        <div class="flex min-w-0 items-center gap-1.5">
+          <span class="min-w-0 truncate text-sm font-bold text-ink-1">
             {{ stunt ? `${stunt.code} ${stunt.title}` : 'Pixel Studio' }}
           </span>
           <span
             v-if="stunt"
-            class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold"
+            class="shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-bold sm:px-2"
             :class="stunt.side === 'A' ? 'bg-brand-tint text-brand' : 'bg-canvas text-ink-2'"
           >
-            ด้าน {{ stunt.side }}
+            <span class="sm:hidden">{{ stunt.side }}</span>
+            <span class="hidden sm:inline">ด้าน {{ stunt.side }}</span>
           </span>
         </div>
         <div class="hidden truncate text-[11px] text-ink-2 sm:block">
@@ -1436,17 +1461,20 @@ function onDocPointerDown(event: PointerEvent): void {
         </div>
       </div>
 
-      <IconButton icon="bi-arrow-counterclockwise" label="Undo (Ctrl+Z)" :disabled="!canUndo" @click="undo" />
-      <IconButton icon="bi-arrow-clockwise" label="Redo (Ctrl+Shift+Z)" :disabled="!canRedo" @click="redo" />
+      <div class="flex shrink-0 items-center gap-0.5 sm:gap-1">
+        <IconButton icon="bi-arrow-counterclockwise" label="Undo (Ctrl+Z)" :disabled="!canUndo" @click="undo" />
+        <IconButton icon="bi-arrow-clockwise" label="Redo (Ctrl+Shift+Z)" :disabled="!canRedo" class="hidden sm:inline-flex" @click="redo" />
 
-      <AppButton size="sm" :loading="saving" :disabled="!canEdit || !dirty" @click="save">
-        <template #icon><i class="bi bi-cloud-arrow-up" aria-hidden="true" /></template>
-        บันทึก
-        <span v-if="dirty" class="absolute right-1 top-1 h-2 w-2 rounded-full bg-brand ring-2 ring-surface" aria-hidden="true" />
-      </AppButton>
+        <AppButton size="sm" aria-label="บันทึก" :loading="saving" :disabled="!canEdit || !dirty" @click="save">
+          <template #icon><i class="bi bi-cloud-arrow-up" aria-hidden="true" /></template>
+          <span class="hidden sm:inline">บันทึก</span>
+          <span class="sr-only sm:hidden">บันทึก</span>
+          <span v-if="dirty" class="absolute right-1 top-1 h-2 w-2 rounded-full bg-brand ring-2 ring-surface" aria-hidden="true" />
+        </AppButton>
 
-      <IconButton icon="bi-sliders" label="ตัวเลือก (ภาพอ้างอิง/จำนวนช่อง/ประวัติ)" class="lg:hidden" @click="inspectorOpen = true" />
-      <AppDropdown :items="studioMenu" label="เมนูเพิ่มเติม" />
+        <IconButton icon="bi-sliders" label="ตัวเลือก (ภาพอ้างอิง/จำนวนช่อง/ประวัติ)" class="lg:hidden" @click="inspectorOpen = true" />
+        <AppDropdown :items="studioMenu" label="เมนูเพิ่มเติม" />
+      </div>
     </header>
 
     <!-- แบนเนอร์สถานะ (ชั่วคราว — ปรากฏเฉพาะเมื่อมีข้อความ) -->
@@ -1490,15 +1518,8 @@ function onDocPointerDown(event: PointerEvent): void {
           :key="item.key"
           :icon="item.icon"
           :label="`${item.label} (${item.shortcut})`"
-          :active="!panMode && tool === item.key"
+          :active="tool === item.key"
           @click="setTool(item.key)"
-        />
-        <span class="my-1 h-px w-8 bg-line" aria-hidden="true" />
-        <IconButton
-          icon="bi-hand-index"
-          label="มือเลื่อนผัง (Pan)"
-          :active="panMode"
-          @click="panMode = !panMode"
         />
       </aside>
 
@@ -1518,7 +1539,6 @@ function onDocPointerDown(event: PointerEvent): void {
             :blocked="blocked"
             :show-grid="showGrid"
             :distance-mode="distanceMode"
-            :pan-mode="panMode"
             :stylus-only="stylusOnly"
             :reference="referenceImage"
             :show-reference="showReference"
@@ -1534,6 +1554,8 @@ function onDocPointerDown(event: PointerEvent): void {
             @undo="onGestureUndo"
             @redo="onGestureRedo"
             @pick-color="onPickColor"
+            @interaction-start="onInteractionStart"
+            @interaction-end="onInteractionEnd"
             @hover="hoverCell = $event"
           />
 
@@ -1560,8 +1582,18 @@ function onDocPointerDown(event: PointerEvent): void {
             </button>
           </div>
 
+          <!-- แถบขนาดพู่กันแนวตั้ง (จุดปรับขนาดเดียว) -->
+          <BrushSizeRail
+            v-if="tool === 'brush' || tool === 'eraser'"
+            v-model="brushSize"
+            :dimmed="gestureActive"
+          />
+
           <!-- HUD พิกัด (ซ้ายบน) -->
-          <div class="pointer-events-none absolute left-2 top-2 rounded-control bg-surface/90 px-2.5 py-1 text-[11px] text-ink-2 shadow-sm">
+          <div
+            class="pointer-events-none absolute left-2 top-2 rounded-control bg-surface/90 px-2.5 py-1 text-[11px] text-ink-2 shadow-sm transition-opacity duration-200"
+            :class="hudVisible ? 'opacity-100' : 'opacity-0'"
+          >
             <template v-if="hoverDetail">
               <span class="font-semibold text-ink-1">{{ hoverDetail.labels.row }} · {{ hoverDetail.labels.col }}</span>
               <span v-if="hoverDetail.color" class="text-ink-3"> · {{ hoverDetail.color.code }}</span>
@@ -1569,23 +1601,22 @@ function onDocPointerDown(event: PointerEvent): void {
             <span v-else>ชี้บนผังเพื่อดูพิกัด</span>
           </div>
 
-          <!-- HUD ซูม/กริด/ทดสอบ (ขวาบน) -->
-          <div class="absolute right-2 top-2 flex items-center gap-0.5 rounded-control bg-surface/90 p-0.5 shadow-sm">
-            <button type="button" class="flex h-9 w-9 items-center justify-center rounded-[10px] text-ink-2 hover:bg-canvas" aria-label="ย่อ ( - )" @click="canvasRef?.zoomBy(1 / 1.2)"><i class="bi bi-zoom-out" aria-hidden="true" /></button>
-            <button type="button" class="flex h-9 w-9 items-center justify-center rounded-[10px] text-ink-2 hover:bg-canvas" aria-label="ขยาย ( + )" @click="canvasRef?.zoomBy(1.2)"><i class="bi bi-zoom-in" aria-hidden="true" /></button>
-            <button type="button" class="flex h-9 w-9 items-center justify-center rounded-[10px] text-ink-2 hover:bg-canvas" aria-label="พอดีจอ (0)" @click="canvasRef?.fit()"><i class="bi bi-arrows-fullscreen" aria-hidden="true" /></button>
-            <button type="button" class="flex h-9 w-9 items-center justify-center rounded-[10px]" :class="showGrid ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas'" aria-label="แสดง/ซ่อนกริด" @click="showGrid = !showGrid"><i class="bi bi-grid-3x3" aria-hidden="true" /></button>
-            <button type="button" class="flex h-9 w-9 items-center justify-center rounded-[10px]" :class="distanceMode ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas'" aria-label="ทดสอบมองไกล (P)" @click="distanceMode = !distanceMode"><i class="bi bi-binoculars" aria-hidden="true" /></button>
-          </div>
-
-          <!-- HUD สลับวาด/เลื่อน (ขวาล่าง — มือถือเท่านั้น; เดสก์ท็อปอยู่ที่ rail ซ้าย) -->
-          <div class="absolute bottom-2 right-2 flex items-center gap-0.5 rounded-control bg-surface/90 p-0.5 shadow-sm lg:hidden">
-            <button type="button" class="flex h-9 w-9 items-center justify-center rounded-[10px]" :class="!panMode ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas'" aria-label="โหมดวาด" @click="panMode = false"><i class="bi bi-brush" aria-hidden="true" /></button>
-            <button type="button" class="flex h-9 w-9 items-center justify-center rounded-[10px]" :class="panMode ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas'" aria-label="โหมดเลื่อน" @click="panMode = true"><i class="bi bi-hand-index" aria-hidden="true" /></button>
+          <!-- HUD กริด/ทดสอบ/พอดีจอ (ขวาบน) -->
+          <div
+            class="absolute right-2 top-2 flex items-center gap-0.5 rounded-control bg-surface/90 p-0.5 shadow-sm transition-opacity duration-200"
+            :class="hudVisible ? 'opacity-100' : 'pointer-events-none opacity-0'"
+          >
+            <button type="button" class="flex h-11 w-11 items-center justify-center rounded-[10px] text-ink-2 hover:bg-canvas" aria-label="พอดีจอ (0)" @click="canvasRef?.fit()"><i class="bi bi-arrows-fullscreen" aria-hidden="true" /></button>
+            <button type="button" class="flex h-11 w-11 items-center justify-center rounded-[10px]" :class="showGrid ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas'" aria-label="แสดง/ซ่อนกริด" @click="showGrid = !showGrid"><i class="bi bi-grid-3x3" aria-hidden="true" /></button>
+            <button type="button" class="flex h-11 w-11 items-center justify-center rounded-[10px]" :class="distanceMode ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas'" aria-label="ทดสอบมองไกล (P)" @click="distanceMode = !distanceMode"><i class="bi bi-binoculars" aria-hidden="true" /></button>
           </div>
 
           <!-- ป้ายโหมดทดสอบมองไกล -->
-          <div v-if="distanceMode" class="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 rounded-control bg-surface/90 px-3 py-1 text-[11px] text-ink-2 shadow-sm">
+          <div
+            v-if="distanceMode"
+            class="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 rounded-control bg-surface/90 px-3 py-1 text-[11px] text-ink-2 shadow-sm transition-opacity duration-200"
+            :class="hudVisible ? 'opacity-100' : 'opacity-0'"
+          >
             ทดสอบมองไกล — กด P อีกครั้งเพื่อกลับ
           </div>
         </div>
@@ -1609,12 +1640,17 @@ function onDocPointerDown(event: PointerEvent): void {
               v-for="color in colors"
               :key="color.id"
               type="button"
-              class="flex h-9 shrink-0 items-center rounded-control border px-2.5 text-[11px] font-bold transition"
+              class="relative flex h-9 shrink-0 items-center rounded-control border px-2.5 text-[11px] font-bold transition"
               :class="selectedColorId === color.id ? 'border-brand ring-2 ring-brand/30' : 'border-ink-3/30'"
               :style="{ backgroundColor: color.hex, color: color.text_color }"
               :title="`${color.code} · ${color.name_th}`"
               @click="selectColor(color.id)"
             >
+              <span
+                v-if="previousColorId === color.id"
+                class="absolute -left-0.5 -top-0.5 h-2 w-2 rounded-full bg-ink-2 ring-1 ring-surface"
+                aria-hidden="true"
+              />
               {{ color.code }}
             </button>
           </div>
@@ -1632,12 +1668,7 @@ function onDocPointerDown(event: PointerEvent): void {
 
             <span class="mx-1 h-8 w-px shrink-0 bg-line" aria-hidden="true" />
 
-            <button type="button" class="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1" aria-label="ขนาดพู่กัน" @click="dockPopover = dockPopover === 'size' ? null : 'size'">
-              <i class="bi bi-sliders text-xl" aria-hidden="true" />
-              <span class="absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-ink-2 px-1 text-[10px] font-bold leading-none text-white">{{ brushSize }}</span>
-            </button>
             <button type="button" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1" aria-label="รูปทรงและข้อความ" @click="dockPopover = dockPopover === 'shapes' ? null : 'shapes'"><i class="bi bi-shapes text-xl" aria-hidden="true" /></button>
-            <button type="button" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1" aria-label="ย้ายและเครื่องมือพิเศษ" @click="dockPopover = dockPopover === 'move' ? null : 'move'"><i class="bi bi-arrows-move text-xl" aria-hidden="true" /></button>
 
             <!-- แถบเลือก: คัดลอก/ตัด/วาง/ยกเลิกเลือก/ลบ -->
             <template v-if="selection || clipboard">
@@ -1650,42 +1681,12 @@ function onDocPointerDown(event: PointerEvent): void {
             </template>
           </div>
 
-          <!-- ป๊อปอัป: ขนาด -->
-          <div v-if="dockPopover === 'size'" class="absolute bottom-full left-2 z-50 mb-2 w-60 rounded-control border border-line bg-surface p-2 shadow-sheet">
-            <div class="mb-1 flex items-center justify-between px-1 text-[11px] font-semibold text-ink-2">
-              <span>ขนาดพู่กัน</span>
-              <span class="tabular-nums text-ink-1">{{ brushSize }}</span>
-            </div>
-            <input
-              v-model.number="brushSize"
-              type="range"
-              min="1"
-              max="8"
-              step="1"
-              class="w-full accent-brand"
-              aria-label="ขนาดพู่กัน"
-            />
-            <div class="flex justify-between px-1 text-[10px] text-ink-3"><span>1</span><span>8</span></div>
-          </div>
-
           <!-- ป๊อปอัป: รูปทรง/ข้อความ -->
           <div v-if="dockPopover === 'shapes'" class="absolute bottom-full left-2 z-50 mb-2 w-60 rounded-control border border-line bg-surface p-1 shadow-sheet">
             <button type="button" class="flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-left text-sm text-ink-1 hover:bg-canvas" @click="pickTool('line')"><i class="bi bi-slash-lg" aria-hidden="true" />เส้นตรง</button>
             <button type="button" class="flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-left text-sm text-ink-1 hover:bg-canvas" @click="pickTool('rect')"><i class="bi bi-square" aria-hidden="true" />สี่เหลี่ยม</button>
             <button type="button" class="flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-left text-sm text-ink-1 hover:bg-canvas" @click="pickTool('ellipse')"><i class="bi bi-circle" aria-hidden="true" />วงรี</button>
             <button type="button" class="flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-left text-sm text-ink-1 hover:bg-canvas" @click="openTextPanel(); dockPopover = null"><i class="bi bi-fonts" aria-hidden="true" />ข้อความ</button>
-          </div>
-
-          <!-- ป๊อปอัป: ย้าย/พิเศษ -->
-          <div v-if="dockPopover === 'move'" class="absolute bottom-full left-2 z-50 mb-2 w-60 rounded-control border border-line bg-surface p-2 shadow-sheet">
-            <div class="mb-1.5 px-1 text-[11px] font-semibold text-ink-2">เลื่อนทั้งแผ่น</div>
-            <div class="grid grid-cols-4 gap-1">
-              <button type="button" class="flex h-11 items-center justify-center rounded-[10px] bg-canvas text-ink-2 hover:bg-line" aria-label="เลื่อนขึ้น" @click="shift(0, -1)"><i class="bi bi-arrow-up" aria-hidden="true" /></button>
-              <button type="button" class="flex h-11 items-center justify-center rounded-[10px] bg-canvas text-ink-2 hover:bg-line" aria-label="เลื่อนลง" @click="shift(0, 1)"><i class="bi bi-arrow-down" aria-hidden="true" /></button>
-              <button type="button" class="flex h-11 items-center justify-center rounded-[10px] bg-canvas text-ink-2 hover:bg-line" aria-label="เลื่อนซ้าย" @click="shift(-1, 0)"><i class="bi bi-arrow-left" aria-hidden="true" /></button>
-              <button type="button" class="flex h-11 items-center justify-center rounded-[10px] bg-canvas text-ink-2 hover:bg-line" aria-label="เลื่อนขวา" @click="shift(1, 0)"><i class="bi bi-arrow-right" aria-hidden="true" /></button>
-            </div>
-            <button type="button" class="mt-1.5 flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-left text-sm text-ink-1 hover:bg-canvas" @click="runDespeckle(); dockPopover = null"><i class="bi bi-magic" aria-hidden="true" />ลบจุดเดี่ยว</button>
           </div>
         </div>
       </div>
@@ -1729,19 +1730,24 @@ function onDocPointerDown(event: PointerEvent): void {
           <!-- Tab 1: ขนาดพู่กัน + ชุดสี + เพิ่มข้อความ -->
           <template v-if="inspectorTab === 'paint'">
             <section class="pb-3.5">
-              <div class="mb-2 flex items-center justify-between">
+              <div class="flex items-center justify-between">
                 <h3 class="text-caption font-bold text-ink-2">ขนาดพู่กัน</h3>
                 <span class="text-caption font-semibold tabular-nums text-ink-1">{{ brushSize }}</span>
               </div>
-              <input
-                v-model.number="brushSize"
-                type="range"
-                min="1"
-                max="8"
-                step="1"
-                class="w-full accent-brand"
-                aria-label="ขนาดพู่กัน"
-              />
+              <p class="mt-1 text-[11px] text-ink-3">ปรับที่แถบแนวตั้งขอบซ้ายของผืนผ้าใบ</p>
+              <button
+                type="button"
+                class="mt-2 flex w-full items-center justify-between rounded-control border border-line px-3 py-2 text-left"
+                @click="toggleStylusOnly"
+              >
+                <span class="text-caption text-ink-1">ใช้ปากกาวาดเท่านั้น (นิ้วเลื่อนจอ)</span>
+                <span
+                  class="rounded-full px-2 py-0.5 text-[11px] font-bold"
+                  :class="stylusOnly ? 'bg-brand text-white' : 'bg-canvas text-ink-2'"
+                >
+                  {{ stylusOnly ? 'เปิด' : 'ปิด' }}
+                </span>
+              </button>
             </section>
 
             <section class="py-3.5">
@@ -1767,12 +1773,17 @@ function onDocPointerDown(event: PointerEvent): void {
                   v-for="color in colors"
                   :key="color.id"
                   type="button"
-                  class="flex h-10 items-center justify-center rounded-control border text-[12px] font-bold transition"
+                  class="relative flex h-10 items-center justify-center rounded-control border text-[12px] font-bold transition"
                   :class="selectedColorId === color.id ? 'border-brand ring-2 ring-brand ring-offset-1' : 'border-ink-3/30'"
                   :style="{ backgroundColor: color.hex, color: color.text_color }"
                   :title="`${color.code} · ${color.name_th}`"
                   @click="selectColor(color.id)"
                 >
+                  <span
+                    v-if="previousColorId === color.id"
+                    class="absolute left-1 top-1 h-1.5 w-1.5 rounded-full bg-ink-2 ring-1 ring-surface"
+                    aria-hidden="true"
+                  />
                   {{ color.code }}
                 </button>
               </div>
@@ -1826,6 +1837,8 @@ function onDocPointerDown(event: PointerEvent): void {
               <p v-if="referenceName" class="mt-1.5 truncate text-[11px] text-ink-3">{{ referenceName }}</p>
             </section>
 
+            <NudgeControls class="py-3.5" @move="shift" @despeckle="runDespeckle" />
+
             <section class="pt-3.5">
               <div class="mb-2 flex items-center justify-between">
                 <h3 class="text-caption font-bold text-ink-2">จำนวนช่องสี</h3>
@@ -1876,20 +1889,27 @@ function onDocPointerDown(event: PointerEvent): void {
     <AppSheet v-model="inspectorOpen" title="ตัวเลือก" description="ภาพอ้างอิง · จำนวนช่อง · ข้อความ · ประวัติ">
       <div class="divide-y divide-line px-2">
         <section class="py-3 first:pt-1">
-          <div class="mb-2 flex items-center justify-between">
+          <div class="flex items-center justify-between">
             <h3 class="text-caption font-bold text-ink-2">ขนาดพู่กัน</h3>
             <span class="text-caption font-semibold tabular-nums text-ink-1">{{ brushSize }}</span>
           </div>
-          <input
-            v-model.number="brushSize"
-            type="range"
-            min="1"
-            max="8"
-            step="1"
-            class="w-full accent-brand"
-            aria-label="ขนาดพู่กัน"
-          />
+          <p class="mt-1 text-[11px] text-ink-3">ปรับที่แถบแนวตั้งขอบซ้ายของผืนผ้าใบ</p>
+          <button
+            type="button"
+            class="mt-2 flex w-full items-center justify-between rounded-control border border-line px-3 py-2 text-left"
+            @click="toggleStylusOnly"
+          >
+            <span class="text-caption text-ink-1">ใช้ปากกาวาดเท่านั้น (นิ้วเลื่อนจอ)</span>
+            <span
+              class="rounded-full px-2 py-0.5 text-[11px] font-bold"
+              :class="stylusOnly ? 'bg-brand text-white' : 'bg-canvas text-ink-2'"
+            >
+              {{ stylusOnly ? 'เปิด' : 'ปิด' }}
+            </span>
+          </button>
         </section>
+
+        <NudgeControls class="py-3" @move="shift" @despeckle="runDespeckle" />
 
         <section class="py-3">
           <h3 class="mb-2 text-caption font-bold text-ink-2">ภาพอ้างอิง</h3>
