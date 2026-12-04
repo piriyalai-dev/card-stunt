@@ -235,8 +235,8 @@ async def delete_color(pool: asyncpg.Pool, actor_id: int, color_id: int, replace
                 data = _json(st["grid_data"])
                 new_data = [replacement_color_id if v == color_id else v for v in data]
                 await conn.execute(
-                    "UPDATE stunts SET grid_data = $1::jsonb, updated_at = NOW() WHERE id = $2",
-                    json.dumps(new_data), st_id,
+                    "UPDATE stunts SET grid_data = $1::jsonb, updated_at = NOW(), updated_by = $2 WHERE id = $3",
+                    json.dumps(new_data), actor_id, st_id,
                 )
             await conn.execute("UPDATE palette_colors SET deleted_at = NOW() WHERE id = $1", color_id)
             from services.events_service import _bump_version

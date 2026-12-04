@@ -81,6 +81,7 @@ interface Draft {
   id: number | null
   code: string
   title: string
+  owner_name: string
   section: string
   notes: string
   status: StuntStatus
@@ -94,6 +95,7 @@ const draft = reactive<Draft>({
   id: null,
   code: '',
   title: '',
+  owner_name: '',
   section: '',
   notes: '',
   status: 'draft',
@@ -112,6 +114,7 @@ function openCreate() {
     id: null,
     code: '',
     title: '',
+    owner_name: '',
     section: '',
     notes: '',
     status: 'draft',
@@ -128,6 +131,7 @@ function openEdit(stunt: StuntOut) {
     id: stunt.id,
     code: stunt.code,
     title: stunt.title,
+    owner_name: stunt.owner_name ?? '',
     section: stunt.section ?? '',
     notes: stunt.notes ?? '',
     status: stunt.status,
@@ -152,6 +156,7 @@ async function saveDraft() {
       const body: StuntCreate = {
         code: draft.code.trim(),
         title: draft.title.trim(),
+        owner_name: draft.owner_name.trim() || null,
         section: draft.section.trim() || null,
         notes: draft.notes.trim() || null,
         order_index: stunts.value.length,
@@ -165,6 +170,7 @@ async function saveDraft() {
       await stuntsService.updateStunt(draft.id, {
         code: draft.code.trim(),
         title: draft.title.trim(),
+        owner_name: draft.owner_name.trim() || null,
         section: draft.section.trim(),
         notes: draft.notes.trim(),
         status: draft.status,
@@ -194,6 +200,7 @@ async function duplicateStunt(stunt: StuntOut) {
     const created = await stuntsService.createStunt(event.value.id, {
       code: code.trim(),
       title: `${stunt.title} (สำเนา)`,
+      owner_name: stunt.owner_name,
       section: stunt.section,
       notes: stunt.notes,
       // order_index เดียวกับต้นฉบับ + id ใหม่ที่มากกว่า ⇒ อยู่ถัดจากต้นฉบับทันที
@@ -434,6 +441,10 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
           <input v-model="draft.title" class="field" placeholder="เปิดตัว" required />
         </div>
         <div>
+          <label for="stunt-owner" class="block text-caption font-semibold text-ink-2 mb-1">เจ้าของรูป / ผู้ออกแบบ (ไม่บังคับ)</label>
+          <input id="stunt-owner" v-model="draft.owner_name" class="field" maxlength="120" />
+        </div>
+        <div>
           <label class="block text-caption font-semibold text-ink-2 mb-1">กลุ่ม/ช่วง</label>
           <input v-model="draft.section" class="field" placeholder="เช่น เพลงเชียร์ 1" />
         </div>
@@ -501,7 +512,12 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
             class="h-9 w-14 shrink-0 text-xs"
           />
           <span class="font-mono text-[13px] font-semibold text-ink-2">{{ stunt.code }}</span>
-          <span class="min-w-0 flex-1 truncate">{{ stunt.title }}</span>
+          <div class="min-w-0 flex-1">
+            <p class="truncate">{{ stunt.title }}</p>
+            <p class="hidden truncate text-caption text-ink-3 sm:block">
+              <span v-if="stunt.owner_name">เจ้าของ: {{ stunt.owner_name }} · </span>เพิ่มโดย {{ stunt.created_by_name || '—' }}
+            </p>
+          </div>
           <span class="text-caption text-ink-3">{{ stunt.section || 'ไม่มีกลุ่ม' }}</span>
           <AppButton size="sm" variant="secondary" :disabled="index === 0" @click="move(stunt, -1)">ขึ้น</AppButton>
           <AppButton
@@ -562,7 +578,11 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
             </div>
 
             <p v-if="stunt.notes" class="mt-2 line-clamp-2 text-caption text-ink-3">{{ stunt.notes }}</p>
-            <p class="mt-1 text-[11px] text-ink-3">แก้ล่าสุด {{ formatDateTime(stunt.updated_at) }}</p>
+            <div class="mt-1 space-y-0.5 break-words text-[11px] text-ink-3">
+              <p v-if="stunt.owner_name">เจ้าของ: {{ stunt.owner_name }}</p>
+              <p>เพิ่มโดย {{ stunt.created_by_name || '—' }}</p>
+              <p>แก้ล่าสุด {{ formatDateTime(stunt.updated_at) }}<span v-if="stunt.updated_by_name"> โดย {{ stunt.updated_by_name }}</span></p>
+            </div>
 
             <div class="mt-3 flex gap-2">
               <AppButton size="sm" @click="openStudio(stunt)">เปิด Studio</AppButton>

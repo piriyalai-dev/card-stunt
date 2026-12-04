@@ -61,6 +61,7 @@ export interface StadiumArchitecture {
 }
 
 export interface StadiumVisualState {
+  viewerName?: string
   mode: 'angle' | 'wave'
   angleDeg: number
   waveSpeed: number

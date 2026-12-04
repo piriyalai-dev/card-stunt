@@ -140,6 +140,7 @@ export const stuntsAdmin = [
   {
     id: 101, event_id: 1, stand_id: 11, side: 'A',
     code: '01', title: 'เปิดตัว', section: null, notes: null, order_index: 1,
+    owner_name: 'ทีมออกแบบ', created_by_name: 'ผู้สร้างฉาก', updated_by_name: 'ผู้แก้ไขฉาก',
     status: 'published', grid_width: 15, grid_height: 10,
     reference_image_path: null, reference_transform: null, thumbnail_path: null,
     has_grid: true,
@@ -149,6 +150,7 @@ export const stuntsAdmin = [
   {
     id: 102, event_id: 1, stand_id: 11, side: 'B',
     code: '02', title: 'โลโก้โรงเรียน', section: null, notes: null, order_index: 2,
+    owner_name: null, created_by_name: null, updated_by_name: null,
     status: 'published', grid_width: 15, grid_height: 10,
     reference_image_path: null, reference_transform: null, thumbnail_path: null,
     has_grid: true,

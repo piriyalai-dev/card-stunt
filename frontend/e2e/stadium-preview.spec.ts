@@ -6,7 +6,7 @@ import { mockAdminApi, standAdmin } from './fixtures'
 test.setTimeout(60_000)
 
 test.describe('desktop', () => {
-  test.use({ viewport: { width: 1280, height: 900 } })
+  test.use({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1, isMobile: false, hasTouch: false })
 
   test('event workspace: เปิดพรีวิว 3D จากเมนู และ controls ทำงาน', async ({ page }) => {
     await mockAdminApi(page)
@@ -89,6 +89,53 @@ test.describe('desktop', () => {
     )
     await viewer.locator('canvas').click({ position })
     await expect(page.getByText('หลัก 2 · แถว B')).toBeVisible()
+  })
+
+  test('พับแผงควบคุม แสดงชื่อผู้ดู และซูมด้วยลูกกลิ้งครั้งเดียว', async ({ page }) => {
+    await mockAdminApi(page)
+    await page.addInitScript(() => {
+      const paintedPanels = new Set<HTMLCanvasElement>()
+      Object.assign(window, { paintedPanels })
+      const fillText = CanvasRenderingContext2D.prototype.fillText
+      CanvasRenderingContext2D.prototype.fillText = function (text, x, y, maxWidth) {
+        if (text === 'Admin E2E' || text === 'Admin' || text === 'E2E') paintedPanels.add(this.canvas)
+        if (maxWidth === undefined) fillText.call(this, text, x, y)
+        else fillText.call(this, text, x, y, maxWidth)
+      }
+    })
+    await page.goto('/admin/events/1/stadium')
+    const iframe = page.locator('iframe[title="พรีวิว 3D"]')
+    const panel = page.locator('#stadium-sidebar')
+    const close = page.getByRole('button', { name: 'ซ่อนแผงควบคุม' })
+    await expect(close).toHaveAttribute('aria-pressed', 'true')
+    await expect(iframe).toBeVisible()
+    const panelWidth = await iframe.evaluate((el) => el.clientWidth)
+    await close.click()
+    await expect(panel).toBeHidden()
+    await expect.poll(() => iframe.evaluate((el) => el.clientWidth)).toBeGreaterThan(panelWidth)
+    const open = page.getByRole('button', { name: 'แสดงแผงควบคุม' })
+    await expect(open).toHaveAttribute('aria-pressed', 'false')
+    await open.click()
+    await expect(panel).toBeVisible()
+
+    const frame = iframe.contentFrame()
+    const canvas = frame.locator('canvas')
+    const getState = () => canvas.evaluate(() =>
+      (window as unknown as {
+        Stand3D: { getState(): { visual: { viewerName?: string }; cameraDistance: number } }
+      }).Stand3D.getState(),
+    )
+    await expect.poll(async () => (await getState()).visual.viewerName).toBe('Admin E2E')
+    expect(await canvas.evaluate(() =>
+      (window as unknown as { paintedPanels: Set<HTMLCanvasElement> }).paintedPanels.size,
+    )).toBe(4)
+
+    const { cameraDistance: before } = await getState()
+    const target = before * Math.exp(-90 * 0.00055)
+    await canvas.dispatchEvent('wheel', { deltaY: -120, deltaMode: 0, cancelable: true })
+    await expect
+      .poll(async () => Math.abs((await getState()).cameraDistance - target), { timeout: 25_000 })
+      .toBeLessThan(0.01)
   })
 
   test('ทิศทางแถวบนลงล่าง: ภาพไม่พลิก และ A อยู่บน', async ({ page }) => {

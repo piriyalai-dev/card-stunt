@@ -417,6 +417,7 @@ const resultDisplay = computed(() => {
 // ── create ───────────────────────────────────────────────────────
 const code = ref('')
 const title = ref('')
+const ownerName = ref('')
 const section = ref('')
 const creating = ref(false)
 
@@ -438,6 +439,7 @@ async function createStunt(side: 'A' | 'B') {
     const created = await stuntsService.createStunt(event.value.id, {
       code: code.value.trim(),
       title: title.value.trim(),
+      owner_name: ownerName.value.trim() || null,
       section: section.value.trim() || null,
       stand_id: stand.value.id,
       side,
@@ -722,6 +724,10 @@ onBeforeUnmount(() => {
             <input v-model="code" class="field" placeholder="รหัสฉาก เช่น 01" />
             <input v-model="title" class="field" placeholder="ชื่อฉาก เช่น เปิดตัว" />
             <input v-model="section" class="field" placeholder="กลุ่ม/ช่วง (ไม่บังคับ)" />
+            <div class="sm:col-span-3">
+              <label for="upload-stunt-owner" class="mb-1 block text-caption font-semibold text-ink-2">เจ้าของรูป / ผู้ออกแบบ (ไม่บังคับ)</label>
+              <input id="upload-stunt-owner" v-model="ownerName" class="field" maxlength="120" />
+            </div>
           </div>
           <div class="mt-3 flex flex-wrap gap-2">
             <AppButton :disabled="!resultA || creating || !code.trim() || !title.trim()" :loading="creating" @click="createStunt('A')">

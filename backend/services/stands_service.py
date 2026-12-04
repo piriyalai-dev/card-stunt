@@ -160,8 +160,8 @@ async def resize_stand(pool: asyncpg.Pool, actor_id: int, stand_id: int, data: d
                     new_data = crop_or_pad_grid(data or [], st["grid_width"], st["grid_height"], new_g.grid_width, new_g.grid_height)
                     await conn.execute(
                         "UPDATE stunts SET grid_width = $1, grid_height = $2, grid_data = $3::jsonb,"
-                        " status = 'ready', updated_at = NOW() WHERE id = $4",
-                        new_g.grid_width, new_g.grid_height, json.dumps(new_data), st["id"],
+                        " status = 'ready', updated_at = NOW(), updated_by = $4 WHERE id = $5",
+                        new_g.grid_width, new_g.grid_height, json.dumps(new_data), actor_id, st["id"],
                     )
 
             await AuditLogger("stands").log(

@@ -24,6 +24,10 @@ async def test_slug_conflict(client, admin):
 
 @pytest.mark.asyncio
 async def test_duplicate_copies_subtree(client, admin, event_row, stand_row, palette_row):
+    headers = {"Authorization": f"Bearer {admin['token']}"}
+    source = client.post(f"/api/v1/events/{event_row['id']}/stunts", headers=headers,
+                         json={"code": "S1", "title": "ฉากต้นฉบับ", "owner_name": "ผู้ออกแบบ"})
+    assert source.status_code == 200, source.text
     r = client.post(f"/api/v1/events/{event_row['id']}/duplicate",
                     json={"name": "กีฬาสี 70", "slug": "sport70"},
                     headers={"Authorization": f"Bearer {admin['token']}"})
@@ -33,6 +37,10 @@ async def test_duplicate_copies_subtree(client, admin, event_row, stand_row, pal
                           headers={"Authorization": f"Bearer {admin['token']}"}).json()) == 1
     assert len(client.get(f"/api/v1/events/{new_id}/palettes",
                           headers={"Authorization": f"Bearer {admin['token']}"}).json()) == 1
+    copied = client.get(f"/api/v1/events/{new_id}/stunts", headers=headers)
+    assert copied.status_code == 200, copied.text
+    assert len(copied.json()) == 1
+    assert copied.json()[0]["owner_name"] == "ผู้ออกแบบ"
 
 
 @pytest.mark.asyncio

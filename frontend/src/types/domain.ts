@@ -178,6 +178,11 @@ export interface StuntOut {
   side: Side
   code: string
   title: string
+  owner_name?: string | null
+  created_by?: number | null
+  created_by_name?: string | null
+  updated_by?: number | null
+  updated_by_name?: string | null
   section: string | null
   notes: string | null
   order_index: number
@@ -197,6 +202,7 @@ export interface StuntOut {
 export interface StuntCreate {
   code: string
   title: string
+  owner_name?: string | null
   section?: string | null
   notes?: string | null
   order_index?: number
@@ -208,6 +214,7 @@ export interface StuntCreate {
 export interface StuntUpdate {
   code?: string
   title?: string
+  owner_name?: string | null
   section?: string | null
   notes?: string | null
   order_index?: number
