@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { authUser, mockAdminApi } from './fixtures'
+import { authUser, eventAdmin, mockAdminApi } from './fixtures'
 
 // ไม่ต้อง seed localStorage แล้ว — access token อยู่ใน memory · หน้าแรก bootstrap เรียก
 // `POST /auth/refresh` (ถูก mock ใน fixtures.ts) เพื่อขอ token + user
@@ -42,14 +42,37 @@ test('staff: คุมคิวสดแยกโหมดกับจัดล�
 })
 
 test('stunts: หน้าฉากแสดงพรีวิวภาพพิกเซลจริงทั้งมุมมองกลุ่มและเรียงลำดับ', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
   await mockAdminApi(page)
   await page.goto('/admin/events/1/stunts')
 
   await expect(page.getByRole('img', { name: 'พรีวิวฉาก 01' })).toBeVisible()
   await expect(page.getByRole('img', { name: 'พรีวิวฉาก 02' })).toBeVisible()
+  await expect(page.getByText('เจ้าของ: ทีมออกแบบ')).toBeVisible()
+  await expect(page.getByText('เพิ่มโดย ผู้สร้างฉาก')).toBeVisible()
+  await expect(page.getByText(/แก้ล่าสุด .* โดย ผู้แก้ไขฉาก/)).toBeVisible()
 
   await page.getByRole('button', { name: 'เรียงลำดับ' }).click()
   await expect(page.getByRole('img', { name: 'พรีวิวฉาก 01' })).toBeVisible()
+  await expect(page.getByText('เจ้าของ: ทีมออกแบบ · เพิ่มโดย ผู้สร้างฉาก')).toBeVisible()
+})
+
+test('งานทั้งหมด: การ์ดแสดงวันที่และสถานะเผยแพร่', async ({ page }) => {
+  await mockAdminApi(page)
+  const draft = { ...eventAdmin, id: 2, slug: 'upcoming', name: 'งานที่กำลังเตรียม', published_version: 0 }
+  await page.route('**/api/v1/events', (route) => route.fulfill({ json: [eventAdmin, draft] }))
+  await page.goto('/admin')
+  await page.getByRole('button', { name: /Pixel Stand แปรอักษร/ }).click()
+
+  await expect(page.getByPlaceholder('ค้นหาชื่องาน…')).toBeVisible()
+  const published = page.getByRole('button', { name: new RegExp(eventAdmin.name) })
+  const unpublished = page.getByRole('button', { name: new RegExp(draft.name) })
+  await expect(published.getByText('เผยแพร่แล้ว', { exact: true })).toBeVisible()
+  await expect(unpublished.getByText('ยังไม่เผยแพร่', { exact: true })).toBeVisible()
+  for (const card of [published, unpublished]) {
+    await expect(card).toContainText(/27 พ\.ย\. 2569/)
+    await expect(card).not.toContainText(/\/e\/|เวอร์ชัน|v\.\d+/)
+  }
 })
 
 test('rbac: staff เข้างานได้และซ่อนเมนูตั้งค่าแสตน/ตั้งค่างาน', async ({ page }) => {

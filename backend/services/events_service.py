@@ -255,16 +255,17 @@ async def duplicate_event(pool: asyncpg.Pool, actor_id: int, event_id: int, data
             stunt_map = {}
             for st in await conn.fetch(
                 "SELECT id, stand_id, side, code, title, section, notes, order_index,"
-                " grid_width, grid_height, grid_data FROM stunts"
+                " grid_width, grid_height, grid_data, owner_name FROM stunts"
                 " WHERE event_id = $1 AND deleted_at IS NULL ORDER BY order_index, id", event_id,
             ):
                 sid = await conn.fetchval(
                     "INSERT INTO stunts (event_id, stand_id, side, code, title,"
                     " section, notes, order_index, grid_width, grid_height, grid_data,"
-                    " created_by, updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12) RETURNING id",
+                    " created_by, updated_by, owner_name)"
+                    " VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12,$13) RETURNING id",
                     new_id, stand_map.get(st["stand_id"]), st["side"], st["code"], st["title"], st["section"],
                     st["notes"], st["order_index"], st["grid_width"], st["grid_height"],
-                    st["grid_data"], actor_id,
+                    st["grid_data"], actor_id, st["owner_name"],
                 )
                 stunt_map[st["id"]] = sid
 

@@ -8,7 +8,7 @@
  * - เปลี่ยนไปอีกด้าน → ส่ง angle 0/180 ให้ viewer lerp หมุนป้าย (อนิเมชัน)
  * - ข้อมูลทั้งหมดมาจาก DB (stunt grid + palette) ไม่มีการอัปโหลด JSON
  */
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AppSheet from '@/components/ui/AppSheet.vue'
 import IconButton from '@/components/ui/IconButton.vue'
@@ -89,6 +89,7 @@ const viewerError = ref<{ code: string; message: string } | null>(null)
 const boardInfo = ref<{ row: string; col: string } | null>(null)
 const boardPlate = ref<PlateCell[][] | null>(null)
 const controlsOpen = ref(false)
+const sidebarOpen = ref(true)
 const isFullscreen = ref(false)
 const frameKey = ref(0)
 
@@ -142,7 +143,7 @@ function buildInitPayload() {
   if (!arch) return null
   return {
     architecture: arch,
-    visual: { ...visual },
+    visual: { ...visual, viewerName: auth.displayName || undefined },
     cameraPreset: preset.value,
     atlases: {
       A: pixelsBySide.A ?? undefined,
@@ -334,6 +335,7 @@ async function pollLive() {
   try {
     const state = await liveService.getLive(eventId.value)
     liveStuntId.value = state.current_stunt_id
+    if (!followingLive.value) return
     if (state.current_stunt_id === null) return
     if (state.current_stunt_id === selectedStuntId.value) return
     const stunt = stunts.value.find((s) => s.id === state.current_stunt_id)
@@ -439,6 +441,8 @@ function onPatch(patch: Partial<StadiumVisualState>) {
   }
   if (bridge?.isViewerReady) bridge.sendConfig(patch)
 }
+
+watch(() => auth.displayName, (name) => onPatch({ viewerName: name || '' }))
 
 function onCamera(next: StadiumPresetKey) {
   preset.value = next
@@ -565,6 +569,14 @@ onBeforeUnmount(() => {
       </span>
 
       <div class="ml-auto flex items-center gap-1">
+        <IconButton
+          :icon="sidebarOpen ? 'bi-layout-sidebar-inset-reverse' : 'bi-layout-sidebar-reverse'"
+          :label="sidebarOpen ? 'ซ่อนแผงควบคุม' : 'แสดงแผงควบคุม'"
+          :aria-pressed="sidebarOpen"
+          aria-controls="stadium-sidebar"
+          class="hidden lg:inline-flex"
+          @click="sidebarOpen = !sidebarOpen"
+        />
         <IconButton
           :icon="isFullscreen ? 'bi-fullscreen-exit' : 'bi-fullscreen'"
           :label="isFullscreen ? 'ออกจากเต็มจอ' : 'เต็มจอ'"
@@ -731,7 +743,11 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- Desktop controls -->
-      <aside class="hidden w-80 shrink-0 overflow-y-auto border-l border-line bg-surface lg:block">
+      <aside
+        id="stadium-sidebar"
+        class="hidden w-80 shrink-0 overflow-y-auto border-l border-line bg-surface"
+        :class="{ 'lg:block': sidebarOpen }"
+      >
         <StadiumControls
           :stands="stands"
           :stand-id="standId"

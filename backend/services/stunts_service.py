@@ -19,11 +19,19 @@ STUNT_COLS = (
 
 _STUNT_SELECT = (
     "s.id, s.event_id, s.stand_id, s.side, s.code, s.title, s.section, s.notes,"
+    " s.owner_name, s.created_by, s.updated_by,"
+    " COALESCE(NULLIF(BTRIM(cu.display_name), ''), cu.username) AS created_by_name,"
+    " COALESCE(NULLIF(BTRIM(uu.display_name), ''), uu.username) AS updated_by_name,"
     " s.order_index, s.status, s.is_main, s.grid_width, s.grid_height,"
     " s.reference_image_path, s.reference_transform, s.thumbnail_path,"
     " s.created_at, s.updated_at,"
     " COALESCE(jsonb_array_length(CASE WHEN jsonb_typeof(s.grid_data) = 'array' THEN s.grid_data ELSE '[]'::jsonb END), 0) > 0 AS has_grid,"
     " e.version AS event_version"
+)
+_STUNT_FROM = (
+    " FROM stunts s JOIN events e ON e.id = s.event_id"
+    " LEFT JOIN users cu ON cu.id = s.created_by"
+    " LEFT JOIN users uu ON uu.id = s.updated_by"
 )
 
 
@@ -50,7 +58,7 @@ def _out(d):
 async def _fetch_stunt(conn: asyncpg.Connection, stunt_id: int, require_alive: bool = False):
     extra = " AND s.deleted_at IS NULL" if require_alive else ""
     return await conn.fetchrow(
-        f"SELECT {_STUNT_SELECT} FROM stunts s JOIN events e ON e.id = s.event_id"
+        f"SELECT {_STUNT_SELECT}{_STUNT_FROM}"
         f" WHERE s.id = $1{extra}",
         stunt_id,
     )
@@ -59,7 +67,7 @@ async def _fetch_stunt(conn: asyncpg.Connection, stunt_id: int, require_alive: b
 async def list_stunts(pool: asyncpg.Pool, event_id: int) -> list:
     async with pool.acquire() as conn:
         rows = await conn.fetch(
-            f"SELECT {_STUNT_SELECT} FROM stunts s JOIN events e ON e.id = s.event_id"
+            f"SELECT {_STUNT_SELECT}{_STUNT_FROM}"
             " WHERE s.event_id = $1 AND s.deleted_at IS NULL ORDER BY s.order_index, s.id",
             event_id,
         )
@@ -117,11 +125,12 @@ async def create_stunt(pool: asyncpg.Pool, actor_id: int, event_id: int, data: d
             try:
                 sid = await conn.fetchval(
                     "INSERT INTO stunts (event_id, stand_id, side, code, title,"
-                    " section, notes, order_index, is_main, grid_width, grid_height, created_by, updated_by)"
-                    " VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12) RETURNING id",
+                    " section, notes, order_index, is_main, grid_width, grid_height, created_by, updated_by, owner_name)"
+                    " VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12,$13) RETURNING id",
                     event_id, stand_id, side, data["code"], data["title"],
                     data.get("section"), data.get("notes"),
                     data.get("order_index", 0), data.get("is_main", False), gw, gh, actor_id,
+                    (data.get("owner_name") or "").strip() or None,
                 )
             except asyncpg.UniqueViolationError:
                 raise ConflictError("code ซ้ำใน event นี้")
@@ -146,6 +155,9 @@ async def update_stunt(pool: asyncpg.Pool, actor_id: int, stunt_id: int, data: d
                 if data.get(col) is not None:
                     params.append(data[col])
                     sets.append(f"{col} = ${len(params)}")
+            if "owner_name" in data:
+                params.append((data["owner_name"] or "").strip() or None)
+                sets.append(f"owner_name = ${len(params)}")
             if data.get("reference_transform") is not None:
                 params.append(json.dumps(data["reference_transform"]))
                 sets.append(f"reference_transform = ${len(params)}::jsonb")
@@ -199,7 +211,8 @@ async def reorder_stunts(pool: asyncpg.Pool, actor_id: int, event_id: int, order
                 raise ValidationError("order ต้องครอบคลุมทุก stunt ใน event นี้แบบไม่ซ้ำ")
             for i, sid in enumerate(order):
                 await conn.execute(
-                    "UPDATE stunts SET order_index = $1, updated_at = NOW() WHERE id = $2", i, sid,
+                    "UPDATE stunts SET order_index = $1, updated_at = NOW(), updated_by = $2 WHERE id = $3",
+                    i, actor_id, sid,
                 )
             await AuditLogger("stunts").log(
                 conn, "REORDER_STUNTS", str(actor_id), "web",

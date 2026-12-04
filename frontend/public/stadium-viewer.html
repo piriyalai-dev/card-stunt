@@ -190,6 +190,7 @@
     let needsRender = true;
     let torchAccum = 0;
     let zoomTargetDist = null;
+    const backdropPanels = [];
     const keysPressed = {};
     const moveForward = new THREE.Vector3();
     const moveRight = new THREE.Vector3();
@@ -417,23 +418,71 @@
       return tex;
     }
 
-    function createBlankBackdropTexture() {
-      const c = document.createElement('canvas');
-      c.width = 1024; c.height = 512;
-      const ctx = c.getContext('2d');
-      ctx.fillStyle = '#f8f7f2';
-      ctx.fillRect(0, 0, 1024, 512);
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
-      ctx.lineWidth = 2;
-      for (let i = 1; i < 12; i++) {
-        const x = (i / 12) * 1024;
-        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 512); ctx.stroke();
+    function drawBackdropName(ctx, name, left, right, height) {
+      const width = right - left;
+      if (width <= 0) return;
+      const setFont = (size) => { ctx.font = `bold ${size}px system-ui, sans-serif`; };
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'alphabetic';
+      setFont(100);
+
+      // Measure at a reference size, then scale to fit the available panel area.
+      const measure = (lines) => {
+        const metrics = lines.map((line) => ctx.measureText(line));
+        const lineWidth = Math.max(1, ...metrics.map((m) => Math.max(m.width, 2 * m.actualBoundingBoxLeft, 2 * m.actualBoundingBoxRight)));
+        const ascent = Math.max(...metrics.map((m) => m.actualBoundingBoxAscent));
+        const descent = Math.max(...metrics.map((m) => m.actualBoundingBoxDescent));
+        const lineHeight = Math.max(1, ascent + descent);
+        const blockHeight = lines.length === 1 ? lineHeight : lineHeight * 2 + 18;
+        const scale = Math.min(width / lineWidth, height * 0.84 / blockHeight);
+        return { lines, ascent, lineHeight, blockHeight, scale };
+      };
+      let fit = measure([name]);
+      if (fit.scale * fit.lineHeight < height * 0.44) {
+        const segments = typeof Intl.Segmenter === 'function'
+          ? [...new Intl.Segmenter(undefined, { granularity: 'word' }).segment(name)].map(({ index }) => index)
+          : [...name.matchAll(/\s+/gu)].map(({ index }) => index);
+        const splits = segments.filter((index) => index > 0);
+        if (!splits.length && typeof Intl.Segmenter === 'function') {
+          for (const { index } of new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(name)) {
+            if (index > 0) splits.push(index);
+          }
+        }
+        for (const index of splits) {
+          const candidate = measure([name.slice(0, index).trim(), name.slice(index).trim()]);
+          if (candidate.scale > fit.scale) fit = candidate;
+        }
       }
-      for (let j = 1; j < 4; j++) {
-        const y = (j / 4) * 512;
-        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(1024, y); ctx.stroke();
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
+      setFont(100 * fit.scale);
+      const y = (height - fit.blockHeight * fit.scale) / 2 + fit.ascent * fit.scale;
+      fit.lines.forEach((line, index) => {
+        ctx.fillText(line, (left + right) / 2, y + index * (fit.lineHeight + 18) * fit.scale);
+      });
+    }
+
+    function updateBackdropTextures() {
+      const name = typeof visual.viewerName === 'string' ? visual.viewerName.trim() : '';
+      for (const { canvas, ctx, texture, logoRight } of backdropPanels) {
+        const { width, height } = canvas;
+        ctx.fillStyle = '#f8f7f2';
+        ctx.fillRect(0, 0, width, height);
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (let i = 1; i < 12; i++) {
+          const x = (i / 12) * width;
+          ctx.moveTo(x, 0); ctx.lineTo(x, height);
+        }
+        for (let j = 1; j < 4; j++) {
+          const y = (j / 4) * height;
+          ctx.moveTo(0, y); ctx.lineTo(width, y);
+        }
+        ctx.stroke();
+        if (name) drawBackdropName(ctx, name, width * (logoRight + 0.04), width * 0.96, height);
+        texture.needsUpdate = true;
       }
-      return new THREE.CanvasTexture(c);
     }
 
     function createTrackTexture() {
@@ -1346,26 +1395,34 @@
       const boardW = zone.width;
       const isWing = side === 'wingLeft' || side === 'wingRight';
       const boardH = isWing ? 6.6 : 7.6;
+      const logo = isWing ? null : side === 'left'
+        ? { width: 2.9, height: 2.9, x: 2.0, y: 2.0, texture: defaultLeftLogoTex }
+        : { width: 2.4, height: 3.2, x: 1.85, y: 2.15, texture: defaultRightLogoTex };
+      const logoScale = logo ? Math.min(1, boardW * 0.32 / (logo.x + logo.width / 2)) : 1;
+      const canvas = document.createElement('canvas');
+      const resolution = 2048 / Math.max(boardW, boardH);
+      canvas.width = Math.max(1, Math.round(boardW * resolution));
+      canvas.height = Math.max(1, Math.round(boardH * resolution));
+      const texture = new THREE.CanvasTexture(canvas);
+      backdropPanels.push({
+        canvas, ctx: canvas.getContext('2d'), texture,
+        logoRight: logo ? (logo.x + logo.width / 2) * logoScale / boardW : 0,
+      });
 
       const panel = new THREE.Mesh(
         new THREE.BoxGeometry(boardW, boardH, 0.16),
-        new THREE.MeshStandardMaterial({ map: createBlankBackdropTexture(), roughness: 0.9 })
+        new THREE.MeshStandardMaterial({ map: texture, roughness: 0.9 })
       );
       panel.position.set(zone.xCenter, topTierY + boardH / 2 - 0.3, backZ);
       panel.castShadow = true;
       panel.receiveShadow = true;
       bGroup.add(panel);
 
-      if (side === 'left') {
-        const logoMat = new THREE.MeshBasicMaterial({ map: defaultLeftLogoTex, transparent: true });
-        const leftLogoMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 2.9), logoMat);
-        leftLogoMesh.position.set(zone.xStart + 2.0, topTierY + boardH - 2.0, backZ + 0.11);
-        bGroup.add(leftLogoMesh);
-      } else if (side === 'right') {
-        const logoMat = new THREE.MeshBasicMaterial({ map: defaultRightLogoTex, transparent: true });
-        const rightLogoMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 3.2), logoMat);
-        rightLogoMesh.position.set(zone.xStart + 1.85, topTierY + boardH - 2.15, backZ + 0.11);
-        bGroup.add(rightLogoMesh);
+      if (logo) {
+        const logoMat = new THREE.MeshBasicMaterial({ map: logo.texture, transparent: true });
+        const logoMesh = new THREE.Mesh(new THREE.PlaneGeometry(logo.width * logoScale, logo.height * logoScale), logoMat);
+        logoMesh.position.set(zone.xStart + logo.x * logoScale, topTierY + boardH - 0.3 - (logo.y - 0.3) * logoScale, backZ + 0.11);
+        bGroup.add(logoMesh);
       }
 
       const steelMat = new THREE.MeshStandardMaterial({ color: '#64748b', metalness: 0.65, roughness: 0.35 });
@@ -1677,6 +1734,7 @@
         drawAtlas('B');
       }
 
+      if (options.force || prev.viewerName !== visual.viewerName) updateBackdropTextures();
       applyHighlight();
     }
 
@@ -1686,18 +1744,25 @@
 
       dom.addEventListener('wheel', (event) => {
         event.preventDefault();
+        event.stopImmediatePropagation();
+        const mode = event.deltaMode;
+        const scale = mode === 1 ? 16 : mode === 2 ? 120 : 1;
+        const delta = THREE.MathUtils.clamp(event.deltaY * scale, -90, 90);
+        if (delta === 0) return;
         camLerp.active = false;
         const offset = camera.position.clone().sub(controls.target);
         if (zoomTargetDist === null) zoomTargetDist = offset.length();
-        const delta = Math.sign(event.deltaY) * Math.min(Math.abs(event.deltaY), 120);
-        const factor = Math.exp(delta * 0.0012);
+        const factor = Math.exp(delta * 0.00055);
         zoomTargetDist = THREE.MathUtils.clamp(zoomTargetDist * factor, controls.minDistance, controls.maxDistance);
-      }, { passive: false });
+      }, { passive: false, capture: true });
+
+      controls.addEventListener('start', () => { zoomTargetDist = null; });
 
       dom.addEventListener('pointerdown', (event) => {
         pointerDownPos.x = event.clientX;
         pointerDownPos.y = event.clientY;
         camLerp.active = false;
+        zoomTargetDist = null;
       });
 
       dom.addEventListener('pointerup', (event) => {
@@ -1908,7 +1973,7 @@
         const currDist = offset.length();
         const diff = zoomTargetDist - currDist;
         if (Math.abs(diff) > 0.001) {
-          const alpha = 1 - Math.exp(-10 * dt);
+          const alpha = 1 - Math.exp(-12 * dt);
           offset.setLength(currDist + diff * alpha);
           camera.position.copy(controls.target).add(offset);
         } else {
@@ -2026,6 +2091,7 @@
         arch,
         visual,
         cameraPreset,
+        cameraDistance: camera?.position.distanceTo(controls.target),
         boards: boards.length,
         drawCalls: renderer ? renderer.info.render.calls : 0,
         atlas: { A: hasAtlas.A, B: hasAtlas.B },

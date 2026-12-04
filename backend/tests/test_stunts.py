@@ -15,6 +15,46 @@ async def test_create_stunt_shell(client, admin, event_row, stand_row):
     assert r.json()["grid_width"] == 165
     assert r.json()["grid_height"] == 45
     assert r.json()["side"] == "A"
+    assert r.json()["owner_name"] is None
+
+
+@pytest.mark.asyncio
+async def test_stunt_owner_and_account_names(client, admin, designer, event_row, stand_row, db_pool):
+    admin_headers = {"Authorization": f"Bearer {admin['token']}"}
+    designer_headers = {"Authorization": f"Bearer {designer['token']}"}
+    event_path = f"/api/v1/events/{event_row['id']}/stunts"
+    r = client.post(event_path, headers=admin_headers,
+                    json={"code": "S1", "title": "ฉาก 1", "owner_name": "  ผู้ออกแบบ  "})
+    assert r.status_code == 200, r.text
+    created = r.json()
+    stunt_path = f"/api/v1/stunts/{created['id']}"
+    assert created["owner_name"] == "ผู้ออกแบบ"
+    assert created["created_by"] == created["updated_by"] == admin["id"]
+    assert created["created_by_name"] == created["updated_by_name"] == "Admin"
+    for path in (stunt_path, event_path):
+        r = client.get(path, headers=admin_headers)
+        assert r.status_code == 200, r.text
+        assert (r.json() if path == stunt_path else r.json()[0]) == created
+
+    await db_pool.execute("UPDATE users SET display_name = '  ' WHERE id = $1", designer["id"])
+    r = client.patch(stunt_path, headers=designer_headers, json={"title": "แก้ชื่อฉาก"})
+    assert r.status_code == 200, r.text
+    assert r.json()["owner_name"] == "ผู้ออกแบบ"
+    assert r.json()["created_by"] == admin["id"]
+    assert r.json()["created_by_name"] == "Admin"
+    assert r.json()["updated_by"] == designer["id"]
+    assert r.json()["updated_by_name"] == designer["username"]
+
+    for empty in (None, "  "):
+        r = client.patch(stunt_path, headers=admin_headers, json={"owner_name": "เจ้าของใหม่"})
+        assert r.status_code == 200, r.text
+        assert r.json()["owner_name"] == "เจ้าของใหม่"
+        r = client.patch(stunt_path, headers=admin_headers, json={"owner_name": empty})
+        assert r.status_code == 200, r.text
+        assert r.json()["owner_name"] is None
+
+    r = client.patch(stunt_path, headers=admin_headers, json={"owner_name": "x" * 121})
+    assert r.status_code == 422, r.text
 
 
 @pytest.mark.asyncio

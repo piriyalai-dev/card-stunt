@@ -139,7 +139,7 @@ function openEvent(event: EventOut) {
         <input
           v-model="search"
           type="search"
-          placeholder="ค้นหาชื่องานหรือ slug…"
+          placeholder="ค้นหาชื่องาน…"
           class="field !h-11 !pl-9 !py-2"
         />
       </div>
@@ -227,12 +227,11 @@ function openEvent(event: EventOut) {
             </span>
           </div>
           <p class="mt-0.5 truncate text-caption text-ink-3">
-            /e/{{ event.slug }} · {{ formatDate(event.event_date) }}
+            {{ formatDate(event.event_date) }}
           </p>
           <div class="mt-3 flex items-center gap-4 text-caption text-ink-2">
-            <span><b class="tabular-nums">{{ event.version }}</b> เวอร์ชัน</span>
             <span v-if="event.published_version > 0" class="text-ok-strong">
-              เผยแพร่ v.{{ event.published_version }}
+              เผยแพร่แล้ว
             </span>
             <span v-else>ยังไม่เผยแพร่</span>
           </div>

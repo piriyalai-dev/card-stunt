@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 class StuntCreate(BaseModel):
     code: str = Field(..., min_length=1, max_length=50)
     title: str = Field(..., min_length=1, max_length=200)
+    owner_name: Optional[str] = Field(None, max_length=120)
     section: Optional[str] = None
     notes: Optional[str] = None
     order_index: int = 0
@@ -18,6 +19,7 @@ class StuntCreate(BaseModel):
 class StuntUpdate(BaseModel):
     code: Optional[str] = Field(None, min_length=1, max_length=50)
     title: Optional[str] = Field(None, min_length=1, max_length=200)
+    owner_name: Optional[str] = Field(None, max_length=120)
     section: Optional[str] = None
     notes: Optional[str] = None
     order_index: Optional[int] = None
@@ -43,6 +45,11 @@ class StuntOut(BaseModel):
     side: str
     code: str
     title: str
+    owner_name: Optional[str] = None
+    created_by: Optional[int] = None
+    created_by_name: Optional[str] = None
+    updated_by: Optional[int] = None
+    updated_by_name: Optional[str] = None
     section: Optional[str] = None
     notes: Optional[str] = None
     order_index: int

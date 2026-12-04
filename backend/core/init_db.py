@@ -150,6 +150,7 @@ async def init_db(pool: asyncpg.Pool):
                     side TEXT NOT NULL DEFAULT 'A' CHECK (side IN ('A','B')),
                     code TEXT NOT NULL,
                     title TEXT NOT NULL,
+                    owner_name TEXT,
                     section TEXT,
                     notes TEXT,
                     order_index INT NOT NULL DEFAULT 0,
