@@ -101,6 +101,10 @@ const showGrid = ref(true)
 const distanceMode = ref(false)
 /** โหมดเลื่อนผัง (✋) — สลับกับโหมดวาด (🖌) บนมือถือ · ส่งเป็น `pan-mode` ให้ StudioCanvas */
 const panMode = ref(false)
+/** โหมดปากกา: เมื่อเปิด ปากกาวาดอย่างเดียว นิ้วเลื่อน/ซูม */
+const stylusOnly = ref(false)
+/** ชวนเปิด stylus-only เมื่อตรวจพบปากกาครั้งแรก */
+const penSuggestion = ref(false)
 /** แผ่น inspector บนมือถือ (ภาพอ้างอิง / จำนวนช่อง / ข้อความ / ประวัติ) */
 const inspectorOpen = ref(false)
 /** แท็บแถบขวาบนเดสก์ท็อป — ไม่ให้จำนวนช่องเบียดภาพอ้างอิงหลุดจอ */
@@ -766,8 +770,17 @@ function onCellDown(event: CanvasCellEvent) {
     return
   }
   if (tool.value === 'bucket') {
+    // ยังไม่ commit — รอ pointerup เพื่อให้ยกเลิก (นิ้วที่ 2 ลง) ด้วย rollback ได้
     const editor = new GridEditor(currentGrid())
-    commitChange(floodFill(editor, gridW.value, gridH.value, event.x, event.y, value))
+    floodFill(editor, gridW.value, gridH.value, event.x, event.y, value)
+    stroke = {
+      tool: 'bucket',
+      editor,
+      last: { x: event.x, y: event.y },
+      lastContinuous: { gx: event.gx, gy: event.gy },
+      start: { x: event.x, y: event.y },
+    }
+    revision.value += 1
     return
   }
   stroke = {
@@ -842,6 +855,10 @@ function onCellUp(event: CanvasCellEvent) {
     commitChange(active.editor!.commit())
     return
   }
+  if (active.tool === 'bucket') {
+    commitChange(active.editor!.commit())
+    return
+  }
   const end = event.inside ? event : active.last
   const editor = new GridEditor(currentGrid())
   const value = selectedColorId.value ?? EMPTY
@@ -855,6 +872,38 @@ function onCellUp(event: CanvasCellEvent) {
   preview.value = null
   previewHex.value = null
   commitChange(editor.commit())
+}
+
+/**
+ * stroke ถูกยกเลิก (นิ้วที่ 2 ลงกลาง stroke / pointercancel / blur)
+ * — คืน grid ให้เหมือนก่อนเริ่ม โดยไม่ push history
+ */
+function onCellCancel() {
+  const active = stroke
+  stroke = null
+  let changed = false
+
+  if (active?.editor) changed = active.editor.rollback()
+
+  if (moving) {
+    currentGrid().set(moving.before)
+    selection.value = moving.source
+    moving = null
+    changed = true
+  } else if (selectStart) {
+    selectStart = null
+    selection.value = null
+    changed = true
+  }
+
+  preview.value = null
+  previewHex.value = null
+
+  if (changed) {
+    revision.value += 1
+    countsTick.value += 1
+    scheduleDraftSave()
+  }
 }
 
 function updatePreview(x: number, y: number) {
@@ -1204,10 +1253,35 @@ function pickTool(next: Tool) {
   dockPopover.value = null
 }
 
+// ── stylus-only mode ────────────────────────────────────────────
+function onPenDetected() {
+  if (!stylusOnly.value) penSuggestion.value = true
+}
+
+function enableStylusOnly() {
+  stylusOnly.value = true
+  penSuggestion.value = false
+  message.value = 'เปิดโหมดปากกา: ปากกาวาด · นิ้วเลื่อน/ซูม'
+}
+
+function dismissPenSuggestion() {
+  penSuggestion.value = false
+}
+
+function toggleStylusOnly() {
+  stylusOnly.value = !stylusOnly.value
+  penSuggestion.value = false
+}
+
 /** เมนู `⋮` ของหัวแถบ — action รองที่ไม่ควรเป็นปุ่มถาวรในแถบสูง 52px */
 const studioMenu = computed<DropdownItem[]>(() => [
   { label: 'แปลงรูป', icon: 'bi-image', onClick: openConverter },
   { label: 'ส่งออก PNG', icon: 'bi-download', onClick: downloadPng },
+  {
+    label: stylusOnly.value ? 'ปิดโหมดปากกา (นิ้ววาดได้)' : 'ใช้ปากกาวาดเท่านั้น',
+    icon: 'bi-pen',
+    onClick: toggleStylusOnly,
+  },
   { label: 'ข้อมูลกริด', icon: 'bi-info-circle', onClick: showGridInfo },
   { label: 'ล้างทั้งผัง', icon: 'bi-trash3', danger: true, onClick: clearGrid },
 ])
@@ -1341,6 +1415,7 @@ function onDocPointerDown(event: PointerEvent): void {
             :show-grid="showGrid"
             :distance-mode="distanceMode"
             :pan-mode="panMode"
+            :stylus-only="stylusOnly"
             :reference="referenceImage"
             :show-reference="showReference"
             :reference-opacity="referenceOpacity"
@@ -1350,8 +1425,33 @@ function onDocPointerDown(event: PointerEvent): void {
             @cell-down="onCellDown"
             @cell-move="onCellMove"
             @cell-up="onCellUp"
+            @cell-cancel="onCellCancel"
+            @pen-detected="onPenDetected"
             @hover="hoverCell = $event"
           />
+
+          <!-- ชวนเปิดโหมดปากกาเมื่อตรวจพบปากกาครั้งแรก -->
+          <div
+            v-if="penSuggestion"
+            class="absolute left-1/2 top-14 z-30 flex max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-control border border-line bg-surface/95 px-3 py-2 text-caption text-ink-1 shadow-sheet"
+          >
+            <i class="bi bi-pen" aria-hidden="true" />
+            <span>ตรวจพบปากกา — ใช้ปากกาวาดอย่างเดียว?</span>
+            <button
+              type="button"
+              class="rounded-control bg-brand px-2.5 py-1 text-[11px] font-bold text-white"
+              @click="enableStylusOnly"
+            >
+              เปิด
+            </button>
+            <button
+              type="button"
+              class="rounded-control px-2 py-1 text-[11px] text-ink-2 hover:bg-canvas"
+              @click="dismissPenSuggestion"
+            >
+              ไม่ใช่
+            </button>
+          </div>
 
           <!-- HUD พิกัด (ซ้ายบน) -->
           <div class="pointer-events-none absolute left-2 top-2 rounded-control bg-surface/90 px-2.5 py-1 text-[11px] text-ink-2 shadow-sm">

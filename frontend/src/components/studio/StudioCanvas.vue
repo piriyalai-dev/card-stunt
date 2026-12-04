@@ -9,11 +9,19 @@ import {
   fitCamera,
   interpolateCamera,
   originOf,
+  panBy,
+  pinchCamera,
   pointToCell,
+  stepInertia,
   zoomAt,
   type Camera,
   type Viewport,
 } from '@/lib/camera'
+import {
+  GestureRecognizer,
+  type GestureAction,
+  type GesturePointerInput,
+} from '@/lib/gestures'
 
 /**
  * 🖼 Canvas หลายชั้นของ Pixel Studio
@@ -39,6 +47,8 @@ const props = defineProps<{
   distanceMode: boolean
   /** โหมดเลื่อนผัง (ไม่วาด) — สำหรับมือถือที่อยากเลื่อนดูผังโดยไม่เผลอวาด */
   panMode?: boolean
+  /** ใช้ปากกาวาดอย่างเดียว — นิ้ว/สองนิ้วมีหน้าที่เลื่อน/ซูมเท่านั้น */
+  stylusOnly?: boolean
   reference: CanvasImageSource | null
   showReference: boolean
   referenceOpacity: number
@@ -51,6 +61,10 @@ const emit = defineEmits<{
   'cell-down': [event: CanvasCellEvent]
   'cell-move': [event: CanvasCellEvent]
   'cell-up': [event: CanvasCellEvent]
+  /** stroke ถูกยกเลิก (นิ้วที่ 2 ลงกลาง stroke / pointercancel) — parent ต้อง rollback */
+  'cell-cancel': []
+  /** ตรวจพบปากกาครั้งแรก — parent ใช้ชวนเปิด stylus-only */
+  'pen-detected': []
   hover: [{ x: number; y: number; inside: boolean } | null]
 }>()
 
@@ -70,11 +84,14 @@ const panY = ref(0)
 const viewInitialized = ref(false)
 const userAdjusted = ref(false)
 const spacePressed = ref(false)
-const panning = ref(false)
-/** กำลังลากเครื่องมือวาดอยู่ — parent จะ redraw เองผ่าน revision ⇒ ไม่ต้องวาดซ้ำที่ hover */
-const painting = ref(false)
 
-let lastPointer = { x: 0, y: 0 }
+// ── touch engine ────────────────────────────────────────────────
+const recognizer = new GestureRecognizer()
+let inertia: { vx: number; vy: number } | null = null
+let inertiaLastTs = 0
+let penEmitted = false
+let modifiers = { altKey: false, shiftKey: false }
+
 let resizeObserver: ResizeObserver | null = null
 
 // ── dirty flags + rAF (แยก raster ออกจาก camera) ───────────────
@@ -123,6 +140,9 @@ function applyCameraState(next: Camera): void {
 function frame(now: number): void {
   rafId = null
 
+  // delayed touch stroke start / timers
+  processActions(recognizer.tick(now))
+
   if (fitAnim) {
     const progress = (now - fitAnim.startedAt) / FIT_DURATION_MS
     if (progress >= 1) {
@@ -139,6 +159,28 @@ function frame(now: number): void {
           props.height,
         ),
       )
+    }
+  }
+
+  if (inertia) {
+    const dt = inertiaLastTs > 0 ? Math.min(48, now - inertiaLastTs) : 16.667
+    inertiaLastTs = now
+    if (dt > 0) {
+      const step = stepInertia(
+        camera.value,
+        inertia,
+        dt,
+        viewport.value,
+        props.width,
+        props.height,
+      )
+      applyCameraState(step.camera)
+      if (step.stopped) {
+        inertia = null
+        inertiaLastTs = 0
+      } else {
+        inertia = step.velocity
+      }
     }
   }
 
@@ -164,7 +206,7 @@ function frame(now: number): void {
     overlayDirty = false
   }
 
-  if (fitAnim) requestRender()
+  if (fitAnim || inertia || recognizer.currentState === 'pending-stroke') requestRender()
 }
 
 // ── pixel layer (1 px/ช่อง + CSS transform) ─────────────────────
@@ -363,8 +405,20 @@ function prefersReducedMotion(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
+function startInertia(vx: number, vy: number): void {
+  inertia = { vx, vy }
+  inertiaLastTs = performance.now()
+  requestRender()
+}
+
+function stopInertia(): void {
+  inertia = null
+  inertiaLastTs = 0
+}
+
 function fit(animate = true): void {
   if (props.width <= 0 || props.height <= 0 || cssW.value < 2 || cssH.value < 2) return
+  stopInertia()
   const target = fitCamera(viewport.value, props.width, props.height)
   userAdjusted.value = false
   viewInitialized.value = true
@@ -381,6 +435,7 @@ function fit(animate = true): void {
 function zoomBy(factor: number): void {
   if (props.width <= 0 || props.height <= 0) return
   cancelFit()
+  stopInertia()
   applyCameraState(
     zoomAt(
       camera.value,
@@ -423,89 +478,184 @@ function resize(): void {
 // ── pointer ─────────────────────────────────────────────────────
 const hoverCell = ref({ x: -1, y: -1, inside: false })
 
-function toCell(event: PointerEvent): CanvasCellEvent {
+function pointerInput(event: PointerEvent): GesturePointerInput {
+  return {
+    id: event.pointerId,
+    pointerType: event.pointerType,
+    clientX: event.clientX,
+    clientY: event.clientY,
+    button: event.button,
+    width: event.width,
+    height: event.height,
+  }
+}
+
+function cellFromClient(clientX: number, clientY: number): CanvasCellEvent {
   const c = canvas.value
-  if (!c) return { x: -1, y: -1, gx: -1, gy: -1, inside: false, altKey: event.altKey, shiftKey: event.shiftKey }
+  if (!c) {
+    return { x: -1, y: -1, gx: -1, gy: -1, inside: false, altKey: modifiers.altKey, shiftKey: modifiers.shiftKey }
+  }
   const rect = c.getBoundingClientRect()
-  const x = event.clientX - rect.left
-  const y = event.clientY - rect.top
+  const x = clientX - rect.left
+  const y = clientY - rect.top
   const t = transform.value
   const cell = pointToCell(x, y, t, props.width, props.height)
-  // พิกัดต่อเนื่อง (float) — ให้ parent clip เส้นที่ขอบกรอบได้แบบไม่ต่อเส้นข้ามผัง
-  const gx = (x - t.originX) / t.cellSize
-  const gy = (y - t.originY) / t.cellSize
   return {
     x: cell.col,
     y: cell.row,
-    gx,
-    gy,
+    gx: (x - t.originX) / t.cellSize,
+    gy: (y - t.originY) / t.cellSize,
     inside: cell.inside,
-    altKey: event.altKey,
-    shiftKey: event.shiftKey,
+    altKey: modifiers.altKey,
+    shiftKey: modifiers.shiftKey,
   }
+}
+
+function toCell(event: PointerEvent): CanvasCellEvent {
+  return cellFromClient(event.clientX, event.clientY)
+}
+
+function processActions(actions: GestureAction[]): void {
+  if (actions.length === 0) return
+  let cameraMoved = false
+  for (const action of actions) {
+    switch (action.type) {
+      case 'stroke-start':
+        emit('cell-down', cellFromClient(action.x, action.y))
+        break
+      case 'stroke-move':
+        emit('cell-move', cellFromClient(action.x, action.y))
+        break
+      case 'stroke-end':
+        emit('cell-up', cellFromClient(action.x, action.y))
+        break
+      case 'stroke-cancel':
+        emit('cell-cancel')
+        break
+      case 'pan':
+        applyCameraState(
+          panBy(camera.value, action.dx, action.dy, viewport.value, props.width, props.height),
+        )
+        cameraMoved = true
+        break
+      case 'pinch':
+        applyCameraState(
+          pinchCamera(
+            camera.value,
+            action.prev,
+            action.next,
+            viewport.value,
+            props.width,
+            props.height,
+          ),
+        )
+        cameraMoved = true
+        break
+      case 'inertia-start':
+        startInertia(action.vx, action.vy)
+        break
+      case 'pen-detected':
+        if (!penEmitted) {
+          penEmitted = true
+          emit('pen-detected')
+        }
+        break
+    }
+  }
+  if (cameraMoved) userAdjusted.value = true
+  requestRender()
 }
 
 function updateHover(event: PointerEvent) {
   const cell = toCell(event)
   hoverCell.value = { x: cell.x, y: cell.y, inside: cell.inside }
   emit('hover', cell.inside ? { x: cell.x, y: cell.y, inside: true } : null)
-  if (!panning.value && !painting.value) {
-    overlayDirty = true
-    requestRender()
-  }
+  overlayDirty = true
+  requestRender()
 }
 
 function onPointerDown(event: PointerEvent) {
   cancelFit()
-  if (props.panMode || event.button === 1 || spacePressed.value) {
-    panning.value = true
-    lastPointer = { x: event.clientX, y: event.clientY }
-    canvas.value?.setPointerCapture(event.pointerId)
-    event.preventDefault()
-    return
-  }
-  if (event.button !== 0) return
-  painting.value = true
+  stopInertia()
+  modifiers = { altKey: event.altKey, shiftKey: event.shiftKey }
   canvas.value?.setPointerCapture(event.pointerId)
-  emit('cell-down', toCell(event))
+  processActions(
+    recognizer.pointerDown(pointerInput(event), {
+      now: performance.now(),
+      forcePan: props.panMode === true || spacePressed.value || event.button === 1,
+      stylusOnly: props.stylusOnly === true,
+    }),
+  )
+  // ต้องมีเฟรมถัดไปเสมอ เพื่อให้ tick() ปลดล็อก stroke ที่รอ 45ms
+  requestRender()
   event.preventDefault()
 }
 
 function onPointerMove(event: PointerEvent) {
-  if (panning.value) {
-    panX.value += event.clientX - lastPointer.x
-    panY.value += event.clientY - lastPointer.y
-    lastPointer = { x: event.clientX, y: event.clientY }
-    userAdjusted.value = true
-    cameraDirty = true
-    requestRender()
-    return
+  modifiers = { altKey: event.altKey, shiftKey: event.shiftKey }
+  processActions(recognizer.pointerMove(pointerInput(event), performance.now()))
+  if (
+    (event.pointerType === 'mouse' || event.pointerType === 'pen') &&
+    !recognizer.isGestureActive
+  ) {
+    updateHover(event)
   }
-  updateHover(event)
-  if (event.buttons & 1) emit('cell-move', toCell(event))
 }
 
 function onPointerUp(event: PointerEvent) {
-  if (panning.value) {
-    panning.value = false
-    return
+  processActions(recognizer.pointerUp(pointerInput(event), performance.now()))
+  if (canvas.value?.hasPointerCapture(event.pointerId)) {
+    canvas.value.releasePointerCapture(event.pointerId)
   }
-  painting.value = false
-  emit('cell-up', toCell(event))
-  requestRender()
+}
+
+function onPointerCancel(event: PointerEvent) {
+  processActions(recognizer.pointerCancel(pointerInput(event), performance.now()))
+}
+
+function onLostPointerCapture(event: PointerEvent) {
+  // capture หายโดยไม่มี pointerup (iOS/OS gesture) — ยกเลิกแบบ idempotent
+  if (recognizer.hasPointer(event.pointerId)) {
+    processActions(recognizer.pointerCancel(pointerInput(event), performance.now()))
+  }
 }
 
 function onPointerLeave(event: PointerEvent) {
-  if (panning.value) return
   // touch/pen ถูกจับด้วย pointer capture — ปล่อยให้ pointerup/cancel จบ stroke
-  // (ถ้าจบตอน leave จะทำให้ลากออกนอกกรอบแล้วกลับเข้ามาไม่ได้)
   if (event.pointerType !== 'mouse') return
-  painting.value = false
+  if (recognizer.hasPointer(event.pointerId)) {
+    processActions(recognizer.pointerUp(pointerInput(event), performance.now()))
+  }
   hoverCell.value = { x: -1, y: -1, inside: false }
   emit('hover', null)
-  if (event.buttons & 1) emit('cell-up', toCell(event))
   overlayDirty = true
   requestRender()
+}
+
+function onContextMenu(event: Event) {
+  event.preventDefault()
+}
+
+function cancelAll(): void {
+  processActions(recognizer.reset(performance.now()))
+  stopInertia()
+  cancelFit()
+  hoverCell.value = { x: -1, y: -1, inside: false }
+  emit('hover', null)
+  overlayDirty = true
+  requestRender()
+}
+
+function onWindowBlur(): void {
+  cancelAll()
+}
+
+function onVisibilityChange(): void {
+  if (document.visibilityState === 'hidden') cancelAll()
+}
+
+function preventNativeGesture(event: Event): void {
+  event.preventDefault()
 }
 
 function onWheel(event: WheelEvent) {
@@ -519,6 +669,7 @@ function onWheel(event: WheelEvent) {
   const my = event.clientY - rect.top
   const factor = event.deltaY < 0 ? 1.15 : 1 / 1.15
   cancelFit()
+  stopInertia()
   applyCameraState(
     zoomAt(camera.value, factor, mx, my, viewport.value, props.width, props.height),
   )
@@ -590,6 +741,12 @@ watch(
 onMounted(() => {
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
+  window.addEventListener('blur', onWindowBlur)
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  // Safari native pinch/double-tap — บล็อกไม่ให้แย่ง gesture
+  for (const name of ['gesturestart', 'gesturechange', 'gestureend'] as const) {
+    window.addEventListener(name, preventNativeGesture, { passive: false })
+  }
   resizeObserver = new ResizeObserver(resize)
   if (wrap.value) resizeObserver.observe(wrap.value)
   resize()
@@ -598,6 +755,11 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('keyup', onKeyUp)
+  window.removeEventListener('blur', onWindowBlur)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+  for (const name of ['gesturestart', 'gesturechange', 'gestureend'] as const) {
+    window.removeEventListener(name, preventNativeGesture)
+  }
   resizeObserver?.disconnect()
   if (rafId !== null) cancelAnimationFrame(rafId)
   rafId = null
@@ -607,7 +769,8 @@ onBeforeUnmount(() => {
 <template>
   <div
     ref="wrap"
-    class="relative h-full min-h-[320px] w-full overflow-hidden bg-canvas"
+    class="relative h-full min-h-[320px] w-full touch-none select-none overflow-hidden overscroll-none bg-canvas"
+    style="-webkit-touch-callout: none"
     :class="spacePressed || panMode ? 'cursor-grab' : 'cursor-crosshair'"
   >
     <!-- 1) backdrop: checker + reference -->
@@ -630,7 +793,10 @@ onBeforeUnmount(() => {
       @pointerdown="onPointerDown"
       @pointermove="onPointerMove"
       @pointerup="onPointerUp"
+      @pointercancel="onPointerCancel"
+      @lostpointercapture="onLostPointerCapture"
       @pointerleave="onPointerLeave"
+      @contextmenu="onContextMenu"
       @wheel="onWheel"
     />
     <div class="pointer-events-none absolute bottom-2 left-2 rounded bg-surface/90 px-2 py-1 text-[11px] text-ink-2">
