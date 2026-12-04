@@ -5,6 +5,7 @@ import type { CanvasCellEvent } from '@/components/studio/types'
 import type { Grid, Region } from '@/lib/grid'
 import { seatLabels, type Geometry, type LabelStyleSpec } from '@/lib/geometry'
 import { drawBlockedSeats, drawGeometryOverlay, renderGridToCanvas } from '@/lib/renderer'
+import { gridOverlayLevels } from '@/lib/gridStyle'
 import {
   fitCamera,
   interpolateCamera,
@@ -325,11 +326,15 @@ function drawOverlay(): void {
   const gw = props.width * t.cellSize
   const gh = props.height * t.cellSize
 
+  const levels = gridOverlayLevels(t.cellSize, props.geometry.subCols * t.cellSize)
+
   // กริด/ขอบที่นั่ง
   if (props.showGrid) {
     drawGeometryOverlay(ctx, t, props.geometry, {
-      showSubGrid: t.cellSize >= 6,
-      showSeatGrid: t.cellSize * props.geometry.subCols >= 8,
+      showSubGrid: levels.showSubGrid,
+      showSeatGrid: levels.showSeatGrid,
+      subGridAlpha: levels.subGridAlpha,
+      seatAlpha: levels.seatAlpha,
     })
     drawLabels(ctx, t)
   }
@@ -385,7 +390,7 @@ function drawOverlay(): void {
   }
 
   // ขอบกริด
-  ctx.strokeStyle = 'rgba(31,35,40,.55)'
+  ctx.strokeStyle = `rgba(31,35,40,${levels.borderAlpha})`
   ctx.lineWidth = 1
   ctx.strokeRect(Math.round(gx) + 0.5, Math.round(gy) + 0.5, Math.round(gw), Math.round(gh))
 }

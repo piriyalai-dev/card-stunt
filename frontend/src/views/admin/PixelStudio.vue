@@ -11,6 +11,7 @@ import type { CanvasCellEvent } from '@/components/studio/types'
 import type { DropdownItem } from '@/components/ui/types'
 import { cellToSeat, geometryOf, labelStyleOf, seatLabels } from '@/lib/geometry'
 import { HAPTIC, vibrate } from '@/lib/haptics'
+import { FreehandStroke } from '@/lib/freehand'
 import { errorMessage, formatDateTime, formatNumber } from '@/lib/format'
 import {
   EMPTY,
@@ -98,6 +99,10 @@ const savedAt = ref<string | null>(null)
 const tool = ref<Tool>('brush')
 const brushSize = ref(1)
 const selectedColorId = ref<number | null>(null)
+/** สีที่ใช้ก่อนหน้า — สำหรับ quick swap */
+const previousColorId = ref<number | null>(null)
+/** pixel-perfect (ถอดมุม L) — ใช้กับพู่กัน/ยางลบขนาด 1 */
+const pixelPerfect = ref(false)
 const showGrid = ref(true)
 const distanceMode = ref(false)
 /** โหมดเลื่อนผัง (✋) — สลับกับโหมดวาด (🖌) บนมือถือ · ส่งเป็น `pan-mode` ให้ StudioCanvas */
@@ -216,6 +221,15 @@ const canRedo = computed(() => {
 const selectedColor = computed(
   () => colors.value.find((c) => c.id === selectedColorId.value) ?? null,
 )
+const previousColor = computed(
+  () => colors.value.find((c) => c.id === previousColorId.value) ?? null,
+)
+const canSwap = computed(
+  () => !!previousColor.value && previousColor.value.id !== selectedColorId.value,
+)
+const colorSwapTitle = computed(
+  () => `สลับสี (X): ${selectedColor.value?.code ?? '-'} ⇄ ${previousColor.value?.code ?? '-'}`,
+)
 
 const counts = computed(() => {
   // ผูก dependency กับ tick — ไม่นับใหม่ทุก pointermove (ดู `countsTick`)
@@ -313,6 +327,38 @@ function syncSelectedColor() {
   if (!colors.value.some((c) => c.id === selectedColorId.value)) {
     selectedColorId.value = colors.value[0]?.id ?? null
   }
+  if (
+    previousColorId.value !== null &&
+    !colors.value.some((c) => c.id === previousColorId.value)
+  ) {
+    previousColorId.value = null
+  }
+}
+
+/** เลือกสี + จำสีก่อนหน้าไว้สลับ (quick swap) */
+function selectColor(id: number) {
+  if (selectedColorId.value === id) return
+  if (selectedColorId.value !== null) previousColorId.value = selectedColorId.value
+  selectedColorId.value = id
+}
+
+function swapColors() {
+  const previous = previousColorId.value
+  if (previous === null) return
+  if (!colors.value.some((c) => c.id === previous)) {
+    previousColorId.value = null
+    return
+  }
+  const current = selectedColorId.value
+  selectedColorId.value = previous
+  previousColorId.value = current
+}
+
+function togglePixelPerfect() {
+  pixelPerfect.value = !pixelPerfect.value
+  message.value = pixelPerfect.value
+    ? 'เปิด pixel-perfect — ใช้กับพู่กัน/ยางลบขนาด 1'
+    : 'ปิด pixel-perfect'
 }
 
 watch(paletteId, () => {
@@ -557,6 +603,10 @@ function onGestureRedo() {
 interface Stroke {
   tool: Tool
   editor: GridEditor | null
+  /** pixel-perfect stroke — ใช้ editor ตัวเดียวกับ `editor` */
+  freehand?: FreehandStroke | null
+  /** move ก่อนหน้าอยู่นอกกรอบ — ใช้ break segment ตอนกลับเข้า */
+  outside?: boolean
   last: { x: number; y: number }
   /** พิกัดช่องแบบต่อเนื่องล่าสุด — อัปเดตแม้อยู่นอกกรอบ เพื่อ clip segment ที่ขอบ */
   lastContinuous: { gx: number; gy: number }
@@ -750,7 +800,7 @@ function clearSelection() {
 function pickColor(event: CanvasCellEvent) {
   const value = currentGrid()[event.y * gridW.value + event.x]!
   if (value !== EMPTY) {
-    selectedColorId.value = value
+    selectColor(value)
     tool.value = 'brush'
   }
 }
@@ -761,7 +811,7 @@ function onPickColor(event: CanvasCellEvent) {
   const value = currentGrid()[event.y * gridW.value + event.x]
   if (value === undefined || value < 0) return
   if (!colors.value.some((c) => c.id === value)) return
-  selectedColorId.value = value
+  selectColor(value)
   vibrate(HAPTIC.pick)
 }
 
@@ -777,11 +827,22 @@ function onCellDown(event: CanvasCellEvent) {
   }
   const value = tool.value === 'eraser' ? EMPTY : selectedColorId.value ?? EMPTY
   if (tool.value === 'brush' || tool.value === 'eraser') {
-    const editor = new GridEditor(currentGrid())
-    paintLine(editor, gridW.value, gridH.value, event.x, event.y, event.x, event.y, value, brushSize.value)
+    const usePixelPerfect = pixelPerfect.value && brushSize.value === 1
+    let editor: GridEditor
+    let freehand: FreehandStroke | null = null
+    if (usePixelPerfect) {
+      freehand = new FreehandStroke(currentGrid(), gridW.value, gridH.value, value)
+      freehand.begin(event.x, event.y)
+      editor = freehand.editor
+    } else {
+      editor = new GridEditor(currentGrid())
+      paintLine(editor, gridW.value, gridH.value, event.x, event.y, event.x, event.y, value, brushSize.value)
+    }
     stroke = {
       tool: tool.value,
       editor,
+      freehand,
+      outside: false,
       last: { x: event.x, y: event.y },
       lastContinuous: { gx: event.gx, gy: event.gy },
       start: { x: event.x, y: event.y },
@@ -824,6 +885,8 @@ function onCellMove(event: CanvasCellEvent) {
     // Clip ที่ขอบกรอบ: ออกนอกกรอบ = หยุดวาดที่ขอบ, กลับเข้า = เริ่มจากขอบที่เข้ามา
     // (ไม่ลาก Bresenham เชื่อมจากช่องสุดท้ายในกรอบไปช่องที่กลับเข้ามา)
     const prev = stroke.lastContinuous
+    const wasOutside = stroke.outside === true
+    stroke.outside = !event.inside
     const segment = clipSegmentToRect(
       prev.gx,
       prev.gy,
@@ -843,17 +906,25 @@ function onCellMove(event: CanvasCellEvent) {
     const x1 = Math.min(maxX, Math.max(0, Math.floor(segment.x1)))
     const y1 = Math.min(maxY, Math.max(0, Math.floor(segment.y1)))
     const value = stroke.tool === 'eraser' ? EMPTY : selectedColorId.value ?? EMPTY
-    paintLine(
-      stroke.editor!,
-      gridW.value,
-      gridH.value,
-      x0,
-      y0,
-      x1,
-      y1,
-      value,
-      brushSize.value,
-    )
+    if (stroke.freehand) {
+      if (wasOutside) {
+        stroke.freehand.break()
+        stroke.freehand.begin(x0, y0)
+      }
+      stroke.freehand.extendTo(x1, y1)
+    } else {
+      paintLine(
+        stroke.editor!,
+        gridW.value,
+        gridH.value,
+        x0,
+        y0,
+        x1,
+        y1,
+        value,
+        brushSize.value,
+      )
+    }
     revision.value += 1
     return
   }
@@ -1179,6 +1250,11 @@ function onKeyDown(event: KeyboardEvent) {
   }
   if (mod) return
 
+  if (key === 'x') {
+    swapColors()
+    return
+  }
+
   if ((event.key === 'Delete' || event.key === 'Backspace') && selection.value) {
     event.preventDefault()
     deleteSelection()
@@ -1301,6 +1377,13 @@ const studioMenu = computed<DropdownItem[]>(() => [
     label: stylusOnly.value ? 'ปิดโหมดปากกา (นิ้ววาดได้)' : 'ใช้ปากกาวาดเท่านั้น',
     icon: 'bi-pen',
     onClick: toggleStylusOnly,
+  },
+  {
+    label: pixelPerfect.value
+      ? 'ปิด pixel-perfect (ลบมุม L)'
+      : 'เปิด pixel-perfect (ลบมุม L)',
+    icon: 'bi-magic',
+    onClick: togglePixelPerfect,
   },
   { label: 'ข้อมูลกริด', icon: 'bi-info-circle', onClick: showGridInfo },
   { label: 'ล้างทั้งผัง', icon: 'bi-trash3', danger: true, onClick: clearGrid },
@@ -1512,6 +1595,17 @@ function onDocPointerDown(event: PointerEvent): void {
           <!-- แถบชุดสี -->
           <div class="no-scrollbar flex h-12 items-center gap-1.5 overflow-x-auto border-b border-line px-2">
             <button
+              type="button"
+              class="flex h-9 shrink-0 items-center gap-1 rounded-control border border-line px-2 text-[11px] font-bold text-ink-2 transition disabled:opacity-40"
+              :disabled="!canSwap"
+              :title="colorSwapTitle"
+              aria-label="สลับสี (X)"
+              @click="swapColors"
+            >
+              <i class="bi bi-arrow-left-right" aria-hidden="true" />
+              <span v-if="previousColor" class="tabular-nums">{{ previousColor.code }}</span>
+            </button>
+            <button
               v-for="color in colors"
               :key="color.id"
               type="button"
@@ -1519,7 +1613,7 @@ function onDocPointerDown(event: PointerEvent): void {
               :class="selectedColorId === color.id ? 'border-brand ring-2 ring-brand/30' : 'border-ink-3/30'"
               :style="{ backgroundColor: color.hex, color: color.text_color }"
               :title="`${color.code} · ${color.name_th}`"
-              @click="selectedColorId = color.id"
+              @click="selectColor(color.id)"
             >
               {{ color.code }}
             </button>
@@ -1655,6 +1749,19 @@ function onDocPointerDown(event: PointerEvent): void {
                 <h3 class="text-caption font-bold text-ink-2">ชุดสี ด้าน {{ stunt?.side }}</h3>
                 <span class="truncate text-[11px] text-ink-3">{{ palette?.name }}</span>
               </div>
+              <div class="mb-2 flex items-center justify-end">
+                <button
+                  type="button"
+                  class="flex h-8 items-center gap-1 rounded-control border border-line px-2 text-[11px] font-bold text-ink-2 transition hover:bg-canvas disabled:opacity-40"
+                  :disabled="!canSwap"
+                  :title="colorSwapTitle"
+                  aria-label="สลับสี (X)"
+                  @click="swapColors"
+                >
+                  <i class="bi bi-arrow-left-right" aria-hidden="true" />
+                  <span v-if="previousColor" class="tabular-nums">{{ previousColor.code }}</span>
+                </button>
+              </div>
               <div class="grid grid-cols-3 gap-1.5">
                 <button
                   v-for="color in colors"
@@ -1664,7 +1771,7 @@ function onDocPointerDown(event: PointerEvent): void {
                   :class="selectedColorId === color.id ? 'border-brand ring-2 ring-brand ring-offset-1' : 'border-ink-3/30'"
                   :style="{ backgroundColor: color.hex, color: color.text_color }"
                   :title="`${color.code} · ${color.name_th}`"
-                  @click="selectedColorId = color.id"
+                  @click="selectColor(color.id)"
                 >
                   {{ color.code }}
                 </button>

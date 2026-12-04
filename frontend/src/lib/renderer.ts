@@ -125,15 +125,24 @@ export function drawGeometryOverlay(
   ctx: CanvasRenderingContext2D,
   transform: ViewTransform,
   geometry: Geometry,
-  options: { showSubGrid: boolean; showSeatGrid: boolean },
+  options: {
+    showSubGrid: boolean
+    showSeatGrid: boolean
+    /** alpha ของเส้นกริดย่อย (0–1) — default 0.10 */
+    subGridAlpha?: number
+    /** alpha ของเส้นแบ่งที่นั่ง (0–1) — default 0.45 */
+    seatAlpha?: number
+  },
 ): void {
   const { originX, originY, cellSize } = transform
   const { width, height } = gridSize(geometry)
   const right = originX + width * cellSize
   const bottom = originY + height * cellSize
+  const subGridAlpha = options.subGridAlpha ?? 0.1
+  const seatAlpha = options.seatAlpha ?? 0.45
 
-  if (options.showSubGrid && cellSize >= 6) {
-    ctx.strokeStyle = 'rgba(31,35,40,.10)'
+  if (options.showSubGrid && subGridAlpha > 0 && cellSize >= 4) {
+    ctx.strokeStyle = `rgba(31,35,40,${subGridAlpha})`
     ctx.lineWidth = 1
     ctx.beginPath()
     for (let c = 1; c < width; c += 1) {
@@ -150,7 +159,7 @@ export function drawGeometryOverlay(
   }
 
   if (options.showSeatGrid) {
-    ctx.strokeStyle = 'rgba(31,35,40,.45)'
+    ctx.strokeStyle = `rgba(31,35,40,${seatAlpha})`
     ctx.lineWidth = 1
     ctx.beginPath()
     for (let c = 0; c <= geometry.cols; c += 1) {
