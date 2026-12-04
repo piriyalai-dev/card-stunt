@@ -157,7 +157,16 @@ interface ClipboardState {
 }
 const clipboard = ref<ClipboardState | null>(null)
 
-const canvasRef = ref<{ fit: () => void; zoomBy: (factor: number) => void } | null>(null)
+const canvasRef = ref<{
+  fit: () => void
+  zoomBy: (factor: number) => void
+  cancelInteraction: () => void
+} | null>(null)
+
+/** ยกเลิก stroke/gesture ที่ค้างก่อนทำ operation ที่แตะ grid หรือเปิด modal */
+function cancelInteraction(): void {
+  canvasRef.value?.cancelInteraction()
+}
 
 const referenceImage = shallowRef<HTMLImageElement | null>(null)
 const referenceName = ref('')
@@ -338,6 +347,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  canvasRef.value?.cancelInteraction()
   if (dirty.value) persistDraft()
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('beforeunload', onBeforeUnload)
@@ -386,9 +396,15 @@ function togglePixelPerfect() {
 }
 
 watch(paletteId, () => {
+  cancelInteraction()
   syncSelectedColor()
   countsTick.value += 1
   revision.value += 1
+})
+
+// เปิด sheet/โมดัลบนมือถือระหว่าง stroke — ยกเลิกก่อน ไม่ให้ pointer ค้าง
+watch(inspectorOpen, (open) => {
+  if (open) cancelInteraction()
 })
 
 // ── pending import / draft ──────────────────────────────────────
@@ -421,6 +437,7 @@ function takePendingImport(): { grid: Grid } | null {
 }
 
 function applyGridReplacement(next: Grid, label: string) {
+  cancelInteraction()
   const g = grid.value
   if (g.length !== next.length) return
   const editor = new GridEditor(g)
@@ -533,6 +550,7 @@ function discardDraft() {
 
 async function revertUnsaved() {
   if (!stunt.value) return
+  cancelInteraction()
   if (!window.confirm('ทิ้งการแก้ไขที่ยังไม่บันทึกและโหลด grid จากเซิร์ฟเวอร์?')) return
   saving.value = true
   error.value = ''
@@ -596,6 +614,7 @@ function commitChange(change: GridChange | null) {
 }
 
 function undo(): boolean {
+  cancelInteraction()
   if (!history.undo(currentGrid())) return false
   historyTick.value += 1
   countsTick.value += 1
@@ -606,6 +625,7 @@ function undo(): boolean {
 }
 
 function redo(): boolean {
+  cancelInteraction()
   if (!history.redo(currentGrid())) return false
   historyTick.value += 1
   countsTick.value += 1
@@ -626,6 +646,10 @@ function onGestureRedo() {
 // ── pointer tools ───────────────────────────────────────────────
 interface Stroke {
   tool: Tool
+  /** สีที่ใช้ตลอด stroke นี้ — ตรึงตอน pointerdown */
+  value: number
+  /** hex ของสีที่ใช้ (สำหรับ preview รูปทรง) */
+  hex: string
   editor: GridEditor | null
   /** pixel-perfect stroke — ใช้ editor ตัวเดียวกับ `editor` */
   freehand?: FreehandStroke | null
@@ -759,6 +783,7 @@ function copySelection() {
 function cutSelection() {
   const sel = selection.value
   if (!sel || !palette.value) return
+  cancelInteraction()
   copySelection()
   const editor = new GridEditor(currentGrid())
   for (const index of regionIndices(sel, gridW.value)) editor.set(index, EMPTY)
@@ -770,6 +795,7 @@ function pasteClipboard() {
   const clip = clipboard.value
   const p = palette.value
   if (!clip) return
+  cancelInteraction()
   if (!p || clip.paletteId !== p.id) {
     error.value = 'คลิปบอร์ดมาจากชุดสีอื่น — สลับไปด้าน/ชุดสีเดิมก่อนจึงจะวางได้'
     return
@@ -809,6 +835,7 @@ function pasteClipboard() {
 function deleteSelection() {
   const sel = selection.value
   if (!sel) return
+  cancelInteraction()
   const editor = new GridEditor(currentGrid())
   for (const index of regionIndices(sel, gridW.value)) editor.set(index, EMPTY)
   commitChange(editor.commit())
@@ -850,6 +877,7 @@ function onCellDown(event: CanvasCellEvent) {
     return
   }
   const value = tool.value === 'eraser' ? EMPTY : selectedColorId.value ?? EMPTY
+  const hex = colors.value.find((c) => c.id === value)?.hex ?? '#000000'
   if (tool.value === 'brush' || tool.value === 'eraser') {
     const usePixelPerfect = pixelPerfect.value && brushSize.value === 1
     let editor: GridEditor
@@ -864,6 +892,8 @@ function onCellDown(event: CanvasCellEvent) {
     }
     stroke = {
       tool: tool.value,
+      value,
+      hex,
       editor,
       freehand,
       outside: false,
@@ -880,6 +910,8 @@ function onCellDown(event: CanvasCellEvent) {
     floodFill(editor, gridW.value, gridH.value, event.x, event.y, value)
     stroke = {
       tool: 'bucket',
+      value,
+      hex,
       editor,
       last: { x: event.x, y: event.y },
       lastContinuous: { gx: event.gx, gy: event.gy },
@@ -890,6 +922,8 @@ function onCellDown(event: CanvasCellEvent) {
   }
   stroke = {
     tool: tool.value,
+    value,
+    hex,
     editor: null,
     last: { x: event.x, y: event.y },
     lastContinuous: { gx: event.gx, gy: event.gy },
@@ -899,11 +933,10 @@ function onCellDown(event: CanvasCellEvent) {
 }
 
 function onCellMove(event: CanvasCellEvent) {
-  if (tool.value === 'select') {
-    moveSelection(event)
+  if (!stroke) {
+    if (selectStart || moving) moveSelection(event)
     return
   }
-  if (!stroke) return
 
   if (stroke.tool === 'brush' || stroke.tool === 'eraser') {
     // Clip ที่ขอบกรอบ: ออกนอกกรอบ = หยุดวาดที่ขอบ, กลับเข้า = เริ่มจากขอบที่เข้ามา
@@ -929,7 +962,7 @@ function onCellMove(event: CanvasCellEvent) {
     const y0 = Math.min(maxY, Math.max(0, Math.floor(segment.y0)))
     const x1 = Math.min(maxX, Math.max(0, Math.floor(segment.x1)))
     const y1 = Math.min(maxY, Math.max(0, Math.floor(segment.y1)))
-    const value = stroke.tool === 'eraser' ? EMPTY : selectedColorId.value ?? EMPTY
+    const value = stroke.value
     if (stroke.freehand) {
       if (wasOutside) {
         stroke.freehand.break()
@@ -959,11 +992,10 @@ function onCellMove(event: CanvasCellEvent) {
 }
 
 function onCellUp(event: CanvasCellEvent) {
-  if (tool.value === 'select') {
-    finishSelection(event)
+  if (!stroke) {
+    if (selectStart || moving) finishSelection(event)
     return
   }
-  if (!stroke) return
   const active = stroke
   stroke = null
   if (active.tool === 'brush' || active.tool === 'eraser') {
@@ -976,7 +1008,7 @@ function onCellUp(event: CanvasCellEvent) {
   }
   const end = event.inside ? event : active.last
   const editor = new GridEditor(currentGrid())
-  const value = selectedColorId.value ?? EMPTY
+  const value = active.value
   if (active.tool === 'line') {
     paintLine(editor, gridW.value, gridH.value, active.start.x, active.start.y, end.x, end.y, value, brushSize.value)
   } else if (active.tool === 'rect') {
@@ -1033,12 +1065,13 @@ function updatePreview(x: number, y: number) {
     x,
     y,
   )
-  previewHex.value = selectedColor.value?.hex ?? '#000000'
+  previewHex.value = stroke.hex
   revision.value += 1
 }
 
 // ── whole-sheet ops ─────────────────────────────────────────────
 function replaceWholeGrid(next: Grid) {
+  cancelInteraction()
   const grid = currentGrid()
   const editor = new GridEditor(grid)
   for (let i = 0; i < grid.length; i += 1) {
@@ -1054,6 +1087,7 @@ function shift(dx: number, dy: number) {
 
 function runDespeckle() {
   if (!canEdit.value) return
+  cancelInteraction()
   const editor = new GridEditor(currentGrid())
   commitChange(despeckle(editor, gridW.value, gridH.value))
   message.value = 'ลบจุดเดี่ยวแล้ว (กด Undo ได้)'
@@ -1061,12 +1095,14 @@ function runDespeckle() {
 
 function clearGrid() {
   if (!canEdit.value) return
+  cancelInteraction()
   if (!window.confirm('ล้างพิกเซลทั้งแผ่น? (กด Undo ได้)')) return
   replaceWholeGrid(new Int32Array(gridW.value * gridH.value).fill(EMPTY))
 }
 
 function applyText() {
   if (!canEdit.value) return
+  cancelInteraction()
   const colorId = selectedColorId.value
   if (!colorId) return
   const canvas = document.createElement('canvas')
@@ -1101,6 +1137,7 @@ function applyText() {
 
 // ── save ────────────────────────────────────────────────────────
 async function save() {
+  cancelInteraction()
   if (!stunt.value || !canEdit.value || saving.value || !dirty.value) return
   saving.value = true
   error.value = ''
@@ -1131,6 +1168,7 @@ async function save() {
 // ── revisions ───────────────────────────────────────────────────
 async function openRevisions() {
   if (!stunt.value) return
+  cancelInteraction()
   try {
     revisions.value = await stuntsService.listRevisions(stunt.value.id)
     showRevisions.value = true
@@ -1141,6 +1179,7 @@ async function openRevisions() {
 
 async function restoreRevision(rev: RevisionOut) {
   if (!stunt.value) return
+  cancelInteraction()
   if (!window.confirm(`ย้อนกลับไป revision #${rev.revision_no}? สถานะปัจจุบันจะถูกเก็บเป็น revision ใหม่`)) {
     return
   }
@@ -1354,6 +1393,7 @@ function backToStunts() {
 }
 
 function openConverter() {
+  cancelInteraction()
   if (dirty.value) persistDraft()
   if (!stunt.value) return
   void router.push({ name: 'stunt-convert', params: { stuntId: stunt.value.id } })
@@ -1420,6 +1460,7 @@ function showGridInfo(): void {
 
 /** เปิดแผงข้อความ — สลับไปแท็บวาดบน desktop และเปิด inspector sheet บนมือถือ */
 function openTextPanel(): void {
+  cancelInteraction()
   showTextPanel.value = true
   inspectorTab.value = 'paint'
   inspectorOpen.value = true

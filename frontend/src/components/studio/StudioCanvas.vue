@@ -501,6 +501,9 @@ function resize(): void {
   checkerPattern = null
   checkerForCtx = null
   hideLoupe()
+  // หมุนจอ/เปลี่ยน layout ระหว่าง gesture — กันภาพกระโดดและ loupe ค้าง
+  processActions(recognizer.cancelEyedropper())
+  recognizer.rebaseAfterResize(performance.now())
   if (!viewInitialized.value) fit(false)
   else markAllDirty()
   requestRender()
@@ -816,7 +819,11 @@ function onWheel(event: WheelEvent) {
   requestRender()
 }
 
-defineExpose({ fit, zoomBy })
+defineExpose({ fit, zoomBy, cancelInteraction })
+
+function cancelInteraction(): void {
+  cancelAll()
+}
 
 // ── space-to-pan ────────────────────────────────────────────────
 function isTypingTarget(target: EventTarget | null): boolean {

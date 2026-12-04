@@ -433,6 +433,21 @@ export class GestureRecognizer {
     return actions
   }
 
+  /** viewport เปลี่ยนขนาด (หมุนจอ/เปิด sheet) — rebase pinch ไม่ให้ภาพกระโดด */
+  rebaseAfterResize(now: number): void {
+    if (this.state !== 'camera') return
+    this.resetHold(now)
+    this.rebaseCamera(now)
+  }
+
+  /** ยกเลิก eyedropper โดยไม่ pick (palette เปลี่ยน/หมุนจอ) */
+  cancelEyedropper(): GestureAction[] {
+    if (this.state !== 'eyedropper') return []
+    this.pointers.clear()
+    this.resetToIdle()
+    return [{ type: 'loupe-hide' }]
+  }
+
   // ── internals ─────────────────────────────────────────────────
 
   private beginStroke(

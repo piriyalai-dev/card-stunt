@@ -395,4 +395,25 @@ describe('long-press eyedropper + loupe', () => {
     expect(actions).toEqual([{ type: 'loupe-hide' }])
     expect(r.currentState).toBe('idle')
   })
+
+  it('cancelEyedropper (palette เปลี่ยน/หมุนจอ) → hide ไม่ pick', () => {
+    const r = new GestureRecognizer()
+    r.pointerDown(touch(1, 100, 100), { now: 0, stylusOnly: true })
+    r.tick(350)
+    expect(r.cancelEyedropper()).toEqual([{ type: 'loupe-hide' }])
+    expect(r.currentState).toBe('idle')
+    expect(r.pointerUp(touch(1, 100, 100), 400)).toEqual([])
+  })
+})
+
+describe('resize hardening', () => {
+  it('rebaseAfterResize ระหว่าง camera ไม่ทำให้ state เปลี่ยน', () => {
+    const r = new GestureRecognizer()
+    r.pointerDown(touch(1, 100, 100), { now: 0 })
+    r.pointerDown(touch(2, 140, 100), { now: 10 })
+    r.pointerMove(touch(1, 80, 100), 20)
+    r.rebaseAfterResize(30)
+    expect(r.currentState).toBe('camera')
+    expect(r.pointerMove(touch(1, 81, 100), 40)).toEqual([])
+  })
 })
