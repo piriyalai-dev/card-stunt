@@ -115,6 +115,8 @@ const penSuggestion = ref(false)
 const hudVisible = ref(true)
 /** gesture กำลังทำงานอยู่จริง (ใช้ dim brush rail ทันที ไม่รอ 900ms) */
 const gestureActive = ref(false)
+/** โหมดเต็มจอ — ซ่อน UI ทั้งหมด เหลือแค่ผืนผ้าใบ + ปุ่มออกมุมขวา */
+const immersive = ref(false)
 let hudTimer: number | null = null
 
 function onInteractionStart() {
@@ -133,6 +135,11 @@ function onInteractionEnd() {
     hudVisible.value = true
     hudTimer = null
   }, 900)
+}
+
+function toggleImmersive() {
+  cancelInteraction()
+  immersive.value = !immersive.value
 }
 /** แผ่น inspector บนมือถือ (ภาพอ้างอิง / จำนวนช่อง / ข้อความ / ประวัติ) */
 const inspectorOpen = ref(false)
@@ -1317,6 +1324,10 @@ function onKeyDown(event: KeyboardEvent) {
     swapColors()
     return
   }
+  if (key === 'f') {
+    toggleImmersive()
+    return
+  }
 
   if ((event.key === 'Delete' || event.key === 'Backspace') && selection.value) {
     event.preventDefault()
@@ -1324,6 +1335,10 @@ function onKeyDown(event: KeyboardEvent) {
     return
   }
   if (event.key === 'Escape') {
+    if (immersive.value) {
+      immersive.value = false
+      return
+    }
     if (dockPopover.value) {
       dockPopover.value = null
       return
@@ -1449,6 +1464,7 @@ const studioMenu = computed<DropdownItem[]>(() => [
     icon: 'bi-magic',
     onClick: togglePixelPerfect,
   },
+  { label: 'โหมดเต็มจอ', icon: 'bi-arrows-fullscreen', onClick: toggleImmersive },
   { label: 'ข้อมูลกริด', icon: 'bi-info-circle', onClick: showGridInfo },
   { label: 'ล้างทั้งผัง', icon: 'bi-trash3', danger: true, onClick: clearGrid },
 ])
@@ -1478,7 +1494,7 @@ function onDocPointerDown(event: PointerEvent): void {
   <!-- 🎨 เต็มจอแบบล็อก — ไม่มี scrollbar ของหน้า · top bar + stage + dock เรียงใน 100dvh -->
   <div class="flex h-[100dvh] flex-col overflow-hidden bg-canvas">
     <!-- แถบหัว slim 52px -->
-    <header class="flex h-[52px] shrink-0 items-center gap-1 border-b border-line bg-surface px-2 sm:gap-1.5 sm:px-3">
+    <header v-if="!immersive" class="flex h-[52px] shrink-0 items-center gap-1 border-b border-line bg-surface px-2 sm:gap-1.5 sm:px-3">
       <IconButton icon="bi-arrow-left" label="กลับไปฉาก" class="shrink-0" @click="backToStunts" />
 
       <div class="min-w-0 flex-1 overflow-hidden">
@@ -1519,7 +1535,7 @@ function onDocPointerDown(event: PointerEvent): void {
     </header>
 
     <!-- แบนเนอร์สถานะ (ชั่วคราว — ปรากฏเฉพาะเมื่อมีข้อความ) -->
-    <div v-if="error || message || draftBanner" class="shrink-0 space-y-2 px-3 py-2">
+    <div v-if="!immersive && (error || message || draftBanner)" class="shrink-0 space-y-2 px-3 py-2">
       <p v-if="error" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">
         {{ error }}
       </p>
@@ -1553,7 +1569,7 @@ function onDocPointerDown(event: PointerEvent): void {
     <!-- ตัวแก้ไข -->
     <div v-else class="flex min-h-0 flex-1">
       <!-- rail เครื่องมือ (desktop) -->
-      <aside class="hidden w-14 shrink-0 flex-col items-center gap-0.5 overflow-y-auto border-r border-line bg-surface py-2 lg:flex">
+      <aside v-if="!immersive" class="hidden w-14 shrink-0 flex-col items-center gap-0.5 overflow-y-auto border-r border-line bg-surface py-2 lg:flex">
         <IconButton
           v-for="item in TOOLS"
           :key="item.key"
@@ -1602,7 +1618,7 @@ function onDocPointerDown(event: PointerEvent): void {
 
           <!-- ชวนเปิดโหมดปากกาเมื่อตรวจพบปากกาครั้งแรก -->
           <div
-            v-if="penSuggestion"
+            v-if="!immersive && penSuggestion"
             class="absolute left-1/2 top-14 z-30 flex max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-control border border-line bg-surface/95 px-3 py-2 text-caption text-ink-1 shadow-sheet"
           >
             <i class="bi bi-pen" aria-hidden="true" />
@@ -1625,13 +1641,14 @@ function onDocPointerDown(event: PointerEvent): void {
 
           <!-- แถบขนาดพู่กันแนวตั้ง (จุดปรับขนาดเดียว) -->
           <BrushSizeRail
-            v-if="tool === 'brush' || tool === 'eraser'"
+            v-if="!immersive && (tool === 'brush' || tool === 'eraser')"
             v-model="brushSize"
             :dimmed="gestureActive"
           />
 
           <!-- HUD พิกัด (ซ้ายบน) -->
           <div
+            v-if="!immersive"
             class="pointer-events-none absolute left-2 top-2 rounded-control bg-surface/90 px-2.5 py-1 text-[11px] text-ink-2 shadow-sm transition-opacity duration-200"
             :class="hudVisible ? 'opacity-100' : 'opacity-0'"
           >
@@ -1644,26 +1661,40 @@ function onDocPointerDown(event: PointerEvent): void {
 
           <!-- HUD กริด/ทดสอบ/พอดีจอ (ขวาบน) -->
           <div
+            v-if="!immersive"
             class="absolute right-2 top-2 flex items-center gap-0.5 rounded-control bg-surface/90 p-0.5 shadow-sm transition-opacity duration-200"
             :class="hudVisible ? 'opacity-100' : 'pointer-events-none opacity-0'"
           >
             <button type="button" class="flex h-11 w-11 items-center justify-center rounded-[10px] text-ink-2 hover:bg-canvas" aria-label="พอดีจอ (0)" @click="canvasRef?.fit()"><i class="bi bi-arrows-fullscreen" aria-hidden="true" /></button>
             <button type="button" class="flex h-11 w-11 items-center justify-center rounded-[10px]" :class="showGrid ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas'" aria-label="แสดง/ซ่อนกริด" @click="showGrid = !showGrid"><i class="bi bi-grid-3x3" aria-hidden="true" /></button>
             <button type="button" class="flex h-11 w-11 items-center justify-center rounded-[10px]" :class="distanceMode ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas'" aria-label="ทดสอบมองไกล (P)" @click="distanceMode = !distanceMode"><i class="bi bi-binoculars" aria-hidden="true" /></button>
+            <button type="button" class="flex h-11 w-11 items-center justify-center rounded-[10px] text-ink-2 hover:bg-canvas" aria-label="โหมดเต็มจอ (F)" @click="toggleImmersive"><i class="bi bi-aspect-ratio" aria-hidden="true" /></button>
           </div>
 
           <!-- ป้ายโหมดทดสอบมองไกล -->
           <div
-            v-if="distanceMode"
+            v-if="!immersive && distanceMode"
             class="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 rounded-control bg-surface/90 px-3 py-1 text-[11px] text-ink-2 shadow-sm transition-opacity duration-200"
             :class="hudVisible ? 'opacity-100' : 'opacity-0'"
           >
             ทดสอบมองไกล — กด P อีกครั้งเพื่อกลับ
           </div>
+
+          <!-- โหมดเต็มจอ: เหลือปุ่มออกปุ่มเดียว -->
+          <button
+            v-if="immersive"
+            type="button"
+            class="absolute right-2 z-40 flex h-11 w-11 items-center justify-center rounded-full bg-surface/75 text-ink-2 opacity-70 shadow-sm backdrop-blur transition-opacity hover:opacity-100"
+            style="top: calc(env(safe-area-inset-top, 0px) + 8px)"
+            aria-label="ออกจากโหมดเต็มจอ (Esc)"
+            @click="toggleImmersive"
+          >
+            <i class="bi bi-fullscreen-exit" aria-hidden="true" />
+          </button>
         </div>
 
         <!-- dock ล่าง (mobile) -->
-        <div ref="dockRef" class="relative z-40 shrink-0 border-t border-line bg-surface pb-safe lg:hidden">
+        <div v-if="!immersive" ref="dockRef" class="relative z-40 shrink-0 border-t border-line bg-surface pb-safe lg:hidden">
           <!-- แถบชุดสี -->
           <div class="no-scrollbar flex h-12 items-center gap-1.5 overflow-x-auto border-b border-line px-2">
             <button
@@ -1733,7 +1764,7 @@ function onDocPointerDown(event: PointerEvent): void {
       </div>
 
       <!-- inspector ขวา (desktop — แยก 3 แท็บ ลดความแออัด & ไม่ซ้ำพิกัดบน Canvas) -->
-      <aside class="hidden w-72 shrink-0 flex-col border-l border-line bg-surface lg:flex">
+      <aside v-if="!immersive" class="hidden w-72 shrink-0 flex-col border-l border-line bg-surface lg:flex">
         <div class="grid grid-cols-3 border-b border-line" role="tablist" aria-label="แผงเครื่องมือขวา">
           <button
             type="button"
