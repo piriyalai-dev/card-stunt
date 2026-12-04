@@ -7,15 +7,20 @@ import AppEmptyState from '@/components/ui/AppEmptyState.vue'
 import AppSheet from '@/components/ui/AppSheet.vue'
 import IconButton from '@/components/ui/IconButton.vue'
 import StudioCanvas from '@/components/studio/StudioCanvas.vue'
+import BrushSizeRail from '@/components/studio/BrushSizeRail.vue'
+import NudgeControls from '@/components/studio/NudgeControls.vue'
 import type { CanvasCellEvent } from '@/components/studio/types'
 import type { DropdownItem } from '@/components/ui/types'
 import { cellToSeat, geometryOf, labelStyleOf, seatLabels } from '@/lib/geometry'
+import { HAPTIC, vibrate } from '@/lib/haptics'
+import { FreehandStroke } from '@/lib/freehand'
 import { errorMessage, formatDateTime, formatNumber } from '@/lib/format'
 import {
   EMPTY,
   GridEditor,
   GridHistory,
   colorCounts,
+  clipSegmentToRect,
   decodeRle,
   despeckle,
   diffGrids,
@@ -96,16 +101,52 @@ const savedAt = ref<string | null>(null)
 const tool = ref<Tool>('brush')
 const brushSize = ref(1)
 const selectedColorId = ref<number | null>(null)
+/** สีที่ใช้ก่อนหน้า — สำหรับ quick swap */
+const previousColorId = ref<number | null>(null)
+/** pixel-perfect (ถอดมุม L) — ใช้กับพู่กัน/ยางลบขนาด 1 */
+const pixelPerfect = ref(false)
 const showGrid = ref(true)
 const distanceMode = ref(false)
-/** โหมดเลื่อนผัง (✋) — สลับกับโหมดวาด (🖌) บนมือถือ · ส่งเป็น `pan-mode` ให้ StudioCanvas */
-const panMode = ref(false)
+/** โหมดปากกา: เมื่อเปิด ปากกาวาดอย่างเดียว นิ้วเลื่อน/ซูม */
+const stylusOnly = ref(false)
+/** ชวนเปิด stylus-only เมื่อตรวจพบปากกาครั้งแรก */
+const penSuggestion = ref(false)
+/** HUD ลอยจางระหว่าง gesture แล้วคืนหลังปล่อยนิ้ว 900ms */
+const hudVisible = ref(true)
+/** gesture กำลังทำงานอยู่จริง (ใช้ dim brush rail ทันที ไม่รอ 900ms) */
+const gestureActive = ref(false)
+/** โหมดเต็มจอ — ซ่อน UI ทั้งหมด เหลือแค่ผืนผ้าใบ + ปุ่มออกมุมขวา */
+const immersive = ref(false)
+let hudTimer: number | null = null
+
+function onInteractionStart() {
+  gestureActive.value = true
+  if (hudTimer !== null) {
+    window.clearTimeout(hudTimer)
+    hudTimer = null
+  }
+  hudVisible.value = false
+}
+
+function onInteractionEnd() {
+  gestureActive.value = false
+  if (hudTimer !== null) window.clearTimeout(hudTimer)
+  hudTimer = window.setTimeout(() => {
+    hudVisible.value = true
+    hudTimer = null
+  }, 900)
+}
+
+function toggleImmersive() {
+  cancelInteraction()
+  immersive.value = !immersive.value
+}
 /** แผ่น inspector บนมือถือ (ภาพอ้างอิง / จำนวนช่อง / ข้อความ / ประวัติ) */
 const inspectorOpen = ref(false)
 /** แท็บแถบขวาบนเดสก์ท็อป — ไม่ให้จำนวนช่องเบียดภาพอ้างอิงหลุดจอ */
 const inspectorTab = ref<'paint' | 'info' | 'history'>('paint')
 /** ป๊อปอัปที่เปิดอยู่ในแถบเครื่องมือล่าง (mobile) */
-type DockPopover = 'size' | 'shapes' | 'move' | null
+type DockPopover = 'shapes' | null
 const dockPopover = ref<DockPopover>(null)
 const dockRef = ref<HTMLElement | null>(null)
 
@@ -123,7 +164,16 @@ interface ClipboardState {
 }
 const clipboard = ref<ClipboardState | null>(null)
 
-const canvasRef = ref<{ fit: () => void; zoomBy: (factor: number) => void } | null>(null)
+const canvasRef = ref<{
+  fit: () => void
+  zoomBy: (factor: number) => void
+  cancelInteraction: () => void
+} | null>(null)
+
+/** ยกเลิก stroke/gesture ที่ค้างก่อนทำ operation ที่แตะ grid หรือเปิด modal */
+function cancelInteraction(): void {
+  canvasRef.value?.cancelInteraction()
+}
 
 const referenceImage = shallowRef<HTMLImageElement | null>(null)
 const referenceName = ref('')
@@ -156,6 +206,7 @@ const paletteId = computed(() =>
 const palette = computed(() => palettes.value.find((p) => p.id === paletteId.value) ?? null)
 const colors = computed(() => palette.value?.colors ?? [])
 const lookup = computed(() => lookupFromColors(colors.value))
+const colorCodes = computed(() => new Map(colors.value.map((c) => [c.id, c.code])))
 const canEdit = computed(() => !!palette.value && colors.value.length > 0)
 
 const geometry = computed(() => (stand.value ? geometryOf(stand.value) : null))
@@ -208,6 +259,15 @@ const canRedo = computed(() => {
 
 const selectedColor = computed(
   () => colors.value.find((c) => c.id === selectedColorId.value) ?? null,
+)
+const previousColor = computed(
+  () => colors.value.find((c) => c.id === previousColorId.value) ?? null,
+)
+const canSwap = computed(
+  () => !!previousColor.value && previousColor.value.id !== selectedColorId.value,
+)
+const colorSwapTitle = computed(
+  () => `สลับสี (X): ${selectedColor.value?.code ?? '-'} ⇄ ${previousColor.value?.code ?? '-'}`,
 )
 
 const counts = computed(() => {
@@ -294,11 +354,13 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  canvasRef.value?.cancelInteraction()
   if (dirty.value) persistDraft()
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('beforeunload', onBeforeUnload)
   document.removeEventListener('pointerdown', onDocPointerDown)
   if (draftTimer) window.clearTimeout(draftTimer)
+  if (hudTimer !== null) window.clearTimeout(hudTimer)
   if (referenceUrl.value) URL.revokeObjectURL(referenceUrl.value)
 })
 
@@ -306,12 +368,50 @@ function syncSelectedColor() {
   if (!colors.value.some((c) => c.id === selectedColorId.value)) {
     selectedColorId.value = colors.value[0]?.id ?? null
   }
+  if (
+    previousColorId.value !== null &&
+    !colors.value.some((c) => c.id === previousColorId.value)
+  ) {
+    previousColorId.value = null
+  }
+}
+
+/** เลือกสี + จำสีก่อนหน้าไว้สลับ (quick swap) */
+function selectColor(id: number) {
+  if (selectedColorId.value === id) return
+  if (selectedColorId.value !== null) previousColorId.value = selectedColorId.value
+  selectedColorId.value = id
+}
+
+function swapColors() {
+  const previous = previousColorId.value
+  if (previous === null) return
+  if (!colors.value.some((c) => c.id === previous)) {
+    previousColorId.value = null
+    return
+  }
+  const current = selectedColorId.value
+  selectedColorId.value = previous
+  previousColorId.value = current
+}
+
+function togglePixelPerfect() {
+  pixelPerfect.value = !pixelPerfect.value
+  message.value = pixelPerfect.value
+    ? 'เปิด pixel-perfect — ใช้กับพู่กัน/ยางลบขนาด 1'
+    : 'ปิด pixel-perfect'
 }
 
 watch(paletteId, () => {
+  cancelInteraction()
   syncSelectedColor()
   countsTick.value += 1
   revision.value += 1
+})
+
+// เปิด sheet/โมดัลบนมือถือระหว่าง stroke — ยกเลิกก่อน ไม่ให้ pointer ค้าง
+watch(inspectorOpen, (open) => {
+  if (open) cancelInteraction()
 })
 
 // ── pending import / draft ──────────────────────────────────────
@@ -344,6 +444,7 @@ function takePendingImport(): { grid: Grid } | null {
 }
 
 function applyGridReplacement(next: Grid, label: string) {
+  cancelInteraction()
   const g = grid.value
   if (g.length !== next.length) return
   const editor = new GridEditor(g)
@@ -456,6 +557,7 @@ function discardDraft() {
 
 async function revertUnsaved() {
   if (!stunt.value) return
+  cancelInteraction()
   if (!window.confirm('ทิ้งการแก้ไขที่ยังไม่บันทึกและโหลด grid จากเซิร์ฟเวอร์?')) return
   saving.value = true
   error.value = ''
@@ -518,31 +620,51 @@ function commitChange(change: GridChange | null) {
   scheduleDraftSave()
 }
 
-function undo() {
-  if (history.undo(currentGrid())) {
-    historyTick.value += 1
-    countsTick.value += 1
-    revision.value += 1
-    dirty.value = true
-    scheduleDraftSave()
-  }
+function undo(): boolean {
+  cancelInteraction()
+  if (!history.undo(currentGrid())) return false
+  historyTick.value += 1
+  countsTick.value += 1
+  revision.value += 1
+  dirty.value = true
+  scheduleDraftSave()
+  return true
 }
 
-function redo() {
-  if (history.redo(currentGrid())) {
-    historyTick.value += 1
-    countsTick.value += 1
-    revision.value += 1
-    dirty.value = true
-    scheduleDraftSave()
-  }
+function redo(): boolean {
+  cancelInteraction()
+  if (!history.redo(currentGrid())) return false
+  historyTick.value += 1
+  countsTick.value += 1
+  revision.value += 1
+  dirty.value = true
+  scheduleDraftSave()
+  return true
+}
+
+function onGestureUndo() {
+  if (undo()) vibrate(HAPTIC.undo)
+}
+
+function onGestureRedo() {
+  if (redo()) vibrate(HAPTIC.redo)
 }
 
 // ── pointer tools ───────────────────────────────────────────────
 interface Stroke {
   tool: Tool
+  /** สีที่ใช้ตลอด stroke นี้ — ตรึงตอน pointerdown */
+  value: number
+  /** hex ของสีที่ใช้ (สำหรับ preview รูปทรง) */
+  hex: string
   editor: GridEditor | null
+  /** pixel-perfect stroke — ใช้ editor ตัวเดียวกับ `editor` */
+  freehand?: FreehandStroke | null
+  /** move ก่อนหน้าอยู่นอกกรอบ — ใช้ break segment ตอนกลับเข้า */
+  outside?: boolean
   last: { x: number; y: number }
+  /** พิกัดช่องแบบต่อเนื่องล่าสุด — อัปเดตแม้อยู่นอกกรอบ เพื่อ clip segment ที่ขอบ */
+  lastContinuous: { gx: number; gy: number }
   start: { x: number; y: number }
 }
 let stroke: Stroke | null = null
@@ -668,6 +790,7 @@ function copySelection() {
 function cutSelection() {
   const sel = selection.value
   if (!sel || !palette.value) return
+  cancelInteraction()
   copySelection()
   const editor = new GridEditor(currentGrid())
   for (const index of regionIndices(sel, gridW.value)) editor.set(index, EMPTY)
@@ -679,6 +802,7 @@ function pasteClipboard() {
   const clip = clipboard.value
   const p = palette.value
   if (!clip) return
+  cancelInteraction()
   if (!p || clip.paletteId !== p.id) {
     error.value = 'คลิปบอร์ดมาจากชุดสีอื่น — สลับไปด้าน/ชุดสีเดิมก่อนจึงจะวางได้'
     return
@@ -718,6 +842,7 @@ function pasteClipboard() {
 function deleteSelection() {
   const sel = selection.value
   if (!sel) return
+  cancelInteraction()
   const editor = new GridEditor(currentGrid())
   for (const index of regionIndices(sel, gridW.value)) editor.set(index, EMPTY)
   commitChange(editor.commit())
@@ -733,9 +858,19 @@ function clearSelection() {
 function pickColor(event: CanvasCellEvent) {
   const value = currentGrid()[event.y * gridW.value + event.x]!
   if (value !== EMPTY) {
-    selectedColorId.value = value
+    selectColor(value)
     tool.value = 'brush'
   }
+}
+
+/** long-press eyedropper — เก็บสีโดยไม่สลับเครื่องมือ */
+function onPickColor(event: CanvasCellEvent) {
+  if (!event.inside || gridW.value === 0) return
+  const value = currentGrid()[event.y * gridW.value + event.x]
+  if (value === undefined || value < 0) return
+  if (!colors.value.some((c) => c.id === value)) return
+  selectColor(value)
+  vibrate(HAPTIC.pick)
 }
 
 function onCellDown(event: CanvasCellEvent) {
@@ -749,70 +884,138 @@ function onCellDown(event: CanvasCellEvent) {
     return
   }
   const value = tool.value === 'eraser' ? EMPTY : selectedColorId.value ?? EMPTY
+  const hex = colors.value.find((c) => c.id === value)?.hex ?? '#000000'
   if (tool.value === 'brush' || tool.value === 'eraser') {
-    const editor = new GridEditor(currentGrid())
-    paintLine(editor, gridW.value, gridH.value, event.x, event.y, event.x, event.y, value, brushSize.value)
-    stroke = { tool: tool.value, editor, last: { x: event.x, y: event.y }, start: { x: event.x, y: event.y } }
+    const usePixelPerfect = pixelPerfect.value && brushSize.value === 1
+    let editor: GridEditor
+    let freehand: FreehandStroke | null = null
+    if (usePixelPerfect) {
+      freehand = new FreehandStroke(currentGrid(), gridW.value, gridH.value, value)
+      freehand.begin(event.x, event.y)
+      editor = freehand.editor
+    } else {
+      editor = new GridEditor(currentGrid())
+      paintLine(editor, gridW.value, gridH.value, event.x, event.y, event.x, event.y, value, brushSize.value)
+    }
+    stroke = {
+      tool: tool.value,
+      value,
+      hex,
+      editor,
+      freehand,
+      outside: false,
+      last: { x: event.x, y: event.y },
+      lastContinuous: { gx: event.gx, gy: event.gy },
+      start: { x: event.x, y: event.y },
+    }
     revision.value += 1
     return
   }
   if (tool.value === 'bucket') {
+    // ยังไม่ commit — รอ pointerup เพื่อให้ยกเลิก (นิ้วที่ 2 ลง) ด้วย rollback ได้
     const editor = new GridEditor(currentGrid())
-    commitChange(floodFill(editor, gridW.value, gridH.value, event.x, event.y, value))
+    floodFill(editor, gridW.value, gridH.value, event.x, event.y, value)
+    stroke = {
+      tool: 'bucket',
+      value,
+      hex,
+      editor,
+      last: { x: event.x, y: event.y },
+      lastContinuous: { gx: event.gx, gy: event.gy },
+      start: { x: event.x, y: event.y },
+    }
+    revision.value += 1
     return
   }
   stroke = {
     tool: tool.value,
+    value,
+    hex,
     editor: null,
     last: { x: event.x, y: event.y },
+    lastContinuous: { gx: event.gx, gy: event.gy },
     start: { x: event.x, y: event.y },
   }
   updatePreview(event.x, event.y)
 }
 
 function onCellMove(event: CanvasCellEvent) {
-  if (tool.value === 'select') {
-    moveSelection(event)
+  if (!stroke) {
+    if (selectStart || moving) moveSelection(event)
     return
   }
-  if (!stroke) return
-  if (!event.inside) return
+
   if (stroke.tool === 'brush' || stroke.tool === 'eraser') {
-    const value = stroke.tool === 'eraser' ? EMPTY : selectedColorId.value ?? EMPTY
-    paintLine(
-      stroke.editor!,
+    // Clip ที่ขอบกรอบ: ออกนอกกรอบ = หยุดวาดที่ขอบ, กลับเข้า = เริ่มจากขอบที่เข้ามา
+    // (ไม่ลาก Bresenham เชื่อมจากช่องสุดท้ายในกรอบไปช่องที่กลับเข้ามา)
+    const prev = stroke.lastContinuous
+    const wasOutside = stroke.outside === true
+    stroke.outside = !event.inside
+    const segment = clipSegmentToRect(
+      prev.gx,
+      prev.gy,
+      event.gx,
+      event.gy,
       gridW.value,
       gridH.value,
-      stroke.last.x,
-      stroke.last.y,
-      event.x,
-      event.y,
-      value,
-      brushSize.value,
     )
+    stroke.lastContinuous = { gx: event.gx, gy: event.gy }
     stroke.last = { x: event.x, y: event.y }
+    if (!segment) return
+
+    const maxX = gridW.value - 1
+    const maxY = gridH.value - 1
+    const x0 = Math.min(maxX, Math.max(0, Math.floor(segment.x0)))
+    const y0 = Math.min(maxY, Math.max(0, Math.floor(segment.y0)))
+    const x1 = Math.min(maxX, Math.max(0, Math.floor(segment.x1)))
+    const y1 = Math.min(maxY, Math.max(0, Math.floor(segment.y1)))
+    const value = stroke.value
+    if (stroke.freehand) {
+      if (wasOutside) {
+        stroke.freehand.break()
+        stroke.freehand.begin(x0, y0)
+      }
+      stroke.freehand.extendTo(x1, y1)
+    } else {
+      paintLine(
+        stroke.editor!,
+        gridW.value,
+        gridH.value,
+        x0,
+        y0,
+        x1,
+        y1,
+        value,
+        brushSize.value,
+      )
+    }
     revision.value += 1
-  } else {
-    stroke.last = { x: event.x, y: event.y }
-    updatePreview(event.x, event.y)
+    return
   }
+
+  if (!event.inside) return
+  stroke.last = { x: event.x, y: event.y }
+  updatePreview(event.x, event.y)
 }
 
 function onCellUp(event: CanvasCellEvent) {
-  if (tool.value === 'select') {
-    finishSelection(event)
+  if (!stroke) {
+    if (selectStart || moving) finishSelection(event)
     return
   }
-  if (!stroke) return
   const active = stroke
   stroke = null
   if (active.tool === 'brush' || active.tool === 'eraser') {
     commitChange(active.editor!.commit())
     return
   }
+  if (active.tool === 'bucket') {
+    commitChange(active.editor!.commit())
+    return
+  }
   const end = event.inside ? event : active.last
   const editor = new GridEditor(currentGrid())
-  const value = selectedColorId.value ?? EMPTY
+  const value = active.value
   if (active.tool === 'line') {
     paintLine(editor, gridW.value, gridH.value, active.start.x, active.start.y, end.x, end.y, value, brushSize.value)
   } else if (active.tool === 'rect') {
@@ -823,6 +1026,38 @@ function onCellUp(event: CanvasCellEvent) {
   preview.value = null
   previewHex.value = null
   commitChange(editor.commit())
+}
+
+/**
+ * stroke ถูกยกเลิก (นิ้วที่ 2 ลงกลาง stroke / pointercancel / blur)
+ * — คืน grid ให้เหมือนก่อนเริ่ม โดยไม่ push history
+ */
+function onCellCancel() {
+  const active = stroke
+  stroke = null
+  let changed = false
+
+  if (active?.editor) changed = active.editor.rollback()
+
+  if (moving) {
+    currentGrid().set(moving.before)
+    selection.value = moving.source
+    moving = null
+    changed = true
+  } else if (selectStart) {
+    selectStart = null
+    selection.value = null
+    changed = true
+  }
+
+  preview.value = null
+  previewHex.value = null
+
+  if (changed) {
+    revision.value += 1
+    countsTick.value += 1
+    scheduleDraftSave()
+  }
 }
 
 function updatePreview(x: number, y: number) {
@@ -837,12 +1072,13 @@ function updatePreview(x: number, y: number) {
     x,
     y,
   )
-  previewHex.value = selectedColor.value?.hex ?? '#000000'
+  previewHex.value = stroke.hex
   revision.value += 1
 }
 
 // ── whole-sheet ops ─────────────────────────────────────────────
 function replaceWholeGrid(next: Grid) {
+  cancelInteraction()
   const grid = currentGrid()
   const editor = new GridEditor(grid)
   for (let i = 0; i < grid.length; i += 1) {
@@ -858,6 +1094,7 @@ function shift(dx: number, dy: number) {
 
 function runDespeckle() {
   if (!canEdit.value) return
+  cancelInteraction()
   const editor = new GridEditor(currentGrid())
   commitChange(despeckle(editor, gridW.value, gridH.value))
   message.value = 'ลบจุดเดี่ยวแล้ว (กด Undo ได้)'
@@ -865,12 +1102,14 @@ function runDespeckle() {
 
 function clearGrid() {
   if (!canEdit.value) return
+  cancelInteraction()
   if (!window.confirm('ล้างพิกเซลทั้งแผ่น? (กด Undo ได้)')) return
   replaceWholeGrid(new Int32Array(gridW.value * gridH.value).fill(EMPTY))
 }
 
 function applyText() {
   if (!canEdit.value) return
+  cancelInteraction()
   const colorId = selectedColorId.value
   if (!colorId) return
   const canvas = document.createElement('canvas')
@@ -905,6 +1144,7 @@ function applyText() {
 
 // ── save ────────────────────────────────────────────────────────
 async function save() {
+  cancelInteraction()
   if (!stunt.value || !canEdit.value || saving.value || !dirty.value) return
   saving.value = true
   error.value = ''
@@ -935,6 +1175,7 @@ async function save() {
 // ── revisions ───────────────────────────────────────────────────
 async function openRevisions() {
   if (!stunt.value) return
+  cancelInteraction()
   try {
     revisions.value = await stuntsService.listRevisions(stunt.value.id)
     showRevisions.value = true
@@ -945,6 +1186,7 @@ async function openRevisions() {
 
 async function restoreRevision(rev: RevisionOut) {
   if (!stunt.value) return
+  cancelInteraction()
   if (!window.confirm(`ย้อนกลับไป revision #${rev.revision_no}? สถานะปัจจุบันจะถูกเก็บเป็น revision ใหม่`)) {
     return
   }
@@ -1078,12 +1320,25 @@ function onKeyDown(event: KeyboardEvent) {
   }
   if (mod) return
 
+  if (key === 'x') {
+    swapColors()
+    return
+  }
+  if (key === 'f') {
+    toggleImmersive()
+    return
+  }
+
   if ((event.key === 'Delete' || event.key === 'Backspace') && selection.value) {
     event.preventDefault()
     deleteSelection()
     return
   }
   if (event.key === 'Escape') {
+    if (immersive.value) {
+      immersive.value = false
+      return
+    }
     if (dockPopover.value) {
       dockPopover.value = null
       return
@@ -1153,6 +1408,7 @@ function backToStunts() {
 }
 
 function openConverter() {
+  cancelInteraction()
   if (dirty.value) persistDraft()
   if (!stunt.value) return
   void router.push({ name: 'stunt-convert', params: { stuntId: stunt.value.id } })
@@ -1160,7 +1416,6 @@ function openConverter() {
 
 function setTool(next: Tool) {
   tool.value = next
-  panMode.value = false
   if (next !== 'line' && next !== 'rect' && next !== 'ellipse') {
     preview.value = null
   }
@@ -1172,10 +1427,44 @@ function pickTool(next: Tool) {
   dockPopover.value = null
 }
 
+// ── stylus-only mode ────────────────────────────────────────────
+function onPenDetected() {
+  if (!stylusOnly.value) penSuggestion.value = true
+}
+
+function enableStylusOnly() {
+  stylusOnly.value = true
+  penSuggestion.value = false
+  message.value = 'เปิดโหมดปากกา: ปากกาวาด · นิ้วเลื่อน/ซูม'
+}
+
+function dismissPenSuggestion() {
+  penSuggestion.value = false
+}
+
+function toggleStylusOnly() {
+  stylusOnly.value = !stylusOnly.value
+  penSuggestion.value = false
+}
+
 /** เมนู `⋮` ของหัวแถบ — action รองที่ไม่ควรเป็นปุ่มถาวรในแถบสูง 52px */
 const studioMenu = computed<DropdownItem[]>(() => [
   { label: 'แปลงรูป', icon: 'bi-image', onClick: openConverter },
   { label: 'ส่งออก PNG', icon: 'bi-download', onClick: downloadPng },
+  { label: 'ทำซ้ำ (Redo)', icon: 'bi-arrow-clockwise', onClick: redo },
+  {
+    label: stylusOnly.value ? 'ปิดโหมดปากกา (นิ้ววาดได้)' : 'ใช้ปากกาวาดเท่านั้น',
+    icon: 'bi-pen',
+    onClick: toggleStylusOnly,
+  },
+  {
+    label: pixelPerfect.value
+      ? 'ปิด pixel-perfect (ลบมุม L)'
+      : 'เปิด pixel-perfect (ลบมุม L)',
+    icon: 'bi-magic',
+    onClick: togglePixelPerfect,
+  },
+  { label: 'โหมดเต็มจอ', icon: 'bi-arrows-fullscreen', onClick: toggleImmersive },
   { label: 'ข้อมูลกริด', icon: 'bi-info-circle', onClick: showGridInfo },
   { label: 'ล้างทั้งผัง', icon: 'bi-trash3', danger: true, onClick: clearGrid },
 ])
@@ -1187,6 +1476,7 @@ function showGridInfo(): void {
 
 /** เปิดแผงข้อความ — สลับไปแท็บวาดบน desktop และเปิด inspector sheet บนมือถือ */
 function openTextPanel(): void {
+  cancelInteraction()
   showTextPanel.value = true
   inspectorTab.value = 'paint'
   inspectorOpen.value = true
@@ -1204,20 +1494,21 @@ function onDocPointerDown(event: PointerEvent): void {
   <!-- 🎨 เต็มจอแบบล็อก — ไม่มี scrollbar ของหน้า · top bar + stage + dock เรียงใน 100dvh -->
   <div class="flex h-[100dvh] flex-col overflow-hidden bg-canvas">
     <!-- แถบหัว slim 52px -->
-    <header class="flex h-[52px] shrink-0 items-center gap-1.5 border-b border-line bg-surface px-2 sm:px-3">
-      <IconButton icon="bi-arrow-left" label="กลับไปฉาก" @click="backToStunts" />
+    <header v-if="!immersive" class="flex h-[52px] shrink-0 items-center gap-1 border-b border-line bg-surface px-2 sm:gap-1.5 sm:px-3">
+      <IconButton icon="bi-arrow-left" label="กลับไปฉาก" class="shrink-0" @click="backToStunts" />
 
-      <div class="min-w-0 flex-1">
-        <div class="flex items-center gap-2">
-          <span class="truncate text-sm font-bold text-ink-1">
+      <div class="min-w-0 flex-1 overflow-hidden">
+        <div class="flex min-w-0 items-center gap-1.5">
+          <span class="min-w-0 truncate text-sm font-bold text-ink-1">
             {{ stunt ? `${stunt.code} ${stunt.title}` : 'Pixel Studio' }}
           </span>
           <span
             v-if="stunt"
-            class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold"
+            class="shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-bold sm:px-2"
             :class="stunt.side === 'A' ? 'bg-brand-tint text-brand' : 'bg-canvas text-ink-2'"
           >
-            ด้าน {{ stunt.side }}
+            <span class="sm:hidden">{{ stunt.side }}</span>
+            <span class="hidden sm:inline">ด้าน {{ stunt.side }}</span>
           </span>
         </div>
         <div class="hidden truncate text-[11px] text-ink-2 sm:block">
@@ -1227,21 +1518,24 @@ function onDocPointerDown(event: PointerEvent): void {
         </div>
       </div>
 
-      <IconButton icon="bi-arrow-counterclockwise" label="Undo (Ctrl+Z)" :disabled="!canUndo" @click="undo" />
-      <IconButton icon="bi-arrow-clockwise" label="Redo (Ctrl+Shift+Z)" :disabled="!canRedo" @click="redo" />
+      <div class="flex shrink-0 items-center gap-0.5 sm:gap-1">
+        <IconButton icon="bi-arrow-counterclockwise" label="Undo (Ctrl+Z)" :disabled="!canUndo" @click="undo" />
+        <IconButton icon="bi-arrow-clockwise" label="Redo (Ctrl+Shift+Z)" :disabled="!canRedo" class="hidden sm:inline-flex" @click="redo" />
 
-      <AppButton size="sm" :loading="saving" :disabled="!canEdit || !dirty" @click="save">
-        <template #icon><i class="bi bi-cloud-arrow-up" aria-hidden="true" /></template>
-        บันทึก
-        <span v-if="dirty" class="absolute right-1 top-1 h-2 w-2 rounded-full bg-brand ring-2 ring-surface" aria-hidden="true" />
-      </AppButton>
+        <AppButton size="sm" aria-label="บันทึก" :loading="saving" :disabled="!canEdit || !dirty" @click="save">
+          <template #icon><i class="bi bi-cloud-arrow-up" aria-hidden="true" /></template>
+          <span class="hidden sm:inline">บันทึก</span>
+          <span class="sr-only sm:hidden">บันทึก</span>
+          <span v-if="dirty" class="absolute right-1 top-1 h-2 w-2 rounded-full bg-brand ring-2 ring-surface" aria-hidden="true" />
+        </AppButton>
 
-      <IconButton icon="bi-sliders" label="ตัวเลือก (ภาพอ้างอิง/จำนวนช่อง/ประวัติ)" class="lg:hidden" @click="inspectorOpen = true" />
-      <AppDropdown :items="studioMenu" label="เมนูเพิ่มเติม" />
+        <IconButton icon="bi-sliders" label="ตัวเลือก (ภาพอ้างอิง/จำนวนช่อง/ประวัติ)" class="lg:hidden" @click="inspectorOpen = true" />
+        <AppDropdown :items="studioMenu" label="เมนูเพิ่มเติม" />
+      </div>
     </header>
 
     <!-- แบนเนอร์สถานะ (ชั่วคราว — ปรากฏเฉพาะเมื่อมีข้อความ) -->
-    <div v-if="error || message || draftBanner" class="shrink-0 space-y-2 px-3 py-2">
+    <div v-if="!immersive && (error || message || draftBanner)" class="shrink-0 space-y-2 px-3 py-2">
       <p v-if="error" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">
         {{ error }}
       </p>
@@ -1275,21 +1569,14 @@ function onDocPointerDown(event: PointerEvent): void {
     <!-- ตัวแก้ไข -->
     <div v-else class="flex min-h-0 flex-1">
       <!-- rail เครื่องมือ (desktop) -->
-      <aside class="hidden w-14 shrink-0 flex-col items-center gap-0.5 overflow-y-auto border-r border-line bg-surface py-2 lg:flex">
+      <aside v-if="!immersive" class="hidden w-14 shrink-0 flex-col items-center gap-0.5 overflow-y-auto border-r border-line bg-surface py-2 lg:flex">
         <IconButton
           v-for="item in TOOLS"
           :key="item.key"
           :icon="item.icon"
           :label="`${item.label} (${item.shortcut})`"
-          :active="!panMode && tool === item.key"
+          :active="tool === item.key"
           @click="setTool(item.key)"
-        />
-        <span class="my-1 h-px w-8 bg-line" aria-hidden="true" />
-        <IconButton
-          icon="bi-hand-index"
-          label="มือเลื่อนผัง (Pan)"
-          :active="panMode"
-          @click="panMode = !panMode"
         />
       </aside>
 
@@ -1303,12 +1590,13 @@ function onDocPointerDown(event: PointerEvent): void {
             :width="gridW"
             :height="gridH"
             :lookup="lookup"
+            :color-codes="colorCodes"
             :geometry="displayGeometry"
             :labels="labelsSpec"
             :blocked="blocked"
             :show-grid="showGrid"
             :distance-mode="distanceMode"
-            :pan-mode="panMode"
+            :stylus-only="stylusOnly"
             :reference="referenceImage"
             :show-reference="showReference"
             :reference-opacity="referenceOpacity"
@@ -1318,11 +1606,52 @@ function onDocPointerDown(event: PointerEvent): void {
             @cell-down="onCellDown"
             @cell-move="onCellMove"
             @cell-up="onCellUp"
+            @cell-cancel="onCellCancel"
+            @pen-detected="onPenDetected"
+            @undo="onGestureUndo"
+            @redo="onGestureRedo"
+            @pick-color="onPickColor"
+            @interaction-start="onInteractionStart"
+            @interaction-end="onInteractionEnd"
             @hover="hoverCell = $event"
           />
 
+          <!-- ชวนเปิดโหมดปากกาเมื่อตรวจพบปากกาครั้งแรก -->
+          <div
+            v-if="!immersive && penSuggestion"
+            class="absolute left-1/2 top-14 z-30 flex max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-control border border-line bg-surface/95 px-3 py-2 text-caption text-ink-1 shadow-sheet"
+          >
+            <i class="bi bi-pen" aria-hidden="true" />
+            <span>ตรวจพบปากกา — ใช้ปากกาวาดอย่างเดียว?</span>
+            <button
+              type="button"
+              class="rounded-control bg-brand px-2.5 py-1 text-[11px] font-bold text-white"
+              @click="enableStylusOnly"
+            >
+              เปิด
+            </button>
+            <button
+              type="button"
+              class="rounded-control px-2 py-1 text-[11px] text-ink-2 hover:bg-canvas"
+              @click="dismissPenSuggestion"
+            >
+              ไม่ใช่
+            </button>
+          </div>
+
+          <!-- แถบขนาดพู่กันแนวตั้ง (จุดปรับขนาดเดียว) -->
+          <BrushSizeRail
+            v-if="!immersive && (tool === 'brush' || tool === 'eraser')"
+            v-model="brushSize"
+            :dimmed="gestureActive"
+          />
+
           <!-- HUD พิกัด (ซ้ายบน) -->
-          <div class="pointer-events-none absolute left-2 top-2 rounded-control bg-surface/90 px-2.5 py-1 text-[11px] text-ink-2 shadow-sm">
+          <div
+            v-if="!immersive"
+            class="pointer-events-none absolute left-2 top-2 rounded-control bg-surface/90 px-2.5 py-1 text-[11px] text-ink-2 shadow-sm transition-opacity duration-200"
+            :class="hudVisible ? 'opacity-100' : 'opacity-0'"
+          >
             <template v-if="hoverDetail">
               <span class="font-semibold text-ink-1">{{ hoverDetail.labels.row }} · {{ hoverDetail.labels.col }}</span>
               <span v-if="hoverDetail.color" class="text-ink-3"> · {{ hoverDetail.color.code }}</span>
@@ -1330,41 +1659,70 @@ function onDocPointerDown(event: PointerEvent): void {
             <span v-else>ชี้บนผังเพื่อดูพิกัด</span>
           </div>
 
-          <!-- HUD ซูม/กริด/ทดสอบ (ขวาบน) -->
-          <div class="absolute right-2 top-2 flex items-center gap-0.5 rounded-control bg-surface/90 p-0.5 shadow-sm">
-            <button type="button" class="flex h-9 w-9 items-center justify-center rounded-[10px] text-ink-2 hover:bg-canvas" aria-label="ย่อ ( - )" @click="canvasRef?.zoomBy(1 / 1.2)"><i class="bi bi-zoom-out" aria-hidden="true" /></button>
-            <button type="button" class="flex h-9 w-9 items-center justify-center rounded-[10px] text-ink-2 hover:bg-canvas" aria-label="ขยาย ( + )" @click="canvasRef?.zoomBy(1.2)"><i class="bi bi-zoom-in" aria-hidden="true" /></button>
-            <button type="button" class="flex h-9 w-9 items-center justify-center rounded-[10px] text-ink-2 hover:bg-canvas" aria-label="พอดีจอ (0)" @click="canvasRef?.fit()"><i class="bi bi-arrows-fullscreen" aria-hidden="true" /></button>
-            <button type="button" class="flex h-9 w-9 items-center justify-center rounded-[10px]" :class="showGrid ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas'" aria-label="แสดง/ซ่อนกริด" @click="showGrid = !showGrid"><i class="bi bi-grid-3x3" aria-hidden="true" /></button>
-            <button type="button" class="flex h-9 w-9 items-center justify-center rounded-[10px]" :class="distanceMode ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas'" aria-label="ทดสอบมองไกล (P)" @click="distanceMode = !distanceMode"><i class="bi bi-binoculars" aria-hidden="true" /></button>
-          </div>
-
-          <!-- HUD สลับวาด/เลื่อน (ขวาล่าง — มือถือเท่านั้น; เดสก์ท็อปอยู่ที่ rail ซ้าย) -->
-          <div class="absolute bottom-2 right-2 flex items-center gap-0.5 rounded-control bg-surface/90 p-0.5 shadow-sm lg:hidden">
-            <button type="button" class="flex h-9 w-9 items-center justify-center rounded-[10px]" :class="!panMode ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas'" aria-label="โหมดวาด" @click="panMode = false"><i class="bi bi-brush" aria-hidden="true" /></button>
-            <button type="button" class="flex h-9 w-9 items-center justify-center rounded-[10px]" :class="panMode ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas'" aria-label="โหมดเลื่อน" @click="panMode = true"><i class="bi bi-hand-index" aria-hidden="true" /></button>
+          <!-- HUD กริด/ทดสอบ/พอดีจอ (ขวาบน) -->
+          <div
+            v-if="!immersive"
+            class="absolute right-2 top-2 flex items-center gap-0.5 rounded-control bg-surface/90 p-0.5 shadow-sm transition-opacity duration-200"
+            :class="hudVisible ? 'opacity-100' : 'pointer-events-none opacity-0'"
+          >
+            <button type="button" class="flex h-11 w-11 items-center justify-center rounded-[10px] text-ink-2 hover:bg-canvas" aria-label="พอดีจอ (0)" @click="canvasRef?.fit()"><i class="bi bi-arrows-fullscreen" aria-hidden="true" /></button>
+            <button type="button" class="flex h-11 w-11 items-center justify-center rounded-[10px]" :class="showGrid ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas'" aria-label="แสดง/ซ่อนกริด" @click="showGrid = !showGrid"><i class="bi bi-grid-3x3" aria-hidden="true" /></button>
+            <button type="button" class="flex h-11 w-11 items-center justify-center rounded-[10px]" :class="distanceMode ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas'" aria-label="ทดสอบมองไกล (P)" @click="distanceMode = !distanceMode"><i class="bi bi-binoculars" aria-hidden="true" /></button>
+            <button type="button" class="flex h-11 w-11 items-center justify-center rounded-[10px] text-ink-2 hover:bg-canvas" aria-label="โหมดเต็มจอ (F)" @click="toggleImmersive"><i class="bi bi-aspect-ratio" aria-hidden="true" /></button>
           </div>
 
           <!-- ป้ายโหมดทดสอบมองไกล -->
-          <div v-if="distanceMode" class="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 rounded-control bg-surface/90 px-3 py-1 text-[11px] text-ink-2 shadow-sm">
+          <div
+            v-if="!immersive && distanceMode"
+            class="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 rounded-control bg-surface/90 px-3 py-1 text-[11px] text-ink-2 shadow-sm transition-opacity duration-200"
+            :class="hudVisible ? 'opacity-100' : 'opacity-0'"
+          >
             ทดสอบมองไกล — กด P อีกครั้งเพื่อกลับ
           </div>
+
+          <!-- โหมดเต็มจอ: เหลือปุ่มออกปุ่มเดียว -->
+          <button
+            v-if="immersive"
+            type="button"
+            class="absolute right-2 z-40 flex h-11 w-11 items-center justify-center rounded-full bg-surface/75 text-ink-2 opacity-70 shadow-sm backdrop-blur transition-opacity hover:opacity-100"
+            style="top: calc(env(safe-area-inset-top, 0px) + 8px)"
+            aria-label="ออกจากโหมดเต็มจอ (Esc)"
+            @click="toggleImmersive"
+          >
+            <i class="bi bi-fullscreen-exit" aria-hidden="true" />
+          </button>
         </div>
 
         <!-- dock ล่าง (mobile) -->
-        <div ref="dockRef" class="relative z-40 shrink-0 border-t border-line bg-surface pb-safe lg:hidden">
+        <div v-if="!immersive" ref="dockRef" class="relative z-40 shrink-0 border-t border-line bg-surface pb-safe lg:hidden">
           <!-- แถบชุดสี -->
           <div class="no-scrollbar flex h-12 items-center gap-1.5 overflow-x-auto border-b border-line px-2">
+            <button
+              type="button"
+              class="flex h-9 shrink-0 items-center gap-1 rounded-control border border-line px-2 text-[11px] font-bold text-ink-2 transition disabled:opacity-40"
+              :disabled="!canSwap"
+              :title="colorSwapTitle"
+              aria-label="สลับสี (X)"
+              @click="swapColors"
+            >
+              <i class="bi bi-arrow-left-right" aria-hidden="true" />
+              <span v-if="previousColor" class="tabular-nums">{{ previousColor.code }}</span>
+            </button>
             <button
               v-for="color in colors"
               :key="color.id"
               type="button"
-              class="flex h-9 shrink-0 items-center rounded-control border px-2.5 text-[11px] font-bold transition"
+              class="relative flex h-9 shrink-0 items-center rounded-control border px-2.5 text-[11px] font-bold transition"
               :class="selectedColorId === color.id ? 'border-brand ring-2 ring-brand/30' : 'border-ink-3/30'"
               :style="{ backgroundColor: color.hex, color: color.text_color }"
               :title="`${color.code} · ${color.name_th}`"
-              @click="selectedColorId = color.id"
+              @click="selectColor(color.id)"
             >
+              <span
+                v-if="previousColorId === color.id"
+                class="absolute -left-0.5 -top-0.5 h-2 w-2 rounded-full bg-ink-2 ring-1 ring-surface"
+                aria-hidden="true"
+              />
               {{ color.code }}
             </button>
           </div>
@@ -1382,12 +1740,7 @@ function onDocPointerDown(event: PointerEvent): void {
 
             <span class="mx-1 h-8 w-px shrink-0 bg-line" aria-hidden="true" />
 
-            <button type="button" class="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1" aria-label="ขนาดพู่กัน" @click="dockPopover = dockPopover === 'size' ? null : 'size'">
-              <i class="bi bi-sliders text-xl" aria-hidden="true" />
-              <span class="absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-ink-2 px-1 text-[10px] font-bold leading-none text-white">{{ brushSize }}</span>
-            </button>
             <button type="button" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1" aria-label="รูปทรงและข้อความ" @click="dockPopover = dockPopover === 'shapes' ? null : 'shapes'"><i class="bi bi-shapes text-xl" aria-hidden="true" /></button>
-            <button type="button" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1" aria-label="ย้ายและเครื่องมือพิเศษ" @click="dockPopover = dockPopover === 'move' ? null : 'move'"><i class="bi bi-arrows-move text-xl" aria-hidden="true" /></button>
 
             <!-- แถบเลือก: คัดลอก/ตัด/วาง/ยกเลิกเลือก/ลบ -->
             <template v-if="selection || clipboard">
@@ -1400,24 +1753,6 @@ function onDocPointerDown(event: PointerEvent): void {
             </template>
           </div>
 
-          <!-- ป๊อปอัป: ขนาด -->
-          <div v-if="dockPopover === 'size'" class="absolute bottom-full left-2 z-50 mb-2 w-60 rounded-control border border-line bg-surface p-2 shadow-sheet">
-            <div class="mb-1 flex items-center justify-between px-1 text-[11px] font-semibold text-ink-2">
-              <span>ขนาดพู่กัน</span>
-              <span class="tabular-nums text-ink-1">{{ brushSize }}</span>
-            </div>
-            <input
-              v-model.number="brushSize"
-              type="range"
-              min="1"
-              max="8"
-              step="1"
-              class="w-full accent-brand"
-              aria-label="ขนาดพู่กัน"
-            />
-            <div class="flex justify-between px-1 text-[10px] text-ink-3"><span>1</span><span>8</span></div>
-          </div>
-
           <!-- ป๊อปอัป: รูปทรง/ข้อความ -->
           <div v-if="dockPopover === 'shapes'" class="absolute bottom-full left-2 z-50 mb-2 w-60 rounded-control border border-line bg-surface p-1 shadow-sheet">
             <button type="button" class="flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-left text-sm text-ink-1 hover:bg-canvas" @click="pickTool('line')"><i class="bi bi-slash-lg" aria-hidden="true" />เส้นตรง</button>
@@ -1425,23 +1760,11 @@ function onDocPointerDown(event: PointerEvent): void {
             <button type="button" class="flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-left text-sm text-ink-1 hover:bg-canvas" @click="pickTool('ellipse')"><i class="bi bi-circle" aria-hidden="true" />วงรี</button>
             <button type="button" class="flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-left text-sm text-ink-1 hover:bg-canvas" @click="openTextPanel(); dockPopover = null"><i class="bi bi-fonts" aria-hidden="true" />ข้อความ</button>
           </div>
-
-          <!-- ป๊อปอัป: ย้าย/พิเศษ -->
-          <div v-if="dockPopover === 'move'" class="absolute bottom-full left-2 z-50 mb-2 w-60 rounded-control border border-line bg-surface p-2 shadow-sheet">
-            <div class="mb-1.5 px-1 text-[11px] font-semibold text-ink-2">เลื่อนทั้งแผ่น</div>
-            <div class="grid grid-cols-4 gap-1">
-              <button type="button" class="flex h-11 items-center justify-center rounded-[10px] bg-canvas text-ink-2 hover:bg-line" aria-label="เลื่อนขึ้น" @click="shift(0, -1)"><i class="bi bi-arrow-up" aria-hidden="true" /></button>
-              <button type="button" class="flex h-11 items-center justify-center rounded-[10px] bg-canvas text-ink-2 hover:bg-line" aria-label="เลื่อนลง" @click="shift(0, 1)"><i class="bi bi-arrow-down" aria-hidden="true" /></button>
-              <button type="button" class="flex h-11 items-center justify-center rounded-[10px] bg-canvas text-ink-2 hover:bg-line" aria-label="เลื่อนซ้าย" @click="shift(-1, 0)"><i class="bi bi-arrow-left" aria-hidden="true" /></button>
-              <button type="button" class="flex h-11 items-center justify-center rounded-[10px] bg-canvas text-ink-2 hover:bg-line" aria-label="เลื่อนขวา" @click="shift(1, 0)"><i class="bi bi-arrow-right" aria-hidden="true" /></button>
-            </div>
-            <button type="button" class="mt-1.5 flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-left text-sm text-ink-1 hover:bg-canvas" @click="runDespeckle(); dockPopover = null"><i class="bi bi-magic" aria-hidden="true" />ลบจุดเดี่ยว</button>
-          </div>
         </div>
       </div>
 
       <!-- inspector ขวา (desktop — แยก 3 แท็บ ลดความแออัด & ไม่ซ้ำพิกัดบน Canvas) -->
-      <aside class="hidden w-72 shrink-0 flex-col border-l border-line bg-surface lg:flex">
+      <aside v-if="!immersive" class="hidden w-72 shrink-0 flex-col border-l border-line bg-surface lg:flex">
         <div class="grid grid-cols-3 border-b border-line" role="tablist" aria-label="แผงเครื่องมือขวา">
           <button
             type="button"
@@ -1479,19 +1802,24 @@ function onDocPointerDown(event: PointerEvent): void {
           <!-- Tab 1: ขนาดพู่กัน + ชุดสี + เพิ่มข้อความ -->
           <template v-if="inspectorTab === 'paint'">
             <section class="pb-3.5">
-              <div class="mb-2 flex items-center justify-between">
+              <div class="flex items-center justify-between">
                 <h3 class="text-caption font-bold text-ink-2">ขนาดพู่กัน</h3>
                 <span class="text-caption font-semibold tabular-nums text-ink-1">{{ brushSize }}</span>
               </div>
-              <input
-                v-model.number="brushSize"
-                type="range"
-                min="1"
-                max="8"
-                step="1"
-                class="w-full accent-brand"
-                aria-label="ขนาดพู่กัน"
-              />
+              <p class="mt-1 text-[11px] text-ink-3">ปรับที่แถบแนวตั้งขอบซ้ายของผืนผ้าใบ</p>
+              <button
+                type="button"
+                class="mt-2 flex w-full items-center justify-between rounded-control border border-line px-3 py-2 text-left"
+                @click="toggleStylusOnly"
+              >
+                <span class="text-caption text-ink-1">ใช้ปากกาวาดเท่านั้น (นิ้วเลื่อนจอ)</span>
+                <span
+                  class="rounded-full px-2 py-0.5 text-[11px] font-bold"
+                  :class="stylusOnly ? 'bg-brand text-white' : 'bg-canvas text-ink-2'"
+                >
+                  {{ stylusOnly ? 'เปิด' : 'ปิด' }}
+                </span>
+              </button>
             </section>
 
             <section class="py-3.5">
@@ -1499,17 +1827,35 @@ function onDocPointerDown(event: PointerEvent): void {
                 <h3 class="text-caption font-bold text-ink-2">ชุดสี ด้าน {{ stunt?.side }}</h3>
                 <span class="truncate text-[11px] text-ink-3">{{ palette?.name }}</span>
               </div>
+              <div class="mb-2 flex items-center justify-end">
+                <button
+                  type="button"
+                  class="flex h-8 items-center gap-1 rounded-control border border-line px-2 text-[11px] font-bold text-ink-2 transition hover:bg-canvas disabled:opacity-40"
+                  :disabled="!canSwap"
+                  :title="colorSwapTitle"
+                  aria-label="สลับสี (X)"
+                  @click="swapColors"
+                >
+                  <i class="bi bi-arrow-left-right" aria-hidden="true" />
+                  <span v-if="previousColor" class="tabular-nums">{{ previousColor.code }}</span>
+                </button>
+              </div>
               <div class="grid grid-cols-3 gap-1.5">
                 <button
                   v-for="color in colors"
                   :key="color.id"
                   type="button"
-                  class="flex h-10 items-center justify-center rounded-control border text-[12px] font-bold transition"
+                  class="relative flex h-10 items-center justify-center rounded-control border text-[12px] font-bold transition"
                   :class="selectedColorId === color.id ? 'border-brand ring-2 ring-brand ring-offset-1' : 'border-ink-3/30'"
                   :style="{ backgroundColor: color.hex, color: color.text_color }"
                   :title="`${color.code} · ${color.name_th}`"
-                  @click="selectedColorId = color.id"
+                  @click="selectColor(color.id)"
                 >
+                  <span
+                    v-if="previousColorId === color.id"
+                    class="absolute left-1 top-1 h-1.5 w-1.5 rounded-full bg-ink-2 ring-1 ring-surface"
+                    aria-hidden="true"
+                  />
                   {{ color.code }}
                 </button>
               </div>
@@ -1563,6 +1909,8 @@ function onDocPointerDown(event: PointerEvent): void {
               <p v-if="referenceName" class="mt-1.5 truncate text-[11px] text-ink-3">{{ referenceName }}</p>
             </section>
 
+            <NudgeControls class="py-3.5" @move="shift" @despeckle="runDespeckle" />
+
             <section class="pt-3.5">
               <div class="mb-2 flex items-center justify-between">
                 <h3 class="text-caption font-bold text-ink-2">จำนวนช่องสี</h3>
@@ -1613,20 +1961,27 @@ function onDocPointerDown(event: PointerEvent): void {
     <AppSheet v-model="inspectorOpen" title="ตัวเลือก" description="ภาพอ้างอิง · จำนวนช่อง · ข้อความ · ประวัติ">
       <div class="divide-y divide-line px-2">
         <section class="py-3 first:pt-1">
-          <div class="mb-2 flex items-center justify-between">
+          <div class="flex items-center justify-between">
             <h3 class="text-caption font-bold text-ink-2">ขนาดพู่กัน</h3>
             <span class="text-caption font-semibold tabular-nums text-ink-1">{{ brushSize }}</span>
           </div>
-          <input
-            v-model.number="brushSize"
-            type="range"
-            min="1"
-            max="8"
-            step="1"
-            class="w-full accent-brand"
-            aria-label="ขนาดพู่กัน"
-          />
+          <p class="mt-1 text-[11px] text-ink-3">ปรับที่แถบแนวตั้งขอบซ้ายของผืนผ้าใบ</p>
+          <button
+            type="button"
+            class="mt-2 flex w-full items-center justify-between rounded-control border border-line px-3 py-2 text-left"
+            @click="toggleStylusOnly"
+          >
+            <span class="text-caption text-ink-1">ใช้ปากกาวาดเท่านั้น (นิ้วเลื่อนจอ)</span>
+            <span
+              class="rounded-full px-2 py-0.5 text-[11px] font-bold"
+              :class="stylusOnly ? 'bg-brand text-white' : 'bg-canvas text-ink-2'"
+            >
+              {{ stylusOnly ? 'เปิด' : 'ปิด' }}
+            </span>
+          </button>
         </section>
+
+        <NudgeControls class="py-3" @move="shift" @despeckle="runDespeckle" />
 
         <section class="py-3">
           <h3 class="mb-2 text-caption font-bold text-ink-2">ภาพอ้างอิง</h3>

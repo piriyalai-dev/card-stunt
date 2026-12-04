@@ -10,6 +10,7 @@
 import { EMPTY, type Grid } from './grid'
 import { hexToRgb } from './color'
 import { gridSize, type Geometry } from './geometry'
+import { pointToCell, type ViewTransform } from './camera'
 
 export type ColorLookup = ReadonlyMap<number, string>
 
@@ -39,20 +40,27 @@ function rgbFor(lookup: ColorLookup, id: number): [number, number, number] | nul
 }
 
 /**
- * สร้าง canvas ขนาด `width × height` (1 px = 1 ช่อง) — ช่องว่างโปร่งใส
- * ผู้เรียกเอา canvas นี้ไป `drawImage` ขยายต่อ (ด้วย smoothing ปิด)
+ * เขียน grid (1 px = 1 ช่อง) ลง canvas เป้าหมาย — ช่องว่างโปร่งใส
+ *
+ * ใช้กับ pixel layer ที่ถูก CSS transform ขยายใน `StudioCanvas`
+ * (bitmap ถูกสร้างใหม่เฉพาะเมื่อ revision/lookup/ขนาดเปลี่ยน)
  */
-export function createGridCanvas(
+export function renderGridToCanvas(
+  target: HTMLCanvasElement,
   grid: Grid,
   width: number,
   height: number,
   lookup: ColorLookup,
-): HTMLCanvasElement {
-  const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return canvas
+): void {
+  if (width <= 0 || height <= 0) {
+    if (target.width !== 1) target.width = 1
+    if (target.height !== 1) target.height = 1
+    return
+  }
+  if (target.width !== width) target.width = width
+  if (target.height !== height) target.height = height
+  const ctx = target.getContext('2d')
+  if (!ctx) return
 
   const image = ctx.createImageData(width, height)
   const data = image.data
@@ -68,6 +76,20 @@ export function createGridCanvas(
     data[p + 3] = 255
   }
   ctx.putImageData(image, 0, 0)
+}
+
+/**
+ * สร้าง canvas ขนาด `width × height` (1 px = 1 ช่อง) — ช่องว่างโปร่งใส
+ * ผู้เรียกเอา canvas นี้ไป `drawImage` ขยายต่อ (ด้วย smoothing ปิด)
+ */
+export function createGridCanvas(
+  grid: Grid,
+  width: number,
+  height: number,
+  lookup: ColorLookup,
+): HTMLCanvasElement {
+  const canvas = document.createElement('canvas')
+  renderGridToCanvas(canvas, grid, width, height, lookup)
   return canvas
 }
 
@@ -93,41 +115,34 @@ export function exportGridPngDataUrl(
   return out.toDataURL('image/png')
 }
 
-export interface ViewTransform {
-  /** จุดซ้ายบนของกริดบน canvas (CSS px) */
-  originX: number
-  originY: number
-  /** ขนาด 1 ช่อง (CSS px) */
-  cellSize: number
-}
+// Camera/พิกัดอยู่ที่ `lib/camera.ts` — re-export เพื่อให้ import เดิมยังใช้ได้
+export { pointToCell }
+export type { ViewTransform }
 
-/** แปลงพิกัดเมาส์ (CSS px ใน canvas) → ช่อง grid (อาจอยู่นอกกริด) */
-export function pointToCell(
-  x: number,
-  y: number,
-  transform: ViewTransform,
-  width: number,
-  height: number,
-): { col: number; row: number; inside: boolean } {
-  const col = Math.floor((x - transform.originX) / transform.cellSize)
-  const row = Math.floor((y - transform.originY) / transform.cellSize)
-  return { col, row, inside: col >= 0 && row >= 0 && col < width && row < height }
-}
 
 /** วาดเส้นกริดย่อย + เส้นขอบที่นั่ง — เรียกจาก StudioCanvas หลัง drawImage ภาพ */
 export function drawGeometryOverlay(
   ctx: CanvasRenderingContext2D,
   transform: ViewTransform,
   geometry: Geometry,
-  options: { showSubGrid: boolean; showSeatGrid: boolean },
+  options: {
+    showSubGrid: boolean
+    showSeatGrid: boolean
+    /** alpha ของเส้นกริดย่อย (0–1) — default 0.10 */
+    subGridAlpha?: number
+    /** alpha ของเส้นแบ่งที่นั่ง (0–1) — default 0.45 */
+    seatAlpha?: number
+  },
 ): void {
   const { originX, originY, cellSize } = transform
   const { width, height } = gridSize(geometry)
   const right = originX + width * cellSize
   const bottom = originY + height * cellSize
+  const subGridAlpha = options.subGridAlpha ?? 0.1
+  const seatAlpha = options.seatAlpha ?? 0.45
 
-  if (options.showSubGrid && cellSize >= 6) {
-    ctx.strokeStyle = 'rgba(31,35,40,.10)'
+  if (options.showSubGrid && subGridAlpha > 0 && cellSize >= 4) {
+    ctx.strokeStyle = `rgba(31,35,40,${subGridAlpha})`
     ctx.lineWidth = 1
     ctx.beginPath()
     for (let c = 1; c < width; c += 1) {
@@ -144,7 +159,7 @@ export function drawGeometryOverlay(
   }
 
   if (options.showSeatGrid) {
-    ctx.strokeStyle = 'rgba(31,35,40,.45)'
+    ctx.strokeStyle = `rgba(31,35,40,${seatAlpha})`
     ctx.lineWidth = 1
     ctx.beginPath()
     for (let c = 0; c <= geometry.cols; c += 1) {
