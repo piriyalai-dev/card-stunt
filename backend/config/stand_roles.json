@@ -9,7 +9,8 @@
         "STAND_ROSTER",
         "STAND_LIVE",
         "STAND_EXPORT",
-        "STAND_ADMIN"
+        "STAND_ADMIN",
+        "STAND_REHEARSAL_EDIT"
       ]
     },
     "designer": {
@@ -18,7 +19,8 @@
         "STAND_VIEW",
         "STAND_DESIGN",
         "STAND_ROSTER",
-        "STAND_EXPORT"
+        "STAND_EXPORT",
+        "STAND_REHEARSAL_EDIT"
       ]
     },
     "staff": {
@@ -26,7 +28,8 @@
       "permissions": [
         "STAND_VIEW",
         "STAND_LIVE",
-        "STAND_EXPORT"
+        "STAND_EXPORT",
+        "STAND_REHEARSAL_EDIT"
       ]
     },
     "student": {

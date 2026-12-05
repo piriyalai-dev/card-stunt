@@ -216,6 +216,10 @@ async def resize_layout(
 ) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
+            equipment_json = await conn.fetchval(
+                "SELECT equipment FROM stand.layouts WHERE id=$1 FOR UPDATE", int(layout_id)
+            )
+            equipment_seats = parse_jsonb(equipment_json, {}).get("seats", {})
             layout = await _get_layout(conn, layout_id)
             project_id = layout["project_id"]
             await require_project_permission(conn, actor_id, project_id, "STAND_DESIGN")
@@ -223,6 +227,11 @@ async def resize_layout(
             rows, cols = int(rows), int(cols)
             if rows * cols > 10000:
                 raise invalid("ERR-STAND-LAYOUT-INVALID", "ผังใหญ่เกิน 10,000 ช่อง")
+
+            for key, holdings in equipment_seats.items():
+                row, col = map(int, key.split(","))
+                if holdings and (row >= rows or col >= cols):
+                    raise conflict("ERR-STAND-LAYOUT-RESIZE", "กรุณาย้ายอุปกรณ์จากที่นั่งนอกขนาดใหม่ก่อน")
 
             blocked_out = [
                 seat
@@ -304,6 +313,10 @@ async def set_blocked_seats(
 ) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
+            equipment_json = await conn.fetchval(
+                "SELECT equipment FROM stand.layouts WHERE id=$1 FOR UPDATE", int(layout_id)
+            )
+            equipment_seats = parse_jsonb(equipment_json, {}).get("seats", {})
             layout = await _get_layout(conn, layout_id)
             project_id = layout["project_id"]
             await require_project_permission(conn, actor_id, project_id, "STAND_DESIGN")
@@ -315,6 +328,20 @@ async def set_blocked_seats(
                 "ERR-STAND-LAYOUT-INVALID",
                 "ที่นั่งบล็อก",
             )
+            new_keys = {f"{s['row']},{s['col']}" for s in clean} - {
+                f"{s['row']},{s['col']}" for s in layout["blocked_seats"]
+            }
+            if new_keys:
+                in_use = any(equipment_seats.get(key) for key in new_keys) or await conn.fetchval("""
+                    SELECT EXISTS (SELECT 1 FROM stand.seat_assignments
+                        WHERE layout_id=$1 AND valid_to IS NULL
+                        AND (row_index::text || ',' || col_index::text)=ANY($2::text[]))
+                    OR EXISTS (SELECT 1 FROM stand.frames f JOIN stand.songs s ON s.id=f.song_id
+                        WHERE s.layout_id=$1 AND s.deleted_at IS NULL AND f.deleted_at IS NULL
+                        AND (f.instructions ?| $2::text[] OR f.targets ?| $2::text[]))
+                """, int(layout_id), list(new_keys))
+                if in_use:
+                    raise conflict("ERR-STAND-LAYOUT-BLOCKED", "กรุณาย้ายคน อุปกรณ์ และคิวก่อนปิดที่นั่ง")
             await conn.execute(
                 "UPDATE stand.layouts SET blocked_seats = $2::jsonb, updated_at = NOW()"
                 " WHERE id = $1",

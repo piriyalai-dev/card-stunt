@@ -26,15 +26,15 @@ const projectId = computed(() => {
 const tabs = [
   { name: 'stand-stand', label: 'แสตนเชียร์', icon: 'bi-grid-3x3-gap' },
   { name: 'stand-songs', label: 'ใบเพลง', icon: 'bi-music-note-list' },
-  { name: 'stand-gallery', label: 'แกลเลอรี', icon: 'bi-images' },
-  { name: 'stand-analytics', label: 'วิเคราะห์', icon: 'bi-graph-up-arrow' },
-  { name: 'stand-badges', label: 'ป้ายประจำตัว', icon: 'bi-person-badge' },
+  { name: 'stand-gallery', label: 'ตรวจรายที่นั่ง', icon: 'bi-images' },
+  { name: 'stand-analytics', label: 'รายการจัดของ', icon: 'bi-graph-up-arrow' },
+  { name: 'stand-badges', label: 'จัดที่นั่ง', icon: 'bi-person-badge' },
 ]
 
 const settingsVisible = computed(
   () =>
     authStore.isAdmin ||
-    ['head', 'designer'].includes(project.value?.my_role ?? ''),
+    ['head', 'designer', 'staff'].includes(project.value?.my_role ?? ''),
 )
 
 const displayName = computed(() => authStore.displayName || '—')
@@ -288,7 +288,7 @@ const menuItems = computed<StageMenuItem[]>(() => {
           </div>
         </div>
 
-        <RouterView v-else />
+        <RouterView v-else :key="route.fullPath" />
       </main>
 
       <!-- mobile bottom nav -->
