@@ -7,23 +7,20 @@
  * - โหมด "ตารางรายชื่อ" แก้ไข/เปลี่ยนคน/ถอดรายคนได้ (ไม่จำกัดแค่ลบ)
  */
 import { computed, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppEmptyState from '@/components/ui/AppEmptyState.vue'
-import AppModal from '@/components/ui/AppModal.vue'
 import IconButton from '@/components/ui/IconButton.vue'
-import PirivoiceUserSearchInput from '@/components/PirivoiceUserSearchInput.vue'
 import { errorMessage, formatNumber, naturalSortBy } from '@/lib/format'
 import * as rostersService from '@/services/rosters'
 import {
-  assignSeat,
   fetchColSeats,
   fetchColsSummary,
   unassignSeat,
   type ColSeat,
   type ColSummary,
 } from '@/services/staffSeats'
-import type { ApiError } from '@/services/api'
-import type { PirivoiceUserSearchItem, RosterOut, StandOut } from '@/types/domain'
+import type { RosterOut, StandOut } from '@/types/domain'
 
 const props = defineProps<{
   eventId: number
@@ -36,11 +33,13 @@ const emit = defineEmits<{
   changed: []
 }>()
 
-const viewMode = ref<'columns' | 'table'>('columns')
-const selectedStandId = ref<number | null>(null)
+const route = useRoute()
+const router = useRouter()
+const viewMode = ref<'columns' | 'table'>(route.query.view === 'table' ? 'table' : 'columns')
+const selectedStandId = ref<number | null>(Number(route.query.stand) || null)
 
 const colsSummary = ref<ColSummary[]>([])
-const selectedCol = ref(0)
+const selectedCol = ref(Number(route.query.col) || 0)
 const colSeats = ref<ColSeat[]>([])
 const rosters = ref<RosterOut[]>([])
 const rosterQuery = ref('')
@@ -49,29 +48,7 @@ const loadingCols = ref(false)
 const loadingColSeats = ref(false)
 const loadingRosters = ref(false)
 const error = ref('')
-const message = ref('')
-
-// ── Assign & Conflict Modal ────────────────────────────────────────
-const assignTarget = ref<{ standId: number; row: number; col: number; seatLabel: string } | null>(null)
-const assignOpen = computed({
-  get: () => assignTarget.value !== null,
-  set: (v: boolean) => {
-    if (!v) assignTarget.value = null
-  },
-})
-const assigning = ref(false)
-
-const conflict = ref<{
-  pirivoice_user_id: number
-  user: PirivoiceUserSearchItem
-  conflict_seat: { row_index: number; col_index: number; row_label: string | null; seat_label: string | null }
-} | null>(null)
-const conflictOpen = computed({
-  get: () => conflict.value !== null,
-  set: (v: boolean) => {
-    if (!v) conflict.value = null
-  },
-})
+const message = ref(route.query.assigned === '1' ? 'ลงชื่อที่นั่งแล้ว' : '')
 
 const sortedCols = computed(() => naturalSortBy(colsSummary.value, (c) => c.col_label))
 const totalSeats = computed(() => colsSummary.value.reduce((n, c) => n + c.total_seats - c.blocked_count, 0))
@@ -174,61 +151,13 @@ function selectCol(index: number): void {
   void loadCol()
 }
 
-function openAssign(row: number, col: number, seatLabel: string): void {
+function openAssign(row: number, col: number): void {
   if (!selectedStandId.value || !props.canEdit) return
-  error.value = ''
-  assignTarget.value = { standId: selectedStandId.value, row, col, seatLabel }
-}
-
-async function onPickUser(user: PirivoiceUserSearchItem): Promise<void> {
-  if (!assignTarget.value) return
-  assigning.value = true
-  error.value = ''
-  message.value = ''
-  try {
-    await assignSeat(props.eventId, assignTarget.value.standId, assignTarget.value.row, assignTarget.value.col, {
-      pirivoice_user_id: user.pirivoice_user_id,
-    })
-    message.value = `ลงชื่อ ${user.full_name || user.username} ที่นั่ง ${assignTarget.value.seatLabel} แล้ว`
-    assignTarget.value = null
-    await refreshActive()
-  } catch (e) {
-    const err = e as ApiError
-    const detail = err.detail as
-      | { code?: string; conflict_seat?: { row_index: number; col_index: number; row_label: string | null; seat_label: string | null } }
-      | undefined
-    if (err.status === 409 && detail?.code === 'STUDENT_ALREADY_ASSIGNED' && detail.conflict_seat) {
-      conflict.value = {
-        pirivoice_user_id: user.pirivoice_user_id,
-        user,
-        conflict_seat: detail.conflict_seat,
-      }
-    } else {
-      error.value = errorMessage(e)
-    }
-  } finally {
-    assigning.value = false
-  }
-}
-
-async function resolveConflict(mode: 'move' | 'swap'): Promise<void> {
-  if (!conflict.value || !assignTarget.value) return
-  assigning.value = true
-  error.value = ''
-  try {
-    await assignSeat(props.eventId, assignTarget.value.standId, assignTarget.value.row, assignTarget.value.col, {
-      pirivoice_user_id: conflict.value.pirivoice_user_id,
-      conflict_mode: mode,
-    })
-    message.value = mode === 'move' ? 'ย้ายที่นั่งสำเร็จ' : 'สลับที่นั่งสำเร็จ'
-    conflict.value = null
-    assignTarget.value = null
-    await refreshActive()
-  } catch (e) {
-    error.value = errorMessage(e)
-  } finally {
-    assigning.value = false
-  }
+  void router.push({
+    name: 'staff-seat-assign',
+    params: { eventId: props.eventId, standId: selectedStandId.value, rowIndex: row, colIndex: col },
+    query: { view: viewMode.value },
+  })
 }
 
 async function removeSeat(row: number, col: number, name?: string): Promise<void> {
@@ -432,7 +361,7 @@ watch(viewMode, (mode) => {
                     <AppButton
                       size="sm"
                       variant="secondary"
-                      @click="openAssign(seat.row_index, selectedCol, seat.seat_label)"
+                      @click="openAssign(seat.row_index, selectedCol)"
                     >
                       เปลี่ยน
                     </AppButton>
@@ -451,7 +380,7 @@ watch(viewMode, (mode) => {
                     v-if="canEdit"
                     size="sm"
                     variant="secondary"
-                    @click="openAssign(seat.row_index, selectedCol, seat.seat_label)"
+                    @click="openAssign(seat.row_index, selectedCol)"
                   >
                     <template #icon><i class="bi bi-person-plus" aria-hidden="true" /></template>
                     ลงชื่อ
@@ -518,7 +447,7 @@ watch(viewMode, (mode) => {
                       <AppButton
                         size="sm"
                         variant="secondary"
-                        @click="openAssign(r.row_index, r.col_index, r.seat_label || `${r.row_index + 1}-${r.col_index + 1}`)"
+                        @click="openAssign(r.row_index, r.col_index)"
                       >
                         เปลี่ยน
                       </AppButton>
@@ -551,7 +480,7 @@ watch(viewMode, (mode) => {
                 <AppButton
                   size="sm"
                   variant="secondary"
-                  @click="openAssign(r.row_index, r.col_index, r.seat_label || `${r.row_index + 1}-${r.col_index + 1}`)"
+                  @click="openAssign(r.row_index, r.col_index)"
                 >
                   เปลี่ยน
                 </AppButton>
@@ -567,36 +496,5 @@ watch(viewMode, (mode) => {
         </template>
       </section>
     </template>
-
-    <!-- Assign Modal -->
-    <AppModal
-      v-model="assignOpen"
-      :title="`ลงชื่อที่นั่ง ${assignTarget?.seatLabel ?? ''}`"
-      description="ค้นชื่อ ชื่อเล่น หรือรหัสนักเรียนจาก PIRIvoice แล้วกดเลือกเพื่อวางลงที่นั่ง"
-    >
-      <PirivoiceUserSearchInput scope="students" @select="onPickUser" />
-      <template #footer>
-        <div class="flex items-center justify-between gap-2">
-          <span class="text-caption text-ink-3">เลือกชื่อเพื่อลงที่นั่งทันที</span>
-          <AppButton variant="secondary" @click="assignOpen = false">ยกเลิก</AppButton>
-        </div>
-      </template>
-    </AppModal>
-
-    <!-- Conflict Modal (409) -->
-    <AppModal v-model="conflictOpen" title="นักเรียนนั่งอยู่แล้ว" size="sm">
-      <div v-if="conflict" class="space-y-3 text-center">
-        <i class="bi bi-exclamation-triangle-fill text-4xl text-warn" aria-hidden="true" />
-        <p class="text-sm text-ink-2">
-          <b class="text-ink-1">{{ conflict.user.full_name || conflict.user.username }}</b>
-          นั่งอยู่ที่แถว {{ conflict.conflict_seat.row_label }} ที่นั่ง {{ conflict.conflict_seat.seat_label }} อยู่แล้ว
-        </p>
-        <div class="space-y-2 pt-2">
-          <AppButton block :loading="assigning" @click="resolveConflict('move')">ย้ายมาที่นี่</AppButton>
-          <AppButton block variant="secondary" :loading="assigning" @click="resolveConflict('swap')">สลับที่นั่ง</AppButton>
-          <AppButton block variant="text" @click="conflictOpen = false">ยกเลิก</AppButton>
-        </div>
-      </div>
-    </AppModal>
   </div>
 </template>

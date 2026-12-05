@@ -29,6 +29,7 @@ const error = ref('')
 const open = ref(false)
 
 let timer: number | null = null
+let seq = 0
 
 function label(user: PirivoiceUserSearchItem): string {
   const name = user.full_name || user.username
@@ -41,6 +42,8 @@ function label(user: PirivoiceUserSearchItem): string {
 
 watch(query, (q) => {
   if (timer) window.clearTimeout(timer)
+  // 🔢 กันผลลัพธ์เก่ามาทับ: request ก่อนหน้าต้องเช็ค seq ก่อนเขียน state
+  const current = ++seq
   const trimmed = q.trim()
   if (!canSearchPirivoice(q)) {
     items.value = []
@@ -53,13 +56,16 @@ watch(query, (q) => {
     loading.value = true
     error.value = ''
     try {
-      items.value = await searchPirivoiceUsers(trimmed, props.scope)
+      const result = await searchPirivoiceUsers(trimmed, props.scope)
+      if (current !== seq) return
+      items.value = result
       open.value = true
     } catch (e) {
+      if (current !== seq) return
       error.value = e instanceof Error ? e.message : 'ค้นหาไม่สำเร็จ'
       items.value = []
     } finally {
-      loading.value = false
+      if (current === seq) loading.value = false
     }
   }, 300)
 })

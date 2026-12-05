@@ -58,6 +58,7 @@ export const NAV_GROUPS: NavGroup[] = [
 export const routeTitles: Record<string, string> = {
   'admin-home': 'งานทั้งหมด',
   'staff-seats': 'จัดการที่นั่งแสตน',
+  'staff-seat-assign': 'ลงชื่อที่นั่ง',
   'admin-students': 'ทะเบียนนักเรียนรายห้อง',
   'admin-positions': 'ตำแหน่ง & ทะเบียนนักเรียน',
   'admin-positions-export': 'Export ตำแหน่ง',

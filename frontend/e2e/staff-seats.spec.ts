@@ -11,33 +11,33 @@ test('staff: จัดที่นั่ง — เลือกหลัก → 
   // แถว B1 อยู่บนสุดในหลัก 1 และมีปุ่ม "ลงชื่อ"
   await expect(page.getByText('B1')).toBeVisible()
 
+  await page.getByRole('button', { name: /หลัก 2/ }).click()
+  await expect(page.getByText('B2')).toBeVisible()
   await page.getByRole('button', { name: 'ลงชื่อ' }).first().click()
+  await expect(page).toHaveURL(/staff-seats\/assign\/1\/11\/1\/1/)
 
-  // AppModal เปิด → ค้นชื่อ (พิมพ์ ≥2 ตัวอักษร)
-  const dialog = page.getByRole('dialog')
-  await expect(dialog).toBeVisible()
-  await dialog.getByPlaceholder(/พิมพ์ชื่อ/).fill('เด็ก')
-  await dialog.getByRole('button', { name: /เด็ก หนึ่ง/ }).click()
-
-  // หลัง assign สำเร็จ → ชื่อโผล่ในลิสต์ตำแหน่ง
+  await page.getByPlaceholder(/พิมพ์ชื่อ/).fill('เด็ก')
+  await page.getByRole('button', { name: /เด็ก หนึ่ง/ }).click()
+  await page.getByRole('button', { name: 'ลงชื่อที่นี่' }).click()
+  await expect(page).toHaveURL(/roster\?tab=seats&stand=11&col=1/)
+  await expect(page.getByRole('heading', { name: /หลัก 2/ })).toBeVisible()
   await expect(page.getByText('เด็ก หนึ่ง')).toBeVisible()
 })
 
-test('staff: ชนที่นั่งเดิม → conflict modal → ย้าย', async ({ page }) => {
+test('staff: ชนที่นั่งเดิม → หน้าลงชื่อแสดงตัวเลือกย้าย → ย้าย', async ({ page }) => {
   await mockStaffSeatsApi(page, { conflictOnFirstAssign: true })
   await page.goto('/admin/events/1/roster?tab=seats')
 
   await page.getByRole('button', { name: 'ลงชื่อ' }).first().click()
-  const dialog = page.getByRole('dialog')
-  await dialog.getByPlaceholder(/พิมพ์ชื่อ/).fill('เด็ก')
-  await dialog.getByRole('button', { name: /เด็ก หนึ่ง/ }).click()
+  await page.getByPlaceholder(/พิมพ์ชื่อ/).fill('เด็ก')
+  await page.getByRole('button', { name: /เด็ก หนึ่ง/ }).click()
+  await page.getByRole('button', { name: 'ลงชื่อที่นี่' }).click()
 
-  // conflict modal ขึ้น — "นักเรียนนั่งอยู่แล้ว"
   await expect(page.getByText('นักเรียนนั่งอยู่แล้ว')).toBeVisible()
 
-  // กด "ย้ายมาที่นี่" → resolve → modal ปิด
   await page.getByRole('button', { name: 'ย้ายมาที่นี่' }).click()
-  await expect(page.getByText('นักเรียนนั่งอยู่แล้ว')).toBeHidden()
+  await expect(page).toHaveURL(/roster\?tab=seats/)
+  await expect(page.getByText('เด็ก หนึ่ง')).toBeVisible()
 })
 
 test('mobile 390×844: Wrapping Mini-Map 33 หลักไม่ล้นจอแนวนอนและเลือกหลัก 33 ได้', async ({ page }) => {

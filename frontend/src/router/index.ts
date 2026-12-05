@@ -78,6 +78,13 @@ const router = createRouter({
           meta: { requiresAuth: true, requiresPermission: 'VIEW_ROSTERS' },
         },
         {
+          // 📝 ลงชื่อที่นั่ง — หน้าเต็ม (แทน popup)
+          path: 'staff-seats/assign/:eventId/:standId/:rowIndex/:colIndex',
+          name: 'staff-seat-assign',
+          component: () => import('@/views/staff/SeatAssignPage.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'MANAGE_ROSTERS' },
+        },
+        {
           path: 'users',
           name: 'admin-users',
           component: () => import('@/views/admin/UserManagement.vue'),
