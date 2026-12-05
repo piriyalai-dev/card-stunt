@@ -83,22 +83,170 @@ test('สตาฟสร้างคิวฝั่งซ้ายของพ�
     r.fulfill({ json: { version: 1, equipment: { items: {}, seats: {} }, songs: [], roster: [] } }),
   )
   let moves: Record<string, unknown> = {}
+  let savedSheet: Record<string, unknown> | null = null
   await page.route('**/stand/layouts/2/songs/0', (r) => {
-    moves = r.request().postDataJSON().sheet.cues[0].moves
+    savedSheet = r.request().postDataJSON().sheet
+    moves = (savedSheet as { cues: { moves: Record<string, unknown> }[] }).cues[0]!.moves
     return r.fulfill({ json: { id: 1, version: 1, issues: [], frames: [{}] } })
   })
+  await page.route('**/stand/layouts/2/songs/1', (r) =>
+    r.fulfill({
+      json: {
+        id: 1,
+        version: 1,
+        issues: [],
+        frames: [{}],
+        show_code: null,
+        kind: 'grid_timeline',
+        subtitle: null,
+        notes: null,
+        default_beats: 16,
+        count_in_beats: 0,
+        is_timeline_persisted: false,
+        sheet: savedSheet ?? {
+          title: 'ขึ้นมือ',
+          bpm: 120,
+          meter: '4/4',
+          lyrics: [],
+          cues: [],
+        },
+      },
+    }),
+  )
   await page.route('**/stand/layouts/2/songs/1/publish?version=1', (r) =>
-    r.fulfill({ json: { published: true } }),
+    r.fulfill({ json: { published: true, release_id: 'rel-e2e-1', warnings: [] } }),
   )
   await page.goto('/stand/1/songs')
-  await page.getByLabel('ชื่อเพลง').fill('ขึ้นมือ')
-  await page.getByRole('button', { name: 'เพิ่มคิว' }).click()
-  await page.getByLabel('สัญญาณเริ่ม').fill('ฝั่งซ้าย')
-  await page.getByRole('button', { name: 'ฝั่งซ้ายของพี่', exact: true }).click()
-  await page.getByRole('button', { name: 'ใส่ท่าให้ที่เลือก' }).click()
-  await page.getByRole('button', { name: 'บันทึกและเผยแพร่' }).click()
-  await expect(page.getByRole('status')).toHaveText('เผยแพร่แล้ว')
+  await page.getByRole('button', { name: '+ สร้างเพลงใหม่ (Legacy)' }).click()
+  const drawer = page.getByRole('dialog', { name: 'ตัวแก้คิว Legacy' })
+  await expect(drawer).toBeVisible()
+  await drawer.getByLabel('ชื่อเพลง').fill('ขึ้นมือ')
+  await drawer.getByRole('button', { name: 'เพิ่มคิว' }).click()
+  await drawer.getByLabel('สัญญาณเริ่ม').fill('ฝั่งซ้าย')
+  await drawer.getByRole('button', { name: 'ฝั่งซ้ายของพี่', exact: true }).click()
+  await drawer.getByRole('button', { name: 'ใส่ท่าให้ที่เลือก' }).click()
+  await drawer.getByRole('button', { name: 'บันทึกและเผยแพร่' }).click()
+  await expect(drawer.getByText('เผยแพร่แล้ว')).toBeVisible()
   expect(Object.keys(moves)).toEqual(['0,0'])
+})
+
+test('Phase 2 Management UI: แก้ meta (6/8 + count_in), กู้คืนจากถังขยะ และตรวจปุ่ม lifecycle ใน SettingsView', async ({
+  page,
+}) => {
+  await mockPublicApi(page)
+  const layout = {
+    id: 2,
+    project_id: 1,
+    name: 'Main',
+    rows: 1,
+    cols: 2,
+    row_direction: 'bottom_to_top',
+    col_direction: 'left_to_right',
+    row_label_style: 'numeric',
+    col_label_style: 'alpha',
+    row_label_prefix: '',
+    col_label_prefix: '',
+    blocked_seats: [],
+  }
+  await page.route('**/stand/projects/1', (r) =>
+    r.fulfill({
+      json: { id: 1, slug: 'test-1', name: 'งานทดสอบ', my_role: 'head', lifecycle: 'rehearsal' },
+    }),
+  )
+  await page.route('**/stand/projects/1/layouts', (r) => r.fulfill({ json: [layout] }))
+  await page.route('**/stand/layouts/2/rehearsal', (r) =>
+    r.fulfill({
+      json: {
+        version: 1,
+        equipment_version: 1,
+        zones_version: 1,
+        equipment: { items: {}, seats: {} },
+        songs: [
+          {
+            id: 5,
+            title: 'เพลงเปิด',
+            version: 2,
+            overview_enabled: false,
+            published: false,
+            show_code: '01',
+            bpm: 120,
+            meter: '4/4',
+            count_in_beats: 0,
+            kind: 'grid_timeline',
+            order_index: 0,
+            is_timeline_persisted: false,
+          },
+        ],
+        roster: [],
+        zones: [],
+      },
+    }),
+  )
+  await page.route('**/stand/layouts/2/songs/5', (r) =>
+    r.fulfill({
+      json: {
+        id: 5,
+        version: 2,
+        issues: [],
+        frames: [{}],
+        show_code: '01',
+        kind: 'grid_timeline',
+        subtitle: null,
+        notes: null,
+        default_beats: 16,
+        count_in_beats: 0,
+        is_timeline_persisted: false,
+        sheet: { title: 'เพลงเปิด', bpm: 120, meter: '4/4', lyrics: ['วรรคหนึ่ง'], cues: [] },
+      },
+    }),
+  )
+  let patchedBody: Record<string, unknown> = {}
+  await page.route('**/stand/layouts/2/songs/5/meta', (r) => {
+    patchedBody = r.request().postDataJSON()
+    return r.fulfill({
+      json: {
+        id: 5,
+        version: 3,
+        title: 'เพลงเปิด',
+        show_code: patchedBody.show_code,
+        kind: 'grid_timeline',
+        subtitle: null,
+        notes: null,
+        bpm: 120,
+        meter: patchedBody.meter,
+        default_beats: 16,
+        count_in_beats: patchedBody.count_in_beats,
+        lyrics: ['วรรคหนึ่ง'],
+        is_timeline_persisted: false,
+      },
+    })
+  })
+  let trashed = [
+    { id: 9, show_code: '99', title: 'เพลงในถังขยะ', version: 2, deleted_at: '2026-01-01T10:00:00Z' },
+  ]
+  await page.route('**/stand/layouts/2/songs/trash', (r) => r.fulfill({ json: trashed }))
+  await page.route('**/stand/layouts/2/songs/9/restore', (r) => {
+    trashed = []
+    return r.fulfill({ json: { restored: true, id: 9, version: 3, status: 'draft' } })
+  })
+
+  await page.goto('/stand/1/songs')
+  await page.getByLabel('รหัสโชว์ (show_code)').fill('08')
+  await page.getByLabel('สัดส่วนจังหวะ').selectOption('6/8')
+  await page.getByLabel('นับเข้า (count_in_beats)').fill('6')
+  await page.getByRole('button', { name: 'บันทึกข้อมูลเพลง' }).click()
+  await expect(page.getByRole('status')).toHaveText('บันทึกข้อมูลเพลงและจังหวะแล้ว')
+  expect(patchedBody).toMatchObject({ show_code: '08', meter: '6/8', count_in_beats: 6 })
+
+  await page.getByRole('button', { name: 'ถังขยะ', exact: true }).click()
+  const trashDialog = page.getByRole('dialog', { name: 'ถังขยะเพลง' })
+  await expect(trashDialog.getByText('เพลงในถังขยะ')).toBeVisible()
+  await trashDialog.getByRole('button', { name: 'กู้คืน' }).click()
+  await expect(trashDialog.getByText('ถังขยะว่างเปล่า')).toBeVisible()
+
+  await page.goto('/stand/1/settings')
+  await expect(page.getByRole('button', { name: 'ปิดช่วงทบทวน (ล็อก)' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'กลับไปเตรียมงาน' })).toHaveCount(0)
 })
 
 

@@ -217,6 +217,10 @@ class SongReadOut(BaseModel):
     zones_version: int
     layout_updated_at: str
     show_code: str | None = None
+    kind: str = "grid_timeline"
+    subtitle: str | None = None
+    notes: str | None = None
+    default_beats: int = 16
     count_in_beats: int = 0
     is_timeline_persisted: bool = False
     timeline: TimelineSourceDoc | None = None

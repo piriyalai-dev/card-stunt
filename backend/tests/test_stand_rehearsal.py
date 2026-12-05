@@ -606,3 +606,60 @@ def test_synthetic_green_10x15_show_code_reorder_and_tombstone_collision(client,
     assert rep2["new_songs"] == 0
     assert len(rep2["deleted_song_exists"]) == 1
     assert rep2["deleted_song_exists"][0]["song_id"] == s_second
+
+
+def test_song_read_out_roundtrips_additive_metadata_fields(client, designer):
+    """Phase 2C Decision 1 Option A: GET /songs/{song} returns kind/subtitle/notes/default_beats."""
+    base = "/api/v1/stand"
+    h = {"Authorization": f"Bearer {designer['token']}"}
+    project = client.post(f"{base}/projects", headers=h, json={"name": "Meta Roundtrip"}).json()
+    layout = client.post(
+        f"{base}/projects/{project['id']}/layouts",
+        headers=h,
+        json={"name": "Main", "rows": 2, "cols": 2},
+    ).json()
+    root = f"{base}/layouts/{layout['id']}"
+
+    saved = client.put(
+        f"{root}/songs/0",
+        headers=h,
+        json={
+            "version": 0,
+            "sheet": {
+                "title": "เพลงเปิด",
+                "bpm": 120,
+                "meter": "4/4",
+                "lyrics": ["บรรทัดหนึ่ง"],
+                "cues": [{"signal": "เริ่ม", "kind": "นับ", "beats": 8, "moves": {}, "targets": {}}],
+            },
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    sid = saved.json()["id"]
+
+    patched = client.patch(
+        f"{root}/songs/{sid}/meta",
+        headers=h,
+        json={
+            "version": saved.json()["version"],
+            "show_code": "01-A",
+            "kind": "transition",
+            "subtitle": "ท่อนอินโทร",
+            "notes": "ตีกลอง 4 ครั้งก่อนเริ่ม",
+            "default_beats": 12,
+            "count_in_beats": 4,
+            "meter": "6/8",
+        },
+    )
+    assert patched.status_code == 200, patched.text
+
+    fetched = client.get(f"{root}/songs/{sid}", headers=h)
+    assert fetched.status_code == 200, fetched.text
+    body = fetched.json()
+    assert body["show_code"] == "01-A"
+    assert body["kind"] == "transition"
+    assert body["subtitle"] == "ท่อนอินโทร"
+    assert body["notes"] == "ตีกลอง 4 ครั้งก่อนเริ่ม"
+    assert body["default_beats"] == 12
+    assert body["count_in_beats"] == 4
+    assert body["sheet"]["meter"] == "6/8"

@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import LifecycleBadge from '@/components/stand/LifecycleBadge.vue'
 import StageMenu from '@/components/stand/StageMenu.vue'
 import type { StageMenuItem } from '@/components/stand/types'
 import { setAppChoice } from '@/lib/appChoice'
+import { sharedStandProject, syncSharedProject } from '@/composables/stand/useRehearsalWorkspace'
 import * as projectsService from '@/services/stand/projects'
 import { useAuthStore } from '@/stores/auth'
 import type { StandProject } from '@/types/stand'
@@ -17,6 +18,7 @@ const authStore = useAuthStore()
 const project = ref<StandProject | null>(null)
 const loading = ref(false)
 const error = ref('')
+let projectRequest = 0
 
 const projectId = computed(() => {
   const raw = route.params.projectId
@@ -24,11 +26,11 @@ const projectId = computed(() => {
 })
 
 const tabs = [
-  { name: 'stand-stand', label: 'แสตนเชียร์', icon: 'bi-grid-3x3-gap' },
+  { name: 'stand-stand', label: 'ภาพรวมแสตน', icon: 'bi-grid-3x3-gap' },
   { name: 'stand-songs', label: 'ใบเพลง', icon: 'bi-music-note-list' },
-  { name: 'stand-gallery', label: 'ตรวจรายที่นั่ง', icon: 'bi-images' },
-  { name: 'stand-analytics', label: 'รายการจัดของ', icon: 'bi-graph-up-arrow' },
-  { name: 'stand-badges', label: 'จัดที่นั่ง', icon: 'bi-person-badge' },
+  { name: 'stand-gallery', label: 'ตรวจคิว & ใบพิมพ์', icon: 'bi-images' },
+  { name: 'stand-analytics', label: 'คลังอุปกรณ์ & จัดของ', icon: 'bi-graph-up-arrow' },
+  { name: 'stand-badges', label: 'จัดคน & ป้ายชื่อ', icon: 'bi-person-badge' },
 ]
 
 const settingsVisible = computed(
@@ -54,17 +56,29 @@ function errText(value: unknown): string {
 }
 
 async function loadProject(id: number) {
+  const request = ++projectRequest
   loading.value = true
   error.value = ''
   try {
-    project.value = await projectsService.getProject(id)
+    const loaded = await projectsService.getProject(id)
+    if (request !== projectRequest) return
+    project.value = loaded
+    syncSharedProject(loaded)
   } catch (cause) {
+    if (request !== projectRequest) return
     project.value = null
+    syncSharedProject(null)
     error.value = errText(cause)
   } finally {
-    loading.value = false
+    if (request === projectRequest) loading.value = false
   }
 }
+
+watch(sharedStandProject, (next) => {
+  if (next && projectId.value && next.id === projectId.value) {
+    project.value = next
+  }
+})
 
 function reload() {
   if (projectId.value) void loadProject(projectId.value)
@@ -76,13 +90,20 @@ watch(
     if (id) {
       void loadProject(id)
     } else {
+      projectRequest += 1
       project.value = null
+      syncSharedProject(null)
       error.value = ''
       loading.value = false
     }
   },
   { immediate: true },
 )
+
+onBeforeUnmount(() => {
+  projectRequest += 1
+  syncSharedProject(null)
+})
 
 function goPixel() {
   setAppChoice('pixel', authStore.user?.id)

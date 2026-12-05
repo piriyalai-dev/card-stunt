@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { StandLayout } from '@/types/stand'
 import {
+  buildLyricLineMap,
   describe as describeMove,
   extractIssueSeats,
   highlightLyricParts,
   parseRosterCsv,
   swatch,
 } from '@/services/stand/rehearsal'
+import { computeStandPermissions } from '@/composables/stand/useRehearsalWorkspace'
 
 const mockLayout = {
   id: 1,
@@ -69,4 +71,75 @@ describe('rehearsal helpers', () => {
       describeMove({ action: 'พลิก', hand: 'ขวา', item: 'เพลท', state: 'หน้า' }),
     ).toBe('พลิก · มือขวา · เพลท · หน้า')
   })
+
+  it('builds identity, permutation, insertion, and deletion lyric_line_map accurately', () => {
+    // 1. Edit in-place (identity)
+    expect(
+      buildLyricLineMap(2, [
+        { origLine: 1, text: 'A (edited)' },
+        { origLine: 2, text: 'B' },
+      ]),
+    ).toEqual({
+      lyrics: ['A (edited)', 'B'],
+      lyricLineMap: { 1: 1, 2: 2 },
+      removedOrigLines: [],
+    })
+
+    // 2. Reorder ["A", "B"] -> ["B", "A"]
+    expect(
+      buildLyricLineMap(2, [
+        { origLine: 2, text: 'B' },
+        { origLine: 1, text: 'A' },
+      ]),
+    ).toEqual({
+      lyrics: ['B', 'A'],
+      lyricLineMap: { 1: 2, 2: 1 },
+      removedOrigLines: [],
+    })
+
+    // 3. Insert middle line + delete original line 2
+    expect(
+      buildLyricLineMap(3, [
+        { origLine: 1, text: 'L1' },
+        { origLine: null, text: 'NEW' },
+        { origLine: 3, text: 'L3' },
+      ]),
+    ).toEqual({
+      lyrics: ['L1', 'NEW', 'L3'],
+      lyricLineMap: { 1: 1, 2: null, 3: 3 },
+      removedOrigLines: [2],
+    })
+  })
+
+  it.each([
+    // preparation
+    { role: 'head', isAdmin: false, lifecycle: 'preparation', edit: true, design: true, roster: true, live: true },
+    { role: 'designer', isAdmin: false, lifecycle: 'preparation', edit: true, design: true, roster: true, live: true },
+    { role: 'staff', isAdmin: false, lifecycle: 'preparation', edit: true, design: false, roster: false, live: true },
+    { role: 'student', isAdmin: false, lifecycle: 'preparation', edit: false, design: false, roster: false, live: false },
+    // rehearsal
+    { role: 'head', isAdmin: false, lifecycle: 'rehearsal', edit: true, design: true, roster: true, live: true },
+    { role: 'designer', isAdmin: false, lifecycle: 'rehearsal', edit: true, design: true, roster: true, live: true },
+    { role: 'staff', isAdmin: false, lifecycle: 'rehearsal', edit: true, design: false, roster: false, live: true },
+    { role: 'student', isAdmin: false, lifecycle: 'rehearsal', edit: false, design: false, roster: false, live: false },
+    // lockdown
+    { role: 'head', isAdmin: false, lifecycle: 'lockdown', edit: true, design: true, roster: true, live: true },
+    { role: 'designer', isAdmin: false, lifecycle: 'lockdown', edit: true, design: true, roster: true, live: true },
+    { role: 'staff', isAdmin: false, lifecycle: 'lockdown', edit: false, design: false, roster: false, live: true },
+    { role: 'student', isAdmin: false, lifecycle: 'lockdown', edit: false, design: false, roster: false, live: false },
+    // showcase
+    { role: 'head', isAdmin: false, lifecycle: 'showcase', edit: true, design: true, roster: true, live: true },
+    { role: 'designer', isAdmin: false, lifecycle: 'showcase', edit: false, design: false, roster: false, live: false },
+    { role: 'staff', isAdmin: false, lifecycle: 'showcase', edit: false, design: false, roster: false, live: false },
+    { role: 'student', isAdmin: true, lifecycle: 'showcase', edit: true, design: true, roster: true, live: true },
+  ])(
+    'computes Role × Lifecycle permissions for $role (admin=$isAdmin) in $lifecycle',
+    ({ role, isAdmin, lifecycle, edit, design, roster, live }) => {
+      const perms = computeStandPermissions({ isAdmin, role, lifecycle })
+      expect(perms.canEditRehearsal).toBe(edit)
+      expect(perms.canManageDesign).toBe(design)
+      expect(perms.canManageRoster).toBe(roster)
+      expect(perms.canRunLive).toBe(live)
+    },
+  )
 })

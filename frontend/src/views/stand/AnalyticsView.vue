@@ -1,15 +1,35 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import LayoutBar from '@/components/stand/LayoutBar.vue'
 import StageButton from '@/components/stand/StageButton.vue'
 import StagePanel from '@/components/stand/StagePanel.vue'
 import { useRehearsalWorkspace } from '@/composables/stand/useRehearsalWorkspace'
-import { colIndices, label, rowIndices, rowLabel } from '@/services/stand/rehearsal'
+import {
+  colIndices,
+  label,
+  rowIndices,
+  rowLabel,
+  saveEquipment,
+  type ItemKind,
+  type Kit,
+} from '@/services/stand/rehearsal'
 
 const route = useRoute()
 const projectId = Number(route.params.projectId)
 const ws = useRehearsalWorkspace(projectId)
+
+// Equipment catalog CRUD state
+const gearName = ref('')
+const gearKind = ref<ItemKind>('สองหน้า')
+const faceFirst = ref('#00ff00')
+const faceSecond = ref('#ffffff')
+
+// Order buffer % (0..50, default 10)
+const bufferPct = ref(10)
+
+// Packing row filter ('all' or rowIndex string)
+const selectedRowFilter = ref<string>('all')
 
 onMounted(() => void ws.runAction(() => ws.ensureLoaded()))
 
@@ -17,18 +37,35 @@ const blockedSet = computed(
   () => new Set((ws.layout.value?.blocked_seats ?? []).map((s) => `${s.row},${s.col}`)),
 )
 
-// สรุปจำนวนอุปกรณ์ทั้งผังสำหรับเบิกของ
+const clampedBuffer = computed(() => Math.max(0, Math.min(50, Math.round(bufferPct.value || 0))))
+
+// สรุปจำนวนอุปกรณ์ทั้งผังพร้อม Buffer % สำหรับเบิก/สั่งซื้อ
 const inventorySummary = computed(() => {
-  const counts: Record<string, { name: string; kind: string; total: number; states: Record<string, string> }> = {}
+  const counts: Record<
+    string,
+    {
+      name: string
+      kind: string
+      total: number
+      extra: number
+      orderTotal: number
+      states: Record<string, string>
+    }
+  > = {}
   const kit = ws.dashboard.value?.equipment
   if (!kit) return []
   for (const [name, def] of Object.entries(kit.items)) {
-    counts[name] = { name, kind: def.kind, total: 0, states: def.states }
+    counts[name] = { name, kind: def.kind, total: 0, extra: 0, orderTotal: 0, states: def.states }
   }
   for (const holdings of Object.values(kit.seats)) {
     for (const h of holdings) {
       if (counts[h.item]) counts[h.item]!.total += 1
     }
+  }
+  const factor = 1 + clampedBuffer.value / 100
+  for (const entry of Object.values(counts)) {
+    entry.orderTotal = Math.ceil(entry.total * factor)
+    entry.extra = entry.orderTotal - entry.total
   }
   return Object.values(counts)
 })
@@ -55,13 +92,75 @@ const packingByRow = computed(() => {
         person: rosterBySeat.get(k) || '',
         holdings: kit.seats[k] ?? [],
       }))
+    const rowItemCounts: Record<string, number> = {}
+    for (const s of seats) {
+      for (const h of s.holdings) {
+        rowItemCounts[h.item] = (rowItemCounts[h.item] ?? 0) + 1
+      }
+    }
     return {
       rowIndex: r,
       rowName: rowLabel(g, r),
       seats,
+      rowItemSummary: Object.entries(rowItemCounts)
+        .map(([itemName, qty]) => `${itemName} ${qty}`)
+        .join(' · '),
     }
   })
 })
+
+const visiblePackingRows = computed(() => {
+  if (selectedRowFilter.value === 'all') return packingByRow.value
+  const target = Number(selectedRowFilter.value)
+  return packingByRow.value.filter((g) => g.rowIndex === target)
+})
+
+async function persistKit(nextKit: Kit, successMsg: string) {
+  if (!ws.layout.value || !ws.dashboard.value) return
+  const eqVersion = ws.dashboard.value.equipment_version ?? ws.dashboard.value.version
+  await saveEquipment(ws.layout.value.id, eqVersion, nextKit)
+  await ws.refreshDashboard()
+  ws.statusMsg.value = successMsg
+}
+
+async function handleDefineItem() {
+  if (!ws.canEditRehearsal.value) throw new Error('ไม่มีสิทธิ์แก้ไขคลังอุปกรณ์ในสถานะงานนี้')
+  const name = gearName.value.trim()
+  if (!name) throw new Error('กรุณาใส่ชื่ออุปกรณ์')
+  if (!ws.dashboard.value) return
+  const next: Kit = JSON.parse(JSON.stringify(ws.dashboard.value.equipment))
+  const states: Record<string, string> =
+    gearKind.value === 'เปิดปิด'
+      ? { ปิด: faceFirst.value, เปิด: faceSecond.value }
+      : gearKind.value === 'สองหน้า'
+        ? { หน้า: faceFirst.value, หลัง: faceSecond.value }
+        : { หน้า: faceFirst.value }
+  next.items[name] = { kind: gearKind.value, states }
+  await persistKit(next, `บันทึกอุปกรณ์ "${name}" แล้ว`)
+  gearName.value = ''
+}
+
+function editExistingItem(name: string) {
+  const def = ws.dashboard.value?.equipment.items[name]
+  if (!def) return
+  gearName.value = name
+  gearKind.value = (def.kind as ItemKind) || 'สองหน้า'
+  const cols = Object.values(def.states)
+  faceFirst.value = cols[0] || '#00ff00'
+  faceSecond.value = cols[1] || '#ffffff'
+}
+
+async function handleDeleteItem(name: string) {
+  if (!ws.canEditRehearsal.value) throw new Error('ไม่มีสิทธิ์ลบอุปกรณ์ในสถานะงานนี้')
+  if (!ws.dashboard.value) return
+  const inUse = Object.values(ws.dashboard.value.equipment.seats).some((list) =>
+    list.some((h) => h.item === name),
+  )
+  if (inUse) throw new Error(`ยังมีที่นั่งถือ "${name}" อยู่ กรุณาถอนออกจากผังก่อน`)
+  const next: Kit = JSON.parse(JSON.stringify(ws.dashboard.value.equipment))
+  delete next.items[name]
+  await persistKit(next, `ลบอุปกรณ์ "${name}" แล้ว`)
+}
 
 function printPacking() {
   window.print()
@@ -83,30 +182,118 @@ function printPacking() {
     </div>
 
     <template v-if="ws.layout.value && ws.dashboard.value">
+      <!-- Section 1: Equipment Catalog CRUD -->
+      <StagePanel
+        class="av-no-print"
+        title="คลังชนิดอุปกรณ์ของผัง"
+        meta="กำหนดชื่อ ชนิด และสีแต่ละหน้าของอุปกรณ์ (หลังบันทึกสามารถระบายแจกลงที่นั่งได้ที่แท็บ ภาพรวมแสตน)"
+      >
+        <div v-if="!ws.canEditRehearsal.value" class="av-readonly">
+          สถานะงานปัจจุบันไม่อนุญาตให้แก้ไขคลังอุปกรณ์ (อ่านและพิมพ์ได้อย่างเดียว)
+        </div>
+
+        <div class="av-form">
+          <label class="av-field">
+            <span>ชื่ออุปกรณ์</span>
+            <input
+              v-model="gearName"
+              type="text"
+              placeholder="เช่น เพลทเขียว-ขาว, ป้ายเปิด"
+              :disabled="!ws.canEditRehearsal.value"
+            />
+          </label>
+          <label class="av-field">
+            <span>ชนิด</span>
+            <select v-model="gearKind" :disabled="!ws.canEditRehearsal.value">
+              <option value="หน้าเดียว">หน้าเดียว</option>
+              <option value="สองหน้า">สองหน้า (พลิกหน้า-หลัง)</option>
+              <option value="เปิดปิด">เปิดปิด (ปิด-เปิด)</option>
+            </select>
+          </label>
+          <label class="av-field">
+            <span>{{ gearKind === 'เปิดปิด' ? 'สีตอนปิด' : 'สีหน้าแรก' }}</span>
+            <div class="av-color-row">
+              <input v-model="faceFirst" type="color" class="av-color" :disabled="!ws.canEditRehearsal.value" />
+              <input v-model="faceFirst" type="text" class="av-hex" :disabled="!ws.canEditRehearsal.value" />
+            </div>
+          </label>
+          <label v-if="gearKind !== 'หน้าเดียว'" class="av-field">
+            <span>{{ gearKind === 'เปิดปิด' ? 'สีตอนเปิด' : 'สีหน้าหลัง' }}</span>
+            <div class="av-color-row">
+              <input v-model="faceSecond" type="color" class="av-color" :disabled="!ws.canEditRehearsal.value" />
+              <input v-model="faceSecond" type="text" class="av-hex" :disabled="!ws.canEditRehearsal.value" />
+            </div>
+          </label>
+          <StageButton
+            :disabled="!ws.canEditRehearsal.value || ws.busy.value"
+            @click="ws.runAction(handleDefineItem)"
+          >
+            บันทึกชนิดอุปกรณ์
+          </StageButton>
+        </div>
+      </StagePanel>
+
+      <!-- Section 2: Order Summary with Buffer % -->
       <StagePanel
         class="av-printable"
-        title="สรุปยอดอุปกรณ์ทั้งผัง"
-        :meta="`${ws.layout.value.name} (${ws.layout.value.rows}×${ws.layout.value.cols})`"
+        title="สรุปยอดสั่งซื้ออุปกรณ์ (พร้อมเผื่อสำรอง)"
+        :meta="`${ws.layout.value.name} (${ws.layout.value.rows}×${ws.layout.value.cols}) · เผื่อสำรอง ${clampedBuffer}%`"
       >
         <template #actions>
-          <StageButton class="av-no-print" variant="outline" size="sm" @click="printPacking">
-            <i class="bi bi-printer" /> พิมพ์รายการจัดของ
-          </StageButton>
+          <div class="av-header-tools av-no-print">
+            <label class="av-buffer-ctl">
+              <span>เผื่อสำรอง (Buffer %)</span>
+              <input v-model.number="bufferPct" type="range" min="0" max="50" step="1" />
+              <input
+                v-model.number="bufferPct"
+                type="number"
+                min="0"
+                max="50"
+                class="av-buffer-num"
+                aria-label="เปอร์เซ็นต์เผื่อสำรอง"
+              />
+              <span>%</span>
+            </label>
+            <StageButton variant="outline" size="sm" @click="printPacking">
+              <i class="bi bi-printer" aria-hidden="true" /> พิมพ์รายการจัดของ
+            </StageButton>
+          </div>
         </template>
 
         <div v-if="inventorySummary.length" class="av-cards">
           <div v-for="item in inventorySummary" :key="item.name" class="av-card">
             <div class="av-card-top">
               <strong>{{ item.name }}</strong>
-              <span class="av-kind">{{ item.kind }}</span>
+              <div class="av-card-actions av-no-print">
+                <span class="av-kind">{{ item.kind }}</span>
+                <button
+                  v-if="ws.canEditRehearsal.value"
+                  type="button"
+                  class="st-btn st-btn--ghost st-btn--sm"
+                  :aria-label="`แก้ไขอุปกรณ์ ${item.name}`"
+                  @click="editExistingItem(item.name)"
+                >
+                  แก้
+                </button>
+                <button
+                  v-if="ws.canEditRehearsal.value"
+                  type="button"
+                  class="st-btn st-btn--ghost st-btn--sm"
+                  :aria-label="`ลบอุปกรณ์ ${item.name}`"
+                  @click="ws.runAction(() => handleDeleteItem(item.name))"
+                >
+                  ×
+                </button>
+              </div>
             </div>
-            <div class="av-total">{{ item.total }} ชิ้น</div>
+
+            <div class="av-total">{{ item.orderTotal }} ชิ้น</div>
+            <div class="av-breakdown">
+              ใช้งานจริง {{ item.total }} ชิ้น · เผื่อสำรอง +{{ item.extra }} ชิ้น
+            </div>
+
             <div class="av-swatches">
-              <span
-                v-for="(col, face) in item.states"
-                :key="face"
-                class="av-face"
-              >
+              <span v-for="(col, face) in item.states" :key="face" class="av-face">
                 <span class="av-dot" :style="{ backgroundColor: col }" />
                 {{ face }}
               </span>
@@ -116,13 +303,29 @@ function printPacking() {
         <p v-else class="av-empty">ยังไม่มีการกำหนดอุปกรณ์ในผังนี้</p>
       </StagePanel>
 
+      <!-- Section 3: Packing List by Row -->
       <StagePanel
         class="av-printable"
         title="รายการจัดของประจำที่นั่ง (แยกตามแถว)"
         meta="ใช้สำหรับทีมจัดของวางประจำแต่ละที่นั่งก่อนเริ่มซ้อม"
       >
-        <div v-for="group in packingByRow" :key="group.rowIndex" class="av-row-block">
-          <h3 class="av-row-title">แถว {{ group.rowName }}</h3>
+        <template #actions>
+          <label class="av-row-filter av-no-print">
+            <span>กรองแถว</span>
+            <select v-model="selectedRowFilter">
+              <option value="all">ทุกแถว ({{ packingByRow.length }})</option>
+              <option v-for="g in packingByRow" :key="g.rowIndex" :value="String(g.rowIndex)">
+                แถว {{ g.rowName }}
+              </option>
+            </select>
+          </label>
+        </template>
+
+        <div v-for="group in visiblePackingRows" :key="group.rowIndex" class="av-row-block">
+          <div class="av-row-title">
+            <span>แถว {{ group.rowName }}</span>
+            <span v-if="group.rowItemSummary" class="av-row-sum">{{ group.rowItemSummary }}</span>
+          </div>
           <table class="av-table">
             <thead>
               <tr>
@@ -155,9 +358,70 @@ function printPacking() {
   display: grid;
   gap: 14px;
 }
+.av-readonly {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--st-panel-2);
+  font-size: 12px;
+  color: var(--st-text-2);
+}
+.av-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+.av-field {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--st-text-2);
+}
+.av-field input[type='text'],
+.av-field select {
+  padding: 6px 10px;
+  min-width: 140px;
+  font-size: 13px;
+}
+.av-color-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.av-color {
+  width: 34px;
+  height: 32px;
+  padding: 2px;
+}
+.av-hex {
+  width: 88px !important;
+  min-width: 88px !important;
+  font-family: 'JetBrains Mono', monospace;
+}
+.av-header-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.av-buffer-ctl,
+.av-row-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--st-text-2);
+}
+.av-buffer-num {
+  width: 56px;
+  padding: 4px 6px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+}
 .av-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 10px;
 }
 .av-card {
@@ -175,14 +439,25 @@ function printPacking() {
   gap: 6px;
   font-size: 13px;
 }
+.av-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
 .av-kind {
   font-size: 11px;
   color: var(--st-text-2);
 }
 .av-total {
   font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
   font-size: 22px;
   font-weight: 700;
+}
+.av-breakdown {
+  font-size: 12px;
+  color: var(--st-text-2);
+  font-variant-numeric: tabular-nums;
 }
 .av-swatches {
   display: flex;
@@ -207,12 +482,22 @@ function printPacking() {
   break-inside: avoid;
 }
 .av-row-title {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
   font-size: 14px;
   font-weight: 700;
   margin: 0 0 6px;
   padding: 4px 8px;
   background: var(--st-panel-2);
   border-radius: 4px;
+}
+.av-row-sum {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--st-text-2);
 }
 .av-table {
   width: 100%;
@@ -241,7 +526,7 @@ function printPacking() {
   .av-no-print,
   :global(.st-sidebar),
   :global(.st-header),
-  :global(.st-mobile-header),
+  :global(.st-mobile-top),
   :global(.st-bottom-nav) {
     display: none !important;
   }

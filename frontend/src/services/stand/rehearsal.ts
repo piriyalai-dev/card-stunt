@@ -1,14 +1,22 @@
 import type { StandLayout } from '@/types/stand'
+import type {
+  CompiledIssue,
+  CompiledTimeline,
+  TimelineSourceDoc,
+  TimelineUpgradeBlocker,
+} from '@/lib/stand/timelineCompiler'
 import { seatLabels } from '@/lib/geometry'
 import api from '@/services/stand/api'
 
 export type Hand = 'ซ้าย' | 'ขวา' | 'สองมือ'
 export type ItemKind = 'หน้าเดียว' | 'สองหน้า' | 'เปิดปิด'
 export type SignalKind = 'คำร้อง' | 'นับ' | 'กลอง' | 'กลองเปลี่ยนเพลง'
+export type SongKind = 'grid_timeline' | 'choreography' | 'transition'
 
 export interface Move {
   visible?: boolean
   appearance?: string
+  retrigger?: boolean
   hand: string
   action: string
   item: string
@@ -51,6 +59,15 @@ export interface DashboardSong {
   overview_enabled: boolean
   published: boolean
   has_unpublished_changes?: boolean
+  show_code?: string | null
+  bpm?: number
+  meter?: string
+  count_in_beats?: number
+  kind?: SongKind
+  order_index?: number
+  release_id?: string | null
+  is_timeline_persisted?: boolean
+  updated_at?: string | null
 }
 
 export interface DashboardRosterItem {
@@ -71,6 +88,9 @@ export interface DashboardZone {
 
 export interface Dashboard {
   version: number
+  equipment_version?: number
+  zones_version?: number
+  patterns_version?: number
   equipment: Kit
   songs: DashboardSong[]
   roster: DashboardRosterItem[]
@@ -91,6 +111,135 @@ export interface SongResponse {
   issues: string[]
   frames: Record<string, string>[]
   suggestions?: Record<string, Move[]>[]
+  equipment_version?: number
+  zones_version?: number
+  layout_updated_at?: string
+  show_code?: string | null
+  kind?: SongKind
+  subtitle?: string | null
+  notes?: string | null
+  default_beats?: number
+  count_in_beats?: number
+  is_timeline_persisted?: boolean
+  timeline?: TimelineSourceDoc | null
+  compiled?: CompiledTimeline | null
+  timeline_upgrade_blocker?: TimelineUpgradeBlocker | null
+}
+
+export interface PublishResponse {
+  published: boolean
+  release_id?: string | null
+  warnings?: CompiledIssue[]
+}
+
+export interface PublishDependencyRevisions {
+  equipment_version?: number
+  zones_version?: number
+  layout_updated_at?: string
+}
+
+export interface SongMetaPatch {
+  version: number
+  title?: string | null
+  show_code?: string | null
+  kind?: SongKind | null
+  subtitle?: string | null
+  notes?: string | null
+  bpm?: number | null
+  meter?: string | null
+  default_beats?: number | null
+  count_in_beats?: number | null
+  lyrics?: string[] | null
+  lyric_line_map?: Record<number, number | null> | null
+  clear_orphan_line_refs?: boolean
+}
+
+export interface SongMetaResponse {
+  id: number
+  version: number
+  title: string
+  show_code?: string | null
+  kind: SongKind
+  subtitle?: string | null
+  notes?: string | null
+  bpm: number
+  meter: string
+  default_beats: number
+  count_in_beats: number
+  lyrics: string[]
+  is_timeline_persisted: boolean
+  updated_at?: string | null
+}
+
+export interface SongTrashItem {
+  id: number
+  show_code?: string | null
+  title: string
+  version: number
+  deleted_at: string
+  deleted_by?: number | null
+}
+
+export interface SongDeleteResponse {
+  deleted: boolean
+  id: number
+  version: number
+}
+
+export interface SongRestoreResponse {
+  restored: boolean
+  id: number
+  version: number
+  status: string
+}
+
+export interface SwapHistoryMove {
+  roster_member_id: number
+  fullname: string
+  nickname?: string | null
+  student_code?: string | null
+  to_row: number
+  to_col: number
+  to_seat: string
+}
+
+export interface SwapHistoryItem {
+  batch_id: number
+  reason?: string | null
+  actor_user_id?: number | null
+  actor_name?: string | null
+  created_at: string
+  moves: SwapHistoryMove[]
+}
+
+export interface SwapHistoryPage {
+  items: SwapHistoryItem[]
+  next_cursor: number | null
+}
+
+export interface DeletedSongCollision {
+  song_id?: number
+  title?: string
+  show_code?: string | null
+}
+
+export interface GreenImportResult {
+  songs: number
+  new_songs: number
+  cues: number
+  seats: number
+  deleted_song_exists?: DeletedSongCollision[]
+}
+
+export interface LyricEditorRow {
+  origLine: number | null
+  text: string
+}
+
+export interface LyricLineMapResult {
+  lyrics: string[]
+  lyricLineMap: Record<number, number | null>
+  removedOrigLines: number[]
 }
 
 export interface StudentCue {
@@ -311,6 +460,38 @@ export function parseRosterCsv(text: string, layout: StandLayout): ParsedRosterR
   return out
 }
 
+/**
+ * สร้าง lyric_line_map (1-based) สำหรับ PATCH /songs/{song}/meta ตาม TIMELINE-SPEC §6 #5
+ * - บรรทัดเดิมที่ยังอยู่ → แมปไปยังหมายเลขบรรทัดใหม่ (1-based)
+ * - บรรทัดเดิมที่ถูกลบออก → แมปเป็น null และบันทึกลง removedOrigLines
+ */
+export function buildLyricLineMap(
+  originalCount: number,
+  rows: readonly LyricEditorRow[],
+): LyricLineMapResult {
+  const lyrics = rows.map((r) => r.text)
+  const lyricLineMap: Record<number, number | null> = {}
+  const survived = new Set<number>()
+
+  for (let i = 0; i < rows.length; i += 1) {
+    const orig = rows[i]!.origLine
+    if (orig !== null && orig >= 1 && orig <= originalCount) {
+      lyricLineMap[orig] = i + 1
+      survived.add(orig)
+    }
+  }
+
+  const removedOrigLines: number[] = []
+  for (let orig = 1; orig <= originalCount; orig += 1) {
+    if (!survived.has(orig)) {
+      lyricLineMap[orig] = null
+      removedOrigLines.push(orig)
+    }
+  }
+
+  return { lyrics, lyricLineMap, removedOrigLines }
+}
+
 // ── API calls ──────────────────────────────────────────────────
 
 export function fetchDashboard(layoutId: number): Promise<Dashboard> {
@@ -332,7 +513,13 @@ export function fetchSong(layoutId: number, songId: number): Promise<SongRespons
 export function saveSong(
   layoutId: number,
   songId: number,
-  payload: { sheet: Sheet; version: number; creation_key?: string },
+  payload: {
+    sheet: Sheet
+    version: number
+    creation_key?: string
+    timeline?: TimelineSourceDoc | null
+    count_in_beats?: number | null
+  },
 ): Promise<SongResponse & { id: number }> {
   return api.put<never, SongResponse & { id: number }>(
     `/layouts/${layoutId}/songs/${songId}`,
@@ -340,16 +527,51 @@ export function saveSong(
   )
 }
 
+export function patchSongMeta(
+  layoutId: number,
+  songId: number,
+  payload: SongMetaPatch,
+): Promise<SongMetaResponse> {
+  return api.patch<never, SongMetaResponse>(`/layouts/${layoutId}/songs/${songId}/meta`, payload)
+}
+
+export function fetchTrashedSongs(layoutId: number): Promise<SongTrashItem[]> {
+  return api.get<never, SongTrashItem[]>(`/layouts/${layoutId}/songs/trash`)
+}
+
+export function deleteSong(
+  layoutId: number,
+  songId: number,
+  version: number,
+): Promise<SongDeleteResponse> {
+  return api.delete<never, SongDeleteResponse>(`/layouts/${layoutId}/songs/${songId}`, {
+    params: { version },
+  })
+}
+
+export function restoreSong(
+  layoutId: number,
+  songId: number,
+  version: number,
+): Promise<SongRestoreResponse> {
+  return api.post<never, SongRestoreResponse>(`/layouts/${layoutId}/songs/${songId}/restore`, {
+    version,
+  })
+}
+
 export function publishSong(
   layoutId: number,
   songId: number,
   version: number,
-): Promise<{ published: boolean }> {
-  return api.post<never, { published: boolean }>(
-    `/layouts/${layoutId}/songs/${songId}/publish`,
-    null,
-    { params: { version } },
-  )
+  deps?: PublishDependencyRevisions,
+): Promise<PublishResponse> {
+  const params: Record<string, string | number> = { version }
+  if (deps?.equipment_version !== undefined) params.equipment_version = deps.equipment_version
+  if (deps?.zones_version !== undefined) params.zones_version = deps.zones_version
+  if (deps?.layout_updated_at !== undefined) params.layout_updated_at = deps.layout_updated_at
+  return api.post<never, PublishResponse>(`/layouts/${layoutId}/songs/${songId}/publish`, null, {
+    params,
+  })
 }
 
 export function setOverviewAccess(
@@ -368,10 +590,13 @@ export function fetchSeatPreview(
   layoutId: number,
   songId: number,
   seat: string,
+  source?: 'draft' | 'published',
 ): Promise<StudentReviewSheet> {
+  const params: Record<string, string> = { seat }
+  if (source) params.source = source
   return api.get<never, StudentReviewSheet>(
     `/layouts/${layoutId}/songs/${songId}/seat-preview`,
-    { params: { seat } },
+    { params },
   )
 }
 
@@ -406,6 +631,16 @@ export function swapSeats(
   )
 }
 
+export function fetchSwapHistory(
+  layoutId: number,
+  opts?: { limit?: number; cursor?: number },
+): Promise<SwapHistoryPage> {
+  const params: Record<string, number> = {}
+  if (opts?.limit !== undefined) params.limit = opts.limit
+  if (opts?.cursor !== undefined) params.cursor = opts.cursor
+  return api.get<never, SwapHistoryPage>(`/layouts/${layoutId}/swap-history`, { params })
+}
+
 export function bulkImportRoster(
   layoutId: number,
   rows: ParsedRosterRow[],
@@ -417,12 +652,10 @@ export function importGreenBundle(
   layoutId: number,
   files: Record<string, string>,
   opts: { commit: boolean; pilot: boolean },
-): Promise<{ songs: number; new_songs: number; cues: number; seats: number }> {
-  return api.post<never, { songs: number; new_songs: number; cues: number; seats: number }>(
-    `/layouts/${layoutId}/import-green`,
-    files,
-    { params: opts },
-  )
+): Promise<GreenImportResult> {
+  return api.post<never, GreenImportResult>(`/layouts/${layoutId}/import-green`, files, {
+    params: opts,
+  })
 }
 
 export function fetchStudentReviewHome(slug: string): Promise<StudentReviewHome> {

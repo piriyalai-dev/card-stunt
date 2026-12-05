@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import QRCode from 'qrcode'
 import LayoutBar from '@/components/stand/LayoutBar.vue'
 import RehearsalSeatGrid from '@/components/stand/RehearsalSeatGrid.vue'
 import StageButton from '@/components/stand/StageButton.vue'
@@ -9,10 +10,12 @@ import { useRehearsalWorkspace } from '@/composables/stand/useRehearsalWorkspace
 import {
   assignSeat,
   bulkImportRoster,
+  fetchSwapHistory,
   label,
   parseRosterCsv,
   swapSeats,
   unassignSeat,
+  type SwapHistoryItem,
 } from '@/services/stand/rehearsal'
 
 const route = useRoute()
@@ -27,7 +30,73 @@ const swapReason = ref('')
 const searchQuery = ref('')
 const csvReport = ref('')
 
-onMounted(() => void ws.runAction(() => ws.ensureLoaded()))
+// Swap history state (cursor paginated)
+const swapHistory = ref<SwapHistoryItem[]>([])
+const historyNextCursor = ref<number | null>(null)
+const historyLoading = ref(false)
+const historyError = ref('')
+
+// PII-free QR for /stand/e/{slug}
+const qrDataUrl = ref('')
+
+const reviewPath = computed(() => (ws.project.value ? `/stand/e/${ws.project.value.slug}` : ''))
+const reviewUrl = computed(() => {
+  if (!reviewPath.value) return ''
+  const origin = typeof window !== 'undefined' ? window.location.origin : ''
+  return `${origin}${reviewPath.value}`
+})
+
+watch(
+  reviewUrl,
+  async (url) => {
+    if (!url) {
+      qrDataUrl.value = ''
+      return
+    }
+    try {
+      qrDataUrl.value = await QRCode.toDataURL(url, { width: 180, margin: 1 })
+    } catch {
+      qrDataUrl.value = ''
+    }
+  },
+  { immediate: true },
+)
+
+async function loadSwapHistory(reset = true) {
+  if (!ws.layoutId.value) {
+    swapHistory.value = []
+    historyNextCursor.value = null
+    return
+  }
+  historyLoading.value = true
+  historyError.value = ''
+  try {
+    const page = await fetchSwapHistory(ws.layoutId.value, {
+      limit: 20,
+      cursor: reset ? undefined : (historyNextCursor.value ?? undefined),
+    })
+    swapHistory.value = reset ? page.items : [...swapHistory.value, ...page.items]
+    historyNextCursor.value = page.next_cursor
+  } catch (err) {
+    historyError.value = err instanceof Error ? err.message : 'ไม่สามารถโหลดประวัติการสลับได้'
+  } finally {
+    historyLoading.value = false
+  }
+}
+
+watch(
+  () => ws.layoutId.value,
+  (id) => {
+    if (id) void loadSwapHistory(true)
+  },
+)
+
+onMounted(() =>
+  void ws.runAction(async () => {
+    await ws.ensureLoaded()
+    if (ws.layoutId.value) await loadSwapHistory(true)
+  }),
+)
 
 const seatBadges = computed<Record<string, string>>(() => {
   const out: Record<string, string> = {}
@@ -52,6 +121,29 @@ const filteredRoster = computed(() => {
   })
 })
 
+const badgePreviewList = computed(() => {
+  if (!ws.layout.value) return []
+  const list = filteredRoster.value
+  if (selected.value.length > 0) {
+    const picked = new Set(selected.value)
+    const matched = list.filter((r) => picked.has(`${r.row_index},${r.col_index}`))
+    if (matched.length > 0) return matched
+  }
+  return list.slice(0, 12)
+})
+
+function formatTimestamp(iso: string): string {
+  try {
+    return new Date(iso).toLocaleString('th-TH', {
+      timeZone: 'Asia/Bangkok',
+      dateStyle: 'short',
+      timeStyle: 'short',
+    })
+  } catch {
+    return iso
+  }
+}
+
 function onSeatClick(key: string) {
   const person = (ws.dashboard.value?.roster ?? []).find(
     (r) => `${r.row_index},${r.col_index}` === key,
@@ -63,6 +155,7 @@ function onSeatClick(key: string) {
 }
 
 async function handleAssign() {
+  if (!ws.canManageRoster.value) throw new Error('ไม่มีสิทธิ์จัดการรายชื่อในสถานะงานนี้')
   if (!ws.layout.value) return
   if (selected.value.length !== 1) throw new Error('กรุณาเลือกหนึ่งที่นั่งบนผัง')
   await assignSeat(ws.layout.value.id, {
@@ -75,6 +168,7 @@ async function handleAssign() {
 }
 
 async function handleUnassign(seatKey?: string) {
+  if (!ws.canManageRoster.value) throw new Error('ไม่มีสิทธิ์ถอนรายชื่อในสถานะงานนี้')
   if (!ws.layout.value) return
   const target = seatKey || selected.value[0]
   if (!target) throw new Error('กรุณาเลือกที่นั่งที่ต้องการถอน')
@@ -84,6 +178,7 @@ async function handleUnassign(seatKey?: string) {
 }
 
 async function handleSwap() {
+  if (!ws.canManageRoster.value) throw new Error('ไม่มีสิทธิ์สลับที่นั่งในสถานะงานนี้')
   if (!ws.layout.value) return
   if (selected.value.length !== 2) throw new Error('กรุณาเลือกสองที่นั่งบนผังเพื่อสลับตำแหน่ง')
   const [a, b] = selected.value
@@ -93,12 +188,14 @@ async function handleSwap() {
     reason: swapReason.value,
   })
   await ws.refreshDashboard()
+  await loadSwapHistory(true)
   swapReason.value = ''
   selected.value = []
   ws.statusMsg.value = `สลับที่นั่ง ${label(ws.layout.value, a!)} ↔ ${label(ws.layout.value, b!)} เรียบร้อย (ท่าและอุปกรณ์ยังอยู่ที่ตำแหน่งเดิม)`
 }
 
 async function handleCsvUpload(e: Event) {
+  if (!ws.canManageRoster.value) throw new Error('ไม่มีสิทธิ์นำเข้ารายชื่อในสถานะงานนี้')
   if (!ws.layout.value) return
   const file = (e.target as HTMLInputElement).files?.[0]
   if (!file) return
@@ -110,22 +207,35 @@ async function handleCsvUpload(e: Event) {
   csvReport.value = `นำเข้าและผูกที่นั่งสำเร็จ ${res.imported} คน`
   ws.statusMsg.value = csvReport.value
 }
+
+async function copyReviewUrl() {
+  if (!reviewUrl.value || typeof navigator === 'undefined' || !navigator.clipboard) return
+  await navigator.clipboard.writeText(reviewUrl.value)
+  ws.statusMsg.value = 'คัดลอกลิงก์หน้าทบทวนสำหรับเด็กแล้ว'
+}
+
+function printBadges() {
+  window.print()
+}
 </script>
 
 <template>
   <div class="bv-page">
-    <LayoutBar
-      :layouts="ws.layouts.value"
-      :layout-id="ws.layoutId.value"
-      :busy="ws.busy.value"
-      :status-msg="ws.statusMsg.value"
-      :error-msg="ws.errorMsg.value"
-      @select-layout="(id) => ws.runAction(() => ws.selectLayout(id))"
-      @create-layout="(p) => ws.runAction(() => ws.addLayout(p).then(() => {}))"
-    />
+    <div class="bv-no-print">
+      <LayoutBar
+        :layouts="ws.layouts.value"
+        :layout-id="ws.layoutId.value"
+        :busy="ws.busy.value"
+        :status-msg="ws.statusMsg.value"
+        :error-msg="ws.errorMsg.value"
+        @select-layout="(id) => ws.runAction(() => ws.selectLayout(id))"
+        @create-layout="(p) => ws.runAction(() => ws.addLayout(p).then(() => {}))"
+      />
+    </div>
 
     <template v-if="ws.layout.value && ws.dashboard.value">
-      <div class="bv-top">
+      <!-- Roster Edit Controls (STAND_ROSTER gated) -->
+      <div v-if="ws.canManageRoster.value" class="bv-top bv-no-print">
         <StagePanel
           title="ผูกคนกับที่นั่ง / สลับที่นั่ง"
           meta="เลือก 1 ที่นั่งเพื่อผูกหรือถอนรายชื่อ · เลือก 2 ที่นั่งเพื่อสลับตำแหน่ง (ท่าและอุปกรณ์อยู่ที่ตำแหน่งเดิม)"
@@ -183,8 +293,12 @@ async function handleCsvUpload(e: Event) {
           <p v-if="csvReport" class="bv-ok">{{ csvReport }}</p>
         </StagePanel>
       </div>
+      <div v-else class="bv-readonly bv-no-print">
+        สิทธิ์ปัจจุบันสำหรับจัดรายชื่อเป็นแบบอ่านอย่างเดียว — คุณยังดูรายชื่อ ประวัติการสลับ และพิมพ์ป้ายชื่อ/QR ได้
+      </div>
 
-      <StagePanel title="ผังที่นั่ง">
+      <!-- Seat Grid -->
+      <StagePanel class="bv-no-print" title="ผังที่นั่ง">
         <RehearsalSeatGrid
           v-model="selected"
           v-model:reverse="reverse"
@@ -195,7 +309,11 @@ async function handleCsvUpload(e: Event) {
         />
       </StagePanel>
 
-      <StagePanel :title="`รายชื่อที่จัดที่นั่งแล้ว (${ws.dashboard.value.roster.length} คน)`">
+      <!-- Roster Table -->
+      <StagePanel
+        class="bv-no-print"
+        :title="`รายชื่อที่จัดที่นั่งแล้ว (${ws.dashboard.value.roster.length} คน)`"
+      >
         <template #actions>
           <input
             v-model="searchQuery"
@@ -211,7 +329,7 @@ async function handleCsvUpload(e: Event) {
               <th>ที่นั่ง</th>
               <th>ชื่อ-สกุล</th>
               <th>รหัสนักเรียน</th>
-              <th />
+              <th v-if="ws.canManageRoster.value" />
             </tr>
           </thead>
           <tbody>
@@ -221,7 +339,7 @@ async function handleCsvUpload(e: Event) {
               </td>
               <td>{{ r.fullname }}</td>
               <td class="bv-mono">{{ r.student_code || '—' }}</td>
-              <td style="text-align: right">
+              <td v-if="ws.canManageRoster.value" style="text-align: right">
                 <StageButton
                   variant="ghost"
                   size="sm"
@@ -235,6 +353,92 @@ async function handleCsvUpload(e: Event) {
         </table>
         <p v-else class="bv-empty">ยังไม่มีรายชื่อที่ตรงกับการค้นหา</p>
       </StagePanel>
+
+      <!-- Swap History -->
+      <StagePanel
+        class="bv-no-print"
+        title="ประวัติการสลับที่นั่ง"
+        meta="บันทึกทุกครั้งที่มีการสลับตำแหน่งพร้อมผู้ทำรายการและเหตุผล"
+      >
+        <p v-if="historyLoading && !swapHistory.length" class="bv-empty">กำลังโหลดประวัติการสลับ…</p>
+        <div v-else-if="historyError" class="st-error">{{ historyError }}</div>
+        <div v-else-if="swapHistory.length" class="bv-history-list">
+          <div v-for="item in swapHistory" :key="item.batch_id" class="bv-history-row">
+            <div class="bv-history-head">
+              <strong>#{{ item.batch_id }}</strong>
+              <span>{{ formatTimestamp(item.created_at) }}</span>
+              <span v-if="item.actor_name">โดย {{ item.actor_name }}</span>
+              <span class="bv-history-reason">{{ item.reason || 'ไม่ระบุเหตุผล' }}</span>
+            </div>
+            <div class="bv-history-moves">
+              <span v-for="m in item.moves" :key="`${item.batch_id}-${m.roster_member_id}`" class="bv-move-chip">
+                {{ m.nickname || m.fullname }} →
+                <strong>{{ label(ws.layout.value, m.to_seat) }}</strong>
+              </span>
+            </div>
+          </div>
+
+          <StageButton
+            v-if="historyNextCursor !== null"
+            variant="outline"
+            size="sm"
+            :disabled="historyLoading"
+            @click="loadSwapHistory(false)"
+          >
+            {{ historyLoading ? 'กำลังโหลด…' : 'โหลดประวัติเพิ่มเติม' }}
+          </StageButton>
+        </div>
+        <p v-else class="bv-empty">ยังไม่มีประวัติการสลับที่นั่งในผังนี้</p>
+      </StagePanel>
+
+      <!-- Printable Student Badges & PII-Free QR -->
+      <StagePanel
+        class="bv-printable"
+        title="ป้ายประจำตัว & QR ทบทวนสำหรับเด็ก"
+        meta="QR ชี้ไปยังลิงก์ทบทวนของโปรเจกต์โดยไม่ฝังโทเค็นหรือข้อมูลส่วนบุคคล (นักเรียนเข้าสู่ระบบก่อนดูท่าของตนเอง)"
+      >
+        <template #actions>
+          <div class="bv-qr-actions av-no-print bv-no-print">
+            <StageButton variant="outline" size="sm" @click="copyReviewUrl">
+              คัดลอกลิงก์
+            </StageButton>
+            <StageButton size="sm" @click="printBadges">
+              <i class="bi bi-printer" aria-hidden="true" /> พิมพ์ป้าย A4
+            </StageButton>
+          </div>
+        </template>
+
+        <div class="bv-qr-bar">
+          <img
+            v-if="qrDataUrl"
+            :src="qrDataUrl"
+            alt="QR ลิงก์หน้าทบทวนสำหรับเด็ก"
+            class="bv-qr-img"
+            :data-qr-url="reviewUrl"
+          />
+          <div class="bv-qr-info">
+            <div class="bv-qr-title">ลิงก์หน้าทบทวนกลาง (ปลอด Token/PII)</div>
+            <code class="bv-mono bv-qr-url">{{ reviewUrl }}</code>
+          </div>
+        </div>
+
+        <div v-if="badgePreviewList.length" class="bv-badge-grid">
+          <div
+            v-for="r in badgePreviewList"
+            :key="`badge-${r.row_index},${r.col_index}`"
+            class="bv-badge-card"
+          >
+            <div class="bv-badge-seat">
+              {{ label(ws.layout.value, `${r.row_index},${r.col_index}`) }}
+            </div>
+            <div class="bv-badge-name">{{ r.nickname || r.fullname }}</div>
+            <div v-if="r.nickname" class="bv-badge-full">{{ r.fullname }}</div>
+            <div class="bv-badge-layout">{{ ws.layout.value.name }}</div>
+            <img v-if="qrDataUrl" :src="qrDataUrl" alt="QR ทบทวน" class="bv-badge-qr" />
+          </div>
+        </div>
+        <p v-else class="bv-empty">ยังไม่มีรายชื่อสำหรับพิมพ์ป้ายประจำตัว</p>
+      </StagePanel>
     </template>
   </div>
 </template>
@@ -243,6 +447,13 @@ async function handleCsvUpload(e: Event) {
 .bv-page {
   display: grid;
   gap: 14px;
+}
+.bv-readonly {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--st-panel-2);
+  font-size: 13px;
+  color: var(--st-text-2);
 }
 .bv-top {
   display: grid;
@@ -306,6 +517,111 @@ async function handleCsvUpload(e: Event) {
   font-size: 12px;
   color: var(--st-text-2);
 }
+.bv-history-list {
+  display: grid;
+  gap: 8px;
+}
+.bv-history-row {
+  padding: 10px;
+  border: 1px solid var(--st-line);
+  border-radius: 8px;
+  background: var(--st-panel-2);
+  display: grid;
+  gap: 6px;
+}
+.bv-history-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--st-text-2);
+}
+.bv-history-reason {
+  color: var(--st-text);
+  font-weight: 500;
+}
+.bv-history-moves {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bv-move-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--st-panel);
+  border: 1px solid var(--st-line);
+  font-size: 12px;
+}
+.bv-qr-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bv-qr-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--st-panel-2);
+  margin-bottom: 12px;
+}
+.bv-qr-img {
+  width: 96px;
+  height: 96px;
+  border-radius: 6px;
+  background: #fff;
+  padding: 4px;
+}
+.bv-qr-info {
+  display: grid;
+  gap: 4px;
+}
+.bv-qr-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+.bv-qr-url {
+  font-size: 12px;
+  color: var(--st-accent);
+  word-break: break-all;
+}
+.bv-badge-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 10px;
+}
+.bv-badge-card {
+  padding: 12px;
+  border: 1px solid var(--st-line-strong);
+  border-radius: 10px;
+  background: var(--st-panel);
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 4px;
+  break-inside: avoid;
+}
+.bv-badge-seat {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 24px;
+  font-weight: 800;
+}
+.bv-badge-name {
+  font-size: 14px;
+  font-weight: 700;
+}
+.bv-badge-full,
+.bv-badge-layout {
+  font-size: 11px;
+  color: var(--st-text-2);
+}
+.bv-badge-qr {
+  width: 84px;
+  height: 84px;
+  margin-top: 4px;
+}
 .bv-mono {
   font-family: 'JetBrains Mono', monospace;
 }
@@ -317,5 +633,18 @@ async function handleCsvUpload(e: Event) {
 .bv-empty {
   font-size: 12px;
   color: var(--st-text-3);
+}
+@media print {
+  .bv-no-print,
+  :global(.st-sidebar),
+  :global(.st-header),
+  :global(.st-mobile-top),
+  :global(.st-bottom-nav) {
+    display: none !important;
+  }
+  .bv-printable {
+    border: 0 !important;
+    box-shadow: none !important;
+  }
 }
 </style>

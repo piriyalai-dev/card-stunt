@@ -1,357 +1,480 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import LayoutBar from '@/components/stand/LayoutBar.vue'
-import RehearsalSeatGrid from '@/components/stand/RehearsalSeatGrid.vue'
+import LegacyCueSheetDrawer from '@/components/stand/LegacyCueSheetDrawer.vue'
 import StageButton from '@/components/stand/StageButton.vue'
 import StagePanel from '@/components/stand/StagePanel.vue'
 import { useRehearsalWorkspace } from '@/composables/stand/useRehearsalWorkspace'
 import {
-  blankCue,
-  blankSheet,
-  describe,
-  extractIssueSeats,
+  LookaheadMetronome,
+  TapTempoTracker,
+  describeMeter,
+  type MetronomeAudioState,
+} from '@/lib/stand/metronome'
+import type { CompiledIssue } from '@/lib/stand/timelineCompiler'
+import { StandApiError } from '@/services/stand/api'
+import {
+  buildLyricLineMap,
+  deleteSong,
   fetchSong,
-  label,
+  fetchTrashedSongs,
+  patchSongMeta,
   publishSong,
   reorderSongs,
-  saveSong,
+  restoreSong,
   setOverviewAccess,
-  type Cue,
-  type Hand,
-  type Move,
-  type Sheet,
+  type DashboardSong,
+  type SongKind,
+  type SongMetaPatch,
+  type SongResponse,
+  type SongTrashItem,
 } from '@/services/stand/rehearsal'
+
+interface EditableLyricRow {
+  uid: number
+  origLine: number | null
+  text: string
+}
 
 const route = useRoute()
 const projectId = Number(route.params.projectId)
 const ws = useRehearsalWorkspace(projectId)
 
-const songId = ref(0)
-const songVersion = ref(0)
-const creationKey = ref(crypto.randomUUID())
-const sheet = ref<Sheet>(blankSheet())
-const cueIndex = ref(0)
-const frames = ref<Record<string, string>[]>([])
-const issues = ref<string[]>([])
-const suggestions = ref<Record<string, Move[]>[]>([])
+// Active song selection & detail
+const selectedSongId = ref<number>(0)
+const songDetail = ref<(SongResponse & { layoutId: number; songId: number }) | null>(null)
+const detailLoading = ref(false)
+const detailError = ref('')
+let songRequest = 0
 
-// Undo/Redo stack (snapshots of sheet)
-const history = ref<string[]>([])
-const redoStack = ref<string[]>([])
+// Metadata form state
+const formShowCode = ref('')
+const formTitle = ref('')
+const formKind = ref<SongKind>('grid_timeline')
+const formSubtitle = ref('')
+const formNotes = ref('')
+const formBpm = ref(120)
+const formMeter = ref('4/4')
+const formDefaultBeats = ref(16)
+const formCountInBeats = ref(0)
 
-const selected = ref<string[]>([])
-const reverse = ref(false)
-const colorLayer = ref<'resolved' | 'target'>('resolved')
+// Lyrics row editor (tracks original 1-based line number for lyric_line_map)
+let nextRowUid = 1
+const originalLyrics = ref<string[]>([])
+const lyricRows = ref<EditableLyricRow[]>([])
+const bulkPasteMode = ref(false)
+const bulkPasteText = ref('')
+const orphanConfirmMsg = ref('')
+const orphanRemaps = ref<Record<number, number | undefined>>({})
+const lyricMapping = computed(() => buildLyricLineMap(originalLyrics.value.length, lyricRows.value))
+const removedLyricLines = computed(() => lyricMapping.value.removedOrigLines)
+const hasOrphanRemaps = computed(() => removedLyricLines.value.some((line) => orphanRemaps.value[line]))
 
-// Move editor controls
-const hand = ref<Hand>('ซ้าย')
-const item = ref('')
-const state = ref('')
-const action = ref('ยก')
-const appearance = ref('')
-const visible = ref(true)
-const targetColor = ref('#00ff00')
+// Publish warnings (non-blocking e.g. BAR_ALIGNMENT_WARNING)
+const publishWarnings = ref<CompiledIssue[]>([])
 
-// Ambiguous target match chooser
-const ambiguousSeats = ref<{ seat: string; options: Move[] }[]>([])
+// Delete confirmation
+const pendingDeleteSong = ref<DashboardSong | null>(null)
 
-const hands: Hand[] = ['ซ้าย', 'ขวา', 'สองมือ']
-const cue = computed<Cue | undefined>(() => sheet.value.cues[cueIndex.value])
-const activeSongMeta = computed(() =>
-  ws.dashboard.value?.songs.find((s) => s.id === songId.value),
+// Drag reorder state
+const draggingSongId = ref<number | null>(null)
+
+// Legacy Cue Sheet Drawer state
+const drawerOpen = ref(false)
+const drawerSongId = ref<number>(0)
+
+// Trash drawer state
+const trashOpen = ref(false)
+const trashLoading = ref(false)
+const trashError = ref('')
+const trashedSongs = ref<SongTrashItem[]>([])
+
+// Tap Tempo & Web Audio Metronome
+const tapTracker = new TapTempoTracker()
+const tapCount = ref(0)
+const metroPlaying = ref(false)
+const metroAudioState = ref<MetronomeAudioState>('running')
+const metroBeatLabel = ref('')
+let metronome: LookaheadMetronome | null = null
+
+const standardMeters = ['4/4', '3/4', '2/4', '6/8']
+const meterOptions = computed(() =>
+  standardMeters.includes(formMeter.value)
+    ? standardMeters
+    : [...standardMeters, formMeter.value],
 )
-const issueSeatsForCue = computed(() => extractIssueSeats(issues.value, cueIndex.value + 1))
 
-const gridColors = computed<Record<string, string>>(() => {
-  if (!cue.value) return {}
-  if (colorLayer.value === 'target') return cue.value.targets
-  // Merge resolved frame with target fallback so staff see both
-  return { ...cue.value.targets, ...frames.value[cueIndex.value] }
+const meterDescription = computed(() => {
+  try {
+    return describeMeter(formMeter.value, formBpm.value || 120)
+  } catch {
+    return `${formMeter.value} · ${formBpm.value} BPM`
+  }
 })
 
-const itemNames = computed(() => Object.keys(ws.dashboard.value?.equipment.items ?? {}))
-const itemStates = computed(() =>
-  Object.keys(ws.dashboard.value?.equipment.items[item.value]?.states ?? {}),
+const songsList = computed<DashboardSong[]>(() => ws.dashboard.value?.songs ?? [])
+const activeDashSong = computed(
+  () => songsList.value.find((s) => s.id === selectedSongId.value) ?? null,
 )
 
-watch(item, () => {
-  state.value = itemStates.value[0] || ''
+const summaryStats = computed(() => {
+  const list = songsList.value
+  return {
+    total: list.length,
+    published: list.filter((s) => s.published).length,
+    unpublishedChanges: list.filter((s) => s.has_unpublished_changes).length,
+  }
 })
 
-function pushUndo() {
-  history.value.push(JSON.stringify(sheet.value))
-  if (history.value.length > 40) history.value.shift()
-  redoStack.value = []
+const kindLabels: Record<SongKind, string> = {
+  grid_timeline: 'ไทม์ไลน์สี/คิว',
+  choreography: 'ท่าเต้น',
+  transition: 'ช่วงเปลี่ยนเพลง',
 }
 
-function undo() {
-  const prev = history.value.pop()
-  if (!prev) return
-  redoStack.value.push(JSON.stringify(sheet.value))
-  sheet.value = JSON.parse(prev)
-  cueIndex.value = Math.min(cueIndex.value, Math.max(0, sheet.value.cues.length - 1))
+function stopMetronome() {
+  metroPlaying.value = false
+  metroBeatLabel.value = ''
+  if (metronome) {
+    metronome.stop()
+  }
 }
 
-function redo() {
-  const next = redoStack.value.pop()
-  if (!next) return
-  history.value.push(JSON.stringify(sheet.value))
-  sheet.value = JSON.parse(next)
-  cueIndex.value = Math.min(cueIndex.value, Math.max(0, sheet.value.cues.length - 1))
-}
-
-function resetDraft() {
-  creationKey.value = crypto.randomUUID()
-  songId.value = 0
-  songVersion.value = 0
-  sheet.value = blankSheet()
-  cueIndex.value = 0
-  frames.value = []
-  issues.value = []
-  suggestions.value = []
-  history.value = []
-  redoStack.value = []
-  ambiguousSeats.value = []
-}
-
-async function loadSong(id: number) {
-  if (!ws.layout.value) return
-  if (!id) {
-    resetDraft()
+async function toggleMetronome() {
+  if (metroPlaying.value) {
+    stopMetronome()
     return
   }
-  const r = await fetchSong(ws.layout.value.id, id)
-  songId.value = id
-  songVersion.value = r.version
-  sheet.value = r.sheet
-  cueIndex.value = 0
-  frames.value = r.frames
-  issues.value = r.issues
-  suggestions.value = r.suggestions ?? []
-  history.value = []
-  redoStack.value = []
-  ambiguousSeats.value = []
+  const bpm = Math.max(40, Math.min(240, Math.round(formBpm.value || 120)))
+  if (!metronome) {
+    metronome = new LookaheadMetronome({
+      bpm,
+      meter: formMeter.value,
+      countInBeats: formCountInBeats.value,
+      onTick: (tick) => {
+        metroBeatLabel.value = tick.isCountIn
+          ? `นับเข้า ${tick.beatIndex}`
+          : `บีต ${tick.barBeatIndex + 1}`
+      },
+      onAudioStateChange: (s) => {
+        metroAudioState.value = s
+      },
+    })
+  } else {
+    metronome.setTempo(bpm, formMeter.value)
+  }
+  metroPlaying.value = true
+  metroAudioState.value = await metronome.start(formCountInBeats.value)
 }
 
-onMounted(() =>
-  void ws.runAction(async () => {
-    await ws.ensureLoaded()
-    const firstSong = ws.dashboard.value?.songs[0]
-    if (firstSong && !songId.value) {
-      await loadSong(firstSong.id)
+async function unlockMetronomeAudio() {
+  if (!metronome) return
+  const ok = await metronome.unlockAudio()
+  if (ok) metroAudioState.value = 'running'
+}
+
+function handleTapTempo() {
+  const res = tapTracker.tap()
+  tapCount.value = res.tapCount
+  if (res.bpm !== null) {
+    formBpm.value = res.bpm
+    if (metronome && metroPlaying.value) {
+      metronome.setTempo(res.bpm, formMeter.value)
     }
-  }),
-)
-
-async function handleSave() {
-  if (!ws.layout.value) return
-  const r = await saveSong(ws.layout.value.id, songId.value, {
-    sheet: sheet.value,
-    version: songVersion.value,
-    creation_key: creationKey.value,
-  })
-  songId.value = r.id
-  songVersion.value = r.version
-  issues.value = r.issues
-  frames.value = r.frames
-  suggestions.value = r.suggestions ?? []
-  await ws.refreshDashboard()
-  ws.statusMsg.value = r.issues.length
-    ? `บันทึกร่างแล้ว (ยังต้องตรวจ ${r.issues.length} จุดก่อนเผยแพร่)`
-    : 'บันทึกใบเพลงแล้ว พร้อมเผยแพร่'
+  }
 }
 
-async function handlePublish() {
-  if (!ws.layout.value) return
-  await handleSave()
-  await publishSong(ws.layout.value.id, songId.value, songVersion.value)
+function resetTapTempo() {
+  tapTracker.reset()
+  tapCount.value = 0
+}
+
+function populateFormFromSong(detail: SongResponse) {
+  formShowCode.value = detail.show_code ?? ''
+  formTitle.value = detail.sheet.title
+  formKind.value = detail.kind ?? 'grid_timeline'
+  formSubtitle.value = detail.subtitle ?? ''
+  formNotes.value = detail.notes ?? ''
+  formBpm.value = detail.sheet.bpm
+  formMeter.value = detail.sheet.meter
+  formDefaultBeats.value = detail.default_beats ?? 16
+  formCountInBeats.value = detail.count_in_beats ?? 0
+
+  originalLyrics.value = [...detail.sheet.lyrics]
+  lyricRows.value = detail.sheet.lyrics.map((text, idx) => ({
+    uid: nextRowUid++,
+    origLine: idx + 1,
+    text,
+  }))
+  bulkPasteMode.value = false
+  bulkPasteText.value = detail.sheet.lyrics.join('\n')
+}
+
+async function selectSong(id: number, warnings: CompiledIssue[] = []) {
+  const request = ++songRequest
+  const layoutId = ws.layout.value?.id
+  stopMetronome()
+  resetTapTempo()
+  selectedSongId.value = id
+  songDetail.value = null
+  detailError.value = ''
+  clearOrphanConfirmation()
+  publishWarnings.value = []
+  detailLoading.value = Boolean(id && layoutId)
+  if (!id || !layoutId) return
+
+  try {
+    const r = await fetchSong(layoutId, id)
+    if (request !== songRequest) return
+    songDetail.value = { ...r, layoutId, songId: id }
+    populateFormFromSong(r)
+    publishWarnings.value = warnings
+  } catch (err) {
+    if (request !== songRequest) return
+    detailError.value = err instanceof Error ? err.message : 'ไม่สามารถโหลดรายละเอียดเพลงได้'
+  } finally {
+    if (request === songRequest) detailLoading.value = false
+  }
+}
+
+// ── Lyrics row operations ──────────────────────────────────────
+function clearOrphanConfirmation() {
+  orphanConfirmMsg.value = ''
+  orphanRemaps.value = {}
+}
+
+function addLyricRow() {
+  lyricRows.value.push({ uid: nextRowUid++, origLine: null, text: '' })
+  clearOrphanConfirmation()
+}
+
+function moveLyricRow(idx: number, delta: number) {
+  const nextIdx = idx + delta
+  if (nextIdx < 0 || nextIdx >= lyricRows.value.length) return
+  const rows = [...lyricRows.value]
+  const [moved] = rows.splice(idx, 1)
+  rows.splice(nextIdx, 0, moved!)
+  lyricRows.value = rows
+  clearOrphanConfirmation()
+}
+
+function removeLyricRow(idx: number) {
+  lyricRows.value = lyricRows.value.filter((_, i) => i !== idx)
+  clearOrphanConfirmation()
+}
+
+function applyBulkPaste() {
+  const lines = bulkPasteText.value.split('\n')
+  lyricRows.value = lines.map((text) => ({ uid: nextRowUid++, origLine: null, text }))
+  bulkPasteMode.value = false
+}
+
+function lyricsChanged(): boolean {
+  if (lyricRows.value.length !== originalLyrics.value.length) return true
+  for (let i = 0; i < lyricRows.value.length; i += 1) {
+    const row = lyricRows.value[i]!
+    if (row.origLine !== i + 1 || row.text !== originalLyrics.value[i]) return true
+  }
+  return false
+}
+
+async function saveMeta(clearOrphanLineRefs = false) {
+  const detail = songDetail.value
+  if (!detail || detail.layoutId !== ws.layoutId.value || detail.songId !== selectedSongId.value) return
+  const request = songRequest
+  const title = formTitle.value.trim()
+  if (!title) throw new Error('กรุณาระบุชื่อเพลง')
+
+  const payload: SongMetaPatch = {
+    version: detail.version,
+    title,
+    show_code: formShowCode.value.trim() || null,
+    kind: formKind.value,
+    subtitle: formSubtitle.value.trim() || null,
+    notes: formNotes.value.trim() || null,
+    bpm: Math.max(40, Math.min(240, Math.round(formBpm.value || 120))),
+    meter: formMeter.value,
+    default_beats: Math.max(1, Math.min(128, Math.round(formDefaultBeats.value || 16))),
+    count_in_beats: Math.max(0, Math.min(64, Math.round(formCountInBeats.value || 0))),
+  }
+
+  if (lyricsChanged()) {
+    const mapped = lyricMapping.value
+    payload.lyrics = mapped.lyrics
+    payload.lyric_line_map = { ...mapped.lyricLineMap }
+    for (const line of mapped.removedOrigLines) {
+      payload.lyric_line_map[line] = orphanRemaps.value[line] ?? null
+    }
+    if (clearOrphanLineRefs) {
+      payload.clear_orphan_line_refs = true
+    }
+  }
+
+  try {
+    await patchSongMeta(detail.layoutId, detail.songId, payload)
+    await ws.refreshDashboard()
+    if (request === songRequest) await selectSong(detail.songId)
+    ws.statusMsg.value = 'บันทึกข้อมูลเพลงและจังหวะแล้ว'
+  } catch (err) {
+    const isLyricInUse =
+      (err instanceof StandApiError && err.code === 'ERR-STAND-LYRIC-LINE-IN-USE') ||
+      (err instanceof Error && err.message.includes('ERR-STAND-LYRIC-LINE-IN-USE'))
+    if (isLyricInUse && request === songRequest && removedLyricLines.value.length) {
+      orphanConfirmMsg.value =
+        err instanceof Error
+          ? err.message
+          : 'บรรทัดคำร้องที่ลบถูกอ้างอิงอยู่ในคิว ต้องการล้างการอ้างอิงเหล่านั้นและบันทึกต่อหรือไม่?'
+      return
+    }
+    throw err
+  }
+}
+
+async function handlePublishActive() {
+  const detail = songDetail.value
+  if (!detail || detail.layoutId !== ws.layoutId.value || detail.songId !== selectedSongId.value) return
+  const request = songRequest
+  const deps = detail.is_timeline_persisted
+    ? {
+        equipment_version: detail.equipment_version,
+        zones_version: detail.zones_version,
+        layout_updated_at: detail.layout_updated_at,
+      }
+    : undefined
+  const res = await publishSong(detail.layoutId, detail.songId, detail.version, deps)
   await ws.refreshDashboard()
-  ws.statusMsg.value = 'เผยแพร่แล้ว'
+  if (request === songRequest) await selectSong(detail.songId, res.warnings)
+  ws.statusMsg.value = res.warnings?.length
+    ? `เผยแพร่แล้ว (มีคำเตือน ${res.warnings.length} รายการ)`
+    : 'เผยแพร่เพลงแล้ว'
 }
 
 async function handleToggleOverview() {
-  if (!ws.layout.value || !activeSongMeta.value) return
+  if (!ws.layout.value || !activeDashSong.value) return
   await setOverviewAccess(
     ws.layout.value.id,
-    activeSongMeta.value.id,
-    !activeSongMeta.value.overview_enabled,
+    activeDashSong.value.id,
+    !activeDashSong.value.overview_enabled,
   )
   await ws.refreshDashboard()
 }
 
-async function handleMoveSong(offset: number) {
-  if (!ws.layout.value || !ws.dashboard.value || !songId.value) return
-  const ids = ws.dashboard.value.songs.map((s) => s.id)
+// ── Setlist reorder (↑/↓ & Drag-and-drop) ──────────────────────
+async function reorderByMove(targetId: number, delta: number) {
+  if (!ws.layout.value) return
+  const ids = songsList.value.map((s) => s.id)
   const prev = [...ids]
-  const idx = ids.indexOf(songId.value)
-  const next = idx + offset
+  const idx = ids.indexOf(targetId)
+  const next = idx + delta
   if (idx < 0 || next < 0 || next >= ids.length) return
   ids.splice(idx, 1)
-  ids.splice(next, 0, songId.value)
+  ids.splice(next, 0, targetId)
   await reorderSongs(ws.layout.value.id, ids, prev)
   await ws.refreshDashboard()
+  ws.statusMsg.value = 'บันทึกลำดับเพลงแล้ว'
 }
 
-function addCue(lineNo: number | null = null) {
-  pushUndo()
-  const c = blankCue()
-  c.line = lineNo
-  if (lineNo && sheet.value.lyrics[lineNo - 1]) {
-    c.kind = 'คำร้อง'
-    c.signal = sheet.value.lyrics[lineNo - 1]!.slice(0, 40)
+async function handleDropSong(targetSongId: number) {
+  const draggedId = draggingSongId.value
+  draggingSongId.value = null
+  if (!ws.layout.value || !draggedId || draggedId === targetSongId) return
+  const ids = songsList.value.map((s) => s.id)
+  const prev = [...ids]
+  const fromIdx = ids.indexOf(draggedId)
+  const toIdx = ids.indexOf(targetSongId)
+  if (fromIdx < 0 || toIdx < 0) return
+  ids.splice(fromIdx, 1)
+  ids.splice(toIdx, 0, draggedId)
+  await reorderSongs(ws.layout.value.id, ids, prev)
+  await ws.refreshDashboard()
+  ws.statusMsg.value = 'บันทึกลำดับเพลงแล้ว'
+}
+
+// ── Soft Delete & Trash Restore ────────────────────────────────
+async function confirmDeleteSong() {
+  const target = pendingDeleteSong.value
+  if (!target || !ws.layout.value) return
+  await deleteSong(ws.layout.value.id, target.id, target.version)
+  pendingDeleteSong.value = null
+  if (selectedSongId.value === target.id) {
+    await selectSong(0)
   }
-  sheet.value.cues.push(c)
-  cueIndex.value = sheet.value.cues.length - 1
-}
-
-function duplicateCue() {
-  if (!cue.value) return
-  pushUndo()
-  const copy: Cue = JSON.parse(JSON.stringify(cue.value))
-  sheet.value.cues.splice(cueIndex.value + 1, 0, copy)
-  cueIndex.value += 1
-}
-
-function moveCue(offset: number) {
-  const next = cueIndex.value + offset
-  if (next < 0 || next >= sheet.value.cues.length) return
-  pushUndo()
-  const [c] = sheet.value.cues.splice(cueIndex.value, 1)
-  sheet.value.cues.splice(next, 0, c!)
-  cueIndex.value = next
-}
-
-function removeCue() {
-  if (!cue.value) return
-  pushUndo()
-  sheet.value.cues.splice(cueIndex.value, 1)
-  cueIndex.value = Math.max(0, cueIndex.value - 1)
-}
-
-function applyMove() {
-  if (!cue.value || !selected.value.length || !action.value.trim()) {
-    throw new Error('กรุณาเลือกคิว ที่นั่ง และระบุคำสั่งท่า')
+  await ws.refreshDashboard()
+  const first = songsList.value[0]
+  if (first && !selectedSongId.value) {
+    await selectSong(first.id)
   }
-  if (item.value && !state.value) {
-    throw new Error('กรุณาเลือกหน้า/สถานะของอุปกรณ์')
-  }
-  pushUndo()
-  for (const k of selected.value) {
-    const moves = cue.value.moves[k] || []
-    cue.value.moves[k] = [
-      ...moves.filter(
-        (m) => hand.value !== 'สองมือ' && m.hand !== 'สองมือ' && m.hand !== hand.value,
-      ),
-      {
-        action: action.value.trim(),
-        hand: hand.value,
-        item: item.value,
-        state: item.value ? state.value : '',
-        appearance: item.value ? '' : appearance.value.trim(),
-        visible: visible.value,
-      },
-    ]
-  }
-  ws.statusMsg.value = `ใส่ท่าให้ ${selected.value.length} ที่นั่งแล้ว`
+  ws.statusMsg.value = `ย้ายเพลง "${target.title}" ลงถังขยะแล้ว`
 }
 
-function clearMovesOnSelected() {
-  if (!cue.value || !selected.value.length) return
-  pushUndo()
-  for (const k of selected.value) {
-    delete cue.value.moves[k]
-  }
-  ws.statusMsg.value = `ตั้ง ${selected.value.length} ที่นั่งเป็นค้างท่าเดิมแล้ว`
-}
-
-function paintTargetColor() {
-  if (!cue.value || !selected.value.length) return
-  pushUndo()
-  for (const k of selected.value) {
-    cue.value.targets[k] = targetColor.value
-  }
-  colorLayer.value = 'target'
-}
-
-function clearTargetColor() {
-  if (!cue.value || !selected.value.length) return
-  pushUndo()
-  for (const k of selected.value) {
-    delete cue.value.targets[k]
+async function loadTrash() {
+  if (!ws.layout.value) return
+  trashLoading.value = true
+  trashError.value = ''
+  try {
+    trashedSongs.value = await fetchTrashedSongs(ws.layout.value.id)
+  } catch (err) {
+    trashError.value = err instanceof Error ? err.message : 'ไม่สามารถโหลดถังขยะได้'
+  } finally {
+    trashLoading.value = false
   }
 }
 
-function matchTargets() {
-  if (!cue.value || !ws.dashboard.value) return
-  const targets = selected.value.length ? selected.value : Object.keys(cue.value.targets)
-  if (!targets.length) {
-    ws.statusMsg.value = 'ยังไม่มีสีเป้าหมายในคิวนี้'
-    return
-  }
-  pushUndo()
-  let autoMatched = 0
-  let impossible = 0
-  const amb: { seat: string; options: Move[] }[] = []
+function openTrashDrawer() {
+  trashOpen.value = true
+  void loadTrash()
+}
 
-  for (const k of targets) {
-    const target = cue.value.targets[k]
-    if (!target) continue
-    const options: Move[] = []
-    for (const holding of ws.dashboard.value.equipment.seats[k] || []) {
-      const def = ws.dashboard.value.equipment.items[holding.item]
-      if (!def) continue
-      for (const [face, col] of Object.entries(def.states)) {
-        if (col === target) {
-          options.push({
-            hand: holding.hand,
-            item: holding.item,
-            state: face,
-            action: 'แสดง',
-            visible: true,
-          })
-        }
-      }
+async function handleRestoreSong(item: SongTrashItem) {
+  if (!ws.layout.value) return
+  await restoreSong(ws.layout.value.id, item.id, item.version)
+  await loadTrash()
+  await ws.refreshDashboard()
+  ws.statusMsg.value = `กู้คืน "${item.title}" เป็นฉบับร่างแล้ว (ต้องกดเผยแพร่ใหม่เพื่อให้เด็กเห็น)`
+}
+
+// ── Legacy Drawer Handlers ─────────────────────────────────────
+function openLegacyDrawer(songId: number) {
+  stopMetronome()
+  drawerSongId.value = songId
+  drawerOpen.value = true
+}
+
+async function handleDrawerSaved(savedId: number) {
+  await ws.refreshDashboard()
+  await selectSong(savedId)
+}
+
+async function handleDrawerPublished(publishedId: number) {
+  await ws.refreshDashboard()
+  await selectSong(publishedId)
+}
+
+watch([formBpm, formMeter], ([bpm, meter]) => {
+  if (metronome && metroPlaying.value) {
+    metronome.setTempo(bpm || 120, meter)
+  }
+})
+
+onMounted(() =>
+  void ws.runAction(async () => {
+    await ws.ensureLoaded()
+    const first = songsList.value[0]
+    if (first && !selectedSongId.value) {
+      await selectSong(first.id)
     }
-    if (options.length === 1) {
-      cue.value.moves[k] = [options[0]!]
-      autoMatched++
-    } else if (options.length > 1) {
-      amb.push({ seat: k, options })
-    } else {
-      impossible++
-    }
-  }
-  ambiguousSeats.value = amb
-  const parts = []
-  if (autoMatched) parts.push(`จับคู่อัตโนมัติ ${autoMatched} ที่นั่ง`)
-  if (amb.length) parts.push(`มีหลายวิธีเลือกได้อีก ${amb.length} ที่นั่ง`)
-  if (impossible) parts.push(`ทำไม่ได้ด้วยอุปกรณ์ที่มี ${impossible} ที่นั่ง`)
-  ws.statusMsg.value = parts.join(' · ') || 'ไม่พบที่นั่งที่มีสีเป้าหมาย'
-}
+  }),
+)
 
-function pickAmbiguousOption(seatKey: string, opt: Move) {
-  if (!cue.value) return
-  pushUndo()
-  cue.value.moves[seatKey] = [opt]
-  ambiguousSeats.value = ambiguousSeats.value.filter((a) => a.seat !== seatKey)
-}
-
-function jumpToIssue(text: string) {
-  const mCue = text.match(/^คิว (\d+)/)
-  if (mCue) {
-    const idx = Number(mCue[1]) - 1
-    if (idx >= 0 && idx < sheet.value.cues.length) cueIndex.value = idx
+onBeforeUnmount(() => {
+  songRequest += 1
+  stopMetronome()
+  if (metronome) {
+    metronome.dispose()
+    metronome = null
   }
-  const mSeat = text.match(/ที่นั่ง (\d+,\d+)/)
-  if (mSeat) {
-    selected.value = [mSeat[1]!]
-  }
-}
-
-function seatMovesText(c: Cue, k: string): string {
-  return c.moves[k]?.map(describe).join(' / ') || 'ค้างท่าเดิม'
-}
+})
 </script>
 
 <template>
@@ -365,321 +488,540 @@ function seatMovesText(c: Cue, k: string): string {
       @select-layout="
         (id) =>
           ws.runAction(async () => {
+            await selectSong(0)
             await ws.selectLayout(id)
-            resetDraft()
+            const first = ws.dashboard.value?.songs[0]
+            if (first) await selectSong(first.id)
           })
       "
-      @create-layout="(p) => ws.runAction(() => ws.addLayout(p).then(() => {}))"
+      @create-layout="
+        (p) => ws.runAction(async () => {
+          await selectSong(0)
+          await ws.addLayout(p)
+        })
+      "
     />
 
     <template v-if="ws.layout.value && ws.dashboard.value">
-      <!-- Song Selector & Publish Bar -->
+      <!-- Top Summary & Actions -->
       <StagePanel>
-        <div class="sb-topbar">
-          <div class="sb-song-pick">
-            <label class="sb-inline">
-              <span>เลือกเพลง</span>
-              <select
-                :value="songId"
-                @change="ws.runAction(() => loadSong(Number(($event.target as HTMLSelectElement).value)))"
-              >
-                <option :value="0">+ สร้างเพลงใหม่</option>
-                <option v-for="s in ws.dashboard.value.songs" :key="s.id" :value="s.id">
-                  {{ s.title }}
-                  {{ s.published ? (s.has_unpublished_changes ? '(มีร่างใหม่)' : '(เผยแพร่แล้ว)') : '(ร่าง)' }}
-                </option>
-              </select>
-            </label>
-            <div v-if="songId" class="sb-order-btns">
-              <StageButton variant="outline" size="sm" @click="ws.runAction(() => handleMoveSong(-1))">
-                ↑ เลื่อนขึ้น
-              </StageButton>
-              <StageButton variant="outline" size="sm" @click="ws.runAction(() => handleMoveSong(1))">
-                ↓ เลื่อนลง
-              </StageButton>
-            </div>
+        <div class="sb-summary-bar">
+          <div class="sb-stats">
+            <span>ทั้งหมด <strong>{{ summaryStats.total }}</strong> เพลง</span>
+            <span>เผยแพร่แล้ว <strong>{{ summaryStats.published }}</strong> เพลง</span>
+            <span v-if="summaryStats.unpublishedChanges > 0" class="sb-pill sb-pill--warn">
+              มีร่างใหม่ {{ summaryStats.unpublishedChanges }} เพลง
+            </span>
           </div>
-
-          <div class="sb-actions">
-            <StageButton variant="ghost" size="sm" :disabled="!history.length" @click="undo">
-              ↩ ย้อนกลับ
+          <div class="sb-top-actions">
+            <StageButton variant="outline" size="sm" @click="openTrashDrawer">
+              <i class="bi bi-trash" aria-hidden="true" /> ถังขยะ
             </StageButton>
-            <StageButton variant="ghost" size="sm" :disabled="!redoStack.length" @click="redo">
-              ↪ ทำซ้ำ
-            </StageButton>
-            <StageButton variant="outline" :disabled="ws.busy.value" @click="ws.runAction(handleSave)">
-              บันทึกและตรวจร่าง
-            </StageButton>
-            <StageButton :disabled="ws.busy.value" @click="ws.runAction(handlePublish)">
-              บันทึกและเผยแพร่
+            <StageButton
+              size="sm"
+              :disabled="!ws.canEditRehearsal.value"
+              @click="openLegacyDrawer(0)"
+            >
+              + สร้างเพลงใหม่ (Legacy)
             </StageButton>
           </div>
-        </div>
-
-        <div v-if="activeSongMeta" class="sb-meta-strip">
-          <span
-            class="sb-badge"
-            :class="activeSongMeta.published ? 'sb-badge--pub' : 'sb-badge--draft'"
-          >
-            {{ activeSongMeta.published ? 'เผยแพร่แล้ว' : 'ยังไม่เผยแพร่' }}
-          </span>
-          <span v-if="activeSongMeta.has_unpublished_changes" class="sb-badge sb-badge--warn">
-            มีฉบับร่างใหม่กว่าที่เด็กเห็น
-          </span>
-          <label v-if="activeSongMeta.published" class="sb-overview-toggle">
-            <input
-              type="checkbox"
-              :checked="activeSongMeta.overview_enabled"
-              :disabled="ws.busy.value"
-              @change="ws.runAction(handleToggleOverview)"
-            />
-            เด็กดูภาพรวมทั้งแสตนของเพลงนี้ได้
-          </label>
-        </div>
-
-        <div v-if="issues.length" class="sb-issues">
-          <strong>ต้องแก้ก่อนเผยแพร่ ({{ issues.length }} จุด)</strong>
-          <ul>
-            <li v-for="(iss, idx) in issues.slice(0, 12)" :key="idx">
-              <button type="button" class="sb-issue-link" @click="jumpToIssue(iss)">
-                {{ iss }}
-              </button>
-            </li>
-          </ul>
         </div>
       </StagePanel>
 
-      <!-- Split-View Editor -->
+      <!-- Delete Confirmation Banner -->
+      <div v-if="pendingDeleteSong" class="sb-confirm-bar">
+        <span>
+          ยืนยันย้ายเพลง <strong>{{ pendingDeleteSong.title }}</strong> ลงถังขยะ?
+          <template v-if="pendingDeleteSong.published">
+            (ฉบับเผยแพร่จะถูกล้างทันที และต้องเผยแพร่ใหม่หลังกู้คืน)
+          </template>
+        </span>
+        <div class="sb-btn-group">
+          <StageButton variant="outline" size="sm" @click="pendingDeleteSong = null">
+            ยกเลิก
+          </StageButton>
+          <StageButton size="sm" :disabled="ws.busy.value" @click="ws.runAction(confirmDeleteSong)">
+            ยืนยันลบลงถังขยะ
+          </StageButton>
+        </div>
+      </div>
+
+      <!-- Main 2-Column Split: Setlist | Metadata + Tempo + Lyrics -->
       <div class="sb-split">
-        <!-- Left: Lyrics + Cue List + Cue Meta -->
-        <div class="sb-col">
-          <StagePanel title="ข้อมูลใบเพลงและเนื้อร้อง">
-            <div class="sb-row">
-              <label class="sb-field sb-grow">
-                <span>ชื่อเพลง</span>
-                <input v-model="sheet.title" type="text" placeholder="เช่น ขึ้นมือ G" />
-              </label>
-              <label class="sb-field sb-short">
-                <span>BPM</span>
-                <input v-model.number="sheet.bpm" type="number" min="40" max="240" />
-              </label>
-              <label class="sb-field sb-short">
-                <span>จังหวะ</span>
-                <input v-model="sheet.meter" type="text" placeholder="4/4" />
-              </label>
-            </div>
-            <label class="sb-field" style="margin-top: 8px">
-              <span>เนื้อเพลง / กลอนแปด (หนึ่งวรรคต่อหนึ่งบรรทัด)</span>
-              <textarea
-                rows="5"
-                :value="sheet.lyrics.join('\n')"
-                placeholder="พิมพ์กลอนแปดหรือเนื้อเพลง..."
-                @input="sheet.lyrics = ($event.target as HTMLTextAreaElement).value.split('\n')"
-              />
-            </label>
-          </StagePanel>
-
-          <StagePanel title="ลำดับคิวในเพลง">
-            <template #actions>
-              <StageButton size="sm" @click="addCue(null)">เพิ่มคิว</StageButton>
-            </template>
-
-            <div v-if="sheet.cues.length" class="sb-cuelist">
-              <button
-                v-for="(c, i) in sheet.cues"
-                :key="i"
-                type="button"
-                class="sb-cueitem"
-                :class="{
-                  'sb-cueitem--active': i === cueIndex,
-                  'sb-cueitem--unconfirmed': c.movement_confirmed === false,
-                }"
-                @click="cueIndex = i"
-              >
-                <span class="sb-cueno">{{ i + 1 }}</span>
-                <span class="sb-cuekind">{{ c.kind }}</span>
-                <span class="sb-cuesig">{{ c.signal || '(ยังไม่ตั้งสัญญาณ)' }}</span>
-                <span class="sb-cuebeats">{{ c.beats }} บีต</span>
-              </button>
-            </div>
-            <p v-else class="sb-empty">ยังไม่มีคิว กด "เพิ่มคิว" เพื่อเริ่มออกแบบ</p>
-
-            <div v-if="cue" class="sb-cueform">
-              <div class="sb-row">
-                <label class="sb-field">
-                  <span>ชนิดคิว</span>
-                  <select v-model="cue.kind">
-                    <option v-for="v in ['คำร้อง', 'นับ', 'กลอง', 'กลองเปลี่ยนเพลง']" :key="v">
-                      {{ v }}
-                    </option>
-                  </select>
-                </label>
-                <label class="sb-field sb-grow">
-                  <span>สัญญาณเริ่ม</span>
-                  <input v-model="cue.signal" type="text" placeholder="เช่น 12345678 ฝั่งซ้าย" />
-                </label>
-                <label class="sb-field sb-short">
-                  <span>จำนวนจังหวะ</span>
-                  <input v-model.number="cue.beats" type="number" min="1" max="128" />
-                </label>
-              </div>
-              <div class="sb-row">
-                <label class="sb-field sb-grow">
-                  <span>ผูกวรรคเนื้อร้อง</span>
-                  <select v-model="cue.line">
-                    <option :value="null">กลองหรือนับ (ไม่มีวรรค)</option>
-                    <option v-for="(line, i) in sheet.lyrics" :key="i" :value="i + 1">
-                      วรรค {{ i + 1 }}: {{ line }}
-                    </option>
-                  </select>
-                </label>
-                <label class="sb-field">
-                  <span>คำที่ให้สัญญาณ</span>
-                  <input v-model="cue.highlight" type="text" placeholder="คำที่ไฮไลต์" />
-                </label>
-              </div>
-              <div class="sb-cue-tools">
-                <label class="sb-check">
-                  <input v-model="cue.movement_confirmed" type="checkbox" />
-                  ตรวจท่าคิวนี้แล้ว
-                </label>
-                <div class="sb-mini-btns">
-                  <StageButton variant="outline" size="sm" @click="moveCue(-1)">↑</StageButton>
-                  <StageButton variant="outline" size="sm" @click="moveCue(1)">↓</StageButton>
-                  <StageButton variant="outline" size="sm" @click="duplicateCue">คัดลอกคิว</StageButton>
-                  <StageButton variant="ghost" size="sm" @click="removeCue">ลบคิว</StageButton>
+        <!-- Left: Clean Setlist -->
+        <StagePanel title="ลำดับเพลง (Setlist)" meta="ลากวางหรือใช้ปุ่ม ↑/↓ เพื่อจัดลำดับการแสดง">
+          <div v-if="songsList.length" class="sb-setlist">
+            <div
+              v-for="(s, idx) in songsList"
+              :key="s.id"
+              class="sb-song-row"
+              :class="{ 'sb-song-row--active': s.id === selectedSongId }"
+              :draggable="ws.canEditRehearsal.value"
+              @dragstart="draggingSongId = s.id"
+              @dragover.prevent
+              @drop.prevent="ws.runAction(() => handleDropSong(s.id))"
+              @click="selectSong(s.id)"
+            >
+              <div class="sb-song-main">
+                <div class="sb-song-head">
+                  <span class="sb-code">{{ s.show_code || (s.order_index ?? idx) + 1 }}</span>
+                  <strong class="sb-song-title">{{ s.title }}</strong>
+                </div>
+                <div class="sb-song-meta">
+                  <span>{{ kindLabels[s.kind ?? 'grid_timeline'] }}</span>
+                  <span class="sb-mono">{{ s.bpm ?? 120 }} BPM · {{ s.meter ?? '4/4' }}</span>
+                  <span v-if="(s.count_in_beats ?? 0) > 0" class="sb-mono">
+                    นับเข้า {{ s.count_in_beats }}
+                  </span>
+                  <span
+                    class="sb-pill"
+                    :class="
+                      s.published
+                        ? s.has_unpublished_changes
+                          ? 'sb-pill--warn'
+                          : 'sb-pill--pub'
+                        : 'sb-pill--draft'
+                    "
+                  >
+                    {{
+                      s.published
+                        ? s.has_unpublished_changes
+                          ? 'มีร่างใหม่'
+                          : 'เผยแพร่แล้ว'
+                        : 'ร่าง'
+                    }}
+                  </span>
+                  <span class="sb-pill sb-pill--mode">
+                    {{ s.is_timeline_persisted ? 'Studio v1' : 'Legacy' }}
+                  </span>
                 </div>
               </div>
-            </div>
-          </StagePanel>
-        </div>
 
-        <!-- Right: Seat Grid + Move & Target Controls -->
-        <div class="sb-col">
-          <StagePanel title="ผังแสตนของคิวที่เลือก">
-            <template #actions>
-              <div class="sb-layer-switch">
+              <div class="sb-song-controls" @click.stop>
                 <button
                   type="button"
-                  class="st-btn st-btn--sm"
-                  :class="colorLayer === 'resolved' ? 'st-btn--solid' : 'st-btn--outline'"
-                  @click="colorLayer = 'resolved'"
+                  class="st-btn st-btn--ghost st-btn--sm"
+                  :disabled="!ws.canEditRehearsal.value || idx === 0 || ws.busy.value"
+                  aria-label="เลื่อนขึ้น"
+                  @click="ws.runAction(() => reorderByMove(s.id, -1))"
                 >
-                  ภาพจริงจากท่า
+                  ↑
                 </button>
                 <button
                   type="button"
-                  class="st-btn st-btn--sm"
-                  :class="colorLayer === 'target' ? 'st-btn--solid' : 'st-btn--outline'"
-                  @click="colorLayer = 'target'"
+                  class="st-btn st-btn--ghost st-btn--sm"
+                  :disabled="!ws.canEditRehearsal.value || idx === songsList.length - 1 || ws.busy.value"
+                  aria-label="เลื่อนลง"
+                  @click="ws.runAction(() => reorderByMove(s.id, 1))"
                 >
-                  สีเป้าหมาย
+                  ↓
                 </button>
-              </div>
-            </template>
-
-            <RehearsalSeatGrid
-              v-model="selected"
-              v-model:reverse="reverse"
-              :layout="ws.layout.value"
-              :colors="gridColors"
-              :issue-seats="issueSeatsForCue"
-              :zones="ws.dashboard.value.zones ?? []"
-            />
-          </StagePanel>
-
-          <StagePanel
-            v-if="cue"
-            title="สั่งท่า / วาดภาพเป้าหมายให้ที่นั่งที่เลือก"
-            :meta="
-              selected[0]
-                ? `ตัวอย่าง ${label(ws.layout.value, selected[0])}: ${seatMovesText(cue, selected[0])}`
-                : 'เลือกที่นั่งบนผังก่อนใส่ท่าหรือระบายสี'
-            "
-          >
-            <div class="sb-row">
-              <label class="sb-field">
-                <span>มือของเด็ก</span>
-                <select v-model="hand">
-                  <option v-for="h in hands" :key="h" :value="h">มือ{{ h }}</option>
-                </select>
-              </label>
-              <label class="sb-field">
-                <span>อุปกรณ์</span>
-                <select v-model="item">
-                  <option value="">มือเปล่า</option>
-                  <option v-for="n in itemNames" :key="n" :value="n">{{ n }}</option>
-                </select>
-              </label>
-              <label v-if="item" class="sb-field">
-                <span>หน้า / สถานะ</span>
-                <select v-model="state">
-                  <option v-for="s in itemStates" :key="s" :value="s">{{ s }}</option>
-                </select>
-              </label>
-              <label v-else class="sb-field">
-                <span>สีที่เห็น (ถ้ามี)</span>
-                <input v-model="appearance" type="text" placeholder="#000000" />
-              </label>
-              <label class="sb-field sb-grow">
-                <span>คำสั่งท่า (ภาษาที่เรียกตอนซ้อม)</span>
-                <input v-model="action" type="text" placeholder="เช่น ยก, พลิก, ชี้ออกซ้าย, ก้ม" />
-              </label>
-            </div>
-
-            <div class="sb-move-bar">
-              <label class="sb-check">
-                <input v-model="visible" type="checkbox" />
-                แสดงมือหรืออุปกรณ์หลังทำท่า
-              </label>
-              <div class="sb-mini-btns">
-                <StageButton :disabled="!selected.length" @click="ws.runAction(async () => applyMove())">
-                  ใส่ท่าให้ที่เลือก
-                </StageButton>
                 <StageButton
+                  v-if="!s.is_timeline_persisted"
                   variant="outline"
-                  :disabled="!selected.length"
-                  @click="clearMovesOnSelected"
+                  size="sm"
+                  @click="openLegacyDrawer(s.id)"
                 >
-                  ค้างท่าเดิม
+                  แก้คิว (Legacy)
                 </StageButton>
-              </div>
-            </div>
-
-            <hr class="sb-hr" />
-
-            <div class="sb-target-bar">
-              <label class="sb-inline">
-                <span>สีเป้าหมาย</span>
-                <input v-model="targetColor" type="color" class="sb-color" />
-              </label>
-              <StageButton variant="outline" size="sm" :disabled="!selected.length" @click="paintTargetColor">
-                วาดสีลงที่เลือก
-              </StageButton>
-              <StageButton variant="ghost" size="sm" :disabled="!selected.length" @click="clearTargetColor">
-                ล้างสีเป้าหมาย
-              </StageButton>
-              <StageButton variant="outline" size="sm" @click="matchTargets">
-                จับคู่สีกับอุปกรณ์
-              </StageButton>
-            </div>
-
-            <div v-if="ambiguousSeats.length" class="sb-ambiguous">
-              <strong>เลือกวิธีขึ้นสีสำหรับที่นั่งที่ทำได้หลายแบบ:</strong>
-              <div v-for="entry in ambiguousSeats.slice(0, 8)" :key="entry.seat" class="sb-amb-row">
-                <span class="sb-amb-seat">{{ label(ws.layout.value, entry.seat) }}</span>
                 <button
-                  v-for="(opt, idx) in entry.options"
-                  :key="idx"
                   type="button"
                   class="st-btn st-btn--outline st-btn--sm"
-                  @click="pickAmbiguousOption(entry.seat, opt)"
+                  disabled
+                  title="พร้อมใช้งานใน Phase 3"
                 >
-                  มือ{{ opt.hand }} · {{ opt.item }} ({{ opt.state }})
+                  เปิดใน Studio
+                </button>
+                <button
+                  v-if="ws.canEditRehearsal.value"
+                  type="button"
+                  class="st-btn st-btn--ghost st-btn--sm"
+                  aria-label="ลบลงถังขยะ"
+                  @click="pendingDeleteSong = s"
+                >
+                  <i class="bi bi-trash" aria-hidden="true" />
                 </button>
               </div>
             </div>
+          </div>
+          <p v-else class="sb-empty">
+            ยังไม่มีเพลงในผังนี้ กด "+ สร้างเพลงใหม่ (Legacy)" เพื่อเริ่มต้น
+          </p>
+        </StagePanel>
+
+        <!-- Right: Song Metadata, Tempo/Metronome & Lyrics -->
+        <div class="sb-detail-col">
+          <StagePanel v-if="detailLoading" title="ข้อมูลเพลง">
+            <p class="sb-empty">กำลังโหลดข้อมูลเพลง…</p>
           </StagePanel>
+
+          <StagePanel v-else-if="detailError" title="ข้อมูลเพลง">
+            <div class="st-error">{{ detailError }}</div>
+          </StagePanel>
+
+          <StagePanel v-else-if="!songDetail || !activeDashSong" title="ข้อมูลเพลง">
+            <p class="sb-empty">เลือกเพลงจากรายการทางซ้ายเพื่อตั้งค่าหัวเพลง จังหวะ และเนื้อร้อง</p>
+          </StagePanel>
+
+          <template v-else>
+            <StagePanel
+              title="ตั้งค่าหัวเพลงและจังหวะ"
+              meta="แก้ไขหัวเพลง, สัดส่วนจังหวะ, นับเข้า และเนื้อร้องผ่าน PATCH /meta"
+            >
+              <template #actions>
+                <div class="sb-btn-group">
+                  <StageButton
+                    v-if="!songDetail.is_timeline_persisted"
+                    variant="outline"
+                    size="sm"
+                    @click="openLegacyDrawer(activeDashSong.id)"
+                  >
+                    แก้คิว (Legacy)
+                  </StageButton>
+                  <StageButton
+                    size="sm"
+                    :disabled="!ws.canEditRehearsal.value || ws.busy.value"
+                    @click="ws.runAction(() => saveMeta(false))"
+                  >
+                    บันทึกข้อมูลเพลง
+                  </StageButton>
+                </div>
+              </template>
+
+              <div class="sb-grid">
+                <label class="sb-field sb-w-sm">
+                  <span>รหัสโชว์ (show_code)</span>
+                  <input
+                    v-model="formShowCode"
+                    type="text"
+                    placeholder="เช่น 01, 14-15"
+                    :disabled="!ws.canEditRehearsal.value"
+                  />
+                </label>
+                <label class="sb-field sb-grow">
+                  <span>ชื่อเพลง</span>
+                  <input
+                    v-model="formTitle"
+                    type="text"
+                    placeholder="ชื่อเพลง"
+                    :disabled="!ws.canEditRehearsal.value"
+                  />
+                </label>
+                <label class="sb-field">
+                  <span>ประเภทเพลง</span>
+                  <select v-model="formKind" :disabled="!ws.canEditRehearsal.value">
+                    <option value="grid_timeline">ไทม์ไลน์สี/คิว</option>
+                    <option value="choreography">ท่าเต้น</option>
+                    <option value="transition">ช่วงเปลี่ยนเพลง</option>
+                  </select>
+                </label>
+              </div>
+
+              <div class="sb-grid" style="margin-top: 8px">
+                <label class="sb-field sb-grow">
+                  <span>คำอธิบายสั้น (subtitle)</span>
+                  <input
+                    v-model="formSubtitle"
+                    type="text"
+                    placeholder="เช่น ท่อนเปิดงาน / จบช่วงพัก"
+                    :disabled="!ws.canEditRehearsal.value"
+                  />
+                </label>
+                <label class="sb-field sb-w-sm">
+                  <span>บีตเริ่มต้น/คิว</span>
+                  <input
+                    v-model.number="formDefaultBeats"
+                    type="number"
+                    min="1"
+                    max="128"
+                    :disabled="!ws.canEditRehearsal.value"
+                  />
+                </label>
+              </div>
+
+              <label class="sb-field" style="margin-top: 8px">
+                <span>โน้ตสำหรับทีมซ้อม (notes)</span>
+                <textarea
+                  v-model="formNotes"
+                  rows="2"
+                  placeholder="บันทึกข้อควรระวังหรือสัญญาณกลอง..."
+                  :disabled="!ws.canEditRehearsal.value"
+                />
+              </label>
+
+              <!-- Tempo, Meter, Count-in, Tap Tempo & Metronome -->
+              <div class="sb-tempo-box">
+                <div class="sb-grid">
+                  <label class="sb-field sb-w-sm">
+                    <span>BPM (40–240)</span>
+                    <input
+                      v-model.number="formBpm"
+                      type="number"
+                      min="40"
+                      max="240"
+                      :disabled="!ws.canEditRehearsal.value"
+                    />
+                  </label>
+                  <label class="sb-field sb-w-sm">
+                    <span>สัดส่วนจังหวะ</span>
+                    <select v-model="formMeter" :disabled="!ws.canEditRehearsal.value">
+                      <option v-for="m in meterOptions" :key="m" :value="m">{{ m }}</option>
+                    </select>
+                  </label>
+                  <label class="sb-field sb-w-sm">
+                    <span>นับเข้า (count_in_beats)</span>
+                    <input
+                      v-model.number="formCountInBeats"
+                      type="number"
+                      min="0"
+                      max="64"
+                      :disabled="!ws.canEditRehearsal.value"
+                    />
+                  </label>
+                </div>
+
+                <p class="sb-meter-hint">
+                  {{ meterDescription }} · จังหวะนับเข้าก่อนบีต 0 ไม่เลื่อนเวลาคลิปบนไทม์ไลน์
+                </p>
+
+                <div class="sb-tempo-tools">
+                  <StageButton
+                    variant="outline"
+                    size="sm"
+                    :disabled="!ws.canEditRehearsal.value"
+                    @click="handleTapTempo"
+                  >
+                    เคาะจังหวะ (Tap Tempo)
+                    <template v-if="tapCount > 0"> · {{ tapCount }} ครั้ง</template>
+                  </StageButton>
+                  <StageButton v-if="tapCount > 0" variant="ghost" size="sm" @click="resetTapTempo">
+                    ล้างการเคาะ
+                  </StageButton>
+                  <StageButton variant="outline" size="sm" @click="toggleMetronome">
+                    {{ metroPlaying ? '⏹ หยุดเมโทรนอม' : '🎵 ทดลองฟังเมโทรนอม' }}
+                  </StageButton>
+                  <span v-if="metroBeatLabel" class="sb-mono sb-beat-pill">{{ metroBeatLabel }}</span>
+                  <StageButton
+                    v-if="metroPlaying && metroAudioState === 'suspended'"
+                    variant="outline"
+                    size="sm"
+                    @click="unlockMetronomeAudio"
+                  >
+                    🔇 แตะเพื่อเปิดเสียงเคาะจังหวะ
+                  </StageButton>
+                </div>
+              </div>
+            </StagePanel>
+
+            <!-- Lyrics Editor with lyric_line_map -->
+            <StagePanel
+              title="บรรณาธิการเนื้อร้อง"
+              meta="สลับ แก้ไข หรือเพิ่มบรรทัดพร้อมอัปเดตตัวชี้คิวอัตโนมัติ"
+            >
+              <template #actions>
+                <div class="sb-btn-group">
+                  <StageButton
+                    v-if="originalLyrics.length === 0"
+                    variant="ghost"
+                    size="sm"
+                    :disabled="!ws.canEditRehearsal.value"
+                    @click="bulkPasteMode = !bulkPasteMode"
+                  >
+                    {{ bulkPasteMode ? 'กลับมุมมองแถว' : 'วางข้อความหลายบรรทัด' }}
+                  </StageButton>
+                  <StageButton
+                    variant="outline"
+                    size="sm"
+                    :disabled="!ws.canEditRehearsal.value"
+                    @click="addLyricRow"
+                  >
+                    + เพิ่มบรรทัด
+                  </StageButton>
+                </div>
+              </template>
+
+              <div v-if="orphanConfirmMsg" class="sb-confirm-bar">
+                <div class="st-stack">
+                  <span>{{ orphanConfirmMsg }}</span>
+                  <template v-if="lyricRows.length">
+                    <label v-for="line in removedLyricLines" :key="line" class="sb-field">
+                      <span>บรรทัดเดิม {{ line }}: {{ originalLyrics[line - 1] }}</span>
+                      <select
+                        v-model.number="orphanRemaps[line]"
+                        :aria-label="`บรรทัดปลายทางสำหรับบรรทัดเดิม ${line}`"
+                        :disabled="!ws.canEditRehearsal.value || ws.busy.value"
+                      >
+                        <option :value="undefined">เลือกบรรทัดปลายทาง</option>
+                        <option v-for="(row, index) in lyricRows" :key="row.uid" :value="index + 1">
+                          {{ index + 1 }}. {{ row.text }}
+                        </option>
+                      </select>
+                    </label>
+                  </template>
+                </div>
+                <div class="sb-btn-group">
+                  <StageButton variant="outline" size="sm" @click="clearOrphanConfirmation">
+                    ยกเลิก
+                  </StageButton>
+                  <StageButton
+                    v-if="hasOrphanRemaps"
+                    size="sm"
+                    :disabled="!ws.canEditRehearsal.value || ws.busy.value"
+                    @click="ws.runAction(() => saveMeta())"
+                  >
+                    บันทึกและย้ายการอ้างอิง
+                  </StageButton>
+                  <StageButton
+                    size="sm"
+                    :disabled="!ws.canEditRehearsal.value || ws.busy.value"
+                    @click="ws.runAction(() => saveMeta(true))"
+                  >
+                    {{ hasOrphanRemaps ? 'บันทึกและล้างการอ้างอิงที่ไม่ได้ย้าย' : 'ยืนยันบันทึกและล้างการอ้างอิงบรรทัดที่ลบ' }}
+                  </StageButton>
+                </div>
+              </div>
+
+              <div v-if="bulkPasteMode" class="sb-bulk">
+                <textarea
+                  v-model="bulkPasteText"
+                  rows="5"
+                  placeholder="วางเนื้อเพลง 1 วรรคต่อ 1 บรรทัด"
+                />
+                <StageButton size="sm" @click="applyBulkPaste">นำเข้าเป็นรายการแถว</StageButton>
+              </div>
+
+              <div v-else-if="lyricRows.length" class="sb-lyrics-list">
+                <div v-for="(row, idx) in lyricRows" :key="row.uid" class="sb-lyric-row">
+                  <span class="sb-mono sb-lyric-no">{{ idx + 1 }}</span>
+                  <input
+                    v-model="row.text"
+                    type="text"
+                    class="sb-lyric-input"
+                    :disabled="!ws.canEditRehearsal.value"
+                  />
+                  <button
+                    type="button"
+                    class="st-btn st-btn--ghost st-btn--sm"
+                    :disabled="!ws.canEditRehearsal.value || idx === 0"
+                    :aria-label="`เลื่อนบรรทัด ${idx + 1} ขึ้น`"
+                    @click="moveLyricRow(idx, -1)"
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    class="st-btn st-btn--ghost st-btn--sm"
+                    :disabled="!ws.canEditRehearsal.value || idx === lyricRows.length - 1"
+                    :aria-label="`เลื่อนบรรทัด ${idx + 1} ลง`"
+                    @click="moveLyricRow(idx, 1)"
+                  >
+                    ↓
+                  </button>
+                  <button
+                    type="button"
+                    class="st-btn st-btn--ghost st-btn--sm"
+                    :disabled="!ws.canEditRehearsal.value"
+                    :aria-label="`ลบบรรทัด ${idx + 1}`"
+                    @click="removeLyricRow(idx)"
+                  >
+                    ×
+                  </button>
+                </div>
+              </div>
+              <p v-else class="sb-empty">ยังไม่มีเนื้อร้อง กด "+ เพิ่มบรรทัด" เพื่อเพิ่ม</p>
+            </StagePanel>
+
+            <!-- Publish & Overview Control -->
+            <StagePanel title="การเผยแพร่และการดูภาพรวม">
+              <div class="sb-pub-bar">
+                <div class="sb-pub-status">
+                  <span
+                    class="sb-pill"
+                    :class="activeDashSong.published ? 'sb-pill--pub' : 'sb-pill--draft'"
+                  >
+                    {{ activeDashSong.published ? 'เผยแพร่แล้ว' : 'ยังไม่เผยแพร่' }}
+                  </span>
+                  <span v-if="activeDashSong.has_unpublished_changes" class="sb-pill sb-pill--warn">
+                    มีฉบับร่างใหม่กว่าที่เด็กเห็น
+                  </span>
+                </div>
+                <StageButton
+                  :disabled="!ws.canEditRehearsal.value || ws.busy.value"
+                  @click="ws.runAction(handlePublishActive)"
+                >
+                  เผยแพร่เพลงนี้
+                </StageButton>
+              </div>
+
+              <label v-if="activeDashSong.published" class="sb-overview-toggle">
+                <input
+                  type="checkbox"
+                  :checked="activeDashSong.overview_enabled"
+                  :disabled="!ws.canEditRehearsal.value || ws.busy.value"
+                  @change="ws.runAction(handleToggleOverview)"
+                />
+                เด็กดูภาพรวมทั้งแสตนของเพลงนี้ได้
+              </label>
+
+              <div v-if="publishWarnings.length" class="sb-warnings">
+                <strong>คำเตือนหลังเผยแพร่ (ไม่บล็อกการเผยแพร่):</strong>
+                <ul>
+                  <li v-for="(w, i) in publishWarnings" :key="i">{{ w.message }}</li>
+                </ul>
+              </div>
+            </StagePanel>
+          </template>
+        </div>
+      </div>
+
+      <!-- Legacy Cue Sheet Drawer (Continuity Bridge) -->
+      <LegacyCueSheetDrawer
+        :open="drawerOpen"
+        :layout="ws.layout.value"
+        :dashboard="ws.dashboard.value"
+        :song-id="drawerSongId"
+        :can-edit="ws.canEditRehearsal.value"
+        @close="drawerOpen = false"
+        @saved="handleDrawerSaved"
+        @published="handleDrawerPublished"
+      />
+
+      <!-- Trash Drawer -->
+      <div v-if="trashOpen" class="sb-modal-bg" role="dialog" aria-modal="true" aria-label="ถังขยะเพลง">
+        <div class="sb-modal">
+          <header class="sb-modal-head">
+            <h3>ถังขยะเพลง (กู้คืนฉบับร่าง)</h3>
+            <button
+              type="button"
+              class="st-btn st-btn--ghost st-btn--sm"
+              aria-label="ปิดถังขยะ"
+              @click="trashOpen = false"
+            >
+              ×
+            </button>
+          </header>
+          <div class="sb-modal-body">
+            <p v-if="trashLoading" class="sb-empty">กำลังโหลดรายการถังขยะ…</p>
+            <div v-else-if="trashError" class="st-error">{{ trashError }}</div>
+            <div v-else-if="trashedSongs.length" class="sb-trash-list">
+              <div v-for="item in trashedSongs" :key="item.id" class="sb-trash-row">
+                <div>
+                  <span v-if="item.show_code" class="sb-code">{{ item.show_code }}</span>
+                  <strong>{{ item.title }}</strong>
+                  <div class="sb-trash-date">ลบเมื่อ {{ item.deleted_at }}</div>
+                </div>
+                <StageButton
+                  size="sm"
+                  variant="outline"
+                  :disabled="!ws.canEditRehearsal.value || ws.busy.value"
+                  @click="ws.runAction(() => handleRestoreSong(item))"
+                >
+                  กู้คืน
+                </StageButton>
+              </div>
+            </div>
+            <p v-else class="sb-empty">ถังขยะว่างเปล่า</p>
+          </div>
         </div>
       </div>
     </template>
@@ -691,90 +1033,39 @@ function seatMovesText(c: Cue, k: string): string {
   display: grid;
   gap: 14px;
 }
-.sb-topbar {
+.sb-summary-bar,
+.sb-pub-bar {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 10px;
 }
-.sb-song-pick,
-.sb-actions,
-.sb-order-btns,
-.sb-mini-btns,
-.sb-layer-switch {
+.sb-stats,
+.sb-top-actions,
+.sb-btn-group,
+.sb-pub-status {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-}
-.sb-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  gap: 8px;
   font-size: 13px;
-  font-weight: 600;
 }
-.sb-inline select {
-  padding: 6px 10px;
-  min-width: 200px;
-}
-.sb-meta-strip {
+.sb-confirm-bar {
   display: flex;
   flex-wrap: wrap;
+  justify-content: space-between;
   align-items: center;
   gap: 10px;
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--st-line);
-  font-size: 12px;
-}
-.sb-badge {
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-weight: 600;
-}
-.sb-badge--pub {
-  background: #dcfce7;
-  color: #166534;
-}
-.sb-badge--draft {
-  background: var(--st-panel-2);
-  color: var(--st-text-2);
-}
-.sb-badge--warn {
+  padding: 10px 12px;
+  border-radius: 8px;
   background: #fef3c7;
   color: #92400e;
-}
-.sb-overview-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-weight: 500;
-  cursor: pointer;
-}
-.sb-issues {
-  margin-top: 10px;
-  padding: 10px;
-  border-radius: var(--st-r-ctl);
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  font-size: 12px;
-  color: #991b1b;
-}
-.sb-issues ul {
-  margin: 6px 0 0;
-  padding-left: 18px;
-}
-.sb-issue-link {
-  text-decoration: underline;
-  text-align: left;
-  font-size: 12px;
-  color: #991b1b;
+  font-size: 13px;
 }
 .sb-split {
   display: grid;
-  grid-template-columns: minmax(320px, 1fr) minmax(380px, 1.35fr);
+  grid-template-columns: minmax(320px, 1fr) minmax(360px, 1.3fr);
   gap: 14px;
   align-items: start;
 }
@@ -783,11 +1074,90 @@ function seatMovesText(c: Cue, k: string): string {
     grid-template-columns: 1fr;
   }
 }
-.sb-col {
+.sb-detail-col {
   display: grid;
   gap: 14px;
 }
-.sb-row {
+.sb-setlist {
+  display: grid;
+  gap: 8px;
+}
+.sb-song-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--st-line);
+  border-radius: 8px;
+  background: var(--st-panel);
+  cursor: pointer;
+}
+.sb-song-row--active {
+  border-color: var(--st-accent);
+  background: #fef2f2;
+}
+.sb-song-main {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.sb-song-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sb-song-title {
+  font-size: 14px;
+}
+.sb-code {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--st-panel-2);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 700;
+}
+.sb-song-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--st-text-2);
+}
+.sb-song-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.sb-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.sb-pill--pub {
+  background: #dcfce7;
+  color: #166534;
+}
+.sb-pill--draft {
+  background: var(--st-panel-2);
+  color: var(--st-text-2);
+}
+.sb-pill--warn {
+  background: #fef3c7;
+  color: #92400e;
+}
+.sb-pill--mode {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+.sb-grid {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
@@ -807,111 +1177,141 @@ function seatMovesText(c: Cue, k: string): string {
 .sb-grow {
   flex: 1 1 180px;
 }
-.sb-short {
-  width: 86px;
+.sb-w-sm {
+  width: 130px;
 }
-.sb-cuelist {
+.sb-tempo-box {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--st-line);
   display: grid;
-  gap: 4px;
-  max-height: 220px;
-  overflow-y: auto;
-  margin-bottom: 12px;
-}
-.sb-cueitem {
-  display: grid;
-  grid-template-columns: 28px auto 1fr auto;
-  align-items: center;
   gap: 8px;
-  padding: 6px 8px;
-  border: 1px solid var(--st-line);
-  border-radius: var(--st-r-ctl);
-  background: var(--st-panel);
-  text-align: left;
+}
+.sb-meter-hint {
+  margin: 0;
   font-size: 12px;
-}
-.sb-cueitem--active {
-  border-color: var(--st-accent);
-  background: #fef2f2;
-}
-.sb-cueitem--unconfirmed {
-  border-left: 3px solid var(--st-warn);
-}
-.sb-cueno {
-  font-family: 'JetBrains Mono', monospace;
-  font-weight: 700;
   color: var(--st-text-2);
 }
-.sb-cuekind {
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: var(--st-panel-2);
-  font-size: 11px;
-}
-.sb-cuesig {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
-}
-.sb-cuebeats {
-  font-family: 'JetBrains Mono', monospace;
-  color: var(--st-text-3);
-}
-.sb-cueform {
-  display: grid;
-  gap: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--st-line);
-}
-.sb-cue-tools,
-.sb-move-bar,
-.sb-target-bar {
+.sb-tempo-tools {
   display: flex;
   flex-wrap: wrap;
-  justify-content: space-between;
   align-items: center;
   gap: 8px;
-  margin-top: 8px;
 }
-.sb-check {
+.sb-mono {
+  font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
+}
+.sb-beat-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--st-panel-2);
+  font-size: 12px;
+  font-weight: 700;
+}
+.sb-lyrics-list {
+  display: grid;
+  gap: 6px;
+}
+.sb-lyric-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sb-lyric-no {
+  width: 24px;
+  text-align: right;
+  font-size: 12px;
+  color: var(--st-text-2);
+}
+.sb-lyric-input {
+  flex: 1;
+  padding: 6px 8px;
+  font-size: 13px;
+}
+.sb-bulk {
+  display: grid;
+  gap: 8px;
+}
+.sb-bulk textarea {
+  padding: 8px;
+  font-size: 13px;
+}
+.sb-overview-toggle {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
-}
-.sb-hr {
-  border: 0;
-  border-top: 1px solid var(--st-line);
-  margin: 12px 0;
-}
-.sb-color {
-  width: 34px;
-  height: 30px;
-  padding: 2px;
-}
-.sb-ambiguous {
   margin-top: 10px;
-  padding: 10px;
-  border-radius: var(--st-r-ctl);
-  background: #fffbeb;
-  border: 1px solid #fde68a;
-  display: grid;
-  gap: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.sb-warnings {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fef3c7;
+  color: #92400e;
   font-size: 12px;
 }
-.sb-amb-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-.sb-amb-seat {
-  font-family: 'JetBrains Mono', monospace;
-  font-weight: 700;
-  min-width: 36px;
+.sb-warnings ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
 }
 .sb-empty {
+  margin: 4px 0;
   font-size: 12px;
   color: var(--st-text-3);
+}
+.sb-modal-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  background: rgba(15, 23, 42, 0.5);
+  display: flex;
+  justify-content: flex-end;
+}
+.sb-modal {
+  width: min(460px, 100vw);
+  height: 100%;
+  background: var(--st-bg);
+  display: flex;
+  flex-direction: column;
+  box-shadow: -6px 0 24px rgba(0, 0, 0, 0.25);
+}
+.sb-modal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  background: var(--st-panel);
+  border-bottom: 1px solid var(--st-line);
+}
+.sb-modal-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.sb-modal-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px 16px;
+}
+.sb-trash-list {
+  display: grid;
+  gap: 8px;
+}
+.sb-trash-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--st-line);
+  border-radius: 8px;
+  background: var(--st-panel);
+}
+.sb-trash-date {
+  font-size: 11px;
+  color: var(--st-text-3);
+  margin-top: 2px;
 }
 </style>
