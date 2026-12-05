@@ -1,0 +1,4420 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "01_legacy_hydration_roundtrip",
+      "description": "030 hydration preserves repeated moves, action-only edges, movement_confirmed=False, and distinct signals on identical targets",
+      "kind": "hydrate_and_compile",
+      "song_id": 7,
+      "bpm": 120,
+      "meter": "4/4",
+      "count_in_beats": 0,
+      "lyrics": [
+        "บรรทัดหนึ่ง"
+      ],
+      "layout": {
+        "rows": 1,
+        "cols": 2,
+        "row_direction": "bottom_to_top",
+        "col_direction": "left_to_right",
+        "blocked_seats": []
+      },
+      "zones_by_id": {},
+      "kit": {
+        "items": {
+          "เพลท": {
+            "kind": "สองหน้า",
+            "states": {
+              "หน้า": "#00ff00",
+              "หลัง": "#ffffff"
+            }
+          },
+          "ป้าย": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "หน้า": "#ff0000"
+            }
+          },
+          "พู่": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "ถือ": "#ffff00"
+            }
+          }
+        },
+        "seats": {
+          "0,0": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,1": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,2": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ],
+          "0,3": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ]
+        }
+      },
+      "sheet": {
+        "title": "Legacy Song",
+        "bpm": 120,
+        "meter": "4/4",
+        "lyrics": [
+          "บรรทัดหนึ่ง"
+        ],
+        "cues": [
+          {
+            "signal": "คิวแรก",
+            "kind": "คำร้อง",
+            "beats": 4,
+            "line": 1,
+            "highlight": "บรรทัด",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "พลิก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ],
+              "0,1": [
+                {
+                  "action": "ตบมือ",
+                  "hand": "ซ้าย",
+                  "item": "",
+                  "state": "",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {
+              "0,0": "#00ff00"
+            }
+          },
+          {
+            "signal": "คิวสอง",
+            "kind": "นับ",
+            "beats": 4,
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": false,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "พลิก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ],
+              "0,1": [
+                {
+                  "action": "ตบมือ",
+                  "hand": "ซ้าย",
+                  "item": "",
+                  "state": "",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {
+              "0,0": "#00ff00"
+            }
+          }
+        ]
+      },
+      "expected_hydrated_clip_ids": [
+        "legacy-clip-7-0",
+        "legacy-clip-7-1"
+      ],
+      "expected": {
+        "total_beats": 8,
+        "total_ms": 4000,
+        "pre_roll_ms": 0,
+        "cues": [
+          {
+            "start_beat": 0,
+            "duration_beats": 4,
+            "start_ms": 0,
+            "duration_ms": 2000,
+            "signal": "คิวแรก",
+            "kind": "คำร้อง",
+            "line": 1,
+            "highlight": "บรรทัด",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "พลิก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "#00ff00",
+                  "visible": true,
+                  "retrigger": true
+                }
+              ],
+              "0,1": [
+                {
+                  "action": "ตบมือ",
+                  "hand": "ซ้าย",
+                  "item": "",
+                  "state": "",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": true
+                }
+              ]
+            },
+            "targets": {
+              "0,0": "#00ff00"
+            }
+          },
+          {
+            "start_beat": 4,
+            "duration_beats": 4,
+            "start_ms": 2000,
+            "duration_ms": 2000,
+            "signal": "คิวสอง",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": false,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "พลิก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "#00ff00",
+                  "visible": true,
+                  "retrigger": true
+                }
+              ],
+              "0,1": [
+                {
+                  "action": "ตบมือ",
+                  "hand": "ซ้าย",
+                  "item": "",
+                  "state": "",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": true
+                }
+              ]
+            },
+            "targets": {
+              "0,0": "#00ff00"
+            }
+          }
+        ],
+        "frames": [
+          {
+            "0,0": "#00ff00"
+          },
+          {
+            "0,0": "#00ff00"
+          }
+        ],
+        "issues": [
+          {
+            "severity": "error",
+            "code": "MOVEMENT_UNCONFIRMED",
+            "slice_index": 1,
+            "beat": 4,
+            "seat": null,
+            "track_ids": [],
+            "message": "คลิปหลัก 'legacy-clip-7-1' ยังไม่ได้ตรวจท่าจากต้นฉบับ"
+          }
+        ],
+        "truncated_issues_count": 0,
+        "has_errors": true
+      }
+    },
+    {
+      "id": "02_exact_half_ms_timing_ties",
+      "description": "1 beat @ 192 BPM rounds half-up to 313 ms identically in Python and TS",
+      "kind": "compile",
+      "bpm": 192,
+      "meter": "4/4",
+      "count_in_beats": 0,
+      "lyrics": [],
+      "layout": {
+        "rows": 1,
+        "cols": 2,
+        "row_direction": "bottom_to_top",
+        "col_direction": "left_to_right",
+        "blocked_seats": []
+      },
+      "zones_by_id": {},
+      "kit": {
+        "items": {
+          "เพลท": {
+            "kind": "สองหน้า",
+            "states": {
+              "หน้า": "#00ff00",
+              "หลัง": "#ffffff"
+            }
+          },
+          "ป้าย": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "หน้า": "#ff0000"
+            }
+          },
+          "พู่": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "ถือ": "#ffff00"
+            }
+          }
+        },
+        "seats": {
+          "0,0": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,1": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,2": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ],
+          "0,3": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ]
+        }
+      },
+      "doc": {
+        "schema_version": 1,
+        "ticks_per_beat": 1,
+        "main_clips": [
+          {
+            "id": "c1",
+            "duration_beats": 1,
+            "signal": "จังหวะ 1",
+            "moves": {
+              "0,0": [
+                {
+                  "action": "ยก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            }
+          },
+          {
+            "id": "c2",
+            "duration_beats": 3,
+            "signal": "ค้าง"
+          }
+        ]
+      },
+      "expected": {
+        "total_beats": 4,
+        "total_ms": 1250,
+        "pre_roll_ms": 0,
+        "cues": [
+          {
+            "start_beat": 0,
+            "duration_beats": 1,
+            "start_ms": 0,
+            "duration_ms": 313,
+            "signal": "จังหวะ 1",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "ยก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "#00ff00",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {}
+          },
+          {
+            "start_beat": 1,
+            "duration_beats": 3,
+            "start_ms": 313,
+            "duration_ms": 937,
+            "signal": "ค้าง",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {},
+            "targets": {}
+          }
+        ],
+        "frames": [
+          {
+            "0,0": "#00ff00"
+          },
+          {
+            "0,0": "#00ff00"
+          }
+        ],
+        "issues": [],
+        "truncated_issues_count": 0,
+        "has_errors": false
+      }
+    },
+    {
+      "id": "03_split_timing_invariance",
+      "description": "3 beats @ 180 BPM split into 1+1+1 sums to exact 1000 ms with zero drift",
+      "kind": "compile",
+      "bpm": 180,
+      "meter": "3/4",
+      "count_in_beats": 0,
+      "lyrics": [],
+      "layout": {
+        "rows": 1,
+        "cols": 2,
+        "row_direction": "bottom_to_top",
+        "col_direction": "left_to_right",
+        "blocked_seats": []
+      },
+      "zones_by_id": {},
+      "kit": {
+        "items": {
+          "เพลท": {
+            "kind": "สองหน้า",
+            "states": {
+              "หน้า": "#00ff00",
+              "หลัง": "#ffffff"
+            }
+          },
+          "ป้าย": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "หน้า": "#ff0000"
+            }
+          },
+          "พู่": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "ถือ": "#ffff00"
+            }
+          }
+        },
+        "seats": {
+          "0,0": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,1": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,2": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ],
+          "0,3": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ]
+        }
+      },
+      "doc": {
+        "schema_version": 1,
+        "ticks_per_beat": 1,
+        "main_clips": [
+          {
+            "id": "s1",
+            "duration_beats": 1,
+            "signal": "หนึ่ง"
+          },
+          {
+            "id": "s2",
+            "duration_beats": 1,
+            "signal": "สอง"
+          },
+          {
+            "id": "s3",
+            "duration_beats": 1,
+            "signal": "สาม"
+          }
+        ]
+      },
+      "expected": {
+        "total_beats": 3,
+        "total_ms": 1000,
+        "pre_roll_ms": 0,
+        "cues": [
+          {
+            "start_beat": 0,
+            "duration_beats": 1,
+            "start_ms": 0,
+            "duration_ms": 333,
+            "signal": "หนึ่ง",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {},
+            "targets": {}
+          },
+          {
+            "start_beat": 1,
+            "duration_beats": 1,
+            "start_ms": 333,
+            "duration_ms": 334,
+            "signal": "สอง",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {},
+            "targets": {}
+          },
+          {
+            "start_beat": 2,
+            "duration_beats": 1,
+            "start_ms": 667,
+            "duration_ms": 333,
+            "signal": "สาม",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {},
+            "targets": {}
+          }
+        ],
+        "frames": [
+          {},
+          {},
+          {}
+        ],
+        "issues": [],
+        "truncated_issues_count": 0,
+        "has_errors": false
+      }
+    },
+    {
+      "id": "04_split_persistent_clip",
+      "description": "Splitting a BaseStateClip leaves second half with moves={} and zero duplicate commands",
+      "kind": "compile",
+      "bpm": 120,
+      "meter": "4/4",
+      "count_in_beats": 0,
+      "lyrics": [],
+      "layout": {
+        "rows": 1,
+        "cols": 2,
+        "row_direction": "bottom_to_top",
+        "col_direction": "left_to_right",
+        "blocked_seats": []
+      },
+      "zones_by_id": {},
+      "kit": {
+        "items": {
+          "เพลท": {
+            "kind": "สองหน้า",
+            "states": {
+              "หน้า": "#00ff00",
+              "หลัง": "#ffffff"
+            }
+          },
+          "ป้าย": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "หน้า": "#ff0000"
+            }
+          },
+          "พู่": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "ถือ": "#ffff00"
+            }
+          }
+        },
+        "seats": {
+          "0,0": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,1": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,2": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ],
+          "0,3": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ]
+        }
+      },
+      "doc": {
+        "schema_version": 1,
+        "ticks_per_beat": 1,
+        "main_clips": [
+          {
+            "id": "a1",
+            "duration_beats": 4,
+            "signal": "เปิด",
+            "moves": {
+              "0,0": [
+                {
+                  "action": "ยก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {
+              "0,0": "#00ff00"
+            }
+          },
+          {
+            "id": "a2",
+            "duration_beats": 4,
+            "signal": "เปิด",
+            "moves": {},
+            "targets": {
+              "0,0": "#00ff00"
+            }
+          }
+        ]
+      },
+      "expected": {
+        "total_beats": 8,
+        "total_ms": 4000,
+        "pre_roll_ms": 0,
+        "cues": [
+          {
+            "start_beat": 0,
+            "duration_beats": 4,
+            "start_ms": 0,
+            "duration_ms": 2000,
+            "signal": "เปิด",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "ยก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "#00ff00",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {
+              "0,0": "#00ff00"
+            }
+          },
+          {
+            "start_beat": 4,
+            "duration_beats": 4,
+            "start_ms": 2000,
+            "duration_ms": 2000,
+            "signal": "เปิด",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {},
+            "targets": {
+              "0,0": "#00ff00"
+            }
+          }
+        ],
+        "frames": [
+          {
+            "0,0": "#00ff00"
+          },
+          {
+            "0,0": "#00ff00"
+          }
+        ],
+        "issues": [],
+        "truncated_issues_count": 0,
+        "has_errors": false
+      }
+    },
+    {
+      "id": "05_split_retrigger_overlay_continuation",
+      "description": "Continuation half of a split retrigger=True overlay does not double-fire at the split boundary",
+      "kind": "compile",
+      "bpm": 120,
+      "meter": "4/4",
+      "count_in_beats": 0,
+      "lyrics": [],
+      "layout": {
+        "rows": 1,
+        "cols": 2,
+        "row_direction": "bottom_to_top",
+        "col_direction": "left_to_right",
+        "blocked_seats": []
+      },
+      "zones_by_id": {},
+      "kit": {
+        "items": {
+          "เพลท": {
+            "kind": "สองหน้า",
+            "states": {
+              "หน้า": "#00ff00",
+              "หลัง": "#ffffff"
+            }
+          },
+          "ป้าย": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "หน้า": "#ff0000"
+            }
+          },
+          "พู่": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "ถือ": "#ffff00"
+            }
+          }
+        },
+        "seats": {
+          "0,0": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,1": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,2": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ],
+          "0,3": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ]
+        }
+      },
+      "doc": {
+        "schema_version": 1,
+        "ticks_per_beat": 1,
+        "main_clips": [
+          {
+            "id": "b1",
+            "duration_beats": 8,
+            "signal": "หลัก",
+            "moves": {
+              "0,0": [
+                {
+                  "action": "ยก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            }
+          }
+        ],
+        "overlay_tracks": [
+          {
+            "id": "t1",
+            "name": "เสริม",
+            "order_index": 0,
+            "clips": [
+              {
+                "id": "o1",
+                "start_beat": 0,
+                "duration_beats": 2,
+                "target": {
+                  "type": "seats",
+                  "seats": [
+                    "0,0"
+                  ]
+                },
+                "move": {
+                  "action": "โบก",
+                  "hand": "ขวา",
+                  "item": "พู่",
+                  "state": "ถือ",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": true
+                },
+                "is_continuation": false
+              },
+              {
+                "id": "o2",
+                "start_beat": 2,
+                "duration_beats": 2,
+                "target": {
+                  "type": "seats",
+                  "seats": [
+                    "0,0"
+                  ]
+                },
+                "move": {
+                  "action": "โบก",
+                  "hand": "ขวา",
+                  "item": "พู่",
+                  "state": "ถือ",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": true
+                },
+                "is_continuation": true
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "total_beats": 8,
+        "total_ms": 4000,
+        "pre_roll_ms": 0,
+        "cues": [
+          {
+            "start_beat": 0,
+            "duration_beats": 2,
+            "start_ms": 0,
+            "duration_ms": 1000,
+            "signal": "หลัก",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "โบก",
+                  "hand": "ขวา",
+                  "item": "พู่",
+                  "state": "ถือ",
+                  "appearance": "#ffff00",
+                  "visible": true,
+                  "retrigger": true
+                }
+              ]
+            },
+            "targets": {}
+          },
+          {
+            "start_beat": 2,
+            "duration_beats": 2,
+            "start_ms": 1000,
+            "duration_ms": 1000,
+            "signal": "หลัก",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {},
+            "targets": {}
+          },
+          {
+            "start_beat": 4,
+            "duration_beats": 4,
+            "start_ms": 2000,
+            "duration_ms": 2000,
+            "signal": "หลัก",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "กลับท่าหลัก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "#00ff00",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {}
+          }
+        ],
+        "frames": [
+          {
+            "0,0": "#ffff00"
+          },
+          {
+            "0,0": "#ffff00"
+          },
+          {
+            "0,0": "#00ff00"
+          }
+        ],
+        "issues": [],
+        "truncated_issues_count": 0,
+        "has_errors": false
+      }
+    },
+    {
+      "id": "06_temporary_zone_overlay_restoration",
+      "description": "Zone overlay overrides base state temporarily and restores base at end beat",
+      "kind": "compile",
+      "bpm": 120,
+      "meter": "4/4",
+      "count_in_beats": 0,
+      "lyrics": [],
+      "layout": {
+        "rows": 1,
+        "cols": 2,
+        "row_direction": "bottom_to_top",
+        "col_direction": "left_to_right",
+        "blocked_seats": []
+      },
+      "zones_by_id": {
+        "1": [
+          {
+            "row": 0,
+            "col": 0
+          }
+        ]
+      },
+      "kit": {
+        "items": {
+          "เพลท": {
+            "kind": "สองหน้า",
+            "states": {
+              "หน้า": "#00ff00",
+              "หลัง": "#ffffff"
+            }
+          },
+          "ป้าย": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "หน้า": "#ff0000"
+            }
+          },
+          "พู่": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "ถือ": "#ffff00"
+            }
+          }
+        },
+        "seats": {
+          "0,0": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,1": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,2": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ],
+          "0,3": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ]
+        }
+      },
+      "doc": {
+        "schema_version": 1,
+        "ticks_per_beat": 1,
+        "main_clips": [
+          {
+            "id": "b1",
+            "duration_beats": 8,
+            "signal": "พื้นเขียว",
+            "moves": {
+              "0,0": [
+                {
+                  "action": "แสดง",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ],
+              "0,1": [
+                {
+                  "action": "แสดง",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            }
+          }
+        ],
+        "overlay_tracks": [
+          {
+            "id": "t1",
+            "name": "โซนซ้าย",
+            "order_index": 0,
+            "clips": [
+              {
+                "id": "o1",
+                "start_beat": 2,
+                "duration_beats": 4,
+                "target": {
+                  "type": "zone",
+                  "zone_id": 1
+                },
+                "move": {
+                  "action": "พลิกขาว",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หลัง",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "total_beats": 8,
+        "total_ms": 4000,
+        "pre_roll_ms": 0,
+        "cues": [
+          {
+            "start_beat": 0,
+            "duration_beats": 2,
+            "start_ms": 0,
+            "duration_ms": 1000,
+            "signal": "พื้นเขียว",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "แสดง",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "#00ff00",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ],
+              "0,1": [
+                {
+                  "action": "แสดง",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "#00ff00",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {}
+          },
+          {
+            "start_beat": 2,
+            "duration_beats": 4,
+            "start_ms": 1000,
+            "duration_ms": 2000,
+            "signal": "พื้นเขียว",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "พลิกขาว",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หลัง",
+                  "appearance": "#ffffff",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {}
+          },
+          {
+            "start_beat": 6,
+            "duration_beats": 2,
+            "start_ms": 3000,
+            "duration_ms": 1000,
+            "signal": "พื้นเขียว",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "กลับท่าหลัก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "#00ff00",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {}
+          }
+        ],
+        "frames": [
+          {
+            "0,0": "#00ff00",
+            "0,1": "#00ff00"
+          },
+          {
+            "0,0": "#ffffff",
+            "0,1": "#00ff00"
+          },
+          {
+            "0,0": "#00ff00",
+            "0,1": "#00ff00"
+          }
+        ],
+        "issues": [],
+        "truncated_issues_count": 0,
+        "has_errors": false
+      }
+    },
+    {
+      "id": "07_two_hand_interruption_and_restoration",
+      "description": "Single-hand overlay interrupts two-hand base and restores two-hand completely on end",
+      "kind": "compile",
+      "bpm": 120,
+      "meter": "4/4",
+      "count_in_beats": 0,
+      "lyrics": [],
+      "layout": {
+        "rows": 1,
+        "cols": 2,
+        "row_direction": "bottom_to_top",
+        "col_direction": "left_to_right",
+        "blocked_seats": []
+      },
+      "zones_by_id": {},
+      "kit": {
+        "items": {
+          "เพลท": {
+            "kind": "สองหน้า",
+            "states": {
+              "หน้า": "#00ff00",
+              "หลัง": "#ffffff"
+            }
+          },
+          "ป้าย": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "หน้า": "#ff0000"
+            }
+          },
+          "พู่": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "ถือ": "#ffff00"
+            }
+          }
+        },
+        "seats": {
+          "0,0": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,1": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,2": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ],
+          "0,3": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ]
+        }
+      },
+      "doc": {
+        "schema_version": 1,
+        "ticks_per_beat": 1,
+        "main_clips": [
+          {
+            "id": "b1",
+            "duration_beats": 8,
+            "signal": "ชูป้าย",
+            "moves": {
+              "0,0": [
+                {
+                  "action": "ชู",
+                  "hand": "สองมือ",
+                  "item": "ป้าย",
+                  "state": "หน้า",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            }
+          }
+        ],
+        "overlay_tracks": [
+          {
+            "id": "t1",
+            "name": "พู่ขวา",
+            "order_index": 0,
+            "clips": [
+              {
+                "id": "o1",
+                "start_beat": 2,
+                "duration_beats": 2,
+                "target": {
+                  "type": "seats",
+                  "seats": [
+                    "0,0"
+                  ]
+                },
+                "move": {
+                  "action": "โบก",
+                  "hand": "ขวา",
+                  "item": "พู่",
+                  "state": "ถือ",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "total_beats": 8,
+        "total_ms": 4000,
+        "pre_roll_ms": 0,
+        "cues": [
+          {
+            "start_beat": 0,
+            "duration_beats": 2,
+            "start_ms": 0,
+            "duration_ms": 1000,
+            "signal": "ชูป้าย",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "ชู",
+                  "hand": "สองมือ",
+                  "item": "ป้าย",
+                  "state": "หน้า",
+                  "appearance": "#ff0000",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {}
+          },
+          {
+            "start_beat": 2,
+            "duration_beats": 2,
+            "start_ms": 1000,
+            "duration_ms": 1000,
+            "signal": "ชูป้าย",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "โบก",
+                  "hand": "ขวา",
+                  "item": "พู่",
+                  "state": "ถือ",
+                  "appearance": "#ffff00",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {}
+          },
+          {
+            "start_beat": 4,
+            "duration_beats": 4,
+            "start_ms": 2000,
+            "duration_ms": 2000,
+            "signal": "ชูป้าย",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "กลับท่าหลัก",
+                  "hand": "สองมือ",
+                  "item": "ป้าย",
+                  "state": "หน้า",
+                  "appearance": "#ff0000",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {}
+          }
+        ],
+        "frames": [
+          {
+            "0,0": "#ff0000"
+          },
+          {
+            "0,0": "#ffff00"
+          },
+          {
+            "0,0": "#ff0000"
+          }
+        ],
+        "issues": [],
+        "truncated_issues_count": 0,
+        "has_errors": false
+      }
+    },
+    {
+      "id": "08_overlay_to_overlay_and_target_suppression",
+      "description": "Adjacent overlays diff directly without base restore and suppress TARGET_MISMATCH only on covered seats",
+      "kind": "compile",
+      "bpm": 120,
+      "meter": "4/4",
+      "count_in_beats": 0,
+      "lyrics": [],
+      "layout": {
+        "rows": 1,
+        "cols": 2,
+        "row_direction": "bottom_to_top",
+        "col_direction": "left_to_right",
+        "blocked_seats": []
+      },
+      "zones_by_id": {},
+      "kit": {
+        "items": {
+          "เพลท": {
+            "kind": "สองหน้า",
+            "states": {
+              "หน้า": "#00ff00",
+              "หลัง": "#ffffff"
+            }
+          },
+          "ป้าย": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "หน้า": "#ff0000"
+            }
+          },
+          "พู่": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "ถือ": "#ffff00"
+            }
+          }
+        },
+        "seats": {
+          "0,0": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,1": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,2": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ],
+          "0,3": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ]
+        }
+      },
+      "doc": {
+        "schema_version": 1,
+        "ticks_per_beat": 1,
+        "main_clips": [
+          {
+            "id": "b1",
+            "duration_beats": 8,
+            "signal": "พื้นเขียว",
+            "moves": {
+              "0,0": [
+                {
+                  "action": "แสดง",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {
+              "0,0": "#00ff00",
+              "0,1": "#00ff00"
+            }
+          }
+        ],
+        "overlay_tracks": [
+          {
+            "id": "t1",
+            "name": "ต่อเนื่อง",
+            "order_index": 0,
+            "clips": [
+              {
+                "id": "o1",
+                "start_beat": 0,
+                "duration_beats": 2,
+                "target": {
+                  "type": "seats",
+                  "seats": [
+                    "0,0"
+                  ]
+                },
+                "move": {
+                  "action": "พลิกขาว",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หลัง",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                }
+              },
+              {
+                "id": "o2",
+                "start_beat": 2,
+                "duration_beats": 2,
+                "target": {
+                  "type": "seats",
+                  "seats": [
+                    "0,0"
+                  ]
+                },
+                "move": {
+                  "action": "โบกพู่",
+                  "hand": "ขวา",
+                  "item": "พู่",
+                  "state": "ถือ",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "total_beats": 8,
+        "total_ms": 4000,
+        "pre_roll_ms": 0,
+        "cues": [
+          {
+            "start_beat": 0,
+            "duration_beats": 2,
+            "start_ms": 0,
+            "duration_ms": 1000,
+            "signal": "พื้นเขียว",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "พลิกขาว",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หลัง",
+                  "appearance": "#ffffff",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {
+              "0,0": "#00ff00",
+              "0,1": "#00ff00"
+            }
+          },
+          {
+            "start_beat": 2,
+            "duration_beats": 2,
+            "start_ms": 1000,
+            "duration_ms": 1000,
+            "signal": "พื้นเขียว",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "โบกพู่",
+                  "hand": "ขวา",
+                  "item": "พู่",
+                  "state": "ถือ",
+                  "appearance": "#ffff00",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {
+              "0,0": "#00ff00",
+              "0,1": "#00ff00"
+            }
+          },
+          {
+            "start_beat": 4,
+            "duration_beats": 4,
+            "start_ms": 2000,
+            "duration_ms": 2000,
+            "signal": "พื้นเขียว",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "กลับท่าหลัก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "#00ff00",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {
+              "0,0": "#00ff00",
+              "0,1": "#00ff00"
+            }
+          }
+        ],
+        "frames": [
+          {
+            "0,0": "#ffffff"
+          },
+          {
+            "0,0": "#ffff00"
+          },
+          {
+            "0,0": "#00ff00"
+          }
+        ],
+        "issues": [
+          {
+            "severity": "error",
+            "code": "TARGET_MISMATCH",
+            "slice_index": 0,
+            "beat": 0,
+            "seat": "0,1",
+            "track_ids": [],
+            "message": "คิวที่ 1 ที่นั่ง 0,1 ต้องการสี #00ff00"
+          },
+          {
+            "severity": "error",
+            "code": "TARGET_MISMATCH",
+            "slice_index": 1,
+            "beat": 2,
+            "seat": "0,1",
+            "track_ids": [],
+            "message": "คิวที่ 2 ที่นั่ง 0,1 ต้องการสี #00ff00"
+          },
+          {
+            "severity": "error",
+            "code": "TARGET_MISMATCH",
+            "slice_index": 2,
+            "beat": 4,
+            "seat": "0,1",
+            "track_ids": [],
+            "message": "คิวที่ 3 ที่นั่ง 0,1 ต้องการสี #00ff00"
+          }
+        ],
+        "truncated_issues_count": 0,
+        "has_errors": true
+      }
+    },
+    {
+      "id": "09_multi_zone_dual_hand_merge",
+      "description": "Left-hand track and right-hand track on same seat merge cleanly",
+      "kind": "compile",
+      "bpm": 120,
+      "meter": "4/4",
+      "count_in_beats": 0,
+      "lyrics": [],
+      "layout": {
+        "rows": 1,
+        "cols": 2,
+        "row_direction": "bottom_to_top",
+        "col_direction": "left_to_right",
+        "blocked_seats": []
+      },
+      "zones_by_id": {},
+      "kit": {
+        "items": {
+          "เพลท": {
+            "kind": "สองหน้า",
+            "states": {
+              "หน้า": "#00ff00",
+              "หลัง": "#ffffff"
+            }
+          },
+          "ป้าย": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "หน้า": "#ff0000"
+            }
+          },
+          "พู่": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "ถือ": "#ffff00"
+            }
+          }
+        },
+        "seats": {
+          "0,0": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,1": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,2": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ],
+          "0,3": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ]
+        }
+      },
+      "doc": {
+        "schema_version": 1,
+        "ticks_per_beat": 1,
+        "main_clips": [
+          {
+            "id": "b1",
+            "duration_beats": 4,
+            "signal": "พร้อม"
+          }
+        ],
+        "overlay_tracks": [
+          {
+            "id": "tl",
+            "name": "ซ้าย",
+            "order_index": 0,
+            "clips": [
+              {
+                "id": "ol",
+                "start_beat": 0,
+                "duration_beats": 4,
+                "target": {
+                  "type": "seats",
+                  "seats": [
+                    "0,0"
+                  ]
+                },
+                "move": {
+                  "action": "ยก",
+                  "hand": "ซ้าย",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                }
+              }
+            ]
+          },
+          {
+            "id": "tr",
+            "name": "ขวา",
+            "order_index": 1,
+            "clips": [
+              {
+                "id": "or",
+                "start_beat": 0,
+                "duration_beats": 4,
+                "target": {
+                  "type": "seats",
+                  "seats": [
+                    "0,0"
+                  ]
+                },
+                "move": {
+                  "action": "ยก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หลัง",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "total_beats": 4,
+        "total_ms": 2000,
+        "pre_roll_ms": 0,
+        "cues": [
+          {
+            "start_beat": 0,
+            "duration_beats": 4,
+            "start_ms": 0,
+            "duration_ms": 2000,
+            "signal": "พร้อม",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "ยก",
+                  "hand": "ซ้าย",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "#00ff00",
+                  "visible": true,
+                  "retrigger": false
+                },
+                {
+                  "action": "ยก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หลัง",
+                  "appearance": "#ffffff",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {}
+          }
+        ],
+        "frames": [
+          {
+            "0,0": "#ffffff / #00ff00"
+          }
+        ],
+        "issues": [],
+        "truncated_issues_count": 0,
+        "has_errors": false
+      }
+    },
+    {
+      "id": "10_multi_zone_same_hand_tie_break_conflict",
+      "description": "Equal order_index same-hand conflict resolves by highest track id and emits HAND_CONFLICT",
+      "kind": "compile",
+      "bpm": 120,
+      "meter": "4/4",
+      "count_in_beats": 0,
+      "lyrics": [],
+      "layout": {
+        "rows": 1,
+        "cols": 2,
+        "row_direction": "bottom_to_top",
+        "col_direction": "left_to_right",
+        "blocked_seats": []
+      },
+      "zones_by_id": {},
+      "kit": {
+        "items": {
+          "เพลท": {
+            "kind": "สองหน้า",
+            "states": {
+              "หน้า": "#00ff00",
+              "หลัง": "#ffffff"
+            }
+          },
+          "ป้าย": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "หน้า": "#ff0000"
+            }
+          },
+          "พู่": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "ถือ": "#ffff00"
+            }
+          }
+        },
+        "seats": {
+          "0,0": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,1": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,2": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ],
+          "0,3": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ]
+        }
+      },
+      "doc": {
+        "schema_version": 1,
+        "ticks_per_beat": 1,
+        "main_clips": [
+          {
+            "id": "b1",
+            "duration_beats": 4,
+            "signal": "ชน"
+          }
+        ],
+        "overlay_tracks": [
+          {
+            "id": "t_a",
+            "name": "A",
+            "order_index": 1,
+            "clips": [
+              {
+                "id": "oa",
+                "start_beat": 0,
+                "duration_beats": 4,
+                "target": {
+                  "type": "seats",
+                  "seats": [
+                    "0,0"
+                  ]
+                },
+                "move": {
+                  "action": "ยก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                }
+              }
+            ]
+          },
+          {
+            "id": "t_b",
+            "name": "B",
+            "order_index": 1,
+            "clips": [
+              {
+                "id": "ob",
+                "start_beat": 0,
+                "duration_beats": 4,
+                "target": {
+                  "type": "seats",
+                  "seats": [
+                    "0,0"
+                  ]
+                },
+                "move": {
+                  "action": "ยก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หลัง",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "total_beats": 4,
+        "total_ms": 2000,
+        "pre_roll_ms": 0,
+        "cues": [
+          {
+            "start_beat": 0,
+            "duration_beats": 4,
+            "start_ms": 0,
+            "duration_ms": 2000,
+            "signal": "ชน",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "ยก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หลัง",
+                  "appearance": "#ffffff",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {}
+          }
+        ],
+        "frames": [
+          {
+            "0,0": "#ffffff"
+          }
+        ],
+        "issues": [
+          {
+            "severity": "error",
+            "code": "HAND_CONFLICT",
+            "slice_index": 0,
+            "beat": 0,
+            "seat": "0,0",
+            "track_ids": [
+              "t_a",
+              "t_b"
+            ],
+            "message": "ที่นั่ง 0,0 มือขวา ชนกันระหว่างแทร็ก t_a และ t_b"
+          }
+        ],
+        "truncated_issues_count": 0,
+        "has_errors": true
+      }
+    },
+    {
+      "id": "11_wave_domino_pulse_reversed_sparse",
+      "description": "Wave center_out fixed_beats on reversed layout and sparse zone uses dense grouping",
+      "kind": "compile",
+      "bpm": 120,
+      "meter": "4/4",
+      "count_in_beats": 0,
+      "lyrics": [],
+      "layout": {
+        "rows": 1,
+        "cols": 4,
+        "row_direction": "bottom_to_top",
+        "col_direction": "right_to_left",
+        "blocked_seats": []
+      },
+      "zones_by_id": {
+        "10": [
+          {
+            "row": 0,
+            "col": 0
+          },
+          {
+            "row": 0,
+            "col": 2
+          },
+          {
+            "row": 0,
+            "col": 3
+          }
+        ]
+      },
+      "kit": {
+        "items": {
+          "เพลท": {
+            "kind": "สองหน้า",
+            "states": {
+              "หน้า": "#00ff00",
+              "หลัง": "#ffffff"
+            }
+          },
+          "ป้าย": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "หน้า": "#ff0000"
+            }
+          },
+          "พู่": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "ถือ": "#ffff00"
+            }
+          }
+        },
+        "seats": {
+          "0,0": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,1": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,2": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ],
+          "0,3": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ]
+        }
+      },
+      "doc": {
+        "schema_version": 1,
+        "ticks_per_beat": 1,
+        "main_clips": [
+          {
+            "id": "b1",
+            "duration_beats": 8,
+            "signal": "เวฟ"
+          }
+        ],
+        "overlay_tracks": [
+          {
+            "id": "tw",
+            "name": "เวฟกลางออก",
+            "order_index": 0,
+            "clips": [
+              {
+                "id": "ow",
+                "start_beat": 0,
+                "duration_beats": 4,
+                "target": {
+                  "type": "zone",
+                  "zone_id": 10
+                },
+                "move": {
+                  "action": "โบก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                },
+                "wave": {
+                  "direction": "center_out",
+                  "step_beats": 1,
+                  "hold_mode": "fixed_beats",
+                  "hold_beats": 2
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "total_beats": 8,
+        "total_ms": 4000,
+        "pre_roll_ms": 0,
+        "cues": [
+          {
+            "start_beat": 0,
+            "duration_beats": 1,
+            "start_ms": 0,
+            "duration_ms": 500,
+            "signal": "เวฟ",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {
+              "0,2": [
+                {
+                  "action": "โบก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "#00ff00",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {}
+          },
+          {
+            "start_beat": 1,
+            "duration_beats": 1,
+            "start_ms": 500,
+            "duration_ms": 500,
+            "signal": "เวฟ",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "โบก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "#00ff00",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ],
+              "0,3": [
+                {
+                  "action": "โบก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "#00ff00",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {}
+          },
+          {
+            "start_beat": 2,
+            "duration_beats": 1,
+            "start_ms": 1000,
+            "duration_ms": 500,
+            "signal": "เวฟ",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {
+              "0,2": [
+                {
+                  "action": "เก็บท่า",
+                  "hand": "ขวา",
+                  "item": "",
+                  "state": "",
+                  "appearance": "",
+                  "visible": false,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {}
+          },
+          {
+            "start_beat": 3,
+            "duration_beats": 5,
+            "start_ms": 1500,
+            "duration_ms": 2500,
+            "signal": "เวฟ",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "เก็บท่า",
+                  "hand": "ขวา",
+                  "item": "",
+                  "state": "",
+                  "appearance": "",
+                  "visible": false,
+                  "retrigger": false
+                }
+              ],
+              "0,3": [
+                {
+                  "action": "เก็บท่า",
+                  "hand": "ขวา",
+                  "item": "",
+                  "state": "",
+                  "appearance": "",
+                  "visible": false,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {}
+          }
+        ],
+        "frames": [
+          {
+            "0,2": "#00ff00"
+          },
+          {
+            "0,0": "#00ff00",
+            "0,2": "#00ff00",
+            "0,3": "#00ff00"
+          },
+          {
+            "0,0": "#00ff00",
+            "0,3": "#00ff00"
+          },
+          {}
+        ],
+        "issues": [],
+        "truncated_issues_count": 0,
+        "has_errors": false
+      }
+    },
+    {
+      "id": "12_lyric_block_precedence_and_tails",
+      "description": "LyricTimelineBlock overrides base signal and persists across overlay cut tails",
+      "kind": "compile",
+      "bpm": 120,
+      "meter": "4/4",
+      "count_in_beats": 0,
+      "lyrics": [
+        "พิริยาลัย"
+      ],
+      "layout": {
+        "rows": 1,
+        "cols": 2,
+        "row_direction": "bottom_to_top",
+        "col_direction": "left_to_right",
+        "blocked_seats": []
+      },
+      "zones_by_id": {},
+      "kit": {
+        "items": {
+          "เพลท": {
+            "kind": "สองหน้า",
+            "states": {
+              "หน้า": "#00ff00",
+              "หลัง": "#ffffff"
+            }
+          },
+          "ป้าย": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "หน้า": "#ff0000"
+            }
+          },
+          "พู่": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "ถือ": "#ffff00"
+            }
+          }
+        },
+        "seats": {
+          "0,0": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,1": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,2": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ],
+          "0,3": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ]
+        }
+      },
+      "doc": {
+        "schema_version": 1,
+        "ticks_per_beat": 1,
+        "main_clips": [
+          {
+            "id": "b1",
+            "duration_beats": 8,
+            "signal": "นับ 1-8"
+          }
+        ],
+        "lyric_blocks": [
+          {
+            "id": "lb1",
+            "start_beat": 2,
+            "duration_beats": 4,
+            "kind": "คำร้อง",
+            "line_no": 1,
+            "text": "พิริยาลัย",
+            "highlight": "พิริ"
+          }
+        ],
+        "overlay_tracks": [
+          {
+            "id": "t1",
+            "name": "คั่น",
+            "order_index": 0,
+            "clips": [
+              {
+                "id": "o1",
+                "start_beat": 4,
+                "duration_beats": 2,
+                "target": {
+                  "type": "seats",
+                  "seats": [
+                    "0,0"
+                  ]
+                },
+                "move": {
+                  "action": "ยก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "total_beats": 8,
+        "total_ms": 4000,
+        "pre_roll_ms": 0,
+        "cues": [
+          {
+            "start_beat": 0,
+            "duration_beats": 2,
+            "start_ms": 0,
+            "duration_ms": 1000,
+            "signal": "นับ 1-8",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {},
+            "targets": {}
+          },
+          {
+            "start_beat": 2,
+            "duration_beats": 2,
+            "start_ms": 1000,
+            "duration_ms": 1000,
+            "signal": "พิริยาลัย",
+            "kind": "คำร้อง",
+            "line": 1,
+            "highlight": "พิริ",
+            "movement_confirmed": true,
+            "moves": {},
+            "targets": {}
+          },
+          {
+            "start_beat": 4,
+            "duration_beats": 2,
+            "start_ms": 2000,
+            "duration_ms": 1000,
+            "signal": "พิริยาลัย",
+            "kind": "คำร้อง",
+            "line": 1,
+            "highlight": "พิริ",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "ยก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "#00ff00",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {}
+          },
+          {
+            "start_beat": 6,
+            "duration_beats": 2,
+            "start_ms": 3000,
+            "duration_ms": 1000,
+            "signal": "นับ 1-8",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "เก็บท่า",
+                  "hand": "ขวา",
+                  "item": "",
+                  "state": "",
+                  "appearance": "",
+                  "visible": false,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {}
+          }
+        ],
+        "frames": [
+          {},
+          {},
+          {
+            "0,0": "#00ff00"
+          },
+          {}
+        ],
+        "issues": [],
+        "truncated_issues_count": 0,
+        "has_errors": false
+      }
+    },
+    {
+      "id": "13_muted_truncated_out_of_range",
+      "description": "Muted track emits TRACK_MUTED warning, overhanging clip emits CLIP_TRUNCATED, out-of-range clip emits CLIP_OUT_OF_RANGE error",
+      "kind": "compile",
+      "bpm": 120,
+      "meter": "4/4",
+      "count_in_beats": 0,
+      "lyrics": [],
+      "layout": {
+        "rows": 1,
+        "cols": 2,
+        "row_direction": "bottom_to_top",
+        "col_direction": "left_to_right",
+        "blocked_seats": []
+      },
+      "zones_by_id": {},
+      "kit": {
+        "items": {
+          "เพลท": {
+            "kind": "สองหน้า",
+            "states": {
+              "หน้า": "#00ff00",
+              "หลัง": "#ffffff"
+            }
+          },
+          "ป้าย": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "หน้า": "#ff0000"
+            }
+          },
+          "พู่": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "ถือ": "#ffff00"
+            }
+          }
+        },
+        "seats": {
+          "0,0": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,1": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,2": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ],
+          "0,3": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ]
+        }
+      },
+      "doc": {
+        "schema_version": 1,
+        "ticks_per_beat": 1,
+        "main_clips": [
+          {
+            "id": "b1",
+            "duration_beats": 4,
+            "signal": "สั้น"
+          }
+        ],
+        "overlay_tracks": [
+          {
+            "id": "tm",
+            "name": "ปิดเสียง",
+            "order_index": 0,
+            "muted": true,
+            "clips": [
+              {
+                "id": "om",
+                "start_beat": 0,
+                "duration_beats": 2,
+                "target": {
+                  "type": "seats",
+                  "seats": [
+                    "0,0"
+                  ]
+                },
+                "move": {
+                  "action": "ยก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                }
+              }
+            ]
+          },
+          {
+            "id": "ta",
+            "name": "เกินขอบ",
+            "order_index": 1,
+            "muted": false,
+            "clips": [
+              {
+                "id": "ot",
+                "start_beat": 2,
+                "duration_beats": 4,
+                "target": {
+                  "type": "seats",
+                  "seats": [
+                    "0,0"
+                  ]
+                },
+                "move": {
+                  "action": "ยก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                }
+              },
+              {
+                "id": "oo",
+                "start_beat": 6,
+                "duration_beats": 2,
+                "target": {
+                  "type": "seats",
+                  "seats": [
+                    "0,0"
+                  ]
+                },
+                "move": {
+                  "action": "ยก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หลัง",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "total_beats": 4,
+        "total_ms": 2000,
+        "pre_roll_ms": 0,
+        "cues": [
+          {
+            "start_beat": 0,
+            "duration_beats": 2,
+            "start_ms": 0,
+            "duration_ms": 1000,
+            "signal": "สั้น",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {},
+            "targets": {}
+          },
+          {
+            "start_beat": 2,
+            "duration_beats": 2,
+            "start_ms": 1000,
+            "duration_ms": 1000,
+            "signal": "สั้น",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "ยก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "#00ff00",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {}
+          }
+        ],
+        "frames": [
+          {},
+          {
+            "0,0": "#00ff00"
+          }
+        ],
+        "issues": [
+          {
+            "severity": "error",
+            "code": "CLIP_OUT_OF_RANGE",
+            "slice_index": null,
+            "beat": 6,
+            "seat": null,
+            "track_ids": [
+              "ta"
+            ],
+            "message": "คลิป 'oo' อยู่นอกความยาวเพลง (4 บีต)"
+          },
+          {
+            "severity": "warning",
+            "code": "TRACK_MUTED",
+            "slice_index": null,
+            "beat": null,
+            "seat": null,
+            "track_ids": [
+              "tm"
+            ],
+            "message": "แทร็ก 'ปิดเสียง' ถูกปิดเสียงและไม่ร่วมในผลคอมไพล์"
+          },
+          {
+            "severity": "warning",
+            "code": "CLIP_TRUNCATED",
+            "slice_index": null,
+            "beat": 4,
+            "seat": null,
+            "track_ids": [
+              "ta"
+            ],
+            "message": "คลิป 'ot' ยื่นเกินความยาวเพลงและถูกตัดที่บีต 4"
+          }
+        ],
+        "truncated_issues_count": 0,
+        "has_errors": true
+      }
+    },
+    {
+      "id": "14_six_eight_count_in_autochunk",
+      "description": "6/8 meter with count_in_beats=6, 140-beat clip auto-chunked to 128+12 with non-blocking BAR_ALIGNMENT_WARNING",
+      "kind": "compile",
+      "bpm": 180,
+      "meter": "6/8",
+      "count_in_beats": 6,
+      "lyrics": [],
+      "layout": {
+        "rows": 1,
+        "cols": 2,
+        "row_direction": "bottom_to_top",
+        "col_direction": "left_to_right",
+        "blocked_seats": []
+      },
+      "zones_by_id": {},
+      "kit": {
+        "items": {
+          "เพลท": {
+            "kind": "สองหน้า",
+            "states": {
+              "หน้า": "#00ff00",
+              "หลัง": "#ffffff"
+            }
+          },
+          "ป้าย": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "หน้า": "#ff0000"
+            }
+          },
+          "พู่": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "ถือ": "#ffff00"
+            }
+          }
+        },
+        "seats": {
+          "0,0": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,1": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,2": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ],
+          "0,3": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ]
+        }
+      },
+      "doc": {
+        "schema_version": 1,
+        "ticks_per_beat": 1,
+        "main_clips": [
+          {
+            "id": "b1",
+            "duration_beats": 140,
+            "signal": "ยาว",
+            "moves": {
+              "0,0": [
+                {
+                  "action": "ยก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "expected": {
+        "total_beats": 140,
+        "total_ms": 46667,
+        "pre_roll_ms": 2000,
+        "cues": [
+          {
+            "start_beat": 0,
+            "duration_beats": 128,
+            "start_ms": 0,
+            "duration_ms": 42667,
+            "signal": "ยาว",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "ยก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "#00ff00",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {}
+          },
+          {
+            "start_beat": 128,
+            "duration_beats": 12,
+            "start_ms": 42667,
+            "duration_ms": 4000,
+            "signal": "ยาว",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {},
+            "targets": {}
+          }
+        ],
+        "frames": [
+          {
+            "0,0": "#00ff00"
+          },
+          {
+            "0,0": "#00ff00"
+          }
+        ],
+        "issues": [
+          {
+            "severity": "warning",
+            "code": "BAR_ALIGNMENT_WARNING",
+            "slice_index": null,
+            "beat": 140,
+            "seat": null,
+            "track_ids": [],
+            "message": "ความยาวรวม 140 บีต ไม่ลงตัวกับห้อง 6/8 (6 บีต/ห้อง)"
+          }
+        ],
+        "truncated_issues_count": 0,
+        "has_errors": false
+      }
+    },
+    {
+      "id": "15_adr019_short_wave_empty_interval_discard",
+      "description": "8-beat song with wave [0,2), 2 groups, step 3 yields only [0,2), one WAVE_TOO_SHORT warning, and NO cut at beat 3",
+      "kind": "compile",
+      "bpm": 120,
+      "meter": "4/4",
+      "count_in_beats": 0,
+      "lyrics": [],
+      "layout": {
+        "rows": 1,
+        "cols": 2,
+        "row_direction": "bottom_to_top",
+        "col_direction": "left_to_right",
+        "blocked_seats": []
+      },
+      "zones_by_id": {},
+      "kit": {
+        "items": {
+          "เพลท": {
+            "kind": "สองหน้า",
+            "states": {
+              "หน้า": "#00ff00",
+              "หลัง": "#ffffff"
+            }
+          },
+          "ป้าย": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "หน้า": "#ff0000"
+            }
+          },
+          "พู่": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "ถือ": "#ffff00"
+            }
+          }
+        },
+        "seats": {
+          "0,0": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,1": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,2": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ],
+          "0,3": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ]
+        }
+      },
+      "doc": {
+        "schema_version": 1,
+        "ticks_per_beat": 1,
+        "main_clips": [
+          {
+            "id": "b1",
+            "duration_beats": 8,
+            "signal": "หลัก"
+          }
+        ],
+        "overlay_tracks": [
+          {
+            "id": "tw",
+            "name": "เวฟสั้น",
+            "order_index": 0,
+            "clips": [
+              {
+                "id": "ow",
+                "start_beat": 0,
+                "duration_beats": 2,
+                "target": {
+                  "type": "seats",
+                  "seats": [
+                    "0,0",
+                    "0,1"
+                  ]
+                },
+                "move": {
+                  "action": "ยก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                },
+                "wave": {
+                  "direction": "left_to_right",
+                  "step_beats": 3,
+                  "hold_mode": "until_clip_end"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "total_beats": 8,
+        "total_ms": 4000,
+        "pre_roll_ms": 0,
+        "cues": [
+          {
+            "start_beat": 0,
+            "duration_beats": 2,
+            "start_ms": 0,
+            "duration_ms": 1000,
+            "signal": "หลัก",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "ยก",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "#00ff00",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {}
+          },
+          {
+            "start_beat": 2,
+            "duration_beats": 6,
+            "start_ms": 1000,
+            "duration_ms": 3000,
+            "signal": "หลัก",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "เก็บท่า",
+                  "hand": "ขวา",
+                  "item": "",
+                  "state": "",
+                  "appearance": "",
+                  "visible": false,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {}
+          }
+        ],
+        "frames": [
+          {
+            "0,0": "#00ff00"
+          },
+          {}
+        ],
+        "issues": [
+          {
+            "severity": "warning",
+            "code": "WAVE_TOO_SHORT",
+            "slice_index": null,
+            "beat": 0,
+            "seat": null,
+            "track_ids": [
+              "tw"
+            ],
+            "message": "คลิปเวฟ 'ow' สั้นเกินไปสำหรับ 2 กลุ่ม"
+          }
+        ],
+        "truncated_issues_count": 0,
+        "has_errors": false
+      }
+    },
+    {
+      "id": "16_adr019_lyric_overlap_empty_preview",
+      "description": "Overlapping lyric blocks [0,4) and [2,5) return cues=[] frames=[] with LYRIC_OVERLAP error",
+      "kind": "compile",
+      "bpm": 120,
+      "meter": "4/4",
+      "count_in_beats": 0,
+      "lyrics": [
+        "หนึ่ง",
+        "สอง"
+      ],
+      "layout": {
+        "rows": 1,
+        "cols": 2,
+        "row_direction": "bottom_to_top",
+        "col_direction": "left_to_right",
+        "blocked_seats": []
+      },
+      "zones_by_id": {},
+      "kit": {
+        "items": {
+          "เพลท": {
+            "kind": "สองหน้า",
+            "states": {
+              "หน้า": "#00ff00",
+              "หลัง": "#ffffff"
+            }
+          },
+          "ป้าย": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "หน้า": "#ff0000"
+            }
+          },
+          "พู่": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "ถือ": "#ffff00"
+            }
+          }
+        },
+        "seats": {
+          "0,0": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,1": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,2": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ],
+          "0,3": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ]
+        }
+      },
+      "doc": {
+        "schema_version": 1,
+        "ticks_per_beat": 1,
+        "main_clips": [
+          {
+            "id": "b1",
+            "duration_beats": 8,
+            "signal": "หลัก"
+          }
+        ],
+        "lyric_blocks": [
+          {
+            "id": "l1",
+            "start_beat": 0,
+            "duration_beats": 4,
+            "line_no": 1,
+            "text": "หนึ่ง"
+          },
+          {
+            "id": "l2",
+            "start_beat": 2,
+            "duration_beats": 3,
+            "line_no": 2,
+            "text": "สอง"
+          }
+        ]
+      },
+      "expected": {
+        "total_beats": 8,
+        "total_ms": 4000,
+        "pre_roll_ms": 0,
+        "cues": [],
+        "frames": [],
+        "issues": [
+          {
+            "severity": "error",
+            "code": "LYRIC_OVERLAP",
+            "slice_index": null,
+            "beat": 2,
+            "seat": null,
+            "track_ids": [],
+            "message": "บล็อกคำร้อง 'l1' และ 'l2' ซ้อนทับกันที่บีต 2"
+          }
+        ],
+        "truncated_issues_count": 0,
+        "has_errors": true
+      }
+    },
+    {
+      "id": "17_adr019_staggered_dual_hand_over_two_hand",
+      "description": "Two-hand base + left [0,2) + right [0,4) in 6-beat song: beat 0 emits L+R, beat 2 hides L only, beat 4 restores two-hand once",
+      "kind": "compile",
+      "bpm": 120,
+      "meter": "2/4",
+      "count_in_beats": 0,
+      "lyrics": [],
+      "layout": {
+        "rows": 1,
+        "cols": 2,
+        "row_direction": "bottom_to_top",
+        "col_direction": "left_to_right",
+        "blocked_seats": []
+      },
+      "zones_by_id": {},
+      "kit": {
+        "items": {
+          "เพลท": {
+            "kind": "สองหน้า",
+            "states": {
+              "หน้า": "#00ff00",
+              "หลัง": "#ffffff"
+            }
+          },
+          "ป้าย": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "หน้า": "#ff0000"
+            }
+          },
+          "พู่": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "ถือ": "#ffff00"
+            }
+          }
+        },
+        "seats": {
+          "0,0": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,1": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,2": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ],
+          "0,3": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ]
+        }
+      },
+      "doc": {
+        "schema_version": 1,
+        "ticks_per_beat": 1,
+        "main_clips": [
+          {
+            "id": "b1",
+            "duration_beats": 6,
+            "signal": "ป้ายสองมือ",
+            "moves": {
+              "0,0": [
+                {
+                  "action": "ชู",
+                  "hand": "สองมือ",
+                  "item": "ป้าย",
+                  "state": "หน้า",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            }
+          }
+        ],
+        "overlay_tracks": [
+          {
+            "id": "tl",
+            "name": "ซ้าย",
+            "order_index": 0,
+            "clips": [
+              {
+                "id": "ol",
+                "start_beat": 0,
+                "duration_beats": 2,
+                "target": {
+                  "type": "seats",
+                  "seats": [
+                    "0,0"
+                  ]
+                },
+                "move": {
+                  "action": "โบกซ้าย",
+                  "hand": "ซ้าย",
+                  "item": "พู่",
+                  "state": "ถือ",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                }
+              }
+            ]
+          },
+          {
+            "id": "tr",
+            "name": "ขวา",
+            "order_index": 1,
+            "clips": [
+              {
+                "id": "or",
+                "start_beat": 0,
+                "duration_beats": 4,
+                "target": {
+                  "type": "seats",
+                  "seats": [
+                    "0,0"
+                  ]
+                },
+                "move": {
+                  "action": "โบกขวา",
+                  "hand": "ขวา",
+                  "item": "พู่",
+                  "state": "ถือ",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "total_beats": 6,
+        "total_ms": 3000,
+        "pre_roll_ms": 0,
+        "cues": [
+          {
+            "start_beat": 0,
+            "duration_beats": 2,
+            "start_ms": 0,
+            "duration_ms": 1000,
+            "signal": "ป้ายสองมือ",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "โบกซ้าย",
+                  "hand": "ซ้าย",
+                  "item": "พู่",
+                  "state": "ถือ",
+                  "appearance": "#ffff00",
+                  "visible": true,
+                  "retrigger": false
+                },
+                {
+                  "action": "โบกขวา",
+                  "hand": "ขวา",
+                  "item": "พู่",
+                  "state": "ถือ",
+                  "appearance": "#ffff00",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {}
+          },
+          {
+            "start_beat": 2,
+            "duration_beats": 2,
+            "start_ms": 1000,
+            "duration_ms": 1000,
+            "signal": "ป้ายสองมือ",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "เก็บท่า",
+                  "hand": "ซ้าย",
+                  "item": "",
+                  "state": "",
+                  "appearance": "",
+                  "visible": false,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {}
+          },
+          {
+            "start_beat": 4,
+            "duration_beats": 2,
+            "start_ms": 2000,
+            "duration_ms": 1000,
+            "signal": "ป้ายสองมือ",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "กลับท่าหลัก",
+                  "hand": "สองมือ",
+                  "item": "ป้าย",
+                  "state": "หน้า",
+                  "appearance": "#ff0000",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {}
+          }
+        ],
+        "frames": [
+          {
+            "0,0": "#ffff00"
+          },
+          {
+            "0,0": "#ffff00"
+          },
+          {
+            "0,0": "#ff0000"
+          }
+        ],
+        "issues": [],
+        "truncated_issues_count": 0,
+        "has_errors": false
+      }
+    },
+    {
+      "id": "18_adr019_overlay_reveal_lower_track",
+      "description": "Higher-precedence overlay [0,2) ending reveals lower overlay [0,4) via synthetic กลับท่าเสริม",
+      "kind": "compile",
+      "bpm": 120,
+      "meter": "4/4",
+      "count_in_beats": 0,
+      "lyrics": [],
+      "layout": {
+        "rows": 1,
+        "cols": 2,
+        "row_direction": "bottom_to_top",
+        "col_direction": "left_to_right",
+        "blocked_seats": []
+      },
+      "zones_by_id": {},
+      "kit": {
+        "items": {
+          "เพลท": {
+            "kind": "สองหน้า",
+            "states": {
+              "หน้า": "#00ff00",
+              "หลัง": "#ffffff"
+            }
+          },
+          "ป้าย": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "หน้า": "#ff0000"
+            }
+          },
+          "พู่": {
+            "kind": "หน้าเดียว",
+            "states": {
+              "ถือ": "#ffff00"
+            }
+          }
+        },
+        "seats": {
+          "0,0": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,1": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "เพลท",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "ป้าย",
+              "hand": "สองมือ"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            },
+            {
+              "item": "พู่",
+              "hand": "ขวา"
+            }
+          ],
+          "0,2": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ],
+          "0,3": [
+            {
+              "item": "เพลท",
+              "hand": "ขวา"
+            },
+            {
+              "item": "พู่",
+              "hand": "ซ้าย"
+            }
+          ]
+        }
+      },
+      "doc": {
+        "schema_version": 1,
+        "ticks_per_beat": 1,
+        "main_clips": [
+          {
+            "id": "b1",
+            "duration_beats": 4,
+            "signal": "หลัก"
+          }
+        ],
+        "overlay_tracks": [
+          {
+            "id": "t1",
+            "name": "ล่าง",
+            "order_index": 0,
+            "clips": [
+              {
+                "id": "o1",
+                "start_beat": 0,
+                "duration_beats": 4,
+                "target": {
+                  "type": "seats",
+                  "seats": [
+                    "0,0"
+                  ]
+                },
+                "move": {
+                  "action": "ถือเขียว",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                }
+              }
+            ]
+          },
+          {
+            "id": "t2",
+            "name": "บน",
+            "order_index": 1,
+            "clips": [
+              {
+                "id": "o2",
+                "start_beat": 0,
+                "duration_beats": 2,
+                "target": {
+                  "type": "seats",
+                  "seats": [
+                    "0,0"
+                  ]
+                },
+                "move": {
+                  "action": "ถือขาว",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หลัง",
+                  "appearance": "",
+                  "visible": true,
+                  "retrigger": false
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "total_beats": 4,
+        "total_ms": 2000,
+        "pre_roll_ms": 0,
+        "cues": [
+          {
+            "start_beat": 0,
+            "duration_beats": 2,
+            "start_ms": 0,
+            "duration_ms": 1000,
+            "signal": "หลัก",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "ถือขาว",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หลัง",
+                  "appearance": "#ffffff",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {}
+          },
+          {
+            "start_beat": 2,
+            "duration_beats": 2,
+            "start_ms": 1000,
+            "duration_ms": 1000,
+            "signal": "หลัก",
+            "kind": "นับ",
+            "line": null,
+            "highlight": "",
+            "movement_confirmed": true,
+            "moves": {
+              "0,0": [
+                {
+                  "action": "กลับท่าเสริม",
+                  "hand": "ขวา",
+                  "item": "เพลท",
+                  "state": "หน้า",
+                  "appearance": "#00ff00",
+                  "visible": true,
+                  "retrigger": false
+                }
+              ]
+            },
+            "targets": {}
+          }
+        ],
+        "frames": [
+          {
+            "0,0": "#ffffff"
+          },
+          {
+            "0,0": "#00ff00"
+          }
+        ],
+        "issues": [
+          {
+            "severity": "error",
+            "code": "HAND_CONFLICT",
+            "slice_index": 0,
+            "beat": 0,
+            "seat": "0,0",
+            "track_ids": [
+              "t1",
+              "t2"
+            ],
+            "message": "ที่นั่ง 0,0 มือขวา ชนกันระหว่างแทร็ก t1 และ t2"
+          }
+        ],
+        "truncated_issues_count": 0,
+        "has_errors": true
+      }
+    }
+  ]
+}

@@ -53,6 +53,8 @@ done
 echo "✅ image ครบพร้อม deploy"
 
 # 7. Deploy (zero-downtime) — secrets ผ่าน env (.env) แล้ว ไม่ใช้ Docker secret
+source ./scripts/stand-deploy-guard.sh
+stand_check_backend_deploy "${ENV_NAME}_app" "pixelstand-${ENV_NAME}-backend:${IMAGE_TAG}"
 echo "🚀 Deploy stack ${ENV_NAME}_app..."
 docker stack deploy -c docker-compose.app.yml "${ENV_NAME}_app"
 

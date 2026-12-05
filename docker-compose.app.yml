@@ -11,6 +11,8 @@ services:
       # ⚠️ .env ใช้ localhost สำหรับรันบน host — ใน container ต้องชี้ service ของ infra stack
       - DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${ENV_NAME}_infra_db:5432/${POSTGRES_DB}
       - REDIS_URL=redis://${ENV_NAME}_infra_redis:6379/1
+      - STAND_STUDIO_V1_WRITES_ENABLED=${STAND_STUDIO_V1_WRITES_ENABLED:-false}
+      - STAND_WRITES_PAUSED=${STAND_WRITES_PAUSED:-false}
       # 🔗 SSO — แลก identity กับ PIRIvoice (IdP) · secret ผ่าน env .env (SSO_INTERNAL_SECRET)
       # ⚠️ ไม่ใช้ Docker secret: ชื่อ secret เป็น cluster-wide แต่ staging/prod คนละค่าใน swarm เดียวกัน
       - PIRIVOICE_INTERNAL_BASE_URL=${PIRIVOICE_INTERNAL_BASE_URL:-}

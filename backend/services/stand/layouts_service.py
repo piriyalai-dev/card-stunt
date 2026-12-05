@@ -6,9 +6,14 @@ from core.logger import AuditLogger
 from core.stand.errors import conflict, invalid, not_found
 from core.stand.rbac import require_project_permission
 from services.stand._common import (
+    acquire_layout_write_lock,
+    authorize_project_write,
     bump_project_version,
     get_project_row,
     parse_jsonb,
+    timeline_has_out_of_bounds,
+    timeline_uses_seats,
+    timeline_uses_zone,
 )
 
 LAYOUT_COLS = (
@@ -112,8 +117,7 @@ async def create_layout(
 ) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await get_project_row(conn, project_id)
-            await require_project_permission(conn, actor_id, project_id, "STAND_DESIGN")
+            await authorize_project_write(conn, actor_id, project_id, "STAND_DESIGN")
 
             rows, cols = int(data["rows"]), int(data["cols"])
             if rows * cols > 10000:
@@ -176,9 +180,10 @@ async def update_layout(
 ) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            layout = await _get_layout(conn, layout_id)
-            project_id = layout["project_id"]
-            await require_project_permission(conn, actor_id, project_id, "STAND_DESIGN")
+            project, layout = await acquire_layout_write_lock(
+                conn, actor_id, layout_id, "STAND_DESIGN"
+            )
+            project_id = project["id"]
 
             fields = [f for f in _LAYOUT_UPDATE_FIELDS if f in data]
             if fields:
@@ -207,6 +212,11 @@ async def update_layout(
                 new_values={f: data.get(f) for f in fields},
             )
             if fields:
+                await conn.execute(
+                    "UPDATE stand.layouts SET zones_version = zones_version + 1, updated_at = NOW()"
+                    " WHERE id = $1",
+                    layout_id,
+                )
                 await bump_project_version(conn, project_id)
             return await _get_layout(conn, layout_id)
 
@@ -216,13 +226,12 @@ async def resize_layout(
 ) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            equipment_json = await conn.fetchval(
-                "SELECT equipment FROM stand.layouts WHERE id=$1 FOR UPDATE", int(layout_id)
+            project, layout = await acquire_layout_write_lock(
+                conn, actor_id, layout_id, "STAND_DESIGN"
             )
-            equipment_seats = parse_jsonb(equipment_json, {}).get("seats", {})
-            layout = await _get_layout(conn, layout_id)
-            project_id = layout["project_id"]
-            await require_project_permission(conn, actor_id, project_id, "STAND_DESIGN")
+            project_id = project["id"]
+            equipment_seats = parse_jsonb(layout.get("equipment"), {}).get("seats", {})
+            layout["blocked_seats"] = parse_jsonb(layout.get("blocked_seats"))
 
             rows, cols = int(rows), int(cols)
             if rows * cols > 10000:
@@ -285,6 +294,10 @@ async def resize_layout(
                 raise conflict(
                     "ERR-STAND-LAYOUT-RESIZE", "มีเฟรมที่อ้างผังนี้อยู่ — เปลี่ยนขนาดไม่ได้"
                 )
+            if await timeline_has_out_of_bounds(conn, int(layout_id), rows, cols):
+                raise conflict(
+                    "ERR-STAND-LAYOUT-RESIZE", "มีไทม์ไลน์เพลงอ้างที่นั่งนอกขนาดใหม่ — เปลี่ยนขนาดไม่ได้"
+                )
 
             await conn.execute(
                 "UPDATE stand.layouts SET rows = $2, cols = $3, updated_at = NOW()"
@@ -313,13 +326,12 @@ async def set_blocked_seats(
 ) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            equipment_json = await conn.fetchval(
-                "SELECT equipment FROM stand.layouts WHERE id=$1 FOR UPDATE", int(layout_id)
+            project, layout = await acquire_layout_write_lock(
+                conn, actor_id, layout_id, "STAND_DESIGN"
             )
-            equipment_seats = parse_jsonb(equipment_json, {}).get("seats", {})
-            layout = await _get_layout(conn, layout_id)
-            project_id = layout["project_id"]
-            await require_project_permission(conn, actor_id, project_id, "STAND_DESIGN")
+            project_id = project["id"]
+            equipment_seats = parse_jsonb(layout.get("equipment"), {}).get("seats", {})
+            layout["blocked_seats"] = parse_jsonb(layout.get("blocked_seats"))
 
             clean = _validate_cells(
                 seats,
@@ -340,7 +352,7 @@ async def set_blocked_seats(
                         WHERE s.layout_id=$1 AND s.deleted_at IS NULL AND f.deleted_at IS NULL
                         AND (f.instructions ?| $2::text[] OR f.targets ?| $2::text[]))
                 """, int(layout_id), list(new_keys))
-                if in_use:
+                if in_use or await timeline_uses_seats(conn, int(layout_id), new_keys):
                     raise conflict("ERR-STAND-LAYOUT-BLOCKED", "กรุณาย้ายคน อุปกรณ์ และคิวก่อนปิดที่นั่ง")
             await conn.execute(
                 "UPDATE stand.layouts SET blocked_seats = $2::jsonb, updated_at = NOW()"
@@ -365,9 +377,10 @@ async def set_blocked_seats(
 async def delete_layout(pool: asyncpg.Pool, actor_id: int, layout_id: int) -> None:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            layout = await _get_layout(conn, layout_id)
-            project_id = layout["project_id"]
-            await require_project_permission(conn, actor_id, project_id, "STAND_DESIGN")
+            project, _layout = await acquire_layout_write_lock(
+                conn, actor_id, layout_id, "STAND_DESIGN"
+            )
+            project_id = project["id"]
 
             in_use = await conn.fetchval(
                 "SELECT 1 FROM stand.songs"
@@ -469,9 +482,11 @@ async def create_zone(
 ) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            layout = await _get_layout(conn, layout_id)
-            project_id = layout["project_id"]
-            await require_project_permission(conn, actor_id, project_id, "STAND_DESIGN")
+            project, layout = await acquire_layout_write_lock(
+                conn, actor_id, layout_id, "STAND_DESIGN"
+            )
+            project_id = project["id"]
+            layout["blocked_seats"] = parse_jsonb(layout.get("blocked_seats"))
 
             clean = _validate_zone_cells(layout, data.get("cells", []))
             try:
@@ -486,6 +501,12 @@ async def create_zone(
                 )
             except asyncpg.UniqueViolationError:
                 raise conflict("ERR-STAND-ZONE-NAME-TAKEN", "ชื่อโซนซ้ำในผังนี้")
+
+            await conn.execute(
+                "UPDATE stand.layouts SET zones_version = zones_version + 1, updated_at = NOW()"
+                " WHERE id = $1",
+                int(layout_id),
+            )
 
             await AuditLogger("stand.layouts").log(
                 conn,
@@ -509,9 +530,15 @@ async def update_zone(
 ) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
+            initial = await _get_zone(conn, zone_id)
+            layout_id = int(initial["layout_id"])
+            project, _layout = await acquire_layout_write_lock(
+                conn, actor_id, layout_id, "STAND_DESIGN"
+            )
+            project_id = project["id"]
             zone = await _get_zone(conn, zone_id)
-            project_id = zone["project_id"]
-            await require_project_permission(conn, actor_id, project_id, "STAND_DESIGN")
+            if int(zone["layout_id"]) != layout_id:
+                raise not_found("ZONE")
 
             fields: list[str] = []
             params: list = []
@@ -556,6 +583,11 @@ async def update_zone(
                 entity_id=str(zone_id),
             )
             if fields:
+                await conn.execute(
+                    "UPDATE stand.layouts SET zones_version = zones_version + 1, updated_at = NOW()"
+                    " WHERE id = $1",
+                    layout_id,
+                )
                 await bump_project_version(conn, project_id)
             row = await conn.fetchrow(
                 f"SELECT {ZONE_COLS} FROM stand.zones WHERE id = $1", zone_id
@@ -566,21 +598,32 @@ async def update_zone(
 async def delete_zone(pool: asyncpg.Pool, actor_id: int, zone_id: int) -> None:
     async with pool.acquire() as conn:
         async with conn.transaction():
+            initial = await _get_zone(conn, zone_id)
+            layout_id = int(initial["layout_id"])
+            project, _layout = await acquire_layout_write_lock(
+                conn, actor_id, layout_id, "STAND_DESIGN"
+            )
+            project_id = project["id"]
             zone = await _get_zone(conn, zone_id)
-            project_id = zone["project_id"]
-            await require_project_permission(conn, actor_id, project_id, "STAND_DESIGN")
+            if int(zone["layout_id"]) != layout_id:
+                raise not_found("ZONE")
 
             in_use = await conn.fetchval(
                 "SELECT 1 FROM stand.action_clips"
                 " WHERE target_type = 'zone' AND target->>'zone_id' = $1 LIMIT 1",
                 str(zone_id),
-            )
+            ) or await timeline_uses_zone(conn, layout_id, int(zone_id))
             if in_use:
                 raise conflict(
-                    "ERR-STAND-ZONE-IN-USE", "โซนนี้ถูกใช้ในคลิปท่าทางอยู่ — ลบไม่ได้"
+                    "ERR-STAND-ZONE-IN-USE", "โซนนี้ถูกใช้ในคลิปท่าทางหรือไทม์ไลน์เพลงอยู่ — ลบไม่ได้"
                 )
 
             await conn.execute("DELETE FROM stand.zones WHERE id = $1", int(zone_id))
+            await conn.execute(
+                "UPDATE stand.layouts SET zones_version = zones_version + 1, updated_at = NOW()"
+                " WHERE id = $1",
+                layout_id,
+            )
             await AuditLogger("stand.layouts").log(
                 conn,
                 "STAND_DELETE_ZONE",

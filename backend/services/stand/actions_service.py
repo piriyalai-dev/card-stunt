@@ -3,7 +3,11 @@ import asyncpg
 from core.logger import AuditLogger
 from core.stand.errors import conflict, not_found
 from core.stand.rbac import require_project_permission
-from services.stand._common import bump_project_version, get_project_row
+from services.stand._common import (
+    authorize_project_write,
+    bump_project_version,
+    get_project_row,
+)
 
 ACTION_COLS = (
     "id, project_id, name, icon, description, order_index, created_at, updated_at"
@@ -43,8 +47,7 @@ async def create_action(
 ) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await get_project_row(conn, project_id)
-            await require_project_permission(conn, actor_id, project_id, "STAND_DESIGN")
+            await authorize_project_write(conn, actor_id, project_id, "STAND_DESIGN")
 
             try:
                 action_id = await conn.fetchval(
@@ -78,9 +81,12 @@ async def update_action(
 ) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
+            initial = await _get_action(conn, action_id)
+            project_id = initial["project_id"]
+            await authorize_project_write(conn, actor_id, project_id, "STAND_DESIGN")
             action = await _get_action(conn, action_id)
-            project_id = action["project_id"]
-            await require_project_permission(conn, actor_id, project_id, "STAND_DESIGN")
+            if action["project_id"] != project_id:
+                raise not_found("ACTION")
 
             fields = [f for f in _UPDATE_FIELDS if f in data]
             if fields:
@@ -116,9 +122,12 @@ async def delete_action(
 ) -> None:
     async with pool.acquire() as conn:
         async with conn.transaction():
+            initial = await _get_action(conn, action_id)
+            project_id = initial["project_id"]
+            await authorize_project_write(conn, actor_id, project_id, "STAND_DESIGN")
             action = await _get_action(conn, action_id)
-            project_id = action["project_id"]
-            await require_project_permission(conn, actor_id, project_id, "STAND_DESIGN")
+            if action["project_id"] != project_id:
+                raise not_found("ACTION")
 
             in_use = await conn.fetchval(
                 "SELECT 1 FROM stand.action_clips WHERE action_id = $1 LIMIT 1",

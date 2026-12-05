@@ -65,11 +65,12 @@ def parse_files(files: GreenFiles):
             lyrics=[lines.get(i, "") for i in range(1, max(lines, default=0) + 1)],
             cues=cues,
         )
-        number = re.match(r"\d+", row["show_code"] or sid)
+        raw_show_code = (row.get("show_code") or "").strip() or None
+        number = re.match(r"\d+", raw_show_code or sid)
         if not number:
             raise ValueError("ลำดับเพลงต้องขึ้นต้นด้วยตัวเลข")
         order = int(number[0])
-        songs.append((sid, order, sheet))
+        songs.append((sid, order, raw_show_code, sheet))
     if (
         frames
         or grids

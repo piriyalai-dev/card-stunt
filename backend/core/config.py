@@ -58,6 +58,16 @@ class Settings(BaseSettings):
     # ขนาด request body สูงสุด (gateway กัน buffer ของใหญ่ก่อนถึง endpoint)
     MAX_REQUEST_BODY_MB: int = 20
 
+    # 🎭 Stand Studio Redesign v2.1 rollout & runtime guards (ADR-018, ADR-019)
+    # ค่าเริ่มต้น False เพื่อความปลอดภัยช่วง Expand (030 -> 031)
+    STAND_STUDIO_V1_WRITES_ENABLED: bool = False
+    # เปิดชั่วคราวระหว่าง Step 2 drain & release-ID reconciliation (reads ยังทำงานปกติ)
+    STAND_WRITES_PAUSED: bool = False
+    # เพดาน request body จริงสำหรับ NLE / Studio writes (2 MiB, TIMELINE-SPEC §7.2)
+    STAND_NLE_MAX_BODY_BYTES: int = 2_097_152
+    # เกณฑ์ stale ของผู้กำกับซ้อมสด (วินาที, ADR-017)
+    STAND_LIVE_STALE_SECONDS: int = 120
+
     # CORS — origin ของ frontend ที่อนุญาตให้เรียก API (คั่นด้วย comma)
     # ค่าเริ่มต้นรวม dev server + โดเมนจริงของเครื่องนี้ (override ได้ผ่าน .env)
     CORS_ORIGINS: str = (

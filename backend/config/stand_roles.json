@@ -19,6 +19,7 @@
         "STAND_VIEW",
         "STAND_DESIGN",
         "STAND_ROSTER",
+        "STAND_LIVE",
         "STAND_EXPORT",
         "STAND_REHEARSAL_EDIT"
       ]
