@@ -1,5 +1,6 @@
 import axios, { type InternalAxiosRequestConfig } from 'axios'
 import { accessToken } from '@/services/token'
+import { useAuthStore } from '@/stores/auth'
 
 /**
  * 🎭 axios instance แยกของระบบแสตน — ห้ามใช้ `services/api.ts` / queryCache ของ Pixel
@@ -28,32 +29,11 @@ export const standApi = axios.create({
   },
 })
 
-let refreshPromise: Promise<boolean> | null = null
-
-function tryRefresh(): Promise<boolean> {
-  if (!refreshPromise) {
-    refreshPromise = (async () => {
-      try {
-        const res = await fetch(`${API_BASE}/api/v1/auth/refresh`, {
-          method: 'POST',
-          credentials: 'include',
-        })
-        if (!res.ok) return false
-        const data = (await res.json()) as { access_token?: string }
-        if (!data.access_token) return false
-        accessToken.value = data.access_token
-        return true
-      } catch {
-        return false
-      } finally {
-        refreshPromise = null
-      }
-    })()
-  }
-  return refreshPromise
-}
-
 standApi.interceptors.request.use((config) => {
+  if ((config as InternalAxiosRequestConfig & { __retried?: boolean }).__retried &&
+      config.headers.Authorization !== `Bearer ${accessToken.value}`) {
+    throw new StandApiError('เซสชันเปลี่ยนแล้ว กรุณาลองอีกครั้ง', 401)
+  }
   if (accessToken.value) {
     config.headers.Authorization = `Bearer ${accessToken.value}`
   }
@@ -64,22 +44,27 @@ standApi.interceptors.response.use(
   // interceptor คืน data ตรง ๆ (ตาม pattern ของ services/api.ts)
   (response) => response.data as unknown as typeof response,
   async (error) => {
+    if (error instanceof StandApiError) return Promise.reject(error)
     const response = error.response
     if (response) {
       if (response.status === 401) {
         const config = error.config as
           | (InternalAxiosRequestConfig & { __retried?: boolean })
           | undefined
-        if (config && !config.__retried) {
-          const ok = await tryRefresh()
-          if (ok) {
+        const token = accessToken.value
+        if (token && config?.headers.Authorization === `Bearer ${token}`) {
+          const auth = useAuthStore()
+          const renewedToken = config.__retried ? null : await auth.refreshAccessToken(token)
+          if (renewedToken) {
             config.__retried = true
-            config.headers = config.headers ?? {}
-            config.headers.Authorization = `Bearer ${accessToken.value}`
+            config.headers.Authorization = `Bearer ${renewedToken}`
             return standApi.request(config)
           }
+          if (accessToken.value === token) {
+            auth.setToken(null)
+            auth.setUser(null)
+          }
         }
-        accessToken.value = null
       }
 
       const detail = response.data?.detail

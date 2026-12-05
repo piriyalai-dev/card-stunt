@@ -3,6 +3,7 @@ import { accessToken } from './token';
 import { sendToParent } from './hostBridge';
 import { PIRIVOICE_WEB_ORIGIN } from '@/constants/pirivoice';
 import { clearSavedRoute } from '@/lib/routeMemory';
+import { useAuthStore } from '@/stores/auth';
 import {
   buildCacheKey,
   clearQueryCache,
@@ -55,6 +56,10 @@ export const api = axios.create({
 api.interceptors.request.use(
   (config) => {
     const token = accessToken.value;
+    if ((config as InternalAxiosRequestConfig & { __retried?: boolean }).__retried &&
+        config.headers.Authorization !== `Bearer ${token}`) {
+      throw new Error('เซสชันเปลี่ยนแล้ว กรุณาลองอีกครั้ง');
+    }
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
@@ -134,31 +139,6 @@ function handleSuccess(response: AxiosResponse): unknown {
   return response.data;
 }
 
-// ── silent refresh ─────────────────────────────────────────────────
-// access token หมดอายุ (401) → ขอ access token ใหม่ด้วย refresh cookie (httpOnly)
-// ผ่าน fetch ตรง ๆ (ไม่ผ่าน axios) เพื่อกัน interceptor วนซ้ำ · dedupe ด้วย promise ตัวเดียว
-let refreshPromise: Promise<boolean> | null = null;
-
-function tryRefresh(): Promise<boolean> {
-  if (!refreshPromise) {
-    refreshPromise = (async () => {
-      try {
-        const base = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
-        const res = await fetch(`${base}/api/v1/auth/refresh`, { method: 'POST', credentials: 'include' });
-        if (!res.ok) return false;
-        const data = (await res.json()) as { access_token: string };
-        accessToken.value = data.access_token;
-        return true;
-      } catch {
-        return false;
-      } finally {
-        refreshPromise = null;
-      }
-    })();
-  }
-  return refreshPromise;
-}
-
 // Interceptor ขาเข้า: จัดการ Error และดักจับ 401
 let isRedirectingToLogin = false;
 
@@ -172,31 +152,35 @@ api.interceptors.response.use(
         const config = error.config as InternalAxiosRequestConfig & { __retried?: boolean };
         const url = config?.url ?? '';
         const isAuthCall = url.includes('/auth/refresh') || url.includes('/auth/logout');
+        const token = accessToken.value;
+        const sentAuthorization = config?.headers.Authorization;
+        const belongsToSession = token ? sentAuthorization === `Bearer ${token}` : !sentAuthorization;
 
         // access token หมดอายุ → ลอง silent refresh แล้ว retry ครั้งเดียว
-        if (!config?.__retried && !isAuthCall) {
-          const ok = await tryRefresh();
-          if (ok) {
+        if (token && belongsToSession && !config.__retried && !isAuthCall) {
+          const renewedToken = await useAuthStore().refreshAccessToken(token);
+          if (renewedToken) {
             config.__retried = true;
-            config.headers = config.headers ?? {};
-            config.headers.Authorization = `Bearer ${accessToken.value}`;
+            config.headers.Authorization = `Bearer ${renewedToken}`;
             return api.request(config);
           }
         }
 
         // refresh ล้มเหลว (ไม่มี cookie / ถูก revoke) → เคลียร์ session + กลับ login
-        clearQueryCache();
-        clearSavedRoute();
-        accessToken.value = null;
-
-        if (!isRedirectingToLogin) {
-          isRedirectingToLogin = true;
-          // 🔒 401 = session หมดอายุ → บอก parent (PIRIvoice) ให้ re-auth ที่ top (กัน iframe inception)
-          const next = window.location.pathname + window.location.search;
-          if (sendToParent({ type: 'PIXEL_REAUTH', next })) return Promise.reject(error);
-          window.location.replace(
-            `${PIRIVOICE_WEB_ORIGIN}/app/sso/pixel?next=${encodeURIComponent(next)}`,
-          );
+        if (belongsToSession && accessToken.value === token) {
+          clearQueryCache();
+          clearSavedRoute();
+          const auth = useAuthStore();
+          auth.setToken(null);
+          auth.setUser(null);
+          if (!isRedirectingToLogin) {
+            isRedirectingToLogin = true;
+            const next = window.location.pathname + window.location.search;
+            if (sendToParent({ type: 'PIXEL_REAUTH', next })) return Promise.reject(error);
+            window.location.replace(
+              `${PIRIVOICE_WEB_ORIGIN}/app/sso/pixel?next=${encodeURIComponent(next)}`,
+            );
+          }
         }
       }
 

@@ -1,197 +1,149 @@
-# ROADMAP — ลงมือสร้างระบบแสตน v1
+# ROADMAP — แผนการพัฒนาระบบแสตนเชียร์ & Stand Studio Redesign
 
-> ทุกเฟสต้องรักษา SEP-1..8 · ไม่แตะตาราง/หน้า Pixel · ทดสอบบน host (Docker ไม่มี DNS)
-> เกณฑ์ "เสร็จ" ของแต่ละเฟส = โค้ด + test + UI ใช้งานได้จริงบน staging
-
----
-
-## Phase 0 — Spec freeze (รอบนี้)
-
-**ส่งมอบ:** ชุดเอกสาร `docs/5-cheer-stand/` ครบ 10 ไฟล์ + traceability matrix ไม่มีช่องว่าง
-
-**Exit:** เจ้าของ/ผู้ใช้อ่านและอนุมัติ; ไม่มี TBD ที่กระทบ v1
+> **กฎเหล็กในการลงมือทำ:** ทุกเฟสต้องรักษา `SEP-1..8`, ห้ามรื้อโค้ดทั้งระบบในครั้งเดียว, ห้ามแตะตาราง/หน้าโดเมนของ Pixel, และทุกเฟสต้องผ่าน Verification Commands และ Integration Gates ของตัวเองพร้อมรักษาชุดทดสอบเดิมให้เขียวทั้งหมดก่อนขยับไปเฟสถัดไป
+> **กติกาการวางแผนรายเฟสและตรวจรับ:** ดู [implementation/README.md](implementation/README.md) (สร้างแผนละเอียด `phase-<N>-<slug>.md` แบบ Just-In-Time ตาม Phase 0 readiness ใน ADR-019)
+> **ตารางปิดผลการ Review ทั้ง 18 ข้อ:** ดู [implementation/architecture-review-resolution.md](implementation/architecture-review-resolution.md)
 
 ---
 
-## Phase 1 — Skeleton & foundation
+## 1. Completed Baseline (`✅ Implemented` บนสาขา `feat/stand-rehearsal`)
 
-**ส่งมอบ**
-- migrations `023_stand_core` … `026_stand_roster` (schema `stand` + ตารางครบตาม `DATA-MODEL.md`)
-  — ⚠️ 022 ถูกใช้โดย `022_remove_houses` แล้ว; ops (import/export) ต้องมาก่อน roster เพราะ FK
-- `core/stand/{constants,grid,timing,rbac}.py`, `models/stand/*`, `config/stand_roles.json`
-- `routers/stand/{projects,layouts,props,actions}.py` + services
-- ลงทะเบียน `stand_router` ใต้ `/api/v1/stand` (ไม่แตะ router เดิม)
-- frontend: `router/stand.ts`, `StandShell`, `ProjectHome`, `styles/stand.css` (tokens §2), layout 5 แท็บ (placeholder)
-- app launcher Pixel/Stand สำหรับ non-student ครั้งแรก (จำ choice ต่อผู้ใช้ + สลับได้จากเมนู)
-- `test_stand_boundary.py` + `test_stand_projects.py`
-
-**Exit criteria**
-- สร้าง/ดู/แก้ project + members ได้; lifecycle เริ่ม `preparation`
-- boundary tests ผ่าน (ไม่มี import ตาราง/โมดูล Pixel)
-- หน้า `/stand` โหลดได้ด้วยธีม dark, 5 แท็บวางโครง
-
-**ความเสี่ยง:** ชนชื่อ route/guard กับ student redirect ของ Pixel → แก้ guard ให้ route `stand-*` ผ่าน
+| ส่วนงาน | สิ่งที่ส่งมอบแล้วในโค้ดจริง | อ้างอิง |
+|---|---|---|
+| **Foundation (`023`–`026`)** | Schema `stand`, migrations `023_stand_core`..`026_stand_roster`, `core/stand/*`, `config/stand_roles.json`, Projects/Layouts/Zones/Props/Actions API, App Launcher (`/launcher`), `StandShell`, `ProjectHome`, `test_stand_boundary.py` | ADR-001..009, ADR-013 |
+| **Pixel Separation** | ถอด route/UI/API cheering เดิมออกจาก Pixel (คงตาราง `public.*` ไว้รอ cutover) | ADR-014 |
+| **Rehearsal-First Workflow (`030`)** | `030_stand_rehearsal.py`, `core/stand/{rehearsal,green_import}.py`, `rehearsal_router.py`, `rehearsal_service.py`, `LayoutBar`, `RehearsalSeatGrid`, `useRehearsalWorkspace`, 5 แท็บพื้นฐาน (`StandView`, `SongbookView`, `GalleryView`, `AnalyticsView`, `BadgesView`, `SettingsView`) และ `SeatReview` (`/stand/e/:slug`) | commit `8935cae` |
 
 ---
 
-## Phase 2 — ใบเพลง + Studio (single-hand)
+## 2. Stand Studio Redesign — Phased Plan (Phase 0–6)
 
-**ส่งมอบ**
-- layouts CRUD/resize/blocked + label preset; zones (backend)
-- props/actions CRUD + delete guard
-- songs CRUD/reorder/status/publish validation + audio upload/signed URL + duplicate
-- frames CRUD/reorder/duplicate + `grid_data` single + timing endpoint
-- Import CSV frames (legacy subset)
-- UI: `SongbookView` (drag reorder, transition indicator, publish warnings)
-- UI: `StudioView` v1 (paint/erase/undo/filmstrip/beat grid/metronome/tap tempo/waveform/audio, frame meta)
-- `SeatGrid` canvas/DOM + label rails + zoom/pan
+### Phase 0 — Architecture Closure (✅ Specification Ready for Phase 1 Planning)
 
-**Exit criteria**
-- สร้างงาน 15×10 → เพลง → 20 เฟรม → ทาสี → ดู timing ถูกต้อง
-- publish ที่ `SUM%4 != 0` ถูกบล็อก; head force ได้ + audit
-- Playwright: studio paint/undo/audio upload
-
-**ความเสี่ยง:** performance ผัง >1,000 ช่อง → ใช้ canvas + rAF coalescing
+- ADR-019 and the canonical contracts close the material findings from targeted re-review. The resolution matrix records the Phase 5 overview recheck and the Post-Redesign gates for Findings #17–#18.
+- Phase 1 planning may begin from this specification. Runtime code, migration, deployment and acceptance results are Phase 1 or later deliverables.
 
 ---
 
-## Phase 3 — Zones UI, dual-hand, patterns, tracks/lyrics
+### Phase 1 — Backend, Migration 031, Authoritative Compiler, Rollout/Security Gates & Cache Security Prerequisite (`✅ Implemented & Verified — Local/Test Gates Complete`)
+- **Dependencies:** Phase 0 specification closure in ADR-019.
+- **Scope (Backend):**
+  - เพิ่ม additive schema migration `031_stand_studio_timeline.py`: `songs.{count_in_beats,timeline_meta}`, `layouts.{saved_patterns,patterns_version,zones_version}`, `live_state.{release_id,mode,seq,heartbeat_at}`. Release-ID repair เป็นงาน activate ที่รันซ้ำได้หลัง drain ตาม ARCHITECTURE §10.
+  - เพิ่ม expand/activate guard `STAND_STUDIO_V1_WRITES_ENABLED` และ runbook สำหรับ pause writes, drain, repair/verify, activate ทั้ง fleet และ rollback จาก image ที่รองรับ 031 ตาม ARCHITECTURE §10.
+  - อัปเกรด `backend/tests/test_stand_boundary.py` เป็น `ast.parse()` (alias/relative imports) + case-insensitive SQL scanner (`FOR UPDATE OF`, `DO UPDATE SET`, CTE `WITH`, lowercase SQL catch) + `031` DDL schema check + OpenAPI negative check (เส้นทาง cheering เดิมต้องไม่ปรากฏนอก `/api/v1/stand`)
+  - พัฒนา Python compiler และ shared golden fixtures ตาม TIMELINE-SPEC §8 รวมกรณีขอบ ADR-019. ใช้กฎ hand-state replay, empty overlap preview, lossless legacy cue edges และ pre-materialization budget ตาม TIMELINE-SPEC.
+  - ขยาย rehearsal schemas/services/router ตาม API-SPEC §4.9/§4.14 รวม typed 030-compatible responses, ingress limits แยก NLE/legacy, metadata/lyrics, trash/restore, swap-history, row-sheet, patterns, published snapshot read และ layout-scoped live/heartbeat. เพิ่ม shared project-scoped guard ในทุก write service ตาม API-SPEC §2.3, dependency OCC, timeline reference guards, `zones_version` และ `STAND_LIVE` ให้ designer. Green import เก็บ display code และรายงาน tombstone collision.
+- **Scope (Phase 1 Rollout Prerequisite — Frontend Cache Security Patch, Finding #2):**
+  - อัปเดต `frontend/src/stores/auth.ts` และ `frontend/src/views/stand/SeatReview.vue` ก่อนหรือพร้อม rollout Phase 1: ล้างคีย์ `stand:review:v1:*`, ย้ายสู่ `stand:review:v2:u{userId}:{slug}:*` + `stand:active-user-id`, ผูก in-flight requests กับ `userId`, ตรวจ Hard TTL `12h` ทั้งตอนอ่านและระหว่าง render/playback, fallback เฉพาะ Network Error/`5xx`, ล้าง storage + state (`home`/`sheet`/`overview`) + หยุด playback ทันทีเมื่อ `401/403/404`/logout/สลับบัญชี, และเพิ่ม online revalidation (`visibilitychange`, `online`, เปลี่ยนเพลง, ทุก `60s`)
+- **Acceptance Gate (ต้องผ่าน 100%):**
+  - Seeded PostgreSQL `030 → 031` + idempotent migration rerun. ทำ 030 publish หลัง schema expand ขณะ flag off, ยืนยันว่า legacy writer ยังทำงาน, drain/pause แล้ว repair ID สองรอบ, ตรวจว่า ID คงเดิมและ cue/draft/assignments ไม่เปลี่ยน. ทดสอบ activation gate ปฏิเสธเมื่อมี writer เก่าหรือ ID ไม่ครบ และทุก publish หลังเปิด (รวม legacy) มี ID ใหม่. ตรวจ rollback target ของขั้น activate.
+  - Always-run **synthetic Green 10×15 compatibility fixture** (multi-song, `show_code`, `movement_confirmed=False`, distinct signals on identical `targets`) ควบคู่กับ optional `STAND_GREEN_TEST_DATA` pilot
+  - Real DB concurrency tests: first activation vs publish, stale takeover/heartbeat vs republish, zone update/delete vs save, reviewed dependency drift vs publish, lifecycle transition vs staff write ตาม lock order. ทดสอบ heartbeat wrong sequence/wrong release ของ actor เดียวกันและ conductor read ได้ published cues หลังแก้ draft.
+  - HTTP/DB security and integrity: role × lifecycle ทุก write family (รวม project-scoped props/actions), student zero-seat `403`, overview allowlist/revocation, student live multi-layout/seat changes, dependency OCC และ legacy release fallback. ทดสอบ 030 typed wire contract กับ shipped frontend, chunked/body limits กับสอง authoring modes, compiler expansion/issue cap, lossless hydration และ legacy song เกินเพดาน NLE ที่ยัง edit/publish ได้. รัน boundary checks และ fixtures ตาม TIMELINE-SPEC §8.
+  - Frontend Vitest และ Playwright cache security gate: shared-device switch, legacy-key purge, terminal authorization failure, expiry/open-tab revalidation และ delayed response. รัน Playwright อีกครั้งกับ 031 backend จริงโดยใช้ shipped 030 frontend สำหรับ dashboard/equipment/song edit/publish/review. บันทึกคำสั่ง live-backend และ fixtures ใน Phase 1 plan.
+- **Verification Commands:**
+  ```bash
+  docker compose -f docker-compose.test.yml up -d test_db test_redis
+  docker compose -f docker-compose.test.yml run --rm test_runner pytest tests/test_stand_boundary.py tests/test_stand_timeline_compiler.py tests/test_stand_rehearsal.py tests/test_stand_live.py tests/test_stand_migration_031.py tests/test_stand_concurrency.py tests/test_stand_projects.py tests/test_stand_layouts.py tests/test_stand_catalog.py
+  bash scripts/test-stand-deploy-guard.sh
+  cd frontend && npm run type-check && npm run lint && npm run test:unit && npm run build && npm run test:e2e -- stand-review.spec.ts
+  ```
 
-**ส่งมอบ**
-- zones UIใน Settings/Studio + zone paint overlay
-- dual-hand: edit `grid_l/grid_r`, สลับ L/R/both, viewer flip
-- Pattern Library: CRUD, attach/detach/promote, `×N`, usage endpoint, duplicate hash groups
-- Action tracks/clips: global/zone/individual UI + time range; lyric lines/clips CRUD; cue/lyric highlight editing
-- Studio tools: mirror, fill row/col, onion, ripple, clone/loop, duplicate
-- Gallery (basic cards + filters "เฉพาะเฟรมมีสี"/"ซ่อนซ้ำ")
-
-**Exit criteria**
-- Acceptance ข้อ 2 (pattern ×5 แก้ครั้งเดียว) และข้อ 3 (dual-hand) ผ่าน
-- pattern geometry mismatch ถูกปฏิเสธ; detach ไม่กระทบเฟรมอื่น
-- e2e: pattern attach/update/detach
-
-**ความเสี่ยง:** hash canonical JSON ไม่ stable → กำหนด canonicalization + test fixture
-
----
-
-## Phase 4 — Roster, seats, swaps, badges
-
-**ส่งมอบ**
-- roster CRUD + import xlsx/csv/json (whitelist) + search
-- seat assignment: assign/move/unassign; swap preview/commit/history; audit
-- `BadgesView`: roster table, swap dialog, badge preview (IG 9:16 + PDF print), QR
-- packing data endpoint (ต่อที่นั่ง)
-- viewer resolution groundwork (`roster_members.user_id/student_code`)
-
-**Exit criteria**
-- สลับ A1↔B2 แล้ว cue individual ยังอยู่ที่พิกัดเดิม; ประวัติ + batch ถูกต้อง
-- badge PDF ไทยไม่ล้น; QR เปิด `/stand/e/{slug}`
-- partial unique กันชน: 1 คน/ที่นั่ง และ 1 ที่นั่ง/คน
-
-**ความเสี่ยง:** ข้อมูล roster ซ้ำ/ขาด → import report ชัดเจน + UI แก้รายคน
+  - รัน real-backend scenario (`frontend/e2e/stand-real-backend.spec.ts`) และ mixed-version `8935cae` fixture (`STAND_030_BACKEND_DIR`) ตาม [phase-01-backend.md](implementation/phase-01-backend.md) §7.1 (ผ่านแล้วบน local test stack; live Docker Swarm rollout convergence & automatic rollback ตรวจจริงตอน deploy ตาม §6)
 
 ---
 
-## Phase 5 — Lifecycle, anti-leak, live, student viewer
-
-**ส่งมอบ**
-- lifecycle transitions + matrix enforcement ทุก endpoint
-- viewer: `/stand/e/:slug` 3 แท็บ (ที่นั่งของฉัน / คิวของฉัน / โชว์ของเรา)
-- seat-scoped `my-cues` (own + neighbors สีเท่านั้น), hand flip, change highlight, gear checklist, what's changed
-- practice player NOW/NEXT, speed, A-B loop, metronome/audio, live follow
-- offline cache + stale banner
-- Conductor + live_state + SSE + fallback polling
-- watermark (หน้าสตาฟ + viewer ตาม policy) + audit
-
-**Exit criteria**
-- Acceptance ข้อ 4 (lifecycle), ข้อ 5 (swap), ข้อ 6 (live), ข้อ 9 (anti-leak) ผ่าน
-- security matrix test: lifecycle × role ครบ
-- Network payload ของ student ไม่มีผังเต็ม/roster/ชื่อเพื่อน
-
-**ความเสี่ยง:** SSE หลุดในโรงเรียน → heartbeat + reconnect + polling fallback
+### Phase 2 — Frontend Compiler Parity, Boundary Lint & Clean Management UI (`📋 Planned`)
+- **Dependencies:** Phase 1
+- **Scope:**
+  - สร้าง `frontend/src/lib/stand/timelineCompiler.ts` + `metronome.ts` (integer `beatToMs`, Web Audio Lookahead Clock + Tap Tempo outlier filter). ใช้ Vitest ตรวจทุกกรณีของ TIMELINE-SPEC §8 และเปิด Dual-Runtime Parity ตั้งแต่ Phase 2.
+  - ขยาย `frontend/eslint.config.ts` ทันทีเมื่อ `lib/stand` & `composables/stand` เข้า repo (ครอบ `src/lib/stand/**`, `src/composables/stand/**`, บล็อก relative imports ข้ามไป Pixel และบล็อก Stand import `SeatMapEditor.vue`)
+  - ปรับ `services/stand/rehearsal.ts`, `StandShell.vue`, `StandView.vue` (4 การ์ดพร้อมโชว์ + 3 โหมดผัง), `SongbookView.vue` (เฉพาะลำดับ/BPM/`6/8`/`count_in_beats`/Tap Tempo/เนื้อร้อง/ถังขยะ `songs/trash` ใช้ `PATCH .../meta`), `AnalyticsView.vue` (คลังอุปกรณ์ + Buffer % + จัดของรายแถว), `BadgesView.vue` (สลับพร้อมประวัติจาก `swap-history` + QR), และ `SettingsView.vue` (แก้ปุ่ม lifecycle ให้ตรง `LIFECYCLE_ALLOWED`)
+  - **Continuity Bridge:** แยกตัวแก้คิวเดิมไว้ใน `LegacyCueSheetDrawer.vue` ที่เปิดจากหน้าใบเพลงสำหรับ legacy songs และอัปเดต `frontend/e2e/stand-review.spec.ts` ให้เปิดลิ้นชักและทดสอบ flow สร้าง/เผยแพร่ได้ครบ 100%
+- **Acceptance Gate:** Python/TS Golden Fixtures ตรงกันตาม TIMELINE-SPEC §8. ESLint boundary ครอบ paths ใหม่พร้อม negative checks. หน้าจัดการ + `LegacyCueSheetDrawer.vue` ผ่าน 4 Frontend Gates + E2E.
+- **Verification Commands:**
+  ```bash
+  cd frontend && npm run type-check && npm run lint && npm run test:unit && npm run build && npm run test:e2e -- stand-review.spec.ts
+  ```
 
 ---
 
-## Phase 6 — Gallery, cinema, analytics, exports
-
-**ส่งมอบ**
-- Gallery เต็ม: filters, duplicate hide, `×N` badges, multi-select, reorder, open studio
-- Cinema player: whole show/song, subtitle, filmstrip, focus seat, fullscreen, BPM/metronome
-- Analytics: inventory (+buffer), packing list, impossible swaps, heatmap, readiness; exports
-- Export 5 ชุดตาม `EXPORTS.md` + worker job + watermark + retention/purge
-
-**Exit criteria**
-- Acceptance ข้อ 7 (exports) ผ่าน; PDF ไทย/QR/ตารางถูก
-- inventory/packing ตรงกับ analytics JSON
-- export job ไม่บล็อก request; download signed; purge 7 วัน
-
-**ความเสี่ยง:** PDF 151 เฟรมช้า/ไฟล์ใหญ่ → cap 200MB, render เป็นหน้า, progress
+### Phase 3 — Studio MVP & Legacy Continuity (`📋 Planned`)
+- **Dependencies:** Phase 2
+- **Scope:**
+  - เพิ่ม `.stand-studio-dark` ใต้ `.stand-root` ใน `styles/stand.css` และ route `/stand/:projectId/studio/:songId`
+  - พัฒนา `useStudioEditor.ts`, `StandStudioView.vue`, `StudioAssetBin.vue`, `StudioInspector.vue`, `StudioTimeline.vue` (`main_clips` + `lyric_blocks`, พาเนลพับ `[` `]`, Playhead `translate3d` 60fps, เมโทรนอม Web Audio, ลากเลื่อน/ยืดหด/หั่น `✂` ไม่สั่งท่าซ้ำ, `Quick Step Table` สำหรับผู้เริ่มต้น, Undo/Redo 50 ขั้นรวมจังหวะลาก, Local Crash-Recovery Draft `{baseSongVersion, baseEquipmentVersion, baseZonesVersion}` และ Dirty Guards, Oversized Legacy Banner) + เสริม `v-memo`/`onionColors` ใน `RehearsalSeatGrid.vue`
+  - **Real-backend legacy gates:** เพลงที่แปลงได้ต้อง hydrate → save v1 → ยืนยันว่า SeatReview ยังเห็น release เดิม → publish → เห็นคิวใหม่. เพลงเกินเพดานหรือแปลงไม่ปลอดภัยต้องยังเปิด `LegacyCueSheetDrawer.vue` จาก Songbook, แก้และ publish ได้. หลังผ่านทั้งสองกรณีจึงเลิกใช้ drawer เป็น editor หลักสำหรับเพลงที่เข้า Studio ได้. คง legacy entry สำหรับเพลงที่ยังไม่แปลง.
+- **Verification Commands:**
+  ```bash
+  cd frontend && npm run type-check && npm run lint && npm run test:unit && npm run build && npm run test:e2e -- stand-review.spec.ts
+  docker compose -f docker-compose.test.yml run --rm test_runner pytest tests/test_stand_timeline_compiler.py tests/test_stand_rehearsal.py
+  ```
 
 ---
 
-## Phase 7 — Import legacy & cutover
-
-**ส่งมอบ**
-- import dry-run/commit + report (file upload + published CSV ผ่านเบราว์เซอร์)
-- mapping ครบ `songs/frames/grids/lyrics/students/extras` + auto pattern
-- import ตาราง cheering เดิม (`public.*`) → `stand.*` ตาม `IMPORT-AND-MIGRATION.md` §7
-- cutover staging → ใช้งานจริง; เก็บ legacy read-only
-- แผน decommission (+ ADR แยก)
-
-**Exit criteria**
-- Acceptance `IMPORT-AND-MIGRATION.md` §10 ครบ
-- staging ซ้อมจริง 1 รอบผ่าน acceptance SPEC §11 ทั้ง 10 ข้อ
-- rollback path ทดสอบแล้ว (สลับ entry)
-
-**ความเสี่ยง:** ข้อมูล legacy มีแถวเพี้ยน → dry-run report ก่อน; ห้าม commit ถ้ามี error
+### Phase 4 — Advanced Studio Features (Overlay Tracks, Wave Generator, Patterns & Ripple/Rolling Trim) (`📋 Planned`)
+- **Dependencies:** Phase 3
+- **Scope:**
+  - เปิด `overlay_tracks` เต็มรูปแบบบน `StudioTimeline.vue` (แทร็กโซน, คลิปชั่วคราวคืนค่าอัตโนมัติรวม `"สองมือ"`, Split `retrigger=True` ตั้ง `is_continuation=True`, บล็อกการหั่นกลางคลิป Wave + ปุ่ม **Bake Wave** ลงแทร็กไม่ซ้อนทับ `<= 16`, แจ้งมือชนข้ามโซน, ปฏิเสธ unsafe Merge ตาม TIMELINE-SPEC §4.2)
+  - เพิ่ม `⚡ Wave Generator`, คลังแพทเทิร์น Copy-on-Apply (`saved_patterns` พร้อม OCC `patterns_version`), มาร์กเกอร์ท่อนเพลง (`sections`), และโหมด Ripple Edit / Rolling Trim / Sync-Lock พร้อม Unit/Golden Tests ครบทุกเคส
+- **Verification Commands:**
+  ```bash
+  cd frontend && npm run type-check && npm run lint && npm run test:unit && npm run build
+  docker compose -f docker-compose.test.yml run --rm test_runner pytest tests/test_stand_timeline_compiler.py tests/test_stand_rehearsal.py
+  ```
 
 ---
 
-## Test strategy
+### Phase 5 — Live Conductor, Student Review Live Upgrade & 3-Mode Printing (`📋 Planned`)
+- **Dependencies:** Phase 4
+- **Scope:**
+  - พัฒนา `LiveConductorView.vue` (`/stand/:projectId/live`, `.stand-studio-dark`, โหมด `Manual/Hold` + นับเข้า 1-2-3-4 และ `Local Auto-BPM`, heartbeat `30s` และ live tokens/takeover จาก API-SPEC §4.9. โหลด published snapshot ก่อนออกคำสั่งและโหลดใหม่เมื่อ release mismatch.)
+  - อัปเกรด `SeatReview.vue` + `router/index.ts` (layout-scoped polling `/review/{slug}/live?layout_id=`, แยกจาก Auto-BPM, latest-wins `p95 <= 2.5s`, reconnect sync แม้ `seq` ไม่เปลี่ยน, โหลด `/review/{slug}/{song}` ใหม่เมื่อ `release_id` เปลี่ยน, ทิ้ง state เมื่อ `my_seat_key` เปลี่ยน, stale `120s`, ความเร็ว `0.5x..1.15x`, กรองเฉพาะคิวที่เปลี่ยน)
+  - อัปเกรด `GalleryView.vue` รองรับการพิมพ์ A4 ครบ 3 มุมมองจาก `GET /layouts/{layout}/row-sheet?source=published|draft` (ค่าเริ่มต้น `published`; ป้าย draft ชัดเจนเมื่อ `draft`)
+- **Acceptance Gate:** Live Sync / Concurrent Conductor / Release Pinning / Multi-layout Student Polling / Sustained Poll Rate-Limit / 3-Mode Printing. ปิด Phase 5 ส่วนที่เหลือของ Finding #2 ด้วย browser test เปิด overview ค้างขณะตามคิวสด, revoke ฝั่ง server โดย live poll ยัง `200` และยืนยันว่าภาพเต็มถูกล้างภายในรอบ recheck ตาม ARCHITECTURE §6.
+- **Verification Commands:**
+  ```bash
+  cd frontend && npm run type-check && npm run lint && npm run test:unit && npm run build && npm run test:e2e -- stand-review.spec.ts
+  docker compose -f docker-compose.test.yml run --rm test_runner pytest tests/test_stand_rehearsal.py
+  ```
+
+---
+
+### Phase 6 — Cross-Module Regression, Performance Benchmark & Stand Studio Sign-Off (`📋 Planned`)
+- **Dependencies:** Phase 5
+- **Scope:**
+  - รัน Regression Suite ทั้งระบบ (รวมฝั่ง Pixel Stand เดิมทั้งหมด) ยืนยันว่าไม่มีผลกระทบข้ามโมดูล
+  - วัดเวลาคอมไพล์ 150 ที่นั่ง (`< 3ms`), เวลาสลับคิวบนผัง `150–500` ที่นั่ง (`< 16ms`; เกณฑ์ `> 1,000` ที่นั่งก่อนพิจารณา `<canvas>`), และ sustained live polling latency (`p95 <= 2.5s`)
+  - ตรวจรับตาม **`SPEC.md` §11.1 (Stand Studio Redesign Sign-Off Scenarios ข้อ 1–8)** และ Manual Acceptance Checklist ครบทั้ง 5 บทบาท (`Head`, `Designer`, `Drummer / Vocal Lead`, `Row Staff / Logistics`, `Student`) — ไม่รวมฟีเจอร์ Deferred ใน §4 ด้านล่าง
+- **Verification Commands:**
+  ```bash
+  docker compose -f docker-compose.test.yml run --rm test_runner pytest
+  cd frontend && npm run type-check && npm run lint && npm run test:unit && npm run build && npm run test:e2e
+  ```
+
+---
+
+## 3. Test Strategy & Verification Matrix
 
 | ชั้น | เครื่องมือ | ครอบอะไร |
 |---|---|---|
-| Backend unit | pytest | grid validation/hash, timing (frame_ms/start/total/%4), perspective flip, pattern resolution, lifecycle visibility |
-| Backend integration | pytest + test DB (5436) | ทุก router: CRUD, permission matrix, seat-scoped payload, swap transaction, live state, import commit, export job enqueue |
-| Security | pytest | lifecycle × role matrix; student payload snapshot (ไม่มี field ต้องห้าม); 403/404; rate limit |
-| Boundary | pytest + grep | import ห้ามข้ามโมดูล; SQL ห้ามตาราง Pixel; OpenAPI path ไม่ทับ |
-| Data import | fixtures | bundle ย่อ + full 151; error/warning codes ครบ; idempotent re-import |
-| Exports | pytest + pdf text extract / image diff | 5 ชนิด, watermark, PDPA, signed URL, purge |
-| Frontend unit | vitest | timing/metronome/perspective/pattern store/seatView, SeatGrid geometry |
-| Frontend e2e | Playwright (mock API) | 5 แท็บ, studio paint/pattern, viewer 3 แท็บ, lifecycle gating, cinema |
-| Performance | benchmark | ผัง 1,000 ช่อง ≥55fps; viewer payload ≤200KB; SSE <1s |
-| Docs | manual checklist | traceability ไม่มีช่องว่าง; enum/permission ตรงกัน 3 ฉบับ; link ถูก |
-
-### Test fixtures (ขั้นต่ำ)
-- project 15×10 + 2 songs × 5 frames
-- props 4 สี + actions 3
-- pattern 1 ตัวใช้ 3 เฟรม
-- roster 10 คน + assignments + 1 swap batch
-- student user ผูก roster
+| Backend unit & compiler | `pytest` (`test_stand_timeline_compiler.py`) | `stand_timeline_golden.json` (TIMELINE-SPEC §8), integer `beat_to_ms`, two-register reducer, wave/sparse grouping, Ripple bounds, expansion caps |
+| Backend integration, upgrade & concurrency | `pytest` + `docker-compose.test.yml` | Seeded `030 → 031` upgrade + rerun, `STAND_STUDIO_V1_WRITES_ENABLED` mixed-version, synthetic Green 10×15 fixture, real DB concurrency (live/publish/takeover/zone), Role × Lifecycle matrix, `overview_enabled` allowlist, zero-seat `403`, NLE/legacy actual-byte ingress (`413`), live rate limits |
+| Boundary | `test_stand_boundary.py` + `eslint.config.ts` | AST alias/relative imports, case-insensitive SQL scanner + CTE/`FOR UPDATE`/`DO UPDATE`, `031` DDL, OpenAPI negative check, ESLint `lib/stand` & `composables/stand` + `SeatMapEditor.vue` block |
+| Frontend unit & parity | `vitest` (`npm run test:unit`) | Phase 1: `SeatReview` cache security (`v1` purge, `userId` scoping, `12h` TTL, `401/403/404` clear, online revalidation, delayed in-flight discard) · Phase 2+: `timelineCompiler.ts` parity ตาม TIMELINE-SPEC §8 + `metronome.ts` |
+| Frontend gates & E2E | `vue-tsc`, `oxlint`+`eslint`, `vite build`, Playwright + real-backend integration | Phase 1 030 wire/cache security gates → Phase 2 drawer → Phase 3 Studio and legacy fallback → Phase 5 Live/Print + full repo regression |
+| Performance | benchmark (Phase 6) | Compile `< 3ms` (150 seats), playhead `60fps` (`translate3d`), frame switch `< 16ms` (`150–500` seats), live polling `p95 <= 2.5s` |
 
 ---
 
-## v1 Definition of Done
+## 4. Post-Redesign / Deferred Gate (`⏸️ Deferred`)
 
-1. Acceptance SPEC §11 ข้อ 1–10 ผ่านบน staging
-2. SEP-1..8 มี test/ตรวจอัตโนมัติ
-3. Import legacy 151 เฟรมได้ 0 error และ timing ตรง
-4. หน้า stand ทั้ง 5 แท็บ + student 3 แท็บ ใช้งานจริงได้ด้วยธีม Dark Stage
-5. Exports 5 ชุดดาวน์โหลดได้ + watermark + retention
-6. ไม่มีการแก้ตาราง/หน้า Pixel; rollback ได้
-7. เอกสารอัปเดตตามจริง (ถ้าเปลี่ยนแปลงระหว่างทำ → ADR + แก้ spec)
-
----
-
-## Post-v1 backlog
-
-- Video สาธิตต่อ song (upload/stream) — ตอนนี้ optional field
-- Google Sheets OAuth/Service Account + scheduled sync
-- Pattern version pinning/history
-- Pixel text stamp (ถ้าไม่ทันใน Phase 3)
-- Per-frame explicit ms (ผูกไฟล์เสียงตรง)
-- Real-time multiplayer editing (CRDT/OT)
-- Multi-layout shared-edit ผ่าน `song_group_id`
-- Decommission cheering เดิม + archive
-- Student readiness analytics เชิงลึก (รายคน)
-- PWA offline เต็มรูปแบบ (cache static + assets)
+รายการจากสเปก v1 เดิมที่แยกเกณฑ์รับงานออกจาก Phase 6 อย่างชัดเจน (ดู `SPEC.md` §11.2):
+- **ARQ Worker Export 5 ชุด** (`workers/stand_export.py` + `EXPORTS.md`: storyboard, inventory, packing, badge, songsheet) — **Prerequisite ก่อนเริ่มเฟส:** ต้องปิด **Finding #18** (reconcile watermark policy กับ `SPEC.md` §10 และเปลี่ยนสูตรข้อมูลจาก `pattern_id`/`grid_*` เป็น `equipment` + compiled `release`/`frames`)
+- **Full Legacy `public.*` Cheering Migration & Cutover** (`IMPORT-AND-MIGRATION.md` §4–§9) — **Prerequisite ก่อนเริ่มเฟส:** ต้องปิด **Finding #17** (ทำความสะอาดลิงก์ไฟล์ Pixel ที่ถูกลบแล้ว, ข้อความ rollback legacy UI ที่ขัด `ADR-014`, และอ้างอิง test harness `_STAND_TABLES` ใน `ARCHITECTURE.md` §8) พร้อม backup + ADR แยกก่อน drop ตาราง `014`–`021`
+- **Showcase 3 แท็บ & Fullscreen Cinema Player** (`CinemaPlayer`, `/stand/showcase/:slug`, IG Story 9:16 client export)
+- **Audio / Video Upload Sync** (`POST /songs/{id}/audio`, `video`, waveform — `ADR-016`)
+- **Dedicated `<canvas>` SeatGrid Renderer** (พิจารณาเฉพาะเมื่อ benchmark จริงบนผัง `> 1,000` ช่องสลับคิวเกิน `16ms`)
+- **Project-Wide Choreography Live (`layout_id IS NULL`)** — ต้องกำหนด authorization contract เฉพาะก่อนเปิดใน Live
+- **Post-v1 Backlog:** Google Sheets OAuth/Service Account, `024` live-ref pattern version pinning, Pixel text stamp (`FR-UI-8`), Real-time multiplayer editing (CRDT/OT), Full offline PWA cold reload

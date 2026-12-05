@@ -102,6 +102,8 @@ else
     green "   ✔ Build เสร็จทั้ง 2 image"
 fi
 
+source ./scripts/stand-deploy-guard.sh
+stand_check_backend_deploy "$STACK_APP" "${BACKEND_IMG}:${IMAGE_TAG}"
 docker stack deploy -c docker-compose.app.yml "$STACK_APP"
 green "   ✔ Stack $STACK_APP ถูก deploy แล้ว"
 

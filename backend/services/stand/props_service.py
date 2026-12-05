@@ -6,7 +6,11 @@ from core.logger import AuditLogger
 from core.stand.errors import conflict, invalid, not_found
 from core.stand.grid import content_hash
 from core.stand.rbac import require_project_permission
-from services.stand._common import bump_project_version, get_project_row
+from services.stand._common import (
+    authorize_project_write,
+    bump_project_version,
+    get_project_row,
+)
 
 PROP_COLS = (
     "id, project_id, name, short, color_hex, icon, kind, hold_type,"
@@ -90,8 +94,7 @@ async def create_prop(
 ) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await get_project_row(conn, project_id)
-            await require_project_permission(conn, actor_id, project_id, "STAND_DESIGN")
+            await authorize_project_write(conn, actor_id, project_id, "STAND_DESIGN")
 
             is_default = bool(data.get("is_default", False))
             if is_default:
@@ -138,9 +141,12 @@ async def update_prop(
 ) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
+            initial = await _get_prop(conn, prop_id)
+            project_id = initial["project_id"]
+            await authorize_project_write(conn, actor_id, project_id, "STAND_DESIGN")
             prop = await _get_prop(conn, prop_id)
-            project_id = prop["project_id"]
-            await require_project_permission(conn, actor_id, project_id, "STAND_DESIGN")
+            if prop["project_id"] != project_id:
+                raise not_found("PROP")
 
             if data.get("is_default"):
                 await _clear_default(conn, project_id, except_id=prop_id)
@@ -263,9 +269,12 @@ async def delete_prop(
 ) -> None:
     async with pool.acquire() as conn:
         async with conn.transaction():
+            initial = await _get_prop(conn, prop_id)
+            project_id = initial["project_id"]
+            await authorize_project_write(conn, actor_id, project_id, "STAND_DESIGN")
             prop = await _get_prop(conn, prop_id)
-            project_id = prop["project_id"]
-            await require_project_permission(conn, actor_id, project_id, "STAND_DESIGN")
+            if prop["project_id"] != project_id:
+                raise not_found("PROP")
 
             usage = await conn.fetchval(_USAGE_SQL, int(prop_id))
             if usage and not replacement_prop_id:

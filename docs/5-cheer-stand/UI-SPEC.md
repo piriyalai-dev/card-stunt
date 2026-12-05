@@ -1,37 +1,66 @@
-# UI-SPEC — ระบบแสตนเชียร์
+# UI-SPEC — ระบบแสตนเชียร์ & Stand Studio
 
-> ⚠️ **อัปเดต 2026-12-02 (เจ้าของสั่ง):** implementation จริงใช้ **ธีมขาวชุดเดียวกับ Pixel**
-> (token `canvas/surface/line/ink-*/brand`) ตาม ADR-013 — ตาราง "Dark Stage" ด้านล่างเป็นสเปกเดิม
-> ที่ถูก supersede แล้ว เก็บไว้เป็น reference · ยังแยก component/layout ของ stand ตาม SEP-5
->
-> **เป้าหมาย:** หน้าจอต้อง "เหมือนระบบแสตน" ไม่ใช่หน้าฟอร์มแอดมินของ Pixel Stand
-> ยึดภาษาภาพเดิมจาก `stand-green.singto1597.xyz` (zinc dark, แบนเรียบ, hairline, mono metadata)
-> **ขอบเขต:** หน้าใหม่ทั้งหมดใต้ `/stand/**` — ห้ามใช้ layout/component ของ Pixel (SEP-5)
-> (ธีมสี/ฟอนต์ใช้ชุดเดียวกับ Pixel ได้ตาม ADR-013)
+> **อัปเดต 2026-12-05 (ADR-015 Hybrid Theme):**
+> - **โทนสว่าง (`.stand-root`, `✅ Implemented` ตาม ADR-013):** ใช้สำหรับหน้าจัดการข้อมูล เอกสารพิมพ์ และหน้าทบทวนน้องทั้งหมด (`ProjectHome`, `StandView`, `SongbookView`, `GalleryView`, `AnalyticsView`, `BadgesView`, `SettingsView`, `SeatReview`)
+> - **โทนมืดระดับสตูดิโอ (`.stand-studio-dark` ภายใน `.stand-root`, `📋 Phase 3 & 5` ตาม ADR-015):** ใช้เฉพาะหน้าเต็มจอ **`StandStudioView`** และ **`LiveConductorView`** เพื่อให้สีอุปกรณ์บนผังแสตนและไทม์ไลน์หลายแทร็กคมชัด
+> - **ขอบเขต:** หน้าใหม่ทั้งหมดใต้ `/stand/**` — ห้ามใช้ layout/component ของ Pixel (`SEP-5`)
+> - **สถานะ:** `✅ Implemented` (มีในโค้ดปัจจุบัน) · `📋 Accepted (Phase N)` (แผน Redesign v2.1) · `⏸️ Deferred`
 
 ---
 
 ## 1. หลักการออกแบบ
 
-1. **เวทีมืดเป็นค่าเริ่มต้น** — พื้น `#09090b`, panel `#121214`, เส้น hairline; สีอุปกรณ์ (เขียวสด/แดง/ขาว/เหลือง/ม่วง) จึงเด่นเหมือนดูแสตนจริง
+1. **Hybrid Theme ตามบริบทงาน (ADR-015)** — โทนสว่างสะอาดตาสำหรับงานจัดการ/พิมพ์ A4/มือถือน้อง และโทนมืด (`.stand-studio-dark`: `#09090b` / `#121214`) เฉพาะจอ Studio ตัดต่อโชว์และจอกำกับซ้อมสด
 2. **แบนเรียบ ไม่มี gradient/glow** — เงาใช้ได้แค่ 1px hairline; สีคณะเป็น accent เดียว
-3. **ผังคือพระเอก** — เปิดแท็บ "แสตน" ต้องเห็นผัง+ป้าย 4 ด้าน+ตัวเล่นทันที ไม่ใช่หน้ารายการฟอร์ม
-4. **ตัวเลข/รหัสใช้ mono** — เวลา, BPM, beats, รหัสเฟรม, ป้ายที่นั่ง
-5. **แก้ไขในบริบท** — สลับ "ดู ↔ แก้ไข" ในหน้าแสตนเดิม; ไม่ออกจากหน้าไปหน้าตั้งค่า
-6. **มือถือก่อนสำหรับ viewer** — ปุ่ม ≥44px, bottom nav, กันการซูมพลาด (double-tap zoom ในผัง)
+3. **แยกหน้าที่แต่ละหน้าอย่างเด็ดขาด** — ผังภาพรวม/แจกของ/โซนอยู่ที่ `StandView`, ลำดับเพลง/BPM/เนื้อร้องอยู่ที่ `SongbookView`, การตัดต่อไทม์ไลน์และคิวอยู่ที่ `StandStudioView` เต็มจอ (ไม่มีผังและฟอร์มใส่ท่าปะปนในหน้าใบเพลง)
+4. **ตัวเลข/รหัสใช้ mono (`tabular-nums`)** — เวลา, BPM, beats, รหัสเฟรม, ป้ายที่นั่ง
+5. **รองรับทั้งมืออาชีพและมือใหม่** — Studio มีทั้ง Multi-track NLE Timeline และโหมดตารางคิวอย่างง่าย (`Quick Step Table`)
+6. **มือถือก่อนสำหรับ `SeatReview`** — ปุ่ม ≥44px, โหมดตามคิวสดแยกจาก Auto-BPM ในเครื่อง, กันซูมพลาด
 
 ---
 
 ## 2. Design tokens (เจ้าของนิยาม: ที่นี่)
 
-### 2.1 สี
+### 2.1 สี (Hybrid Theme: `.stand-root` Light + `.stand-studio-dark` Dark)
 
+**1) ฐานโทนสว่าง (`.stand-root` — `✅ Implemented` ใน `frontend/src/styles/stand.css`, ADR-013):**
 ```css
 .stand-root {
-  /* พื้น/เส้น/ตัวอักษร (จาก stand-green/assets/css/app.css) */
+  --st-bg: #f7f7f8;
+  --st-panel: #ffffff;
+  --st-panel-2: #f7f7f8;
+  --st-hover: #f4f4f5;
+  --st-line: #e7e7ea;
+  --st-line-strong: #d4d4d8;
+  --st-text: #1f2328;
+  --st-text-2: #5f6368;
+  --st-text-3: #6b6f76;
+  --st-white: #ffffff;
+  --st-accent: #b91c1c;
+  --st-accent-ink: #ffffff;
+  --st-ok: #15803d;
+  --st-warn: #b45309;
+  --st-danger: #dc2626;
+  --st-info: #1d4ed8;
+  --st-draft: #6b6f76;
+  --st-staff: #b45309;
+  --st-published: #15803d;
+  --st-r-panel: 8px;
+  --st-r-ctl: 6px;
+  --st-r-tag: 4px;
+  --st-space: 4px;
+  --st-ease: cubic-bezier(.2,.7,.3,1);
+  --st-fast: 120ms;
+  --st-normal: 180ms;
+}
+```
+
+**2) Scope โทนมืดสำหรับ Studio & Live Conductor (`.stand-root .stand-studio-dark` — `📋 Accepted Phase 3`, ADR-015):**
+```css
+.stand-root .stand-studio-dark {
   --st-bg: #09090b;
   --st-panel: #121214;
-  --st-panel-2: #0f0f11;      /* พื้นรองในpanel */
+  --st-panel-2: #0f0f11;      /* พื้นรองใน panel / timeline track */
   --st-hover: #18181b;
   --st-line: #27272a;
   --st-line-strong: #3f3f46;
@@ -39,12 +68,8 @@
   --st-text-2: #a1a1aa;
   --st-text-3: #71717a;
   --st-white: #fafafa;
-
-  /* accent: สีคณะ (มาจาก projects.color_hex); ค่า fallback */
-  --st-accent: #548235;
-  --st-accent-ink: #f4f4f5;   /* ตัวอักษรบน accent (คำนวณ contrast) */
-
-  /* สถานะ (ผ่าน AA บน --st-bg) */
+  --st-accent: #548235;       /* override ด้วย projects.color_hex */
+  --st-accent-ink: #f4f4f5;
   --st-ok: #4ade80;
   --st-warn: #fbbf24;
   --st-danger: #f87171;
@@ -52,36 +77,25 @@
   --st-draft: #71717a;
   --st-staff: #fbbf24;
   --st-published: #4ade80;
-
-  /* รัศมี/ระยะ */
-  --st-r-panel: 8px;
-  --st-r-ctl: 6px;
-  --st-r-tag: 4px;
-  --st-space: 4px;            /* ฐาน 4px grid */
-
-  /* motion */
-  --st-ease: cubic-bezier(.2,.7,.3,1);
-  --st-fast: 120ms;
-  --st-normal: 180ms;
 }
 ```
 
-- **สีช่องผัง** มาจาก `props.color_hex` ตรงๆ; ตัวอักษรบนช่องคำนวณจาก luminance (`text_color` = `#000`/`#fff`)
+- **สีช่องผัง** มาจากสีอุปกรณ์/หน้าสี (`equipment.items[*].states` / `props.color_hex`); ตัวอักษรบนช่องคำนวณ contrast (`#000`/`#fff`)
 - **สีคณะ** ใช้เฉพาะ accent (active tab, ปุ่มหลัก, badge, progress) — ห้ามใช้เป็นพื้นทั้งหน้า
-- **ห้าม** ใช้ token ของ Pixel (`--brand`, `bg-canvas`, `ink-*`) ในหน้า stand
+- **ห้าม** ใช้ Tailwind token ของ Pixel (`bg-brand`, `bg-canvas`, `text-ink-*`) ในหน้า stand
 
 ### 2.2 ฟอนต์
 
 | บทบาท | ฟอนต์ | น้ำหนัก | ขนาด |
 |---|---|---|---|
-| UI หลัก | `Prompt` (self-host) | 400/500/600 | 12/13/14/16 px |
-| หัวข้อ/ตัวเลขใหญ่ | `Prompt` 600 | | 20/28 px |
-| รหัส/เวลา/BPM/ป้ายที่นั่ง | `JetBrains Mono` | 400/500 | 10/11/12 px |
-| fallback | `system-ui, sans-serif` | | |
+| UI หลัก (`✅ Implemented`) | `Noto Sans Thai` (ระบบ) | 400/500/600 | 12/13/14/16 px |
+| หัวข้อ/ตัวเลขใหญ่ | `Noto Sans Thai` 600 | | 20/28 px |
+| รหัส/เวลา/BPM/ป้ายที่นั่ง (`✅ Implemented`) | `JetBrains Mono` (self-host) | 400/500 | 10/11/12 px |
+| fallback | `system-ui, sans-serif` / `ui-monospace, monospace` | | |
 
-- self-host woff2 ใต้ `frontend/public/fonts/stand/` (ADR-012) — ไม่พึ่ง Google Fonts
+- self-host `JetBrains Mono` woff2 ใต้ `frontend/public/fonts/stand/` — ไม่พึ่ง CDN ภายนอก (`Prompt` เก็บเป็น reference เดิมสำหรับ PDF worker)
 - **ห้าม** `text-transform: uppercase` กับข้อความไทย; letter-spacing 0
-- line-height 1.45 (UI), 1.2 (หัวข้อ), `tabular-nums` กับเวลา/beat
+- line-height 1.45 (UI), 1.2 (หัวข้อ), `tabular-nums` กับเวลา/beat/รหัสที่นั่ง
 
 ### 2.3 ระยะ/รัศมี/เส้น
 
@@ -122,21 +136,23 @@
 
 ### 3.3 Routes
 
-| path | หน้า | ใคร |
-|---|---|---|
-| `/launcher` | App picker (Pixel / Stand) | non-student — ครั้งแรก + เปิดจากเมนูได้ตลอด |
-| `/stand` | ProjectHome (งานของฉัน) | ทุกคนที่ล็อกอิน |
-| `/stand/:projectId/stand` | StandView (แท็บ 1) | membership |
-| `/stand/:projectId/songs` | SongbookView (แท็บ 2) | membership |
-| `/stand/:projectId/gallery` | GalleryView (แท็บ 3) | membership |
-| `/stand/:projectId/analytics` | AnalyticsView (แท็บ 4) | membership |
-| `/stand/:projectId/badges` | BadgesView (แท็บ 5) | membership |
-| `/stand/:projectId/settings` | SettingsView | STAND_ADMIN/DESIGN |
-| `/stand/studio/:songId` | StudioView (fullscreen) | STAND_DESIGN |
-| `/stand/:projectId/live` | ConductorView (fullscreen) | STAND_LIVE |
-| `/stand/:projectId/cinema` | CinemaPlayer (fullscreen) | membership |
-| `/stand/e/:slug` | StudentStandView (3 แท็บ) | student |
-| `/stand/showcase/:slug` | ShowcaseView | student (lifecycle showcase) |
+| path | หน้า | ธีม | ใคร | สถานะ |
+|---|---|---|---|---|
+| `/launcher` | App picker (Pixel / Stand) | Light | non-student — ครั้งแรก + เปิดจากเมนูได้ตลอด | `✅ Implemented` |
+| `/stand` | `ProjectHome` (งานของฉัน) | Light | ทุกคนที่ล็อกอิน | `✅ Implemented` |
+| `/stand/:projectId/stand` | `StandView` (แท็บ 1: ภาพรวมแสตน) | Light | membership | `✅ Implemented` (`📋 Phase 2` ปรับ 3 โหมด) |
+| `/stand/:projectId/songs` | `SongbookView` (แท็บ 2: ใบเพลง) | Light | membership | `✅ Implemented` (`📋 Phase 2` แยกเฉพาะลำดับ/BPM/เนื้อร้อง) |
+| `/stand/:projectId/gallery` | `GalleryView` (แท็บ 3: ตรวจคิว & ใบพิมพ์) | Light | membership | `✅ Implemented` (`📋 Phase 5` ครบ 3 มุมมองพิมพ์ A4) |
+| `/stand/:projectId/analytics` | `AnalyticsView` (แท็บ 4: คลังอุปกรณ์ & จัดของ) | Light | membership | `✅ Implemented` (`📋 Phase 2` + Buffer % & จัดของรายแถว) |
+| `/stand/:projectId/badges` | `BadgesView` (แท็บ 5: จัดคน & ป้ายชื่อ) | Light | membership | `✅ Implemented` (`📋 Phase 2` ขยายประวัติสลับ + QR) |
+| `/stand/:projectId/settings` | `SettingsView` (ตั้งค่าแสตน) | Light | STAND_ADMIN/DESIGN/staff | `✅ Implemented` (`📋 Phase 2` แก้ปุ่ม lifecycle) |
+| `/stand/:projectId/studio/:songId` | `StandStudioView` (fullscreen NLE) | Dark (`.stand-studio-dark`) | STAND_REHEARSAL_EDIT / STAND_DESIGN | `📋 Accepted (Phase 3)` |
+| `/stand/:projectId/live` | `LiveConductorView` (fullscreen) | Dark (`.stand-studio-dark`) | STAND_LIVE | `📋 Accepted (Phase 5)` |
+| `/stand/e/:slug` | `SeatReview` (หน้าทบทวนน้อง) | Light | student | `✅ Implemented` (`📋 Phase 5` Live sync + TTL 12h) |
+| `/stand/:projectId/cinema` | `CinemaPlayer` (fullscreen) | Dark | membership | `⏸️ Deferred` |
+| `/stand/showcase/:slug` | `ShowcaseView` | Light | student (lifecycle showcase) | `⏸️ Deferred` |
+
+> **ชื่อ 5 แท็บใน `StandShell.vue`:** ปัจจุบัน (`✅ Implemented`) ใช้ `แสตนเชียร์ / ใบเพลง / ตรวจรายที่นั่ง / รายการจัดของ / จัดที่นั่ง` · ใน Phase 2 ปรับป้ายสื่อหน้าที่ให้ชัดเป็น **`ภาพรวมแสตน · ใบเพลง · ตรวจคิว & ใบพิมพ์ · คลังอุปกรณ์ & จัดของ · จัดคน & ป้ายชื่อ`** (คง path และ 5 แท็บเดิม)
 
 > **App picker:** ผู้ใช้ admin/designer/staff เห็นหน้าเลือก Pixel vs Stand ครั้งแรกหลังล็อกอิน
 > จำ choice ต่อบัญชีใน localStorage (ครั้งแรกครั้งเดียว) และสลับได้จากเมนูของทั้งสองฝั่ง
@@ -162,7 +178,13 @@
 
 ---
 
-## 5. แท็บ 1: แสตนเชียร์ (`StandView`)
+## 5. แท็บ 1: ภาพรวมแสตน (`StandView`)
+
+> **สถานะ:** `✅ Implemented` (ผังซ้อม + แจกอุปกรณ์พื้นฐาน) · **Redesign (`📋 Phase 2`):** แถบสรุปความพร้อมโชว์ 4 การ์ด + ผังแสตนขนาดใหญ่สลับได้ **3 โหมดในบริบทเดียว**:
+> 1. `▶ เล่นพรีวิวโชว์` — พรีวิวลำดับเพลง/คิว/สีอุปกรณ์บนผังพร้อมป้าย 4 ด้านและ focus ที่นั่ง
+> 2. `🎒 ระบายแจกอุปกรณ์` — เลือกอุปกรณ์และมือ (`ซ้าย`/`ขวา`/`สองมือ`) แล้วลากระบายแจกให้แต่ละที่นั่ง (บันทึกพร้อม OCC `equipment_version`)
+> 3. `🗺️ ตั้งโซน & ที่นั่งปิดกั้น` — สร้าง/แก้โซนและสลับที่นั่งปิดกั้น (`blocked_seats`) บนผังเดียวกัน
+> พร้อมปุ่มลัดเปิด **`LiveConductorView`** (`/stand/:projectId/live`, สำหรับ `STAND_LIVE`)
 
 ### 5.1 โหมดดู (Preview) — ค่าเริ่มต้น
 
@@ -212,29 +234,43 @@ Toolbar ใต้ผัง:
 - เฟรมที่ถูกเลือกมีเส้น accent 2px; ลากเรียงลำดับได้
 - สถานะ: loading skeleton / empty ("ยังไม่มีเฟรม — เพิ่มเฟรมแรก")
 
-### 5.4 Conductor (โหมดคุม) — สำหรับ staff
+### 5.4 Live Conductor (`LiveConductorView` — fullscreen `.stand-studio-dark`, `📋 Accepted Phase 5`)
 
-- เปิดจากปุ่ม `คุมสด` (เฉพาะ STAND_LIVE)
-- จอเต็ม: NOW ขนาดใหญ่ (ชื่อเพลง/เฟรม/ผังย่อ), NEXT, cue/lyric, ปุ่มก้าวเฟรม, เลือกเพลง, toggle live
-- แสดงจำนวนเครื่องที่ follow (ถ้ามี) + สถานะ broadcast
+- เปิดจากปุ่มลัด `คุมซ้อมสด` บน `StandView` (เฉพาะ `STAND_LIVE`: `head`, `staff`, และ `designer` ใน Phase 1)
+- โทนมืด (`.stand-studio-dark`) แสดง **NOW** ขนาดใหญ่ (ชื่อเพลง, คิวปัจจุบัน, คำร้อง/สัญญาณ, ผังย่อ) คู่กับ **NEXT**
+- โหลด ID, sheet และ frames จาก published snapshot endpoint ตาม API-SPEC §4.9 ก่อนแสดง NOW/NEXT. ใช้ index และ ID จาก response เดียวกันในการสั่งคิว.
+- **2 โหมดการเดินคิว (ADR-017):**
+  - **`Manual Step / Hold` (ค่าเริ่มต้น):** กดเลื่อนทีละคิวด้วยมือ + ปุ่ม **"เคาะนับเข้า 1-2-3-4"** สำหรับหยุดจัดระเบียบแถวหน้าอัฒจันทร์
+  - **`Local Auto-BPM`:** รันตามเมโทรนอม Web Audio บนเครื่องผู้กำกับ ยิง `PUT /layouts/{layout}/live` เฉพาะเมื่อข้ามคิวใหม่ (throttle `>= 500ms`) + ปุ่ม `⏸ ค้างท่านี้ไว้ก่อน (Hold)`
+- **ป้องกันผู้กำกับชนกันและ release pinning:** แนบทั้ง `expected_seq` และ **`expected_release_id`** ใน `PUT /live` และ `POST /live/heartbeat` (`30s`, heartbeat ไม่เพิ่ม `seq`); หากได้รับ `409 ERR-STAND-LIVE-RELEASE-MISMATCH` ให้โหลดฉบับล่าสุดก่อนสั่งคิว; หากมีผู้กำกับคนอื่นคุมอยู่แสดงปุ่มยืนยันรับช่วงคุมต่อ (`takeover=True`); หากได้รับ `409 ERR-STAND-LIVE-SEQ-CONFLICT` สลับเป็นโหมดดูอย่างเดียวพร้อมสถานะล่าสุดทันที
 
 ---
 
 ## 6. แท็บ 2: ใบเพลง (`SongbookView`)
 
-- แถบสรุป: จำนวนเพลง, เฟรม, เวลารวม, published count, "เปิดใน Studio"
-- รายการ song (drag-reorder):
-  `[code] [title] [kind badge] [status chip] [duration] [12 เฟรม] [🎵 audio] [3 thumbnails] [เปิด Studio]`
-- **transition indicator** ระหว่าง song: `จบ 2.4 = แดง → 3.1 = เขียว` + เตือนถ้าเปลี่ยน prop ชุดแต่ไม่มี `transition` คั่น
-- song `choreography`/`transition`: การ์ดแสดง steps (ชื่อ+จังหวะ), วิดีโอ (ถ้ามี), ไฟล์กลอง
-- ปุ่มเปลี่ยน status: `draft → staff → published` (validate ตอน publish; แสดง warning `beats %4`)
-- คลิกการ์ด → Studio เพลงนั้น
+> **สถานะ:** `✅ 030` มีฟอร์มแก้คิวในหน้าเดียว. Phase 2 ใช้ `LegacyCueSheetDrawer.vue`. เมื่อ Studio เปิดใน Phase 3 ให้ Studio เป็น editor หลักและคง drawer เป็นเส้นทางแก้/เผยแพร่สำหรับเพลงที่ยังไม่แปลง รวมเพลงที่แปลงไม่ได้หรือเกินเพดาน (TIMELINE-SPEC §6).
+
+- **แถบสรุป:** จำนวนเพลง, คิว/เฟรม, เวลารวม, สถานะเผยแพร่ (`has_unpublished_changes` ใช้กฎ revisions/legacy fallback ใน DATA-MODEL §6.1)
+- **Setlist (drag-reorder) + ตัวเตือนรอยต่ออุปกรณ์ข้ามเพลง:** แสดง `[show_code]`, `title`, `kind`, `status`, ความยาว, และเตือนอัตโนมัติเมื่ออุปกรณ์ระหว่างเพลงติดกันเปลี่ยนโดยไม่มีช่วงเปลี่ยนอุปกรณ์
+- **ตั้งค่าจังหวะและวิธีใช้เพลง (บันทึกผ่าน `PATCH /layouts/{layout}/songs/{song}/meta`):**
+  - `show_code` (รหัสที่ผู้ใช้แก้ได้), `title`, `subtitle`, `kind`, `notes` (คู่มือวิธีใช้เพลง)
+  - `bpm` (`40..240`), `meter` (`4/4`, `3/4`, `2/4`, **`6/8`** พร้อมคำอธิบายพัลส์ต่อห้อง), `default_beats`, **`count_in_beats`** (`0..64`, ช่วง pre-roll)
+  - **`Tap Tempo`**: รีเซ็ตเมื่อเว้นช่วง `> 2,500ms`, เก็บสูงสุด `8` ช่วงล่าสุด (ขั้นต่ำ `3` ครั้ง), ตัดค่า outlier นอก `[0.65 × median, 1.35 × median]`, ปัดเป็นจำนวนเต็ม `40..240`
+  - **ทดลองฟังคลิกเมโทรนอม** (Web Audio Lookahead Clock เน้นบีต 1 และบีต 4 สำหรับ `6/8`)
+  - **โครงสร้างท่อนและเนื้อร้อง (`lyrics`)** (หากลบ/ย่อบรรทัดที่มีคลิปอ้างอยู่ ระบบแจ้ง `422 ERR-STAND-LYRIC-LINE-IN-USE` ให้ยืนยัน remap หรือล้างเลขบรรทัดอ้างอิง)
+- **ปุ่มหลัก:** **`🎬 เปิดใน Studio ตัดต่อท่าและโค้ด`** → `/stand/:projectId/studio/:songId`
+- **ถังขยะกู้คืนเพลง:** ลิ้นชักดึงรายการจาก `GET /layouts/{layout}/songs/trash` พร้อมปุ่ม `กู้คืน` (`POST .../restore` กู้เป็น draft แล้วค่อยกดเผยแพร่ใหม่)
 
 ---
 
-## 7. แท็บ 3: แกลเลอรี (`GalleryView`) + โรงหนัง
+## 7. แท็บ 3: ตรวจคิว & ใบพิมพ์ (`GalleryView`)
 
-### 7.1 Gallery
+> **สถานะ:** `✅ Implemented` (ตรวจรายที่นั่งพื้นฐาน) · **Redesign (`📋 Phase 5`):** สลับตรวจและพิมพ์ A4 ได้ครบ **3 มุมมอง** (ดึงข้อมูลจาก `seat-preview` และ `row-sheet` โดยให้ Gallery ส่ง `source=published|draft` ตามตัวเลือกเดียวกัน. ค่าเริ่มต้นใน Gallery คือ `published` เพื่อให้ตรงกับมือถือน้อง; หากสลับดู `draft` แสดงแบนเนอร์ `"DRAFT — ยังไม่เผยแพร่"` บนใบพิมพ์ชัดเจน):
+> 1. `👤 รายที่นั่งมุมน้อง` — พรีวิวใบคิวมุมมองเด็ก 1 ที่นั่งพร้อมอุปกรณ์และคำสั่งเปลี่ยนท่า
+> 2. `📋 ใบเช็กแถวพี่สตาฟ` — ตารางตรวจความถูกต้องรายแถวสำหรับพี่สตาฟคุมแถว
+> 3. `🥁 ใบคิวพี่กลองและต้นเสียงทั้งโชว์` — สรุปลำดับเพลง, BPM, `count_in_beats`, คำร้องไฮไลต์ และคิวกลองทั้งโชว์พร้อมสั่งพิมพ์ A4
+
+### 7.1 Gallery (มุมมองการ์ดเฟรม v1 — `⏸️ Deferred` ส่วน pattern ×N / duplicate hide)
 
 - Filter bar: `[layout ▾] [song ▾] [☑ เฉพาะเฟรมมีสี] [☑ ซ่อนเฟรมซ้ำ] [ค้นหา cue/คำร้อง]`
 - Grid การ์ด (responsive 2–5 คอลัมน์):
@@ -243,7 +279,7 @@ Toolbar ใต้ผัง:
 - คลิกการ์ด → เปิด frame ใน Studio (หรือ preview overlay บนมือถือ)
 - เรียงลำดับได้ (drag) เฉพาะเมื่อกรอง song เดียว
 
-### 7.2 Cinema player (fullscreen)
+### 7.2 Cinema player (fullscreen — `⏸️ Deferred`)
 
 ```
 ┌───────────────────────────── 16:9 ─────────────────────────────┐
@@ -263,9 +299,11 @@ Toolbar ใต้ผัง:
 
 ---
 
-## 8. แท็บ 4: วิเคราะห์ (`AnalyticsView`)
+## 8. แท็บ 4: คลังอุปกรณ์ & จัดของ (`AnalyticsView`)
 
-- การ์ดสรุป: เวลารวม, prop ทั้งหมด, ที่นั่งที่มีคน, readiness %
+> **สถานะ:** `✅ Implemented` (สรุปรายการจัดของพื้นฐาน) · **Redesign (`📋 Phase 2`):** ศูนย์สร้าง/แก้ไขชนิดอุปกรณ์ของผัง (`equipment.items`, รองรับ `หน้าเดียว`/`สองหน้า`/`เปิดปิด`) + คำนวณยอดสั่งของพร้อม **เปอร์เซ็นต์เผื่อสำรอง (`Buffer %`)** + **ใบจัดของวางตามที่นั่งรายแถว** สำหรับสั่งพิมพ์ A4 (ส่วน Heatmap/Readiness รายคนและ ARQ export ดู `EXPORTS.md` เป็น Post-Redesign)
+
+- การ์ดสรุป: เวลารวม, อุปกรณ์ทั้งหมด, ที่นั่งที่มีคน, readiness %
 - **Inventory table**: prop, kind, single/pair, จำนวนที่นั่งที่ต้องใช้, buffer slider (%), จำนวนสั่งซื้อ
 - **Packing list**: ตารางต่อที่นั่ง (seat label, ชื่อ, items + ฝั่งมือ) — group by row; export PDF/CSV
 - **Sanity checker**: rapid swap (<2s), prop ที่หายาก, เฟรมทำท่าไม่มีสี, pattern ที่ใช้เกิน, ที่นั่งว่าง
@@ -275,7 +313,9 @@ Toolbar ใต้ผัง:
 
 ---
 
-## 9. แท็บ 5: ป้ายประจำตัว (`BadgesView`)
+## 9. แท็บ 5: จัดคน & ป้ายชื่อ (`BadgesView`)
+
+> **สถานะ:** `✅ Implemented` (ผูกคน, สลับ 2 ที่นั่ง, นำเข้า CSV) · **Redesign (`📋 Phase 2`):** เพิ่มแสดงประวัติการสลับพร้อมเหตุผล (ดึงจาก `GET /layouts/{layout}/swap-history`) และพิมพ์ป้ายประจำตัวพร้อม QR (`/stand/e/{slug}` ปราศจาก Token/PII)
 
 - ค้นหา: ชื่อเล่น/ชื่อจริง/รหัส/ที่นั่ง/ชั้น; ชื่อเล่นซ้ำ → แสดงที่นั่ง+ห้องให้เลือก
 - ตาราง roster: ที่นั่ง, ชื่อเล่น, ชื่อจริง, ชั้น, สถานะ (มี/ว่าง), ปุ่ม `ย้าย/สลับ`
@@ -291,6 +331,7 @@ Toolbar ใต้ผัง:
 
 Sections (sidebar ในหน้า):
 1. **งาน**: ชื่อ/คณะสี/สี/ปี/ข้อความฉลอง/lifecycle/watermark/window
+   > ⚠️ **Known Fix (`📋 Phase 2`):** ปุ่มเปลี่ยน lifecycle ใน `SettingsView.vue` ต้องแสดงเฉพาะ transition ที่ตรงกับ `LIFECYCLE_ALLOWED` ใน `core/stand/constants.py` เท่านั้น (`preparation → rehearsal → lockdown → showcase`, `lockdown → rehearsal`, `showcase → rehearsal` เฉพาะ head) — **ห้ามแสดงปุ่ม `rehearsal → preparation`** ซึ่งเซิร์ฟเวอร์คืน `422`
 2. **ผัง**: list layouts → rows/cols/ทิศทาง/ป้าย/blocked seats (ตัวแก้ผังเดียวกับ Studio but no painting)
 3. **โซน**: ต่อ layout (ชื่อ, เลือก cells ด้วยคลิก/ลาก, สี)
 4. **อุปกรณ์**: prop catalog (ตาราง + สี + kind + hold type)
@@ -303,41 +344,59 @@ Sections (sidebar ในหน้า):
 
 ---
 
-## 11. Stage Studio (`StudioView`, fullscreen)
+## 11. Premiere Pro NLE Studio (`StandStudioView`, fullscreen `.stand-studio-dark`, `📋 Accepted Phase 3–4`)
+
+> หน้าเต็มจอโทนมืด (`.stand-studio-dark` ภายใน `.stand-root`, ADR-015) สำหรับตัดต่อโชว์เพลงบน `TimelineSourceDoc v1` ([TIMELINE-SPEC.md](TIMELINE-SPEC.md)) — รองรับจอโน้ตบุ๊กตั้งแต่ `1280×720` ขึ้นไป (และ `< 1024px` แปลงแผงซ้าย/ขวาเป็น Slide-over Drawer)
 
 ```
-┌─ toolbar ──────────────────────────────────────────────────────────────┐
-│ ← ใบเพลง | song 03: กลอนโรงเรียน | [ดูภาพรวม|โหมดแก้ไข] [บันทึก] [⋮]    │
-├────────────────────────────────────────────────────────────────────────┤
-│  A B C D E F G H I J K L M N O   (ป้ายบน)                              │
-│ 10 ▢ ▢ ▢ ▢ ▢ ▢ ▢ ▢ ▢ ▢ ▢ ▢ ▢ ▢ ▢                                      │
-│  …                        ผัง (zoom/pan)          …                     │
-│  1 ▢ ▢ ▢ ▢ ▢ ▢ ▢ ▢ ▢ ▢ ▢ ▢ ▢ ▢ ▢                                      │
-│ [แปรง][ลบ][เติมแถว/หลัก][สมมาตร][โซน][pattern][onion][undo][redo]        │
-├────────────────────────────────────────────────────────────────────────┤
-│ อุปกรณ์: [● เขียว][● ขาว][● แดง][● เหลือง][∅ ว่าง]  | [1|2|L|R]        │
-├────────────────────────────────────────────────────────────────────────┤
-│ [⏮][▶][⏭] 0:42 / 1:30 [BPM 157] [tap] [metronome] [🎵 waveform]        │
-├────────────────────────────────────────────────────────────────────────┤
-│ ฟิล์มเฟรม: [3.1][3.2 ×4][[3.3]][3.4]   + เพิ่มเฟรม                       │
-│ กล่องเฟรม: ชื่อ [___] cue [___] lyric [___] beats [8] highlight [___]   │
-│ ท่า: [แถว 6–10: ยกขึ้น] [+ เพิ่มคลิป]  track [ท่าทาง ▾]                 │
-└────────────────────────────────────────────────────────────────────────┘
+┌─ Studio Header (48px) ──────────────────────────────────────────────────────────────────────┐
+│ ← ใบเพลง | [show_code] ชื่อเพลง | [บันทึกแล้ว v3 / ยังไม่บันทึก] [↶][↷] [บันทึก] [เผยแพร่]  │
+├───────────────┬───────────────────────────────────────────────────────┬─────────────────────┤
+│ StudioAssetBin│                 Program Monitor                       │   StudioInspector   │
+│  (พับได้ `[`) │   RehearsalSeatGrid (+ onionColors + zone overlay)    │     (พับได้ `]`)    │
+│ • อุปกรณ์/สี  │   [⏮][▶][⏸][⏭] 00:42 · Beat 32 · [BPM][4/4|6/8][🔊]  │ • คุณสมบัติคลิป     │
+│ • แพทเทิร์น   │   [โหมดเลือกสี→มือ | ระบายโซน | โหมดตารางคิวอย่างง่าย] │ • เป้าหมาย/โซน/เวฟ  │
+│ • โซน/ท่า     │                                                       │ • ตัวตรวจ Issues    │
+├───────────────┴───────────────────────────────────────────────────────┴─────────────────────┤
+│ StudioTimeline (ปรับความสูงได้)                                                             │
+│ [+ เพิ่มคิวต่อท้าย] [คัดลอกคิวนี้] [✂ แบ่งครึ่ง] [⚡ สร้างท่าเวฟ] [ตารางคิวอย่างง่าย]       │
+│  Sections : [ Intro (8) ][ ท่อน 1 (16) ][ Hook (32) ]                                       │
+│  Lyrics   : [ คำร้อง 1 ][ คำร้อง 2 ][ คิวกลอง ]                     [🔒 Sync-Lock]          │
+│  Main     : [ คิว 1 (8♩) ][ คิว 2 (8♩) ][ คิว 3 (16♩) ]  ◀── Playhead (translate3d 60fps)  │
+│  Overlay 1:           [ ⚡ เวฟแถวบน (8♩) ]                          [🔒 Sync-Lock] [🔇]     │
+└─────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Mobile**: สลับ "ผัง | ไทม์ไลน์" ด้วย segmented control; toolbar เลื่อนแนวนอน
-- **Pattern panel** (drawer): ค้นหา, การ์ด pattern (ผังย่อ, ×N, ใช้, แยกเป็นใหม่, แก้ pattern)
-- **Zone paint**: เลือกโซนจาก dropdown → คลิกช่องในโซน หรือลากทั้งโซน
-- **Action clip editor**: target = ทั้งผัง / โซน / ที่นั่ง (multi-select บนผัง), start/duration (ms หรือ beats → แปลง)
-- **Audio**: upload, waveform, playhead, tap tempo (กด space/ปุ่มตามเสียง), metronome
-- **Undo/redo**: 60 steps (diff), draft autosave
-- **Read-only ตาม lifecycle**: showcase → read-only (head เปิด patch)
+- **Phase 3 (Studio MVP):**
+  - 4 พาเนล (`StudioAssetBin`, Program Monitor, `StudioInspector`, `StudioTimeline` สำหรับ `main_clips` + `lyric_blocks`)
+  - พับพาเนลซ้าย/ขวาด้วย `[` และ `]`, ปรับสัดส่วนความสูงจอมอนิเตอร์กับไทม์ไลน์ได้
+  - Playhead scrubbing + Web Audio Lookahead Metronome (`lib/stand/metronome.ts`, Autoplay fallback button `"🔇 แตะเพื่อเปิดเสียงเคาะจังหวะ"`)
+  - ลากเลื่อน/ยืดหด/หั่นคลิป `✂` โดยไม่สั่งท่าซ้ำตามกฎ 6 ข้อใน [TIMELINE-SPEC.md](TIMELINE-SPEC.md) §4
+  - **โหมดผู้เริ่มต้น (`Quick Step Table`)**: สวิตช์สลับมุมมองตารางคิวอย่างง่ายที่แก้ไข `main_clips` ชุดเดียวกันได้ตรงๆ + ปุ่มลัด `+ เพิ่มคิวต่อท้าย`, `คัดลอกคิวนี้`, `แบ่งครึ่งคิวนี้`
+  - **State 3 ชั้น & 60fps**: `documentState` → `compiledTimeline` (`< 3ms` สำหรับ 150 ที่นั่ง) → `previewState` (`playheadBeat`, `activeSliceIndex`) + `editorState`; หัวอ่านเลื่อนด้วย CSS `transform: translate3d(...)`, อัปเดต `RehearsalSeatGrid` เฉพาะเมื่อ `activeSliceIndex` เปลี่ยน
+  - **Undo/Redo (`50` ขั้น)**: รวมการลากเมาส์ต่อเนื่อง (เลื่อน/ยืด-หด/ระบาย) เป็น **1 Undo Step** ตอน `pointerup`; กด `Esc` ระหว่างลากเพื่อยกเลิกทันที
+  - **Autosave & Dirty Guards**: บันทึกร่างกู้คืนลง `localStorage` (`stand:studio:draft:v1:u{userId}:s{songId}`) แบบ debounce `1.5s` พร้อม **`{baseSongVersion, baseEquipmentVersion, baseZonesVersion}`** (ไม่เขียนทับ DB อัตโนมัติ; แสดงแถบถามกู้คืนเมื่อ `baseSongVersion == server.version` พร้อมเตือนให้ตรวจทานใหม่หาก `equipment_version` หรือ `zones_version` เปลี่ยน), แสดงสถานะบนหัวจอ (`บันทึกแล้ว vN` / `ยังไม่บันทึก` / `กำลังบันทึก...` / `ข้อมูลชนกัน`), ป้องกันออกโดยไม่ตั้งใจด้วย `onBeforeRouteLeave` และ `beforeunload`
+  - **Oversized Legacy Song Banner**: หากเพลง `030` เดิมเกินเพดาน `TIMELINE-SPEC.md` §7.2 แสดงแบนเนอร์แจ้งข้อจำกัดที่เกินและให้แก้/ตัดทอนบน legacy path ก่อนอัปเกรดเป็น NLE
+- **Phase 4 (Advanced Studio):**
+  - เปิด `overlay_tracks` เต็มรูปแบบ (แทร็กโซน, คลิปชั่วคราวคืนค่าอัตโนมัติ, แจ้งชนกันของมือข้ามโซน)
+  - **`⚡ Wave Generator` + `Bake Wave`**: บล็อก Split กลาง wave โดยตรง. Bake Wave ลงแทร็กที่ไม่ซ้อนทับ (≤16). Merge อนุญาตเฉพาะกรณีรักษาคำสั่งและสัญญาณตาม TIMELINE-SPEC §4.2; ถ้าผิดเงื่อนไขให้ปฏิเสธพร้อมอธิบาย.
+  - คลังแพทเทิร์นใช้ซ้ำ (`saved_patterns` แบบ Copy-on-Apply พร้อม OCC `patterns_version`), มาร์กเกอร์ท่อนเพลง (`sections`), โหมด Ripple Edit / Rolling Trim / Sync-Lock
+- **Publish review:** ใช้ versions จาก draft ที่ตรวจทานตาม API-SPEC §4.14. หาก song/equipment/zones/layout เปลี่ยนจนได้ `409` ให้โหลด preview และตรวจทานใหม่ก่อนยืนยัน. เพลง legacy ที่เปิด Studio ไม่ได้ให้แสดงเหตุผลและลิงก์เข้า Legacy Drawer จาก Songbook.
+- **Read-only ตาม lifecycle:** `lockdown` แก้ได้เฉพาะ `head`/`designer`; `showcase` แก้ได้เฉพาะ `head` / `system_admin`
 
 ---
 
-## 12. Student viewer (`StudentStandView`, `/stand/e/:slug`)
+## 12. หน้าทบทวนน้อง (`SeatReview`, `/stand/e/:slug`)
 
-### 12.1 Shell
+> **สถานะ:** `✅ Implemented` (ทบทวนที่นั่งและคิวของตัวเองจาก `stand.songs.release`)
+> - **Cache Security Patch (`📋 Phase 1 Rollout Prerequisite`, ADR-017, ADR-018):** ล้างคีย์เก่า `stand:review:v1:*`; ย้ายไปใช้คีย์ `localStorage` แยกตาม `userId` (`stand:review:v2:u{userId}:{slug}:*`) + ผูก in-flight request identity กับ `userId`; บังคับ **Hard TTL 12 ชั่วโมง** ทั้งตอนอ่านและระหว่าง render/playback; ใช้แคชเฉพาะกรณี Network Error (`status === undefined`) หรือ `5xx` เท่านั้น; **ล้าง storage + state (`home`/`sheet`/`overview`) + หยุด playback ทันที** เมื่อ `logout()`, สลับบัญชี (`stores/auth.ts`), หรือได้รับ `401`/`403`/`404`; และ revalidate ออนไลน์เมื่อ `visibilitychange`, `online`, เปลี่ยนเพลง, และทุก `60s` ขณะซ้อมเอง (ไม่รองรับ Cold Reload ขณะไร้เน็ตเพราะ `public/sw.js` ปลด SW)
+> - **Live Sync & Practice Upgrade (`📋 Phase 5`, ADR-017, ADR-018):**
+>   - **แยกโหมดตามคิวซ้อมสดออกจาก Auto-BPM เด็ดขาด:** เมื่อเปิดสวิตช์ `"ตามคิวซ้อมสด"` จะปิดตัวเดินเวลาอัตโนมัติในเครื่องและ polling `GET /api/v1/stand/review/{slug}/live?layout_id={id}` (`2s` active, latest-wins p95 ≤ `2.5s`) แสดงคิวตาม `(layout_id, song_id, release_id, frame_index)` หลังตรวจว่า `layout_id`/`song_id`/`release_id` ตรงกับใบเพลงที่โหลดอยู่; หาก `release_id` เปลี่ยนจะโหลด **`GET /review/{slug}/{song}`** ใหม่ทันที; หาก `my_seat_key` เปลี่ยนจะทิ้ง state เก่าและโหลดใหม่; หาก `is_stale == true` (`> 120s`) แจ้งเตือนให้สลับไปซ้อมเองต่อได้
+>   - **Phase 5 overview recheck (Finding #2):** ระหว่างตามคิวสดให้ตรวจสิทธิ์ภาพรวมที่เปิดค้างแยกจาก live poll ตาม ARCHITECTURE §6.
+>   - **โหมดซ้อมเอง:** Web Audio Lookahead Metronome (ใช้ timing ตาม `timing_mode` ของ release + ปุ่ม `"🔇 แตะเพื่อเปิดเสียงเคาะจังหวะ"` เมื่อ Autoplay ถูกบล็อก), ความเร็ว `0.5x / 0.75x / 1.0x / 1.15x`, สวิตช์กรองเฉพาะคิวที่เปลี่ยน, `lib/wakeLock.ts`
+>   - **QR Lifecycle:** QR เก็บเฉพาะ `{origin}/stand/e/{slug}` ปราศจาก Token/PII; ผู้ที่ไม่มีที่นั่ง active ถูกปฏิเสธ `403`; เมื่อสตาฟสลับที่นั่ง น้องเปิด QR เดิมจะได้คิวพิกัดใหม่จาก `seat_assignments WHERE valid_to IS NULL` ทันที
+
+### 12.1–12.5 โครงสร้างมุมมองนักเรียน (v1 reference / แผนระยะถัดไปสำหรับ Showcase 3 แท็บ)
 - top: ชื่องาน · คณะสี · lifecycle; 3 bottom tabs: `ที่นั่งของฉัน` · `คิวของฉัน` · `โชว์ของเรา`
 - offline/stale banner (ใต้ top) เมื่อ cache เก่าหรือ fetch ล้ม
 
@@ -371,33 +430,23 @@ Sections (sidebar ในหน้า):
 
 ---
 
-## 13. Component inventory (สร้างใหม่ทั้งหมด)
+## 13. Component inventory (สร้างใหม่ทั้งหมดใต้ `components/stand/`)
 
-| component | หน้าที่ |
-|---|---|
-| `StageButton` | ปุ่ม 3 แบบ (solid/outline/ghost) × 3 ขนาด |
-| `StagePanel` | panel + title + meta |
-| `StageTabs` | tab bar ในหน้า (segmented) |
-| `SeatGrid` | ผัง canvas/DOM (ดู §13.1), pan/zoom, focus, zone overlay |
-| `SeatCell` | ช่องเดียว (ใช้ใน mini-map/badge) |
-| `LabelRail` | ป้ายแถว/หลัก 4 ด้าน |
-| `Filmstrip` / `FilmCard` | ฟิล์มเฟรม |
-| `BeatGrid` | เส้นบีต/playhead |
-| `Waveform` | คลื่นเสียง (peaks) |
-| `CinemaPlayer` / `SubtitleBar` | โรงหนัง |
-| `PatternCard` / `PatternPicker` | pattern + ×N + detach |
-| `ActionClipRow` / `ClipEditor` | เลนส์ท่า |
-| `PropSwatch` | ชิปสีอุปกรณ์ |
-| `BpmControl` / `MetronomeControl` | BPM/metronome |
-| `Timecode` | mm:ss / beats (mono) |
-| `BadgePreview` | IG Story + print |
-| `ColorKey` | คำอธิบายสี/อุปกรณ์ |
+| component | สถานะ | หน้าที่ |
+|---|---|---|
+| `StageButton` / `StagePanel` / `StageTabs` / `StageMenu` | `✅ Implemented` | UI primitives พื้นฐานของ stand (แยกจาก Pixel `components/ui/`) |
+| `LifecycleBadge` / `StandProjectCard` / `LayoutBar` | `✅ Implemented` | ป้ายสถานะ lifecycle, การ์ดโปรเจกต์, แถบเลือกผัง |
+| `RehearsalSeatGrid` | `✅ Implemented` (`📋 Phase 3` ขยาย `v-memo` + `onionColors`) | ผังแสตนหลัก ใช้ทั้งใน `StandView` และ Program Monitor ของ `StandStudioView` |
+| `LegacyCueSheetDrawer` | `📋 Phase 2` (ชั่วคราว → ถอดใน Phase 3) | ลิ้นชักแก้คิวแบบเดิมจากหน้าใบเพลงระหว่างรอ Studio MVP ผ่าน E2E |
+| `StudioAssetBin` (`components/stand/studio/`) | `📋 Phase 3` | แผงซ้าย Studio: คลังอุปกรณ์/สี, โซน, แพทเทิร์น (พับได้ `[`) |
+| `StudioInspector` (`components/stand/studio/`) | `📋 Phase 3` | แผงขวา Studio: คุณสมบัติคลิป, เป้าหมาย/เวฟ, รายการ issues (พับได้ `]`) |
+| `StudioTimeline` (`components/stand/studio/`) | `📋 Phase 3–4` | Multi-track NLE Timeline (`sections`, `lyrics`, `main_clips`, `overlay_tracks`) + `Quick Step Table` |
+| `CinemaPlayer` / `Waveform` / `BadgePreview` | `⏸️ Deferred` | ฟีเจอร์ v1 ระยะหลัง (Cinema/Audio/IG Story export) |
 
-### 13.1 SeatGrid performance
-- จำนวนช่องทั่วไป ≤ 1,000 — วาดด้วย canvas 1 px/ช่องหรือ `<canvas>` + offscreen; **ห้าม** `v-for` div ต่อช่องในโหมดเล่น
-- ในโหมดแก้ไขใช้ DOM event delegation บน canvas + hit-test
-- zoom 0.5–4x, pan ลากด้วย pointer; ป้าย/rหัสแสดงตาม zoom threshold
-- re-render หลังเปลี่ยน prop/frame เท่านั้น (requestAnimationFrame coalesce)
+### 13.1 SeatGrid performance (ADR-016)
+- ใช้ **`RehearsalSeatGrid.vue`** เดิมที่เสริม **`v-memo` รายช่อง**, **`onionColors`**, และ **Pre-compiled Slices** เป็นหลัก
+- ขณะเล่นพรีวิว 60fps หัวอ่านขยับด้วย CSS `transform: translate3d(...)` บนเลเยอร์แยก; `RehearsalSeatGrid` อัปเดตเฉพาะเมื่อ `activeSliceIndex` เปลี่ยนคิวจริงๆ เท่านั้น (**ไม่มีการ re-compile ไทม์ไลน์หรือ re-render ทุกที่นั่งในทุก animation frame**)
+- **เกณฑ์ Benchmark ก่อนพิจารณา `<canvas>`:** ใช้ DOM + `v-memo` สำหรับแสตนโรงเรียนทั่วไป (`150–500` ที่นั่ง, เป้าหมาย `< 16ms` ต่อการสลับคิว); จะแยก `<canvas>` renderer เฉพาะเมื่อวัดผลจริงบนผัง **`> 1,000` ที่นั่งแล้วเวลาสลับเฟรมเกิน `16ms`** เท่านั้น
 
 ---
 
@@ -428,24 +477,24 @@ Sections (sidebar ในหน้า):
 
 ## 16. Accessibility & Thai typography
 
-- contrast ≥ 4.5:1 (ข้อความ), ≥ 3:1 (เส้น/ไอคอนสำคัญ) บน `#09090b`
+- contrast ≥ 4.5:1 (ข้อความ), ≥ 3:1 (เส้น/ไอคอนสำคัญ) ทั้งบนพื้นสว่าง `.stand-root` (`#f7f7f8`/`#ffffff`) และพื้นมืด `.stand-studio-dark` (`#09090b`/`#121214`)
 - focus ring ทุก interactive; ไม่มี focus trap ใน dialog
 - aria-label ที่นั่ง: `"ที่นั่ง G07 แถว 7 หลัก G"`; ผังมี role="grid"
-- keyboard: Tab ไล่ช่อง, ลูกศรเลื่อน, Space เลือก, Esc ออก
-- `prefers-reduced-motion` → ปิด animation (ฟิล์มสตริป/cinema)
+- keyboard: Tab ไล่ช่อง, ลูกศรเลื่อน, Space เลือก/เล่น, `[` / `]` พับแผง Studio, Esc ยกเลิกการลาก/ปิด overlay
+- `prefers-reduced-motion` → ปิด animation
 - ภาษาไทย: ไม่บังคับ uppercase; `word-break: normal`; หลีกเลี่ยงการตัดกลางคำด้วย `line-break: loose` เฉพาะที่จำเป็น
 - ตัวเลข/เวลาใช้ `font-variant-numeric: tabular-nums`
 
 ---
 
-## 17. Visual QA checklist (เทียบ stand-green)
+## 17. Visual QA checklist
 
-- [ ] พื้น/panel/line/ตัวอักษรตรง token §2.1 (ไม่ใช่สีเทาของ Pixel)
+- [ ] หน้าจัดการ/พิมพ์/น้องใช้โทนสว่าง `.stand-root`; หน้า `StandStudioView` และ `LiveConductorView` ใช้ `.stand-studio-dark` (ADR-015)
 - [ ] ผังมีป้าย 4 ด้าน; แถว 10→1, หลัก A–O (ในงาน legacy)
-- [ ] สีอุปกรณ์สดบนพื้นมืด; ไม่มี gradient/glow/เงา
-- [ ] ฟิล์มเฟรม scroll แนวนอน; การ์ดเลือกมี accent
-- [ ] โรงหนัง 16:9 + subtitle + filmstrip + focus seat
-- [ ] แกลเลอรีมี filter "เฉพาะเฟรมมีสี"/"ซ่อนเฟรมซ้ำ" + ป้าย ×N
-- [ ] viewer 3 แท็บ + NOW/NEXT + มือกลับด้าน + neighbor strip
-- [ ] ฟอนต์ Prompt/JetBrains Mono โหลดจาก origin ตัวเอง (offline ใช้งานได้)
+- [ ] สีอุปกรณ์คมชัดบนพื้นมืด Studio; ไม่มี gradient/glow
+- [ ] `StandStudioView` ใช้งานได้บนจอ `1280×720` (พับแผง `[` `]` และปรับความสูงไทม์ไลน์ได้) และ `< 1024px` (Slide-over Drawer)
+- [ ] `SongbookView` แยกชัดเจน ไม่มีผังที่นั่ง/ฟอร์มใส่ท่าปะปน มีปุ่มเข้า Studio และถังขยะกู้คืนเพลง
+- [ ] `GalleryView` สั่งพิมพ์ A4 ได้ครบ 3 มุมมอง (มุมน้อง / ใบเช็กแถว / ใบคิวพี่กลองทั้งโชว์)
+- [ ] `SeatReview` แยกโหมดตามคิวสดออกจาก Auto-BPM, ล้างแคชทันทีเมื่อ logout/สลับบัญชี/`401/403/404`, และตรวจ TTL 12h
+- [ ] ฟอนต์ `JetBrains Mono` โหลดจาก origin ตัวเอง (`frontend/public/fonts/stand/`)
 - [ ] mobile 360px ไม่ล้นแนวนอน; ปุ่ม ≥44px

@@ -12,6 +12,8 @@ from services.stand._common import (
     PROJECT_COLS_P,
     _COUNT_SQL,
     assert_not_student,
+    assert_stand_writes_not_paused,
+    authorize_project_write,
     bump_project_version,
     get_project_out,
     get_project_row,
@@ -65,6 +67,7 @@ async def create_project(
 ) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
+            assert_stand_writes_not_paused()
             await assert_not_student(conn, actor_id)
             slug = await resolve_slug(conn, data["name"], data.get("slug"))
             try:
@@ -126,8 +129,9 @@ async def update_project(
 ) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            current = await get_project_row(conn, project_id)
-            await require_project_permission(conn, actor_id, project_id, "STAND_ADMIN")
+            current = await authorize_project_write(
+                conn, actor_id, project_id, "STAND_ADMIN"
+            )
 
             new_lifecycle = data.get("lifecycle")
             if new_lifecycle and new_lifecycle != current["lifecycle"]:
@@ -177,8 +181,7 @@ async def delete_project(
 ) -> None:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await get_project_row(conn, project_id)
-            await require_project_permission(conn, actor_id, project_id, "STAND_ADMIN")
+            await authorize_project_write(conn, actor_id, project_id, "STAND_ADMIN")
             await conn.execute(
                 "UPDATE stand.projects SET deleted_at = NOW(), updated_at = NOW()"
                 " WHERE id = $1 AND deleted_at IS NULL",
@@ -243,8 +246,7 @@ async def add_member(
 ) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await get_project_row(conn, project_id)
-            await require_project_permission(conn, actor_id, project_id, "STAND_ADMIN")
+            await authorize_project_write(conn, actor_id, project_id, "STAND_ADMIN")
 
             target_id = int(data["user_id"])
             exists = await conn.fetchval(
@@ -298,8 +300,7 @@ async def update_member(
 ) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await get_project_row(conn, project_id)
-            await require_project_permission(conn, actor_id, project_id, "STAND_ADMIN")
+            await authorize_project_write(conn, actor_id, project_id, "STAND_ADMIN")
             current = await conn.fetchrow(
                 "SELECT role FROM stand.members WHERE project_id = $1 AND user_id = $2",
                 int(project_id),
@@ -342,8 +343,7 @@ async def remove_member(
 ) -> None:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await get_project_row(conn, project_id)
-            await require_project_permission(conn, actor_id, project_id, "STAND_ADMIN")
+            await authorize_project_write(conn, actor_id, project_id, "STAND_ADMIN")
             current = await conn.fetchrow(
                 "SELECT role FROM stand.members WHERE project_id = $1 AND user_id = $2",
                 int(project_id),

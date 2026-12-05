@@ -31,6 +31,12 @@ def _load_roles() -> dict:
     return _ROLE_CACHE
 
 
+def clear_role_cache() -> None:
+    """ล้าง cache สิทธิ์ระดับโมดูล (ใช้ในชุดทดสอบ)."""
+    global _ROLE_CACHE
+    _ROLE_CACHE = None
+
+
 def get_role_info(role: str) -> dict:
     data = _load_roles().get(role, {})
     return {

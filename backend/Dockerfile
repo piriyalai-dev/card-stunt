@@ -32,6 +32,7 @@ COPY --chown=appuser:appuser . .
 # วางหลัง COPY เพื่อให้ชั้น apt/pip cache ไม่แตกทุก commit
 ARG GIT_SHA=unknown
 ENV GIT_SHA=${GIT_SHA}
+LABEL xyz.singto1597.pixelstand.stand-writer-contract="031"
 
 EXPOSE 8000
 

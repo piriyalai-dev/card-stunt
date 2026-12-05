@@ -3,6 +3,13 @@
 > worker: ARQ เดิม + job `generate_stand_export` (`backend/workers/stand_export.py`)
 > ตาราง: `stand.export_jobs` · ไฟล์: `{EXPORT_DATA_DIR}/stand/{project_id}/{job_id}/`
 > ดาวน์โหลด: signed URL TTL 15 นาที · retention 7 วัน (purge job เดิม)
+>
+> **ความสัมพันธ์ระหว่างการพิมพ์หน้าเว็บ (Stand Studio Redesign) กับ ARQ Worker Export:**
+> - **ใบพิมพ์ A4 ผ่านเบราว์เซอร์ (`✅ Implemented` พื้นฐาน · `📋 Upgraded Phase 2 & Phase 5`):** ใช้งานได้ทันทีหน้างานโดยไม่ต้องรอคิว worker ได้แก่
+>   - `GalleryView` (3 มุมมอง: รายที่นั่งมุมน้อง, ใบเช็กแถวพี่สตาฟ, ใบคิวพี่กลองและต้นเสียงทั้งโชว์ — ดึงจาก `seat-preview` และ `GET /layouts/{layout}/row-sheet`)
+>   - `AnalyticsView` (ยอดสั่งซื้ออุปกรณ์พร้อม `Buffer %` และใบจัดของวางตามที่นั่งรายแถว)
+>   - `BadgesView` (ป้ายประจำตัวพร้อม QR `/stand/e/{slug}`)
+> - **ARQ Worker Export 5 ชุดด้านล่าง (`⏸️ Post-Redesign`):** คงสเปกครบถ้วนสำหรับการสร้างไฟล์ PDF/CSV/ZIP ขนาดใหญ่พร้อม Watermark และ signed download TTL 15 นาทีฝั่ง server ในรอบถัดไป
 
 ---
 

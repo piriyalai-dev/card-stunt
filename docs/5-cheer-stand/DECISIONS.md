@@ -239,3 +239,103 @@ route/หน้า/endpoint/viewer ของ cheering เดิมค้าง�
 
 **Consequences.** Pixel เป็น Pixel-only; ข้อมูล cheering เก่าเข้าถึงผ่าน UI/API ไม่ได้ชั่วคราว
 · ถ้าจะ drop ตารางในอนาคตต้อง `pg_dump` + สำรองไฟล์เสียงก่อน · importer ต้องอ่านจาก `public.*` ตรง ๆ
+
+---
+
+## ADR-015 — Hybrid Theme: Light Workspace + Scoped Dark Studio (extends ADR-013)
+
+**Date.** 2026-12-05 · **Status.** 📋 Accepted (Planned: Phase 3 & Phase 5)
+
+**Context.** หลังเปลี่ยนมาใช้ธีมขาวชุดเดียวกับ Pixel ตาม ADR-013 พบว่าหน้าจัดการข้อมูล เอกสารพิมพ์ และหน้าทบทวนน้องทำงานได้สบายตาและกลมกลืนดี แต่เมื่อขยายสู่หน้า **Studio ตัดต่อโชว์แบบ Premiere Pro NLE** และหน้า **กำกับซ้อมสด (Live Conductor)** ซึ่งต้องเพ่งสีอุปกรณ์บนผังแสตนและไทม์ไลน์หลายแทร็กเป็นเวลานาน พื้นสว่างลดความเด่นของสีอุปกรณ์และทำให้อ่านแถบสี/คิวยากในสภาพแสงสนาม
+
+**Decision.**
+- คง `.stand-root` โทนสว่าง (ค่า token เดียวกับ Pixel ตาม ADR-013) สำหรับหน้าจัดการข้อมูลและเอกสารพิมพ์ทั้งหมด (`ProjectHome`, `StandView`, `SongbookView`, `GalleryView`, `AnalyticsView`, `BadgesView`, `SettingsView`, `SeatReview`)
+- เพิ่ม scope `.stand-studio-dark` ภายใต้ `.stand-root` ใน `frontend/src/styles/stand.css` **เฉพาะหน้าเต็มจอ 2 หน้าเท่านั้น**: `StandStudioView` และ `LiveConductorView`
+- คงกฎแยก component/layout ของ stand อย่างเคร่งครัดตาม SEP-5 และคงฟอนต์ UI `Noto Sans Thai` + `JetBrains Mono` (`tabular-nums`) สำหรับตัวเลข/รหัส/ไทม์โค้ด
+
+**Trade-offs & Residual Risks.** ต้องดูแลคอนทราสต์ WCAG AA ทั้งสองชุดสี (`.stand-root` และ `.stand-studio-dark`) และทดสอบ visual regression แยกกัน · ความเสี่ยงเรื่อง CSS token รั่วออกนอกหน้า Studio ถูกควบคุมด้วยการจำกัดไว้ภายใต้ `.stand-root .stand-studio-dark`
+
+**Consequences.** ผู้ใช้ได้ความกลมกลืนในหน้าจัดการ/ใบพิมพ์ และได้ความคมชัดระดับสตูดิโอตัดต่อในหน้า Studio และหน้าคุมซ้อมสด · ดูนิยาม token ที่ `UI-SPEC.md` §2
+
+---
+
+## ADR-016 — Canonical Beat Timeline (`TimelineSourceDoc v1`) & Dual-Runtime Compiler
+
+**Date.** 2026-12-05 · **Status.** 📋 Accepted (Planned: Phase 1–4)
+
+**Context.** ระบบซ้อมที่พัฒนาแล้วใน Migration `030_stand_rehearsal.py` เก็บคิวเป็นรายการ `Sheet.cues` แบบแบนลงใน `stand.frames` (`instructions`, `targets`, `movement_confirmed`, `signal_type`) และ `stand.songs.release` เมื่อขยายสู่ NLE Studio หลายแทร็กที่มีแทร็กคำร้อง แทร็กท่าเสริม (Overlay) ท่าเวฟ (Wave) และการหั่น/ยืด/คัดลอกคลิป หากแก้ไข `stand.frames` โดยตรงจะสูญเสียโครงสร้างแทร็กและเสี่ยงเกิดคำสั่งท่าซ้ำโดยไม่ตั้งใจ นอกจากนี้ `uq_songs_project_code` (`024_stand_songs.py`) ไม่มี `WHERE deleted_at IS NULL` และ `stand.frames.beats` มีเพดาน `CHECK (beats BETWEEN 1 AND 128)`
+
+**Decision.**
+- กำหนด **`TimelineSourceDoc v1`** เก็บใน `stand.songs.timeline_meta` (Migration `031_stand_studio_timeline.py`) เป็น **Single Source of Truth** ของเพลงแบบ NLE โดยแยก 3 Primitives ชัดเจน (`BaseStateClip`, `OverlayClip` บน `OverlayTrack`, `LyricTimelineBlock`) + `SongSectionMarker` (สเปกฉบับเต็มใน [TIMELINE-SPEC.md](TIMELINE-SPEC.md))
+- ใช้หน่วยเวลา **Integer Beat (`ticks_per_beat = 1`)** รองรับสัดส่วนจังหวะ `4/4`, `3/4`, `2/4`, `6/8` (`bpm` = พัลส์ต่อนาทีเสมอ) และ `count_in_beats` (`0..64`) ในช่วง pre-roll `[-count_in_beats, 0)`
+- ใช้ **Dual-Runtime Compiler** ที่ให้ผลตรงกันทุกตัวอักษร: Python Authoritative Compiler (`backend/core/stand/timeline_compiler.py`) และ TypeScript Preview Compiler (`frontend/src/lib/stand/timelineCompiler.ts`) ตรวจความตรงกันผ่านชุดทดสอบกลาง `backend/tests/fixtures/stand_timeline_golden.json` (8 เคส)
+- `stand.frames` และ `stand.songs.release` เป็น **Derived Output ทางเดียว** จาก Compiler (ห้ามคอมไพล์ย้อนกลับ) พร้อม Auto-chunking ช่วงที่ยาวเกิน `128` บีต และ Delta Normalization Pass เพื่อกันคำสั่งซ้ำเมื่อ Split/Duplicate
+- คง `stand.songs.code` เป็น immutable internal key (`uuid4().hex` หรือ `green-{layout_id}-{sid}`) เพื่อไม่ชน `uq_songs_project_code` หลัง soft delete และใช้ `stand.songs.show_code` สำหรับรหัสเพลงที่ผู้ใช้แก้ไขได้
+- แยก Endpoint แก้ข้อมูลหัวเพลงเป็น `PATCH /layouts/{layout}/songs/{song}/meta` และบล็อก Legacy `PUT` ที่ `timeline=None` เมื่อเพลงอัปเกรดเป็น NLE แล้ว (`409 ERR-STAND-TIMELINE-UPGRADED`)
+- **Deferred ใน Studio v1**: การอัปโหลดไฟล์เสียง/วิดีโอ (`POST /songs/{id}/audio`, `video`) และตาราง `stand.action_tracks`/`action_clips`/`lyric_clips` ยังไม่ถูกใช้งานใน Studio v1 (คงตาราง `024` ไว้โดยไม่ drop); ใช้ Web Audio Lookahead Metronome + Tap Tempo เป็นตัวขับจังหวะแทน
+- **การเรนเดอร์ผังที่นั่ง**: ใช้ `RehearsalSeatGrid.vue` เดิมเสริม `v-memo`, `onionColors` และ CSS `translate3d` playhead 60fps โดยจะพิจารณาแยก `<canvas>` renderer เฉพาะเมื่อวัดผลจริงบนผัง `> 1,000` ที่นั่งแล้วเวลาสลับเฟรมเกิน `16ms`
+
+**Trade-offs & Residual Risks.**
+- Integer Beat ไม่รองรับการวางคลิประดับเสี้ยวบีต (`0.25` บีต) โดยตรง แต่แลกกับความเข้ากันได้ 100% กับ `stand.frames.beats` (INT) และใบเพลงที่นักเรียนอ่านง่าย (กรณีเพลงเร็วครึ่งจังหวะสามารถเพิ่ม BPM เป็น 2 เท่าได้)
+- การคง `RehearsalSeatGrid.vue` DOM + `v-memo` ลดภาระดูแลโค้ด Canvas ซ้ำสองชุดสำหรับแสตนโรงเรียนทั่วไป (`150–500` ที่นั่ง) และมีเกณฑ์ Benchmark `16ms` รองรับหากผังโตเกิน `1,000` ช่อง
+- ต้องรักษา parity ระหว่าง Python และ TypeScript compiler ทุกครั้งที่แก้กติกา (บังคับผ่าน `stand_timeline_golden.json` ในทั้ง `pytest` และ `vitest`)
+
+**Consequences.** แก้ไข NLE ได้เต็มรูปแบบโดยไม่ทำลายความเข้ากันได้กับข้อมูล `030` และชุดนำเข้าแสตนเขียว · สเปก compiler อยู่ที่ [TIMELINE-SPEC.md](TIMELINE-SPEC.md) เพียงแห่งเดียว
+
+---
+
+## ADR-017 — Live Cue Sync via Adaptive HTTP Polling, Single-Release Live Lock & Realistic Offline TTL (supersedes SSE transport & unbounded offline cache in ADR-010)
+
+**Date.** 2026-12-05 · **Status.** 📋 Accepted (Planned: Phase 1 & Phase 5)
+
+**Context.** ADR-010 เดิมกำหนดให้ใช้ Redis Pub/Sub + SSE (`/live/stream`, `/viewer/projects/{slug}/live`) และแคช `localStorage` แบบไม่มี TTL แต่ในโค้ดจริง API ฝั่ง `/api/v1/stand/**` ใช้ `Authorization: Bearer <accessToken>` ในหน่วยความจำซึ่ง `EventSource` มาตรฐานแนบ Header ไม่ได้และต้องรันข้ามหลาย Replica บน Docker Swarm อีกทั้ง `frontend/public/sw.js` ปลด Service Worker ทั้งหมด ทำให้ไม่สามารถทำ Cold Offline Reload ได้ และเซิร์ฟเวอร์ไม่สามารถสั่งลบแคชบนเครื่องที่ปิดเน็ตไปแล้วได้
+
+**Decision.**
+- **Live Sync Transport**: ใช้ **Authenticated Adaptive HTTP Polling** (`2s` เมื่อ active) ผ่าน `standApi` อ่าน/เขียนที่ `stand.live_state` แทน SSE (supersedes ส่วน SSE ของ ADR-010)
+- **Discrete Cue-Only Sync**: ซิงก์ผ่านเครือข่ายเฉพาะตำแหน่งคิว `(song_id, release_id, frame_index, is_active, seq)` เท่านั้น **ไม่ซิงก์นาฬิกาบีตข้ามเครือข่าย**; ผู้กำกับเลือก `Manual / Hold` (ค่าเริ่มต้น) หรือ `Local Auto-BPM` (ยิง `PUT /live` เฉพาะตอนเปลี่ยนคิว, throttle ≥ `500ms`); มือถือน้องเมื่อเปิด "ตามคิวซ้อมสด" จะปิดตัวเดินเวลาอัตโนมัติในเครื่อง
+- **Concurrent Conductor & Stale Safety**: ขยาย `stand.live_state` ใน Migration `031` ด้วย `release_id`, `mode` (`manual`/`hold`/`auto`), `seq`, `heartbeat_at`; บังคับ `expected_seq` ภายใต้ `FOR UPDATE` (`409 ERR-STAND-LIVE-SEQ-CONFLICT`), กันผู้กำกับหลายคนชนกัน (`409 ERR-STAND-LIVE-CONTROLLED-BY-OTHER` + `takeover=True`), heartbeat ทุก `30s`, และ stale detection ที่ `120s` (`LIVE_STALE_SECONDS = 120`)
+- **Single-Release Live Lock & UUIDv4 `release_id`**: คง Snapshot เผยแพร่ไว้ฉบับเดียวที่ `stand.songs.release` โดยสร้าง `release_id = str(uuid4())` ใหม่ทุกครั้งที่เผยแพร่ และ **บล็อก `publish_song` ด้วย `409 ERR-STAND-LIVE-SONG-ACTIVE`** หากเพลงนั้นกำลังรันซ้อมสดอยู่ใน `stand.live_state` (และยังไม่ stale); หาก soft-delete เพลงที่กำลังรันสด ให้ปิด `live_state` ใน transaction เดียวกัน
+- **Realistic Offline Scope & Cache Revocation**: จำกัดขอบเขตออฟไลน์ของ `SeatReview` เป็น **Warm-Cache / In-Session** เท่านั้น (ไม่รองรับ Cold Reload ขณะไร้เน็ต); แยกคีย์ `localStorage` ตาม `userId` (`stand:review:v2:u{userId}:{slug}:*`, `stand:studio:draft:v1:u{userId}:s{songId}`) พร้อม `stand:active-user-id`, บังคับ **Hard TTL = 12 ชั่วโมง**, ใช้แคชเฉพาะกรณี Network Error หรือ `5xx`, และ **ล้างแคชทันที** เมื่อ `logout()`, สลับบัญชี (`stores/auth.ts`), หรือได้รับ `401`/`403`/`404`
+
+**Trade-offs & Residual Risks.**
+- Adaptive HTTP Polling มีความหน่วงเฉลี่ย ~`1.0s` (เทียบกับ SSE `<0.2s`) แต่ตัดความเสี่ยง Bearer Token หมดอายุกลางสาย SSE และลดความซับซ้อนข้าม Swarm Replicas ได้เด็ดขาด
+- เครื่องที่ตัดเน็ตก่อนสตาฟสลับเป็น `lockdown` จะไม่ถูกลบแคชจากเซิร์ฟเวอร์จนกว่าจะต่อเน็ตใหม่หรือครบ TTL `12h` จึงต้องสื่อสารให้เปิด `lockdown` ล่วงหน้าก่อนวันแข่ง
+
+**Consequences.** ระบบคุมซ้อมสดเสถียรบน Swarm และ Auth เดิม 100%, ไม่มีปัญหา release ชนกันกลางการซ้อม, และนโยบายออฟไลน์ตรงกับข้อเท็จจริงทางเทคนิคของเบราว์เซอร์ · ดูรายละเอียดที่ `ARCHITECTURE.md` §5–§6 และ `API-SPEC.md` §4.9/§4.14
+
+---
+
+## ADR-018 — Stand Studio v2.1 Contract Closure (Timing Math, Reducer, Safe Rollout & Scoped Auth/Live/Cache)
+
+**Date.** 2026-12-05 · **Status.** 📋 Accepted (Pre-Implementation Closure of Codex Review Findings #1–#16)
+
+**Context.** จากการทำ Independent Architecture Review (`pirivoice-stand-studio-redesign-architecture-review.md`) พบช่องว่าง 16 ข้อในจุดเชื่อมต่อระหว่างโค้ด `030` ที่ใช้งานจริงกับสเปก Studio Redesign v2.1 ได้แก่ ความคลาดเคลื่อนของการปัดเศษมิลลิวินาทีระหว่าง Python/JS, ความหมายของการตัดคำสั่งซ้ำและการคืนค่ามือ `"สองมือ"`, ความเสี่ยงของ Swarm `start-first` rollout เมื่อมี `030` writer รันอยู่, การล็อก release ไม่ผูกกับคำสั่ง Live, ขอบเขต `layout_id` ของ student polling, ข้อขัดแย้งของ `overview_enabled` กับ Role × Lifecycle, และกำหนดการแก้ Cache Revocation ที่ช้าเกินไป
+
+**Decision.** ปิดสัญญาทางสถาปัตยกรรมทั้ง 7 ด้านโดยคงโครงสร้างหลักของ `ADR-015`..`ADR-017`:
+1. **Exact Integer Boundary-Difference Timing (ปิด #3):** คอมไพเลอร์ v1 และ `metronome.ts` ใช้สูตรจำนวนเต็ม half-up จากจุดตั้งต้น `beat = 0`: `beat_to_ms(b, bpm) = (b * 60_000 + bpm // 2) // bpm` (และ `Math.floor((b * 60_000 + Math.floor(bpm / 2)) / bpm)` ใน TypeScript) โดย `duration_ms = beat_to_ms(end_beat) - beat_to_ms(start_beat)` เพื่อให้การ Split/Overlay/Auto-chunk ไม่ทำให้เวลาปลายเพลงคลาดเคลื่อน (คง `core/stand/timing.py` เดิมไว้เฉพาะรายงาน timing legacy)
+2. **Two-Register Reducer & Non-Destructive Normalization (ปิด #4, #5):** แยก register `base_held` กับ `effective_held` ต่อที่นั่ง; ไม่ตัดคำสั่ง action-only (`item == ""`) หรือคำสั่งที่เปลี่ยน `action` ที่ผู้ใช้ออกแบบเอง; จำกัด Delta Normalization เฉพาะการคัดลอกสถานะค้างซ้ำ (`item != ""`, `retrigger == False`); เพิ่ม `is_continuation` บน `OverlayClip` สำหรับ Split คลิป `retrigger=True`; คืนค่า `"สองมือ"` ครบถ้วนเมื่อ single-hand overlay จบ; diff ตรงๆ บนรอยต่อ overlay→overlay; ระงับการตรวจ `targets` ฐานเฉพาะที่นั่งที่ถูก overlay ทับอยู่; และให้ `Bake Wave` สร้างแทร็กไม่ซ้อนทับใหม่ (`<= 16` แทร็ก)
+3. **Pure Read-Time Hydration & No Silent Downgrade (ปิด #6):** `GET /songs/{id}` ทำ read-time projection ด้วย ID เชิงกำหนดแน่นอน (`legacy-clip-{song_id}-{i}`) โดยไม่เขียน DB จนกว่าจะมีการบันทึก NLE แรกพร้อม OCC; บล็อก Legacy `PUT` ด้วย `409 ERR-STAND-TIMELINE-UPGRADED` กับทุกเพลงที่มี `timeline_meta.schema_version == 1`; ถอด flag `downgrade_to_legacy` ออกจาก v1; คงเพลง `030` ที่เกินเพดานขนาดใหม่ไว้ให้แก้ต่อบน path เดิมได้จนกว่าจะตัดทอนก่อนอัปเกรด (`422 ERR-STAND-TIMELINE-LIMIT-EXCEEDED`)
+4. **Expand-Activate Writer-Compatibility Gate (ปิด #7):** deploy `031` ด้วย feature flag `STAND_STUDIO_V1_WRITES_ENABLED=false` จนกว่า replica `030` ทั้งหมดจะ drain หมดแล้วจึงเปิดใช้งาน; อนุญาต rollback กลับ image `030` ได้เฉพาะก่อนเปิด flag / ก่อนมีการเขียนข้อมูลรูปแบบ `031` เท่านั้น หลังจากนั้นใช้ forward-fix เท่านั้น
+5. **Unified Lock Order, Release-Pinned Live & Layout-Scoped Student Polling (ปิด #8, #10, #11):** ทุก mutation ที่เกี่ยวกับ layout/zone/equipment/song/live/pattern ล็อกแถว `stand.layouts` (`FOR UPDATE OF l`) เป็นลำดับแรก; เพิ่ม `zones_version` ใน `031`; soft-delete ล้าง `release = NULL, status = 'draft', overview_enabled = FALSE` (restore กู้เฉพาะ draft หลัง revalidate); `PUT /live` และ `POST /live/heartbeat` ต้องแนบ `expected_release_id` (`409 ERR-STAND-LIVE-RELEASE-MISMATCH`) โดย heartbeat ไม่เพิ่ม `seq`; student polling ใช้ `GET /review/{slug}/live?layout_id={id}` (ประกาศ route ก่อน `/review/{slug}/{song:int}`) และจำกัด Live v1 เฉพาะเพลงที่ผูก `layout_id`
+6. **Controlled `overview_enabled`, Unified Role×Lifecycle Matrix & Phase 1 Cache Security Patch (ปิด #1, #2, #9):** คง `overview_enabled` รายเพลงแบบ opt-in (allowlist เฉพาะ geometry + color `frames` + `my_seat`); ปฏิเสธ caller ที่ไม่มีที่นั่งบน `/review/{slug}` ด้วย `403 ERR-STAND-FORBIDDEN`; บังคับ Role × Lifecycle matrix เดียวทุก mutation ใน `_workspace()` (`staff` อ่าน+คุมสดเท่านั้นใน `lockdown`; `head`/admin เท่านั้นใน `showcase`); ดึงการแก้ Cache Revocation + ล้าง `v1` keys + `userId`-bound in-flight guard + `12h` TTL + online revalidation มาเป็น **Phase 1 Rollout Prerequisite**; และกำหนด bar-alignment (`% beats_per_bar`) เป็น non-blocking warning (`BAR_ALIGNMENT_WARNING`) บน `POST .../publish`
+7. **Bounded Expansion & Coalescing Live Polling Budget (ปิด #12):** ตรวจขนาด body จริง `<= 2 MB` (`413`), จำกัด `<= 1,024` slices / `<= 250,000` seat-slice ops / `<= 200` issues / `<= 4 MB` release JSON, แยก rate limit ของ Live (`180 req/min/user/layout` สำหรับผู้กำกับ และ `60 req/min/user` สำหรับนักเรียน), และกำหนดสัญญาความหน่วงเป็น latest-wins coalescing `p95 <= 2.5s` (เฉลี่ย ~`1.0s` ที่รอบ `2s`)
+
+**Trade-offs & Residual Risks.**
+- การบังคับ Expand-Activate flag เพิ่ม 1 ขั้นตอนตอน deploy `031` แต่ตัดความเสี่ยงที่ replica `030` จะเขียนทับ `timeline_meta` และ `release` ใน Swarm `start-first` rollout ได้เด็ดขาด
+- การล้าง `release` เมื่อ soft-delete ทำให้หลัง `restore` สตาฟต้องกด `publish` ใหม่ 1 ครั้ง แต่ป้องกันการเผลอปล่อยฉบับเก่าที่อุปกรณ์/โซนเปลี่ยนไปแล้วให้นักเรียน
+- การคง `overview_enabled` เป็น opt-in รายเพลงรักษาฟีเจอร์ที่ผ่านการทดสอบแล้วโดยจำกัดข้อมูลเฉพาะสีผัง (ไม่มีชื่อ/คำสั่งท่า/ร่าง) · ดูตารางติดตามผลครบทั้ง 18 ข้อใน [implementation/architecture-review-resolution.md](implementation/architecture-review-resolution.md)
+
+**Consequences.** สัญญาหลักใน `TIMELINE-SPEC.md`, `DATA-MODEL.md`, `API-SPEC.md`, `SPEC.md`, `ARCHITECTURE.md`, `UI-SPEC.md`, `IMPORT-AND-MIGRATION.md` และ `ROADMAP.md` สอดคล้องกันครบทุกข้อพร้อมส่งต่อให้ Independent Re-review ก่อนเริ่มวางแผน Phase 1
+
+---
+
+## ADR-019 — Phase 1 Readiness and Remaining Stand v2.1 Contracts
+
+**Status.** Accepted at specification level. This decision supersedes conflicting details in ADR-016–018. See [architecture-review-resolution.md](implementation/architecture-review-resolution.md) for the review disposition and target-phase gates.
+
+- **Deployment and API compatibility:** Expand the schema with new writes disabled. Drain 030 writers and pause mutations before repairing/verifying release IDs and enabling the new write contract. Every post-activation publication assigns a release ID, and rollback preserves that contract. Keep the 030 dashboard and song response fields, legacy request shapes and legacy editing path when adding typed response models. [ARCHITECTURE §10](ARCHITECTURE.md#10-deploy--writer-compatibility-rollout-gate-adr-019) · [API-SPEC §4.14](API-SPEC.md#414-rehearsal-studio--student-review-rehearsal_routerpy--active-api-surface)
+- **Timeline and legacy editing:** Evaluate valid intervals and emit hand transitions that reproduce the desired state. Keep authored legacy cue edges, reject unsafe Merge, and bound expansion before materialization. Apply NLE-specific limits at conversion. Keep the legacy editor and legacy publication available for songs that cannot safely convert. [TIMELINE-SPEC](TIMELINE-SPEC.md)
+- **Authorization and concurrency:** Apply the same project-scoped write guard to all Stand mutation families using a project → layout → child lock order. Recheck the song, equipment, zone and layout revisions used by the reviewed v1 draft before publishing. Read live-conductor cues and their ID from one published snapshot and compare both submitted heartbeat tokens under the same locks. [API-SPEC §2.3](API-SPEC.md#23-การตรวจ) · [DATA-MODEL §6.1](DATA-MODEL.md#61-standsongs-ใบเพลงโค้ด)
+- **Scope:** Phase 1 planning can begin. The cache authorization patch is a Phase 1 rollout prerequisite. Verify already-open overview revocation during live following in Phase 5. Legacy cutover cleanup and ARQ export policy remain prerequisites of their respective deferred phases. [ROADMAP](ROADMAP.md)
+
+**Verification.** This ADR records architecture choices. Phase acceptance requires implementation and the runtime gates in ROADMAP. The documentation changes do not constitute upgrade, browser or deployment verification.

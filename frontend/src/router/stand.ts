@@ -1,10 +1,16 @@
 import type { RouteRecordRaw } from 'vue-router'
 
 /**
- * 🎭 Route tree ของระบบแสตน — merge เข้า router/index.ts
+ * เส้นทางของระบบแสตนเชียร์ (ADR-001, ADR-012)
  * namespace `/stand/**` แยกจาก Pixel (`/admin/**`) โดยสิ้นเชิง
  */
 export const standRoutes: RouteRecordRaw[] = [
+  {
+    path: '/stand/e/:slug',
+    name: 'stand-review',
+    component: () => import('@/views/stand/SeatReview.vue'),
+    meta: { requiresAuth: true, standViewer: true },
+  },
   {
     path: '/stand',
     component: () => import('@/layouts/stand/StandShell.vue'),
@@ -62,6 +68,3 @@ export const standRoutes: RouteRecordRaw[] = [
     ],
   },
 ]
-
-// future (Phase 2+): stand-studio (/stand/studio/:songId), stand-live, stand-cinema,
-// stand-viewer (/stand/e/:slug), stand-showcase (/stand/showcase/:slug)

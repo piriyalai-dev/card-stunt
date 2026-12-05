@@ -15,14 +15,15 @@
 │  shared: get_db_pool · get_current_user · AuditLogger · ratelimit · media · Redis      │
 └─────────────────────────────────────────────────────────────────────────────────────────┘
                     │
-        Postgres เดิม ── public.* (Pixel domain)  |  stand.* (เฉพาะระบบแสตน)
-        Redis เดิม   ── pixelstand:*             |  stand:live:{project}:{layout}
-        ARQ worker เดิม ── generate_export       |  generate_stand_export (job ใหม่)
+        Postgres เดิม ── public.* (Pixel domain)  |  stand.* (เฉพาะระบบแสตน · 023–026, 030 ✅ · 031 📋)
+        Redis เดิม   ── pixelstand:*             |  stand:* (ARQ / rate limit; Live ใช้ DB polling ADR-017)
+        ARQ worker เดิม ── generate_export       |  generate_stand_export (job Post-Redesign)
 
 ┌──────────────────────────── Vue app เดิม (frontend/) ────────────────────────────────┐
 │  routes เดิม /admin, /e ...          │  routes ใหม่ /stand/** (StandShell/Fullscreen) │
-│  layouts/ธีม light เดิม              │  หน้าใหม่ทั้งหมด + styles/stand.css (light)     │
-│  stores/auth (ใช้ร่วม)               │  components/stand/** (ใหม่ ไม่ใช้ของ Pixel)     │
+│  layouts/ธีม light เดิม              │  Hybrid Theme: .stand-root (light) +           │
+│                                     │  .stand-studio-dark (Studio/Live, ADR-015)     │
+│  stores/auth (ใช้ร่วม + ล้าง stand:*)│  components/stand/** (ใหม่ ไม่ใช้ของ Pixel)     │
 └─────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -35,50 +36,60 @@
 ```
 backend/
   core/stand/
-    __init__.py
-    constants.py        # enums/labels ของ stand (single source ฝั่ง code)
-    grid.py             # validate grid, canonical hash, resolve pattern/frame grid
-    timing.py           # frame_ms/start_ms/total, beats%4 validation
-    rbac.py             # require_project_permission + ROLE_PERMS
-    slots.py            # (optional) dual-hand mirror helpers
+    __init__.py         # ✅ Implemented
+    constants.py        # ✅ Implemented — enums/labels + LIFECYCLE_ALLOWED
+    errors.py           # ✅ Implemented — StandError + ERR-STAND-* helpers
+    grid.py             # ✅ Implemented — grid validation/hash
+    timing.py           # ✅ Implemented — frame_ms/start_ms/total
+    rbac.py             # ✅ Implemented — require_project_permission
+    rehearsal.py        # ✅ Implemented (030) — resolve(), seat_sheet(), validate_kit()
+    green_import.py     # ✅ Implemented (Phase 1) — legacy stand-green bundle parser + show_code/tombstone collision
+    rollout.py          # ✅ Implemented (Phase 1) — post-drain release-ID repair/verify & activation fence
+    timeline_compiler.py # ✅ Implemented (Phase 1) — Authoritative Python Compiler (TIMELINE-SPEC.md)
   models/stand/
-    __init__.py
-    project_schemas.py  layout_schemas.py  catalog_schemas.py
-    song_schemas.py     pattern_schemas.py timeline_schemas.py
-    roster_schemas.py   live_schemas.py    export_schemas.py
-    import_schemas.py   viewer_schemas.py
+    __init__.py         # ✅ Implemented
+    project_schemas.py  # ✅ Implemented
+    layout_schemas.py   # ✅ Implemented
+    catalog_schemas.py  # ✅ Implemented
+    timeline_schemas.py # ✅ Implemented (Phase 1) — TimelineSourceDoc v1 + CompiledTimeline + SavedPattern
+    rehearsal_schemas.py # ✅ Implemented (Phase 1) — 030-compatible typed responses + Live + Limits
   routers/stand/
-    __init__.py         # stand_router = APIRouter(prefix="/stand") + include subrouters
-    projects_router.py  layouts_router.py  zones_router.py
-    props_router.py     actions_router.py  songs_router.py
-    frames_router.py    patterns_router.py tracks_router.py
-    lyrics_router.py    roster_router.py   seats_router.py
-    live_router.py      analytics_router.py gallery_router.py
-    exports_router.py   imports_router.py  viewer_router.py
+    __init__.py         # ✅ Implemented — stand_router = APIRouter(prefix="/stand")
+    _common.py          # ✅ Implemented (Phase 1) — stand_map_err (+ 413/429/503)
+    projects_router.py  # ✅ Implemented
+    layouts_router.py   # ✅ Implemented
+    props_router.py     # ✅ Implemented
+    actions_router.py   # ✅ Implemented
+    rehearsal_router.py # ✅ Implemented (Phase 1) — response_model + meta/trash/restore/patterns/live/row-sheet/swap-history
   services/stand/
-    __init__.py
-    projects_service.py layouts_service.py zones_service.py
-    props_service.py    actions_service.py songs_service.py
-    frames_service.py   patterns_service.py timeline_service.py
-    lyrics_service.py   roster_service.py  seats_service.py
-    live_service.py     analytics_service.py gallery_service.py
-    exports_service.py  imports_service.py viewer_service.py
+    __init__.py  _common.py        # ✅ Implemented (Phase 1) — shared project write guard + Role × Lifecycle matrix + lock order
+    projects_service.py            # ✅ Implemented (Phase 1)
+    layouts_service.py             # ✅ Implemented (Phase 1) — zones_version + timeline_meta reference guards
+    props_service.py               # ✅ Implemented (Phase 1)
+    actions_service.py             # ✅ Implemented (Phase 1)
+    rehearsal_service.py           # ✅ Implemented (Phase 1) — Compiler/Release Lock/Live/OCC/Hardened Review
   migrations/
-    023_stand_core.py    # CREATE SCHEMA stand + projects/members/layouts/zones
-    024_stand_songs.py   # props/actions/songs/patterns/frames/tracks/clips/lyrics
-    025_stand_ops.py     # import_batches/import_rows/export_jobs + indexes
-    026_stand_roster.py  # roster_members/swap_batches/seat_assignments/live_state
-    # ⚠️ 022 ถูกใช้โดย Pixel (022_remove_houses); ops ต้องมาก่อน roster เพราะ FK
+    023_stand_core.py              # ✅ Implemented — CREATE SCHEMA stand + projects/members/layouts/zones
+    024_stand_songs.py             # ✅ Implemented — props/actions/songs/patterns/frames/tracks/clips/lyrics
+    025_stand_ops.py               # ✅ Implemented — import_batches/import_rows/export_jobs + indexes
+    026_stand_roster.py            # ✅ Implemented — roster_members/swap_batches/seat_assignments/live_state
+    030_stand_rehearsal.py         # ✅ Implemented — layouts.equipment*, frames.instructions/targets, songs.release
+    031_stand_studio_timeline.py   # ✅ Implemented (Phase 1) — songs.count_in_beats/timeline_meta, layouts.saved_patterns*, live_state.*
+  scripts/
+    stand_rollout_031.py           # ✅ Implemented (Phase 1) — CLI check-drain / repair / verify
   workers/
-    stand_export.py      # job generate_stand_export (ลงทะเบียนใน worker เดิม)
+    stand_export.py                # ⏸️ Post-Redesign — ARQ job generate_stand_export (EXPORTS.md)
   config/
-    stand_roles.json     # permission catalogue ของ stand (ADR-009)
+    stand_roles.json               # ✅ Implemented (Phase 1) — รวม STAND_LIVE ให้ designer
   tests/
-    test_stand_projects.py  test_stand_layouts.py  test_stand_catalog.py
-    test_stand_songs.py     test_stand_patterns.py test_stand_frames.py
-    test_stand_roster.py    test_stand_swaps.py    test_stand_live.py
-    test_stand_viewer.py    test_stand_security.py test_stand_import.py
-    test_stand_export.py    test_stand_boundary.py
+    fixtures/stand_timeline_golden.json  # ✅ Implemented (Phase 1) — Shared Golden JSON (18 เคส Python ↔ TS)
+    test_stand_boundary.py         # ✅ Implemented (Phase 1) — AST + case-insensitive SQL + 031 DDL + OpenAPI negative check
+    test_stand_projects.py  test_stand_layouts.py  test_stand_catalog.py  # ✅ Implemented
+    test_stand_rehearsal.py        # ✅ Implemented (Phase 1) — Security/OCC/Release Lock/Green/Row-Sheet/Patterns
+    test_stand_live.py             # ✅ Implemented (Phase 1) — Release-pinned Live + Multi-layout Review + Rate limits
+    test_stand_migration_031.py    # ✅ Implemented (Phase 1) — Seeded 030->031 + exact 8935cae mixed-version + repair/fence
+    test_stand_concurrency.py      # ✅ Implemented (Phase 1) — Real PostgreSQL concurrency & stale-live republish
+    test_stand_timeline_compiler.py # ✅ Implemented (Phase 1) — 18 Golden fixtures + edge & budget tests
 ```
 
 **การลงทะเบียน:** `backend/main.py` เพิ่ม `from routers.stand import stand_router` และ
@@ -89,45 +100,46 @@ backend/
 ```
 frontend/src/
   router/
-    stand.ts            # route tree /stand/** (exported array) — merge ใน router/index.ts
+    stand.ts                       # ✅ Implemented · 📋 Phase 3 (+studio) · Phase 5 (+live)
   views/
-    AppEntry.vue        # ทางเข้า `/` — จำ choice หรือครั้งแรก → launcher
-    launcher/AppLauncher.vue # app picker Pixel/Stand (ใช้ได้ตลอดจากเมนู)
+    AppEntry.vue                   # ✅ Implemented — ทางเข้า `/`
+    launcher/AppLauncher.vue       # ✅ Implemented — app picker Pixel/Stand
   lib/
-    appChoice.ts        # ความจำ Pixel/Stand ต่อผู้ใช้ (localStorage)
+    appChoice.ts                   # ✅ Implemented — ความจำ Pixel/Stand ต่อผู้ใช้
+    geometry.ts  wakeLock.ts       # ✅ Implemented — shared pure utilities (ใช้ร่วมได้)
+    stand/
+      timelineCompiler.ts          # 📋 Phase 2 — TypeScript Preview Compiler (parity กับ Python)
+      metronome.ts                 # 📋 Phase 2 — Web Audio Lookahead Clock + Tap Tempo
+  composables/stand/
+    useRehearsalWorkspace.ts       # ✅ Implemented · 📋 Phase 2 ขยาย
+    useStudioEditor.ts             # 📋 Phase 3 — 3-layer Studio state, Undo/Redo, Autosave draft
   layouts/stand/
-    StandShell.vue      # shell ของ 5 แท็บ (sidebar/bottom nav, ธีมขาวเหมือน Pixel)
-    StandFullscreen.vue # Studio/Conductor/Cinema เต็มจอ
+    StandShell.vue                 # ✅ Implemented — shell 5 แท็บ (โทนสว่าง)
   views/stand/
-    ProjectHome.vue     # รายการงานของฉัน
-    StandView.vue       # แท็บ 1: ผัง + โรงหนัง + ฟิล์มเฟรม
-    SongbookView.vue    # แท็บ 2: ใบเพลง
-    GalleryView.vue     # แท็บ 3: แกลเลอรี + cinema
-    AnalyticsView.vue   # แท็บ 4: วิเคราะห์/ของ/สั่งซื้อ
-    BadgesView.vue      # แท็บ 5: ป้าย/roster/สลับที่นั่ง
-    SettingsView.vue    # ตั้งค่าโปรเจกต์ (layout/zone/prop/action/member/import)
-    StudioView.vue      # Stage Studio (fullscreen)
-    ConductorView.vue   # โหมดคุมสด (fullscreen)
-    CinemaView.vue      # โรงหนัง (fullscreen; ใช้ CinemaPlayer)
-    viewer/
-      StudentStandView.vue # /stand/e/:slug — 3 แท็บ
-      ShowcaseView.vue     # /stand/showcase/:slug
+    ProjectHome.vue                # ✅ Implemented — รายการงานของฉัน
+    StandView.vue                  # ✅ Implemented · 📋 Phase 2 (4 การ์ดพร้อมโชว์ + 3 โหมดผัง)
+    SongbookView.vue               # ✅ Implemented · 📋 Phase 2 (ลำดับเพลง/BPM/เนื้อร้อง + ถังขยะ)
+    GalleryView.vue                # ✅ Implemented · 📋 Phase 5 (ตรวจคิว & ใบพิมพ์ A4 3 มุมมอง)
+    AnalyticsView.vue              # ✅ Implemented · 📋 Phase 2 (คลังอุปกรณ์ + Buffer % + จัดของรายแถว)
+    BadgesView.vue                 # ✅ Implemented · 📋 Phase 2 (จัดคน/สลับพร้อมประวัติ/QR)
+    SettingsView.vue               # ✅ Implemented · 📋 Phase 2 (แก้ปุ่ม lifecycle ตาม LIFECYCLE_ALLOWED)
+    SeatReview.vue                 # ✅ Implemented (Phase 1 Cache Security Patch) · 📋 Phase 5 (Live polling)
+    StandStudioView.vue            # 📋 Phase 3 — Full-screen Premiere Pro NLE (.stand-studio-dark)
+    LiveConductorView.vue          # 📋 Phase 5 — Full-screen Live Conductor (.stand-studio-dark)
   components/stand/
-    StageButton.vue StagePanel.vue StageTabs.vue StageDialog.vue
-    SeatGrid.vue SeatCell.vue ZoneOverlay.vue LabelRail.vue
-    Filmstrip.vue FilmCard.vue BeatGrid.vue Waveform.vue
-    CinemaPlayer.vue SubtitleBar.vue PatternCard.vue PatternPicker.vue
-    ActionClipRow.vue ClipEditor.vue PropSwatch.vue BadgePreview.vue
-    ColorKey.vue Timecode.vue BpmControl.vue MetronomeControl.vue
+    StageButton.vue StagePanel.vue StageTabs.vue StageMenu.vue  # ✅ Implemented
+    LifecycleBadge.vue StandProjectCard.vue LayoutBar.vue       # ✅ Implemented
+    RehearsalSeatGrid.vue          # ✅ Implemented · 📋 Phase 3 (+v-memo, +onionColors)
+    LegacyCueSheetDrawer.vue       # 📋 Phase 2 legacy editor fallback สำหรับเพลงที่ยังไม่แปลง (ROADMAP Phase 3)
+    studio/
+      StudioAssetBin.vue           # 📋 Phase 3 — แผงซ้าย (พับได้)
+      StudioInspector.vue          # 📋 Phase 3 — แผงขวา (พับได้)
+      StudioTimeline.vue           # 📋 Phase 3–4 — Multi-track Timeline + Quick Step Table
   services/stand/
-    api.ts              # axios instance แยก (baseURL /api/v1/stand) ใช้ token เดิม
-    projects.ts layouts.ts zones.ts props.ts actions.ts
-    songs.ts frames.ts patterns.ts timeline.ts lyrics.ts
-    roster.ts seats.ts live.ts analytics.ts gallery.ts
-    exports.ts imports.ts viewer.ts
+    api.ts projects.ts layouts.ts props.ts actions.ts rehearsal.ts reviewCache.ts  # ✅ Implemented (Phase 1) · 📋 Phase 2 ขยาย rehearsal.ts
   styles/
-    stand.css           # design tokens ภายใต้ .stand-root + utilities ของ stand
-  public fonts: frontend/public/fonts/stand/{prompt-*.woff2,jetbrains-mono-*.woff2}
+    stand.css                      # ✅ Implemented (.stand-root) · 📋 Phase 3 เพิ่ม .stand-studio-dark
+  public fonts: frontend/public/fonts/stand/jetbrains-mono-*.woff2  # ✅ Implemented
 ```
 
 **การ merge route:** `router/index.ts` เพิ่ม `...standRoutes` ใต้ route เดิม และปรับ guard:
@@ -159,58 +171,77 @@ frontend/src/
 
 ## 4. Database & migrations
 
-- `023_stand_core.py` ขึ้นต้นด้วย `CREATE SCHEMA IF NOT EXISTS stand;`
+- `023_stand_core.py` ขึ้นต้นด้วย `CREATE SCHEMA IF NOT EXISTS stand;` (`023`–`026`, `030_stand_rehearsal.py`, `031_stand_studio_timeline.py` = `✅ Implemented`, โดย `031` เป็น additive 100%)
 - ตารางทั้งหมด qualified `stand.*` (ดู `DATA-MODEL.md`)
-- `init_db.py` เพิ่มรายชื่อตาราง stand ใน `_TABLES` ของ test harness (หรือมี helper `list_stand_tables()`)
+- `core/migrations.py` รันทุก migration ภายใต้ `conn.transaction()` เดียวร่วมกับ `pg_advisory_xact_lock` → **ห้ามใช้ `CREATE INDEX CONCURRENTLY`** ใน migration
+- `init_db.py` / `tests/conftest.py` ดูแลรายชื่อตาราง stand ใน test harness
 - FK ภายใน `stand`; `public.users` เฉพาะ identity
-- Backfill/seed ทำผ่าน import endpoint ไม่ใช่ migration (ยกเว้น `config/stand_roles.json`)
+- Seed ข้อมูลธุรกิจใช้ import endpoint. Release identity repair ใช้ขั้น activate ใน §10 และรันซ้ำได้แยกจาก migration runner.
 
 **ห้าม:** แก้ migration 014–021 หรือตาราง cheering เดิมในรอบสร้างโมดูลใหม่ (เว้นแต่มี ADR แยก)
 
 ---
 
-## 5. Live / SSE
+## 5. Live Sync (Adaptive HTTP Polling — ADR-017, ADR-018)
+
+> ⚠️ **อัปเดต (ADR-017, ADR-018):** แทนที่ Redis Pub/Sub + SSE เดิม (`ADR-010`) ด้วย **Authenticated Adaptive HTTP Polling** ผ่าน `standApi` เพราะ `/api/v1/stand/**` ใช้ `Authorization: Bearer <accessToken>` ในหน่วยความจำ (ที่ `EventSource` แนบไม่ได้) และต้องรันข้ามหลาย Replica บน Docker Swarm
 
 ```
-Conductor (PUT /stand/projects/{id}/layouts/{layout}/live)
-   → stand.live_state (upsert)
-   → stand.live_service.publish(project, layout, payload)
-   → Redis publish  stand:live:{project}:{layout}
-   → SSE endpoint (staff/viewer) subscribe → ส่ง event `live`
+LiveConductorView → GET /api/v1/stand/layouts/{layout}/songs/{song}/release (ID + cues + frames จาก snapshot เดียว)
+LiveConductorView → PUT /api/v1/stand/layouts/{layout}/live (+ expected_seq + expected_release_id จาก snapshot)
+   → project write guard → lock layout → lock/upsert stand.live_state
+   → ตรวจ song.layout_id == layout, release_id == expected_release_id, 0 <= frame_index < len(frames), takeover, seq
+   → อัปเดต (song_id, release_id, frame_index, is_active, mode, seq+1, heartbeat_at)
+
+SeatReview (polling GET /api/v1/stand/review/{slug}/live?layout_id={id} ทุก 2s เมื่อ active)
+   → ประกาศ route ก่อน /review/{slug}/{song:int} เสมอ
+   → อ่าน (layout_id, my_seat_key, song_id, release_id, frame_index, is_active, is_stale, seq)
+   → ถ้า release_id เปลี่ยน โหลด GET /review/{slug}/{song} ใหม่ก่อนนำ frame_index ไปแสดง
+   → ถ้า my_seat_key เปลี่ยนหรือถูกปฏิเสธ (403/404) ทิ้ง state/cache เก่าทันที
 ```
 
-- snapshot แรกส่งทันทีตอน connect; heartbeat 20s; client reconnect แบบ exponential (1s→10s) + jitter
-- SSE endpoint ตรวจสิทธิ์ทุกครั้งที่ connect; ถ้า lifecycle ปิดนักเรียน → 403 ตอน connect
-- fallback: ถ้า SSE หลุดเกิน 30s viewer polling `GET .../live` ทุก 5s
+- **Discrete Cue-Only & Latest-Wins Coalescing:** ซิงก์เฉพาะ `(layout_id, song_id, release_id, frame_index, is_active, seq)` ห้ามซิงก์นาฬิกาบีตข้ามเครือข่าย; `LiveConductorView` ยิง `PUT /live` เฉพาะตอนเปลี่ยนคิว (throttle `>= 500ms`, live rate-limit `180 req/min/user/layout`); `SeatReview` ใช้ `60 req/min/user` และแสดงคิวล่าสุดที่ได้รับ (**p95 ≤ `2.5s`**)
+- **Concurrent Conductor, Release Pinning & Stale Safety:** `POST /live/heartbeat` ส่งทุก `30s` พร้อม `{expected_seq, expected_release_id}` และ **ไม่เพิ่ม `seq`** (ตรวจ token ทั้งคู่กับ live row และ current release ใต้ lock ตาม API-SPEC §4.9); หากไม่มีอัปเดต/heartbeat เกิน `120s` (`LIVE_STALE_SECONDS = 120`) คืน `is_stale = true`; ผู้กำกับคนที่ 2 ต้องส่ง `takeover = true` มิฉะนั้นได้ `409 ERR-STAND-LIVE-CONTROLLED-BY-OTHER`; `expected_seq` ไม่ตรงได้ `409 ERR-STAND-LIVE-SEQ-CONFLICT`; `expected_release_id` ไม่ตรงได้ `409 ERR-STAND-LIVE-RELEASE-MISMATCH`; เมื่อเน็ตฝั่งน้องกลับมาหรือออกจากสถานะ stale ให้ sync คิวทันทีแม้ `seq` ไม่เปลี่ยน
+- **Single-Release Live Lock & Layout-Bound Scope:** `publish_song` และ `delete_song` ใช้ lock order เดียวกับ live ตาม API-SPEC §2.3; `publish_song` บล็อกด้วย `409 ERR-STAND-LIVE-SONG-ACTIVE` หากเพลงนั้นกำลังรันซ้อมสดอยู่ (และยังไม่ stale); การ soft-delete เพลงล้าง `release = NULL, status = 'draft', overview_enabled = FALSE` และปิด `live_state` ใน transaction เดียวกัน; Live v1 จำกัดเฉพาะเพลงที่ผูก `song.layout_id == layout_id`
 
 ---
 
 ## 6. Frontend integration
 
-- **ธีม**: `.stand-root` ห่อทุกหน้า stand; CSS variables ใน `styles/stand.css`
-  ใช้ **ค่า token ชุดเดียวกับ Pixel** (canvas/surface/line/ink-*/brand) ตาม ADR-013
-  · ยังห้ามตั้ง global `body` แต่ใช้สี/ฟอนต์ระบบเดียวกับ Pixel ได้
-- **ฟอนต์**: self-host Prompt/JetBrains Mono (ADR-012); `@font-face` ใต้ stand.css
-- **UI primitives**: สร้างใหม่ใน `components/stand/**` — ห้าม import `components/ui/**`, `layouts/DashboardLayout.vue`, `EventWorkspaceLayout.vue`, `views/admin/**`
-- **State**: ใช้ `stores/auth` เดิม; state อื่นของ stand อยู่ใน component/composable ของ stand (ไม่ต้องเพิ่ม Pinia store ใน v1)
-- **Cache viewer**: `localStorage` key `stand:cache:v1:{slug}` + `stand:last-slug`; SW เดิมห้าม cache `/api/v1/stand`
-- **PWA**: ใช้ manifest เดิมได้; `start_url` ของ stand viewer = `/stand/e`
+- **Hybrid Theme (ADR-013, ADR-015):** `.stand-root` ห่อทุกหน้า stand ด้วยโทนสว่างเดียวกับ Pixel; `.stand-studio-dark` ภายใน `.stand-root` ใช้เฉพาะหน้าเต็มจอ `StandStudioView` และ `LiveConductorView` (ห้ามตั้ง global `body`)
+- **ฟอนต์:** `Noto Sans Thai` สำหรับ UI + self-host `JetBrains Mono` ใต้ `frontend/public/fonts/stand/`
+- **UI primitives:** สร้างใหม่ใน `components/stand/**` — ห้าม import `components/ui/**`, `layouts/DashboardLayout.vue`, `EventWorkspaceLayout.vue`, `views/admin/**` (ใช้ utility กลางใน `@/lib/geometry` และ `@/lib/wakeLock` ได้)
+- **State & 3-Layer Studio Model:** ใช้ `stores/auth` เดิม; Studio แยก `documentState` → `compiledTimeline` (`< 3ms`) → `previewState`/`editorState` เพื่อให้หัวอ่านลื่น 60fps (`translate3d`) โดยไม่ re-compile/re-render ทุกเฟรม; Local Crash-Recovery Draft เก็บ `{baseSongVersion, baseEquipmentVersion, baseZonesVersion}`
+- **Offline Scope & Cache Revocation (`✅ Implemented` ใน Phase 1 Rollout Prerequisite — FE Security Patch, ADR-017, ADR-018):**
+  - `frontend/public/sw.js` ปลด Service Worker ทั้งหมด → `SeatReview` รองรับเฉพาะ **Warm-Cache / In-Session** (ไม่รองรับ Cold Reload ขณะไร้เน็ต)
+  - ล้างคีย์เก่า `stand:review:v1:*` ทันทีตอนโหลด; ย้ายไปใช้คีย์แยกตาม `userId` (`stand:review:v2:u{userId}:{slug}:*`, `stand:studio:draft:v1:u{userId}:s{songId}`) พร้อม `stand:active-user-id` และผูก in-flight request generation กับ `userId` (ทิ้งผลลัพธ์ที่กลับมาช้าหลังเปลี่ยนบัญชี/logout)
+  - บังคับ **Hard TTL 12 ชั่วโมง** ทั้งตอนอ่านและระหว่าง render/playback (`Date.now() > expiresAt` → ล้าง storage + state + หยุดเล่นทันที)
+  - อัปเดต `frontend/src/stores/auth.ts` ให้ล้างคีย์ `stand:review:*` และ `stand:studio:draft:*` ทั้งหมดทันทีเมื่อ `logout()` และเมื่อสลับบัญชีผู้ใช้ (`user.id != stand:active-user-id`)
+  - ใช้แคชฝั่งน้องเฉพาะกรณี Network Error (`status === undefined`) หรือ `5xx` เท่านั้น; หากได้ `401`/`403`/`404` ล้างแคชของโปรเจกต์นั้น + state (`home`/`sheet`/`overview`) + หยุด playback ทันที
+  - **Online Revalidation สำหรับแท็บที่เปิดค้าง:** ตรวจสิทธิ์ใหม่เมื่อ `visibilitychange`, `online`, เปลี่ยนเพลง, และทุก `60s` ขณะออนไลน์ซ้อมเอง (Phase 5 ใช้ live poll `2s` สำหรับ project/seat authorization ขณะตามคิวสด)
+
+  - **Phase 5 gate — open overview recheck (Finding #2):** ขณะตามคิวสดและเปิด overview ให้ revalidate ผ่าน `GET /review/{slug}/{song}?overview=true` เมื่อ reconnect/กลับมาเห็นแท็บ, เปลี่ยน song/seat/release, และอย่างน้อยทุก `60s` ขณะออนไลน์. Live poll `200` ไม่ต่ออายุสิทธิ์ overview. ทิ้ง overview เดิมทันทีเมื่อ scope เปลี่ยน, ทิ้ง response เก่าที่ไม่ตรง scope/identity และใช้กฎ clear state/cache เมื่อได้รับ `401/403/404`. ทดสอบเปิด overview ค้าง, ปิด `overview_enabled` ฝั่ง server, live poll ยัง `200` และภาพเต็มหายหลัง recheck.
 
 ---
 
 ## 7. Boundary rules (บังคับ)
 
 ### 7.1 Backend
-- ห้าม `from services.<pixel>`, `from routers.<pixel>`, `from core.grid` (Pixel 5×5) ในโมดูล stand
+- ห้าม `from services.<pixel>`, `from routers.<pixel>`, `from core.grid`, `from core.cheering`, `from core.rbac`, `from models.stand_schemas` ในโมดูล stand
 - ใช้ได้: `core.dependencies`, `core.logger`, `core.media`, `core.ratelimit`, `core.exceptions`, `core.config`, `core.db`/pool
 - ห้าม SQL อ้างตาราง Pixel โดเมน; อนุญาตเฉพาะ `public.users` (identity)
-- test `test_stand_boundary.py`: grep imports + query strings; ยืนยัน `stand` router ไม่ประกาศ path ของ Pixel
+- `test_stand_boundary.py` (`✅ Implemented` — Phase 1 อัปเกรดแล้ว):
+  - ใช้ `ast.parse()` ตรวจ import ทั้งรูปแบบ `from ... import`, `import ... as ...` และ relative import พร้อม positive/negative unit tests
+  - ใช้ตัวสแกน SQL แบบ **case-insensitive (`re.IGNORECASE`)** ที่จับ SQL ตัวพิมพ์เล็ก (`from events`, `update stands`) แต่รองรับไวยากรณ์ PostgreSQL มาตรฐาน (`FOR UPDATE OF`, `DO UPDATE SET`, CTE `WITH <name> AS`, `ALLOWED_TABLE_FUNCS`) พร้อม positive/negative tests
+  - ตรวจ `migrations/031_*.py` ว่าแก้ DDL เฉพาะ schema `stand.*` และเพิ่ม OpenAPI negative test ยืนยันว่าเส้นทาง cheering เดิม (`/sections`, `/props`, `/actions`, `/cheering-live`, `/my-cues`) ยังไม่ปรากฏนอก `/api/v1/stand`
+- `layouts_service.py`: **`✅ Implemented` (Phase 1)** ใช้ project write guard + layout lock ตาม API-SPEC §2.3. Bump `zones_version` เมื่อ zone เปลี่ยนและตรวจ `timeline_meta` ก่อนลบโซน ย่อผัง หรือบล็อกที่นั่ง.
 
 ### 7.2 Frontend
-- ห้าม import `@/views/admin/**`, `@/components/ui/**`, `@/layouts/DashboardLayout.vue`, `@/layouts/EventWorkspaceLayout.vue`
+- ห้าม import `@/views/admin/**`, `@/components/ui/**`, `@/layouts/DashboardLayout.vue`, `@/layouts/EventWorkspaceLayout.vue` (รวม relative imports ที่ชี้ไปยังโฟลเดอร์เหล่านั้น)
+- **ข้อยกเว้นที่บันทึกไว้ (CLAUDE.md กฎข้อ 7):** `frontend/src/components/stand/SeatMapEditor.vue` เป็นคอมโพเนนต์ของ **Pixel** (`views/admin/StandConfigurator.vue` เป็นผู้เรียกใช้ เพียงแต่ชื่อโฟลเดอร์ซ้ำ) — โค้ดของระบบแสตน **ห้าม** import ไฟล์นี้ (และ `eslint.config.ts` คง `ignores` ไว้เฉพาะไฟล์ตัวมันเองจนกว่าจะย้ายออกในรอบ cleanup ของ Pixel)
 - ห้ามใช้ Tailwind token ของ Pixel (`bg-brand`, `text-ink-*`, `bg-canvas`, ...) ในหน้า stand
-- ทุก style ของ stand อยู่ใต้ `.stand-root`
-- ESLint `no-restricted-imports` เพิ่ม pattern ข้างต้น (ไฟล์ `.eslintrc`/config ของ repo)
+- ทุก style ของ stand อยู่ใต้ `.stand-root` (และ `.stand-studio-dark` ภายใน `.stand-root`)
+- `frontend/eslint.config.ts`: ปัจจุบันครอบ `views|components|layouts|services/stand/**` + `router/stand.ts` (`✅ Implemented`) · **`📋 Phase 2`** ขยายครอบ `src/lib/stand/**` และ `src/composables/stand/**` พร้อมกฎห้าม relative import ข้ามไป Pixel และห้าม Stand import `SeatMapEditor.vue` ทันทีเมื่อไฟล์ใหม่เข้าสู่ repo
 
 ### 7.3 API
 - path ทั้งหมดอยู่ใต้ `/api/v1/stand`; ไม่เพิ่ม path ของ stand ใน router เดิม
@@ -257,13 +288,19 @@ Test harness:
 
 ---
 
-## 10. Deploy (ไม่เปลี่ยน stack)
+## 10. Deploy & Writer-Compatibility Rollout Gate (ADR-019)
 
-- ไม่เพิ่ม service/compose; ใช้ image backend/frontend/worker เดิม
-- migration 023–026 รันตอน backend start (runner เดิม)
-- ไฟล์ export/audio อยู่ใต้ volume เดิม (`{ENV_NAME}_export_data`, `{ENV_NAME}_media_data`) ในโฟลเดอร์ย่อย `stand/`
-- frontend build เดียว (Vite) — route stand ถูก code-split แบบ lazy
-- rollback: image tag เดิม; ถ้า migration ใหม่มีปัญหา → forward-fix (ห้าม rollback schema แบบ manual)
+Swarm uses `start-first` and automatic rollback. The activation step has a separate data check after the additive schema migration.
+
+1. **Expand:** Roll out 031 with `STAND_STUDIO_V1_WRITES_ENABLED=false`. Migration 031 expands the schema. Serving replicas continue using the 030-compatible write contract and 031-only mutations stay disabled. A 030 publisher can still replace the release JSON during overlap.
+2. **Drain and reconcile:** Verify all 030 tasks are gone. Temporarily pause Stand mutations, including legacy publication, and drain in-flight writes. Keep reads available. Run an independently rerunnable release-ID repair against the final committed snapshots (DATA-MODEL §6.1). Verify valid, unique IDs on all non-null releases. Rerunning repair preserves valid IDs and all prior cue data. A failed verification keeps activation closed. The startup migration runner skips applied migrations, so this check and repair run independently.
+3. **Activate and resume:** Enable 031 writes while the pause remains in force. Confirm every serving writer is 031-compatible and enabled, then resume Stand mutations. Every successful publish from this boundary, including a legacy song publish, assigns a fresh ID transactionally. Live and NLE writes open after activation.
+4. **Rollback:** Before activation, 030 rollback is safe for the 030-format writer contract. Repeat post-drain repair on any later activation attempt. From activation onward, automatic and manual rollback require an image that enforces the 031 writer contract. If none is available, pause writes and forward-fix. The rule covers publish, delete and restore as well as NLE and live writes. Retain additive schema changes on rollback.
+
+**Phase 1 rollout prerequisite:** ship and verify the account isolation, TTL and revocation patch before or with backend activation according to §6 and ROADMAP. Phase 1 planning specifies the write pause, per-replica verification and rollback mechanics.
+
+- ไฟล์ export อยู่ใต้ volume เดิม (`{ENV_NAME}_export_data`) ในโฟลเดอร์ย่อย `stand/`.
+- Frontend build เดียว (Vite), Stand route แบบ lazy-loaded.
 
 ---
 
@@ -271,11 +308,11 @@ Test harness:
 
 | สถานการณ์ | การจัดการ |
 |---|---|
-| โค้ดหลุด/ต้องปิดนักเรียน | เปลี่ยน lifecycle → `lockdown` (ผลทันทีทุก endpoint) |
-| คนคุมเปลี่ยนเพลง/เฟรม | Conductor `PUT live` → SSE ทุกเครื่อง |
-| เน็ตหลุดที่สนาม | viewer ใช้ cache + แบนเนอร์ stale; SSE fallback polling |
-| แก้ฉุกเฉินหน้าแข่ง | head เปิด patch (lifecycle `lockdown` ไม่บล็อก designer) — audit ทุกครั้ง |
-| หลังจบงาน | lifecycle → `showcase` (เปิด gallery/cinema/badge) |
+| โค้ดหลุด/ต้องปิดนักเรียน | เปลี่ยน lifecycle → `lockdown` (เครื่องออนไลน์โดน `403` และล้างแคช+state ทันทีเมื่อ revalidate; เครื่องที่ตัดเน็ตไปแล้วจะมีผลเมื่อต่อเน็ตตรวจสิทธิ์ครั้งถัดไปหรือเมื่อครบ Hard TTL `12h` จึงควรล็อกล่วงหน้าก่อนวันแข่ง, ADR-017/018) |
+| คนคุมเปลี่ยนเพลง/เฟรม | `LiveConductorView` (`Manual/Hold` หรือ `Local Auto-BPM`) → `PUT /live` (พร้อม `expected_release_id`) → `SeatReview` polling (`2s` active, latest-wins p95 ≤ `2.5s`) |
+| เน็ตหลุดที่สนาม | `SeatReview` ใช้ Warm-Cache ในเซสชันเดิม (ภายใน TTL `12h`) + สลับซ้อมเองพร้อมเมโทรนอม; เมื่อเน็ตกลับต่อติดและ sync คิวอัตโนมัติ (แม้ `seq` ไม่เปลี่ยน) |
+| แก้ฉุกเฉินหน้าแข่ง | หยุดซ้อมสดหรือสลับเพลงอื่นก่อนกด `publish` (ระบบบล็อก `409 ERR-STAND-LIVE-SONG-ACTIVE` หากเพลงกำลังรันสด; ใน `lockdown` แก้ได้เฉพาะ `head`/`designer`) — audit ทุกครั้ง |
+| หลังจบงาน | lifecycle → `showcase` (แก้ไข/คุม live ได้เฉพาะ `head` / `system_admin`) |
 
 ---
 

@@ -36,9 +36,12 @@ done
 
 command -v docker >/dev/null 2>&1 || die "ไม่พบ docker"
 
-BACKEND_IMAGE="pixelstand-backend"
-FRONTEND_IMAGE="pixelstand-frontend"
-STACK="pixelstand_app"
+[[ -f .env ]] || die "ไม่พบ .env"
+set -a; source ./.env; set +a
+[[ -n "${ENV_NAME:-}" ]] || die "ไม่ได้ตั้ง ENV_NAME ใน .env"
+BACKEND_IMAGE="pixelstand-${ENV_NAME}-backend"
+FRONTEND_IMAGE="pixelstand-${ENV_NAME}-frontend"
+STACK="${ENV_NAME}_app"
 
 if [ "$LIST" = "1" ]; then
     step "image tag ที่มีในเครื่อง"
@@ -58,6 +61,8 @@ for img in "$BACKEND_IMAGE" "$FRONTEND_IMAGE"; do
     docker image inspect "$img:$TAG" >/dev/null 2>&1 || die "ไม่พบ image $img:$TAG (ดูรายการด้วย ./rollback.sh --list)"
     ok "$img:$TAG"
 done
+source ./scripts/stand-deploy-guard.sh
+stand_check_backend_deploy "$STACK" "$BACKEND_IMAGE:$TAG"
 
 current_image() {
     docker service inspect "${STACK}_$1" --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}' 2>/dev/null || echo "(ไม่พบ service)"

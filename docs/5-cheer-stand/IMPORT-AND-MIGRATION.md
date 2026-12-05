@@ -4,6 +4,12 @@
 > (`songs.csv` 13 คอลัมน์ · `frames.csv` 9 · `grids.csv` 17 · `lyrics.csv` 3 · `students.json` 9 คีย์ · `extras.json`)
 > **ระบบเดิมที่ต้องแทน:** migrations 014–021 (ตาราง cheering ใน `public.*`)
 > กติกา import: ADR-006 (ไฟล์อัปโหลด + published CSV; ไม่มี OAuth; server ไม่ fetch URL)
+>
+> **สถานะปัจจุบัน & การเชื่อมกับ Stand Studio Redesign (ADR-016, ADR-018):**
+> - **Implemented (`✅ 030` — Single-Layout Rehearsal Importer):** ระบบนำเข้าชุดแสตนเขียวสำหรับซ้อมใช้งานแล้วที่ `backend/core/stand/green_import.py` และ `POST /api/v1/stand/layouts/{layout}/import-green` (dry-run/commit ใน transaction เดียวต่อ request, สร้าง `code = 'green-{layout_id}-{sid}'` เป็น immutable internal key; **หมายเหตุโค้ด `030` ปัจจุบัน:** แปลงตัวเลขนำหน้า `show_code` เป็น `order_index` และยังไม่ได้บันทึกค่า `show_code` ดิบลงคอลัมน์ `stand.songs.show_code`)
+> - **Phase 1 Update (`📋 Phase 1`):** ปรับ `green_import.py` + `import_green_bundle` ให้บันทึกค่า `row["show_code"]` ดิบลง `stand.songs.show_code` ด้วย (สำหรับแถวเดิมที่ `show_code IS NULL` หน้าจอแสดง `order_index + 1` แทน) และหาก `code` ชนแถวที่ถูก soft-delete (`deleted_at IS NOT NULL`) ให้รายงาน `deleted_song_exists` ชัดเจนให้ผู้ใช้เลือกกู้คืนจากถังขยะแทนการข้ามเงียบ; ยืนยันว่า **`order_index` (tie-break ด้วย `id`)** คือลำดับการแสดงจริงที่บันทึกไว้ ส่วน `show_code` คือป้ายรหัสหน้าใบเพลง/import seed
+> - **Studio Read-Time Auto-Hydration (`📋 Phase 1`):** ใช้ projection และรักษา legacy cue edges ตาม TIMELINE-SPEC §6. เพลงที่เกินเพดานหรือแปลงไม่ปลอดภัยยัง edit/publish ผ่าน legacy path. การแก้ metadata และ import ไม่แปลง source เป็น v1 อัตโนมัติ.
+> - **Full Legacy Batch Import (`stand.import_batches`, §4–§6) & `public.*` Migration (§7–§9 ด้านล่าง):** แยกเป็นงาน **`⏸️ Post-Redesign`** (คนละ transaction/retry contract กับ `import-green` และต้องปิด Finding #17 ก่อนเริ่มเฟส cutover ของตาราง cheering เดิม `ADR-014`)
 
 ---
 
@@ -45,8 +51,8 @@ legacy-bundle.zip
 | legacy column | new field | กติกา |
 |---|---|---|
 | `song_id` | `external_key = 'song:'+song_id` | identity ถาวร; ห้ามสลับ |
-| `code` | `code` | unique ต่อ project |
-| `show_code` | `show_code` | ใช้เรียงลำดับแสดง (parse เลขนำหน้า) |
+| `code` | `code` (immutable internal key เช่น `green-{layout_id}-{sid}` สำหรับ `green_import.py`) | unique ต่อ project (`uq_songs_project_code` ไม่มี `WHERE deleted_at IS NULL` — ดู `DATA-MODEL.md` §6.1) |
+| `show_code` | `show_code` | รหัสที่ผู้ใช้แก้ไขได้และใช้เรียงลำดับแสดง (parse เลขนำหน้า) |
 | `title` | `title` | |
 | `subtitle` | `subtitle` | |
 | `bpm` | `bpm` | ว่าง = 180; 40–240 |
