@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| สถานะ | v2.1 Architecture Ready for Phase 1 Planning (ADR-019 · Baseline `023`–`030` Implemented · Runtime Redesign Pending) |
+| สถานะ | Phase 1 Implemented & Verified (ADR-019 · Migrations `023`–`031` + Early Cache Security Patch · Phases 2–6 Planned) |
 | ขอบเขต | โมดูล `stand` ในระบบ Pixel Stand เดิม (API/deploy/auth เดียวกัน) |
 | เอกสารประกอบ | `TIMELINE-SPEC.md` · `ARCHITECTURE.md` · `DATA-MODEL.md` · `API-SPEC.md` · `UI-SPEC.md` · `EXPORTS.md` · `IMPORT-AND-MIGRATION.md` · `ROADMAP.md` |
 | นิยาม enum | `DATA-MODEL.md` §9 |

@@ -8,7 +8,7 @@
 ## 1. โครงสร้างและชื่อไฟล์แผนรายเฟส
 
 เมื่อเริ่มแต่ละเฟส ให้สร้างไฟล์เดียวในโฟลเดอร์นี้ตามชื่อมาตรฐาน:
-- `phase-1-backend-compiler-security.md`
+- [`phase-01-backend.md`](phase-01-backend.md)
 - `phase-2-frontend-parity-management-ui.md`
 - `phase-3-studio-mvp.md`
 - `phase-4-advanced-studio.md`

@@ -4,7 +4,7 @@
 > DB: Postgres เดิม · schema `stand` · driver: asyncpg (ไม่มี ORM) · migration runner เดิม (`backend/core/migrations.py`)
 > convention: snake_case, timestamp `TIMESTAMPTZ`, soft delete ด้วย `deleted_at`, id `BIGSERIAL`
 >
-> **สถานะ Migration:** `023`–`026` (`✅ Implemented`) · `030_stand_rehearsal` (`✅ Implemented`) · `031_stand_studio_timeline` (`📋 Accepted: Phase 1`)
+> **สถานะ Migration:** `023`–`026` (`✅ Implemented`) · `030_stand_rehearsal` (`✅ Implemented`) · `031_stand_studio_timeline` (`✅ Implemented: Phase 1`)
 > **กฎ Migration Runner (`core/migrations.py`):** รันทุกไฟล์ใน `conn.transaction()` เดียวร่วมกับ `pg_advisory_xact_lock` → **ห้ามใช้ `CREATE INDEX CONCURRENTLY`** ในไฟล์ migration เด็ดขาด
 > **สคีมา `timeline_meta`:** นิยามฉบับเดียวอยู่ที่ [TIMELINE-SPEC.md](TIMELINE-SPEC.md) (ADR-016)
 
@@ -231,7 +231,7 @@ Constraints:
 - อ่านข้อมูลเพลงจาก snapshot เดียว. `layout_meta` ของ snapshot v1/031 ใช้กับ geometry และป้ายที่นั่ง; student equipment ใช้ snapshot สำหรับ seat เดียว. Student home ใช้ assignment/gear ปัจจุบันเป็นข้อมูลของผัง. Student song/overview และ staff published reader คืน `release_id` ตาม API-SPEC.
 - **Dirty detection:** ถ้าไม่มี release ให้ `has_unpublished_changes=false`. ถ้ามี release ให้ true เมื่อ `published_version`, `equipment_version`, `zones_version` หรือ `layout_updated_at` ตัวใดขาด หรือไม่เท่าค่าปัจจุบัน. การ repair ID ไม่เติม revisions ย้อนหลัง. Legacy release ที่ไม่มี revisions จึงขึ้นเตือนให้ตรวจและเผยแพร่ใหม่ แต่ยังใช้คิวเดิมได้.
 - **Soft Delete & Restore Policy (ADR-018):** `DELETE /layouts/{layout}/songs/{song}` (ต้องตรวจ OCC `version` + bump `version`) ตั้ง `deleted_at = now()`, ล้าง `release = NULL, status = 'draft', overview_enabled = FALSE`, และปิด `live_state` หากกำลังรันเพลงนี้อยู่ใน transaction เดียวกัน; `POST .../restore` กู้คืนเฉพาะ **draft** หลัง revalidate กับ `layout`/`zones`/`equipment` ปัจจุบัน (ต้องกด `publish` ใหม่ก่อนเปิดให้นักเรียน)
-- **Single-Release Live Lock:** ใช้ลำดับ lock ใน API-SPEC §2.3. `publish_song` คืน `409 ERR-STAND-LIVE-SONG-ACTIVE` หากเพลงกำลังรัน live และยังไม่ stale. Update release/status แบบ atomic.
+- **Single-Release Live Lock:** ใช้ลำดับ lock ใน API-SPEC §2.3. `publish_song` คืน `409 ERR-STAND-LIVE-SONG-ACTIVE` หากเพลงกำลังรัน live และยังไม่ stale. เมื่อเผยแพร่แทน release ที่ live pin ค้างแบบ stale ให้ปิด live และเพิ่ม `seq` ใน transaction เดียวกับการเปลี่ยน release.
 
 **Read fallback for releases written by 030.** Preserve `sheet`, `frames`, the top-level snapshot dimensions/directions and the seat-scoped view of saved `equipment`. If an old release lacks an equipment snapshot, retain the existing current-layout, seat-scoped fallback. Use the 030 label function with the student's current assignment and current label styles/prefixes if the snapshot lacks them. Staff published readers can combine the frozen geometry/directions with current label styles/prefixes, clearly treated as a legacy fallback. Missing blocked-seat metadata is unknown (nullable), rather than inferred from the live layout. Missing `count_in_beats` defaults to 0, `show_code` to null, and `timing_mode` to `legacy`. Practice uses the shipped legacy duration calculation; a report requiring integer durations uses `compute_frame_timings`. Missing publish audit and revision fields remain unknown. The ID repair changes none of these values.
 

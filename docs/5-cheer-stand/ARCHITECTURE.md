@@ -43,46 +43,53 @@ backend/
     timing.py           # ✅ Implemented — frame_ms/start_ms/total
     rbac.py             # ✅ Implemented — require_project_permission
     rehearsal.py        # ✅ Implemented (030) — resolve(), seat_sheet(), validate_kit()
-    green_import.py     # ✅ Implemented (030) — legacy stand-green bundle parser
-    timeline_compiler.py # 📋 Phase 1 — Authoritative Python Compiler (TIMELINE-SPEC.md)
+    green_import.py     # ✅ Implemented (Phase 1) — legacy stand-green bundle parser + show_code/tombstone collision
+    rollout.py          # ✅ Implemented (Phase 1) — post-drain release-ID repair/verify & activation fence
+    timeline_compiler.py # ✅ Implemented (Phase 1) — Authoritative Python Compiler (TIMELINE-SPEC.md)
   models/stand/
     __init__.py         # ✅ Implemented
     project_schemas.py  # ✅ Implemented
     layout_schemas.py   # ✅ Implemented
     catalog_schemas.py  # ✅ Implemented
-    rehearsal_schemas.py # ✅ Implemented (030) · 📋 Phase 1 ขยาย TimelineSourceDoc + Live + Limits
+    timeline_schemas.py # ✅ Implemented (Phase 1) — TimelineSourceDoc v1 + CompiledTimeline + SavedPattern
+    rehearsal_schemas.py # ✅ Implemented (Phase 1) — 030-compatible typed responses + Live + Limits
   routers/stand/
     __init__.py         # ✅ Implemented — stand_router = APIRouter(prefix="/stand")
-    _common.py          # ✅ Implemented
+    _common.py          # ✅ Implemented (Phase 1) — stand_map_err (+ 413/429/503)
     projects_router.py  # ✅ Implemented
     layouts_router.py   # ✅ Implemented
     props_router.py     # ✅ Implemented
     actions_router.py   # ✅ Implemented
-    rehearsal_router.py # ✅ Implemented (030) · 📋 Phase 1 เพิ่ม response_model + meta/restore/patterns/live/row-sheet
+    rehearsal_router.py # ✅ Implemented (Phase 1) — response_model + meta/trash/restore/patterns/live/row-sheet/swap-history
   services/stand/
-    __init__.py  _common.py        # ✅ Implemented
-    projects_service.py            # ✅ Implemented
-    layouts_service.py             # ✅ Implemented · 📋 Phase 1 ขยาย guard ตรวจ timeline_meta
-    props_service.py               # ✅ Implemented
-    actions_service.py             # ✅ Implemented
-    rehearsal_service.py           # ✅ Implemented (030) · 📋 Phase 1 Compiler/Release Lock/Live/OCC
+    __init__.py  _common.py        # ✅ Implemented (Phase 1) — shared project write guard + Role × Lifecycle matrix + lock order
+    projects_service.py            # ✅ Implemented (Phase 1)
+    layouts_service.py             # ✅ Implemented (Phase 1) — zones_version + timeline_meta reference guards
+    props_service.py               # ✅ Implemented (Phase 1)
+    actions_service.py             # ✅ Implemented (Phase 1)
+    rehearsal_service.py           # ✅ Implemented (Phase 1) — Compiler/Release Lock/Live/OCC/Hardened Review
   migrations/
     023_stand_core.py              # ✅ Implemented — CREATE SCHEMA stand + projects/members/layouts/zones
     024_stand_songs.py             # ✅ Implemented — props/actions/songs/patterns/frames/tracks/clips/lyrics
     025_stand_ops.py               # ✅ Implemented — import_batches/import_rows/export_jobs + indexes
     026_stand_roster.py            # ✅ Implemented — roster_members/swap_batches/seat_assignments/live_state
     030_stand_rehearsal.py         # ✅ Implemented — layouts.equipment*, frames.instructions/targets, songs.release
-    031_stand_studio_timeline.py   # 📋 Phase 1 — songs.count_in_beats/timeline_meta, layouts.saved_patterns*, live_state.*
+    031_stand_studio_timeline.py   # ✅ Implemented (Phase 1) — songs.count_in_beats/timeline_meta, layouts.saved_patterns*, live_state.*
+  scripts/
+    stand_rollout_031.py           # ✅ Implemented (Phase 1) — CLI check-drain / repair / verify
   workers/
     stand_export.py                # ⏸️ Post-Redesign — ARQ job generate_stand_export (EXPORTS.md)
   config/
-    stand_roles.json               # ✅ Implemented · 📋 Phase 1 เพิ่ม STAND_LIVE ให้ designer
+    stand_roles.json               # ✅ Implemented (Phase 1) — รวม STAND_LIVE ให้ designer
   tests/
-    fixtures/stand_timeline_golden.json  # 📋 Phase 1 — Shared Golden JSON (8 เคส Python ↔ TS)
-    test_stand_boundary.py         # ✅ Implemented · 📋 Phase 1 อัปเกรดเป็น AST + case-insensitive SQL
+    fixtures/stand_timeline_golden.json  # ✅ Implemented (Phase 1) — Shared Golden JSON (18 เคส Python ↔ TS)
+    test_stand_boundary.py         # ✅ Implemented (Phase 1) — AST + case-insensitive SQL + 031 DDL + OpenAPI negative check
     test_stand_projects.py  test_stand_layouts.py  test_stand_catalog.py  # ✅ Implemented
-    test_stand_rehearsal.py        # ✅ Implemented · 📋 Phase 1 ขยาย Security/OCC/Release Lock/Live
-    test_stand_timeline_compiler.py # 📋 Phase 1 — Golden fixtures + compiler parity
+    test_stand_rehearsal.py        # ✅ Implemented (Phase 1) — Security/OCC/Release Lock/Green/Row-Sheet/Patterns
+    test_stand_live.py             # ✅ Implemented (Phase 1) — Release-pinned Live + Multi-layout Review + Rate limits
+    test_stand_migration_031.py    # ✅ Implemented (Phase 1) — Seeded 030->031 + exact 8935cae mixed-version + repair/fence
+    test_stand_concurrency.py      # ✅ Implemented (Phase 1) — Real PostgreSQL concurrency & stale-live republish
+    test_stand_timeline_compiler.py # ✅ Implemented (Phase 1) — 18 Golden fixtures + edge & budget tests
 ```
 
 **การลงทะเบียน:** `backend/main.py` เพิ่ม `from routers.stand import stand_router` และ
@@ -116,7 +123,7 @@ frontend/src/
     AnalyticsView.vue              # ✅ Implemented · 📋 Phase 2 (คลังอุปกรณ์ + Buffer % + จัดของรายแถว)
     BadgesView.vue                 # ✅ Implemented · 📋 Phase 2 (จัดคน/สลับพร้อมประวัติ/QR)
     SettingsView.vue               # ✅ Implemented · 📋 Phase 2 (แก้ปุ่ม lifecycle ตาม LIFECYCLE_ALLOWED)
-    SeatReview.vue                 # ✅ Implemented · 📋 Phase 5 (Live polling + TTL 12h + revocation)
+    SeatReview.vue                 # ✅ Implemented (Phase 1 Cache Security Patch) · 📋 Phase 5 (Live polling)
     StandStudioView.vue            # 📋 Phase 3 — Full-screen Premiere Pro NLE (.stand-studio-dark)
     LiveConductorView.vue          # 📋 Phase 5 — Full-screen Live Conductor (.stand-studio-dark)
   components/stand/
@@ -129,7 +136,7 @@ frontend/src/
       StudioInspector.vue          # 📋 Phase 3 — แผงขวา (พับได้)
       StudioTimeline.vue           # 📋 Phase 3–4 — Multi-track Timeline + Quick Step Table
   services/stand/
-    api.ts projects.ts layouts.ts props.ts actions.ts rehearsal.ts  # ✅ Implemented · 📋 Phase 2 ขยาย
+    api.ts projects.ts layouts.ts props.ts actions.ts rehearsal.ts reviewCache.ts  # ✅ Implemented (Phase 1) · 📋 Phase 2 ขยาย rehearsal.ts
   styles/
     stand.css                      # ✅ Implemented (.stand-root) · 📋 Phase 3 เพิ่ม .stand-studio-dark
   public fonts: frontend/public/fonts/stand/jetbrains-mono-*.woff2  # ✅ Implemented
@@ -164,7 +171,7 @@ frontend/src/
 
 ## 4. Database & migrations
 
-- `023_stand_core.py` ขึ้นต้นด้วย `CREATE SCHEMA IF NOT EXISTS stand;` (`023`–`026` และ `030_stand_rehearsal.py` = `✅ Implemented`; `031_stand_studio_timeline.py` = `📋 Accepted Phase 1`, additive 100%)
+- `023_stand_core.py` ขึ้นต้นด้วย `CREATE SCHEMA IF NOT EXISTS stand;` (`023`–`026`, `030_stand_rehearsal.py`, `031_stand_studio_timeline.py` = `✅ Implemented`, โดย `031` เป็น additive 100%)
 - ตารางทั้งหมด qualified `stand.*` (ดู `DATA-MODEL.md`)
 - `core/migrations.py` รันทุก migration ภายใต้ `conn.transaction()` เดียวร่วมกับ `pg_advisory_xact_lock` → **ห้ามใช้ `CREATE INDEX CONCURRENTLY`** ใน migration
 - `init_db.py` / `tests/conftest.py` ดูแลรายชื่อตาราง stand ใน test harness
@@ -205,7 +212,7 @@ SeatReview (polling GET /api/v1/stand/review/{slug}/live?layout_id={id} ทุ�
 - **ฟอนต์:** `Noto Sans Thai` สำหรับ UI + self-host `JetBrains Mono` ใต้ `frontend/public/fonts/stand/`
 - **UI primitives:** สร้างใหม่ใน `components/stand/**` — ห้าม import `components/ui/**`, `layouts/DashboardLayout.vue`, `EventWorkspaceLayout.vue`, `views/admin/**` (ใช้ utility กลางใน `@/lib/geometry` และ `@/lib/wakeLock` ได้)
 - **State & 3-Layer Studio Model:** ใช้ `stores/auth` เดิม; Studio แยก `documentState` → `compiledTimeline` (`< 3ms`) → `previewState`/`editorState` เพื่อให้หัวอ่านลื่น 60fps (`translate3d`) โดยไม่ re-compile/re-render ทุกเฟรม; Local Crash-Recovery Draft เก็บ `{baseSongVersion, baseEquipmentVersion, baseZonesVersion}`
-- **Offline Scope & Cache Revocation (`📋 Phase 1 Rollout Prerequisite — FE Security Patch`, ADR-017, ADR-018):**
+- **Offline Scope & Cache Revocation (`✅ Implemented` ใน Phase 1 Rollout Prerequisite — FE Security Patch, ADR-017, ADR-018):**
   - `frontend/public/sw.js` ปลด Service Worker ทั้งหมด → `SeatReview` รองรับเฉพาะ **Warm-Cache / In-Session** (ไม่รองรับ Cold Reload ขณะไร้เน็ต)
   - ล้างคีย์เก่า `stand:review:v1:*` ทันทีตอนโหลด; ย้ายไปใช้คีย์แยกตาม `userId` (`stand:review:v2:u{userId}:{slug}:*`, `stand:studio:draft:v1:u{userId}:s{songId}`) พร้อม `stand:active-user-id` และผูก in-flight request generation กับ `userId` (ทิ้งผลลัพธ์ที่กลับมาช้าหลังเปลี่ยนบัญชี/logout)
   - บังคับ **Hard TTL 12 ชั่วโมง** ทั้งตอนอ่านและระหว่าง render/playback (`Date.now() > expiresAt` → ล้าง storage + state + หยุดเล่นทันที)
@@ -223,11 +230,11 @@ SeatReview (polling GET /api/v1/stand/review/{slug}/live?layout_id={id} ทุ�
 - ห้าม `from services.<pixel>`, `from routers.<pixel>`, `from core.grid`, `from core.cheering`, `from core.rbac`, `from models.stand_schemas` ในโมดูล stand
 - ใช้ได้: `core.dependencies`, `core.logger`, `core.media`, `core.ratelimit`, `core.exceptions`, `core.config`, `core.db`/pool
 - ห้าม SQL อ้างตาราง Pixel โดเมน; อนุญาตเฉพาะ `public.users` (identity)
-- `test_stand_boundary.py` (`✅ Implemented` พื้นฐาน · **`📋 Phase 1`** อัปเกรด):
+- `test_stand_boundary.py` (`✅ Implemented` — Phase 1 อัปเกรดแล้ว):
   - ใช้ `ast.parse()` ตรวจ import ทั้งรูปแบบ `from ... import`, `import ... as ...` และ relative import พร้อม positive/negative unit tests
   - ใช้ตัวสแกน SQL แบบ **case-insensitive (`re.IGNORECASE`)** ที่จับ SQL ตัวพิมพ์เล็ก (`from events`, `update stands`) แต่รองรับไวยากรณ์ PostgreSQL มาตรฐาน (`FOR UPDATE OF`, `DO UPDATE SET`, CTE `WITH <name> AS`, `ALLOWED_TABLE_FUNCS`) พร้อม positive/negative tests
   - ตรวจ `migrations/031_*.py` ว่าแก้ DDL เฉพาะ schema `stand.*` และเพิ่ม OpenAPI negative test ยืนยันว่าเส้นทาง cheering เดิม (`/sections`, `/props`, `/actions`, `/cheering-live`, `/my-cues`) ยังไม่ปรากฏนอก `/api/v1/stand`
-- `layouts_service.py`: **`📋 Phase 1`** ใช้ project write guard + layout lock ตาม API-SPEC §2.3. Bump `zones_version` เมื่อ zone เปลี่ยนและตรวจ `timeline_meta` ก่อนลบโซน ย่อผัง หรือบล็อกที่นั่ง.
+- `layouts_service.py`: **`✅ Implemented` (Phase 1)** ใช้ project write guard + layout lock ตาม API-SPEC §2.3. Bump `zones_version` เมื่อ zone เปลี่ยนและตรวจ `timeline_meta` ก่อนลบโซน ย่อผัง หรือบล็อกที่นั่ง.
 
 ### 7.2 Frontend
 - ห้าม import `@/views/admin/**`, `@/components/ui/**`, `@/layouts/DashboardLayout.vue`, `@/layouts/EventWorkspaceLayout.vue` (รวม relative imports ที่ชี้ไปยังโฟลเดอร์เหล่านั้น)

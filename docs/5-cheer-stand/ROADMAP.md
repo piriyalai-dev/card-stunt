@@ -25,7 +25,7 @@
 
 ---
 
-### Phase 1 — Backend, Migration 031, Authoritative Compiler, Rollout/Security Gates & Cache Security Prerequisite (`📋 Ready for Implementation Planning`)
+### Phase 1 — Backend, Migration 031, Authoritative Compiler, Rollout/Security Gates & Cache Security Prerequisite (`✅ Implemented & Verified — Local/Test Gates Complete`)
 - **Dependencies:** Phase 0 specification closure in ADR-019.
 - **Scope (Backend):**
   - เพิ่ม additive schema migration `031_stand_studio_timeline.py`: `songs.{count_in_beats,timeline_meta}`, `layouts.{saved_patterns,patterns_version,zones_version}`, `live_state.{release_id,mode,seq,heartbeat_at}`. Release-ID repair เป็นงาน activate ที่รันซ้ำได้หลัง drain ตาม ARCHITECTURE §10.
@@ -44,11 +44,12 @@
 - **Verification Commands:**
   ```bash
   docker compose -f docker-compose.test.yml up -d test_db test_redis
-  docker compose -f docker-compose.test.yml run --rm test_runner pytest tests/test_stand_boundary.py tests/test_stand_timeline_compiler.py tests/test_stand_rehearsal.py tests/test_stand_projects.py tests/test_stand_layouts.py tests/test_stand_catalog.py
+  docker compose -f docker-compose.test.yml run --rm test_runner pytest tests/test_stand_boundary.py tests/test_stand_timeline_compiler.py tests/test_stand_rehearsal.py tests/test_stand_live.py tests/test_stand_migration_031.py tests/test_stand_concurrency.py tests/test_stand_projects.py tests/test_stand_layouts.py tests/test_stand_catalog.py
+  bash scripts/test-stand-deploy-guard.sh
   cd frontend && npm run type-check && npm run lint && npm run test:unit && npm run build && npm run test:e2e -- stand-review.spec.ts
   ```
 
-  - รัน real-backend scenario ตาม acceptance ข้างต้น. Playwright mock suite อย่างเดียวไม่ผ่าน gate นี้.
+  - รัน real-backend scenario (`frontend/e2e/stand-real-backend.spec.ts`) และ mixed-version `8935cae` fixture (`STAND_030_BACKEND_DIR`) ตาม [phase-01-backend.md](implementation/phase-01-backend.md) §7.1 (ผ่านแล้วบน local test stack; live Docker Swarm rollout convergence & automatic rollback ตรวจจริงตอน deploy ตาม §6)
 
 ---
 

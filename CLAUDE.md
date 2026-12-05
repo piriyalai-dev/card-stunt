@@ -24,3 +24,4 @@
 - [การทดสอบ](.agents/skills/test-verification/SKILL.md)
 - [Swarm และ export worker](.agents/skills/swarm-operations/SKILL.md)
 - [Developer playbook](docs/4-developer-playbook/README.md)
+- [ระบบแสตนเชียร์ (Cheer Stand)](docs/5-cheer-stand/README.md)
