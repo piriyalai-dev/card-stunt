@@ -22,6 +22,8 @@ const props = withDefaults(
     badges?: Record<string, string>
     zones?: DashboardZone[]
     showShortcuts?: boolean
+    allowBlockedSelect?: boolean
+    focusSeat?: string
   }>(),
   {
     mode: 'multi',
@@ -31,6 +33,8 @@ const props = withDefaults(
     badges: () => ({}),
     zones: () => [],
     showShortcuts: true,
+    allowBlockedSelect: false,
+    focusSeat: '',
   },
 )
 
@@ -79,7 +83,7 @@ function updateSelection(next: Set<string>) {
 }
 
 function onSeatPointerDown(key: string) {
-  if (blocked.value.has(key)) return
+  if (blocked.value.has(key) && !props.allowBlockedSelect) return
   emit('seat-click', key)
   if (props.mode === 'single') {
     emit('update:modelValue', [key])
@@ -95,7 +99,8 @@ function onSeatPointerDown(key: string) {
 }
 
 function onSeatPointerEnter(key: string) {
-  if (!dragging.value || props.mode !== 'multi' || blocked.value.has(key)) return
+  if (!dragging.value || props.mode !== 'multi') return
+  if (blocked.value.has(key) && !props.allowBlockedSelect) return
   const next = new Set(selectedSet.value)
   if (dragMode.value === 'add') next.add(key)
   else next.delete(key)
@@ -104,7 +109,9 @@ function onSeatPointerEnter(key: string) {
 
 function toggleRow(r: number) {
   if (props.mode !== 'multi') return
-  const rowKeys = cols.value.map((c) => `${r},${c}`).filter((k) => !blocked.value.has(k))
+  const rowKeys = cols.value
+    .map((c) => `${r},${c}`)
+    .filter((k) => props.allowBlockedSelect || !blocked.value.has(k))
   const allSelected = rowKeys.length > 0 && rowKeys.every((k) => selectedSet.value.has(k))
   const next = new Set(selectedSet.value)
   for (const k of rowKeys) {
@@ -116,7 +123,9 @@ function toggleRow(r: number) {
 
 function toggleCol(c: number) {
   if (props.mode !== 'multi') return
-  const colKeys = rows.value.map((r) => `${r},${c}`).filter((k) => !blocked.value.has(k))
+  const colKeys = rows.value
+    .map((r) => `${r},${c}`)
+    .filter((k) => props.allowBlockedSelect || !blocked.value.has(k))
   const allSelected = colKeys.length > 0 && colKeys.every((k) => selectedSet.value.has(k))
   const next = new Set(selectedSet.value)
   for (const k of colKeys) {
@@ -253,10 +262,13 @@ function clearSelection() {
             class="rsg-seat"
             :class="{
               'rsg-seat--blocked': blocked.has(`${r},${c}`),
+              'rsg-seat--blocked-selectable': blocked.has(`${r},${c}`) && allowBlockedSelect,
               'rsg-seat--selected': selectedSet.has(`${r},${c}`),
               'rsg-seat--issue': issueSeats.has(`${r},${c}`),
+              'rsg-seat--focused': focusSeat === `${r},${c}`,
+              'rsg-seat--dimmed': Boolean(focusSeat) && focusSeat !== `${r},${c}`,
             }"
-            :disabled="blocked.has(`${r},${c}`)"
+            :disabled="blocked.has(`${r},${c}`) && !allowBlockedSelect"
             :aria-pressed="selectedSet.has(`${r},${c}`)"
             :style="swatch(colors[`${r},${c}`], reverse)"
             :title="
@@ -371,6 +383,19 @@ function clearSelection() {
   opacity: 0.25;
   background: var(--st-panel-2);
   cursor: not-allowed;
+}
+.rsg-seat--blocked-selectable {
+  opacity: 0.48;
+  cursor: pointer;
+  border-style: dashed;
+}
+.rsg-seat--focused {
+  outline: 2px solid var(--st-accent);
+  outline-offset: 0;
+  z-index: 1;
+}
+.rsg-seat--dimmed {
+  opacity: 0.28;
 }
 .rsg-seat--selected {
   outline: 2px solid var(--st-accent);

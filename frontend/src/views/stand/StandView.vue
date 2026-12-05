@@ -1,99 +1,226 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { RouterLink, useRoute } from 'vue-router'
 import LayoutBar from '@/components/stand/LayoutBar.vue'
+import LifecycleBadge from '@/components/stand/LifecycleBadge.vue'
 import RehearsalSeatGrid from '@/components/stand/RehearsalSeatGrid.vue'
 import StageButton from '@/components/stand/StageButton.vue'
 import StagePanel from '@/components/stand/StagePanel.vue'
+import StageTabs, { type StageTabItem } from '@/components/stand/StageTabs.vue'
 import { useRehearsalWorkspace } from '@/composables/stand/useRehearsalWorkspace'
-import { label, saveEquipment, type Hand, type ItemKind, type Kit } from '@/services/stand/rehearsal'
+import {
+  LookaheadMetronome,
+  type MetronomeAudioState,
+} from '@/lib/stand/metronome'
+import { beatToMs } from '@/lib/stand/timelineCompiler'
+import { createZone, deleteZone, setBlockedSeats, updateZone } from '@/services/stand/layouts'
+import {
+  describe as describeMove,
+  fetchSong,
+  label,
+  saveEquipment,
+  type DashboardZone,
+  type Hand,
+  type Kit,
+  type SongResponse,
+} from '@/services/stand/rehearsal'
+
+type StandMode = 'preview' | 'equipment' | 'zones'
 
 const route = useRoute()
 const projectId = Number(route.params.projectId)
 const ws = useRehearsalWorkspace(projectId)
 
+const mode = ref<StandMode>('preview')
+const modeTabs: StageTabItem[] = [
+  { key: 'preview', label: 'เล่นพรีวิวโชว์', icon: 'bi-play-circle' },
+  { key: 'equipment', label: 'ระบายแจกอุปกรณ์', icon: 'bi-backpack2' },
+  { key: 'zones', label: 'ตั้งโซน & ที่นั่งปิดกั้น', icon: 'bi-map' },
+]
+
 const selected = ref<string[]>([])
 const reverse = ref(false)
 const inspectedSeat = ref('')
 
-// ฟอร์มสร้างชนิดอุปกรณ์
-const gearName = ref('')
-const gearKind = ref<ItemKind>('สองหน้า')
-const faceFirst = ref('#00ff00')
-const faceSecond = ref('#ffffff')
+// ── Readiness metrics (4 cards) ────────────────────────────────
+const totalSeatCount = computed(() => {
+  const l = ws.layout.value
+  return l ? l.rows * l.cols : 0
+})
+const blockedSeatCount = computed(() => ws.layout.value?.blocked_seats.length ?? 0)
+const activeSeatCount = computed(() => Math.max(0, totalSeatCount.value - blockedSeatCount.value))
 
-// ฟอร์มแจกอุปกรณ์
+const songStats = computed(() => {
+  const list = ws.dashboard.value?.songs ?? []
+  const published = list.filter((s) => s.published).length
+  const unpublishedChanges = list.filter((s) => s.has_unpublished_changes).length
+  return { total: list.length, published, unpublishedChanges }
+})
+
+const rosterStats = computed(() => {
+  const count = ws.dashboard.value?.roster.length ?? 0
+  const pct = activeSeatCount.value > 0 ? Math.round((count / activeSeatCount.value) * 100) : 0
+  return { count, pct }
+})
+
+const equipmentStats = computed(() => {
+  const eq = ws.dashboard.value?.equipment
+  const itemTypes = Object.keys(eq?.items ?? {}).length
+  const equippedSeats = Object.values(eq?.seats ?? {}).filter((list) => list.length > 0).length
+  return { itemTypes, equippedSeats }
+})
+
+const zonesList = computed<DashboardZone[]>(() => ws.dashboard.value?.zones ?? [])
+
+// ── Mode 1: Preview playback + Metronome + Seat search ─────────
+const previewSongId = ref<number>(0)
+const previewSong = ref<SongResponse | null>(null)
+const previewLoading = ref(false)
+const previewError = ref('')
+const previewCueIdx = ref(0)
+const playing = ref(false)
+const metronomeEnabled = ref(false)
+const metronomeAudioState = ref<MetronomeAudioState>('running')
+const seatSearch = ref('')
+
+let playTimer: ReturnType<typeof setTimeout> | null = null
+let metronome: LookaheadMetronome | null = null
+
+const currentCue = computed(() => previewSong.value?.sheet.cues[previewCueIdx.value] ?? null)
+const currentFrameColors = computed<Record<string, string>>(
+  () => previewSong.value?.frames[previewCueIdx.value] ?? {},
+)
+
+function stopPlayback() {
+  playing.value = false
+  if (playTimer !== null) {
+    clearTimeout(playTimer)
+    playTimer = null
+  }
+  if (metronome) {
+    metronome.stop()
+  }
+}
+
+function scheduleNextCue() {
+  if (!playing.value || !previewSong.value) return
+  const cues = previewSong.value.sheet.cues
+  const cue = cues[previewCueIdx.value]
+  if (!cue) {
+    stopPlayback()
+    return
+  }
+  const bpm = previewSong.value.sheet.bpm || 120
+  const durationMs = Math.max(200, beatToMs(cue.beats || 4, bpm))
+  playTimer = setTimeout(() => {
+    if (!playing.value || !previewSong.value) return
+    if (previewCueIdx.value + 1 < previewSong.value.sheet.cues.length) {
+      previewCueIdx.value += 1
+      scheduleNextCue()
+    } else {
+      stopPlayback()
+    }
+  }, durationMs)
+}
+
+async function togglePlayback() {
+  if (playing.value) {
+    stopPlayback()
+    return
+  }
+  if (!previewSong.value || !previewSong.value.sheet.cues.length) return
+  if (previewCueIdx.value >= previewSong.value.sheet.cues.length - 1) {
+    previewCueIdx.value = 0
+  }
+  playing.value = true
+  if (metronomeEnabled.value) {
+    if (!metronome) {
+      metronome = new LookaheadMetronome({
+        bpm: previewSong.value.sheet.bpm || 120,
+        meter: previewSong.value.sheet.meter || '4/4',
+        onAudioStateChange: (s) => {
+          metronomeAudioState.value = s
+        },
+      })
+    } else {
+      metronome.setTempo(previewSong.value.sheet.bpm || 120, previewSong.value.sheet.meter || '4/4')
+    }
+    metronomeAudioState.value = await metronome.start(0)
+  }
+  scheduleNextCue()
+}
+
+async function unlockMetronomeAudio() {
+  if (!metronome) return
+  const ok = await metronome.unlockAudio()
+  if (ok) metronomeAudioState.value = 'running'
+}
+
+function stepCue(delta: number) {
+  const total = previewSong.value?.sheet.cues.length ?? 0
+  if (!total) return
+  stopPlayback()
+  previewCueIdx.value = Math.max(0, Math.min(total - 1, previewCueIdx.value + delta))
+}
+
+async function loadPreviewSong(songId: number) {
+  stopPlayback()
+  previewSongId.value = songId
+  previewCueIdx.value = 0
+  previewError.value = ''
+  if (!songId || !ws.layout.value) {
+    previewSong.value = null
+    return
+  }
+  previewLoading.value = true
+  try {
+    previewSong.value = await fetchSong(ws.layout.value.id, songId)
+  } catch (err) {
+    previewSong.value = null
+    previewError.value = err instanceof Error ? err.message : 'ไม่สามารถโหลดข้อมูลเพลงได้'
+  } finally {
+    previewLoading.value = false
+  }
+}
+
+const focusSeatKey = computed(() => {
+  const q = seatSearch.value.trim().toLowerCase()
+  const l = ws.layout.value
+  if (!q || !l) return ''
+  // Match roster by nickname / fullname / student_code
+  for (const r of ws.dashboard.value?.roster ?? []) {
+    const key = `${r.row_index},${r.col_index}`
+    const lbl = label(l, key).toLowerCase()
+    if (
+      r.fullname.toLowerCase().includes(q) ||
+      (r.nickname && r.nickname.toLowerCase().includes(q)) ||
+      (r.student_code && r.student_code.toLowerCase().includes(q)) ||
+      lbl === q
+    ) {
+      return key
+    }
+  }
+  // Match seat label directly (e.g. A1) or row,col
+  for (let r = 0; r < l.rows; r += 1) {
+    for (let c = 0; c < l.cols; c += 1) {
+      const key = `${r},${c}`
+      if (key === q || label(l, key).toLowerCase() === q) return key
+    }
+  }
+  return ''
+})
+
+// ── Mode 2: Equipment paint ────────────────────────────────────
 const activeHand = ref<Hand>('ซ้าย')
 const activeItem = ref('')
-
 const hands: Hand[] = ['ซ้าย', 'ขวา', 'สองมือ']
 const itemNames = computed(() => Object.keys(ws.dashboard.value?.equipment.items ?? {}))
 
-const seatBadges = computed<Record<string, string>>(() => {
-  const out: Record<string, string> = {}
-  const seats = ws.dashboard.value?.equipment.seats ?? {}
-  for (const [k, holdings] of Object.entries(seats)) {
-    if (holdings.length) out[k] = `${holdings.length} ชิ้น`
-  }
-  return out
-})
-
-const inspectedHoldings = computed(() => {
-  const key = inspectedSeat.value || selected.value[0] || ''
-  if (!key || !ws.dashboard.value) return { key: '', items: [] as { item: string; hand: string; states: Record<string, string> }[] }
-  const holdings = ws.dashboard.value.equipment.seats[key] ?? []
-  return {
-    key,
-    items: holdings.map((h) => ({
-      item: h.item,
-      hand: h.hand,
-      states: ws.dashboard.value?.equipment.items[h.item]?.states ?? {},
-    })),
-  }
-})
-
-onMounted(() => void ws.runAction(() => ws.ensureLoaded()))
-
-async function persistKit(nextKit: Kit, successMsg: string) {
-  if (!ws.layout.value || !ws.dashboard.value) return
-  await saveEquipment(ws.layout.value.id, ws.dashboard.value.version, nextKit)
-  await ws.refreshDashboard()
-  ws.statusMsg.value = successMsg
-}
-
-async function handleDefineItem() {
-  const name = gearName.value.trim()
-  if (!name) throw new Error('กรุณาใส่ชื่ออุปกรณ์')
-  if (!ws.dashboard.value) return
-  const next: Kit = JSON.parse(JSON.stringify(ws.dashboard.value.equipment))
-  const states: Record<string, string> =
-    gearKind.value === 'เปิดปิด'
-      ? { ปิด: faceFirst.value, เปิด: faceSecond.value }
-      : gearKind.value === 'สองหน้า'
-        ? { หน้า: faceFirst.value, หลัง: faceSecond.value }
-        : { หน้า: faceFirst.value }
-  next.items[name] = { kind: gearKind.value, states }
-  await persistKit(next, `บันทึกอุปกรณ์ "${name}" แล้ว`)
-  activeItem.value = name
-  gearName.value = ''
-}
-
-async function handleDeleteItem(name: string) {
-  if (!ws.dashboard.value) return
-  const inUse = Object.values(ws.dashboard.value.equipment.seats).some((list) =>
-    list.some((h) => h.item === name),
-  )
-  if (inUse) throw new Error(`ยังมีที่นั่งถือ "${name}" อยู่ กรุณาถอนออกจากผังก่อน`)
-  const next: Kit = JSON.parse(JSON.stringify(ws.dashboard.value.equipment))
-  delete next.items[name]
-  await persistKit(next, `ลบอุปกรณ์ "${name}" แล้ว`)
-  if (activeItem.value === name) activeItem.value = ''
-}
-
 async function handleDistribute(remove: boolean) {
+  if (!ws.canEditRehearsal.value) throw new Error('ไม่มีสิทธิ์แก้ไขอปุกรณ์ในสถานะงานนี้')
   if (!selected.value.length) throw new Error('กรุณาเลือกที่นั่งบนผังก่อน')
   if (!activeItem.value) throw new Error('กรุณาเลือกอุปกรณ์ที่ต้องการแจกหรือถอน')
-  if (!ws.dashboard.value) return
+  if (!ws.layout.value || !ws.dashboard.value) return
   const next: Kit = JSON.parse(JSON.stringify(ws.dashboard.value.equipment))
   for (const key of selected.value) {
     const list = (next.seats[key] ?? []).filter(
@@ -103,13 +230,193 @@ async function handleDistribute(remove: boolean) {
     if (list.length) next.seats[key] = list
     else delete next.seats[key]
   }
-  await persistKit(
-    next,
-    remove
-      ? `ถอน "${activeItem.value}" (มือ${activeHand.value}) จาก ${selected.value.length} ที่นั่งแล้ว`
-      : `แจก "${activeItem.value}" (มือ${activeHand.value}) ให้ ${selected.value.length} ที่นั่งแล้ว`,
-  )
+  const eqVersion = ws.dashboard.value.equipment_version ?? ws.dashboard.value.version
+  await saveEquipment(ws.layout.value.id, eqVersion, next)
+  await ws.refreshDashboard()
+  ws.statusMsg.value = remove
+    ? `ถอน "${activeItem.value}" (มือ${activeHand.value}) จาก ${selected.value.length} ที่นั่งแล้ว`
+    : `แจก "${activeItem.value}" (มือ${activeHand.value}) ให้ ${selected.value.length} ที่นั่งแล้ว`
 }
+
+// ── Mode 3: Zones & Blocked seats ──────────────────────────────
+const editingZoneId = ref<number | null>(null)
+const zoneName = ref('')
+const zoneColor = ref('#2563eb')
+
+function startEditZone(z: DashboardZone) {
+  editingZoneId.value = z.id
+  zoneName.value = z.name
+  zoneColor.value = z.color_hex || '#2563eb'
+  selected.value = z.cells.map((c) => `${c.row},${c.col}`)
+}
+
+function resetZoneForm() {
+  editingZoneId.value = null
+  zoneName.value = ''
+  zoneColor.value = '#2563eb'
+}
+
+async function handleSaveZone() {
+  if (!ws.canManageDesign.value) throw new Error('เฉพาะหัวหน้าหรือนักออกแบบที่จัดการโซนได้')
+  const name = zoneName.value.trim()
+  if (!name) throw new Error('กรุณาใส่ชื่อโซน')
+  if (!ws.layout.value) return
+  const blockedSet = new Set(ws.layout.value.blocked_seats.map((b) => `${b.row},${b.col}`))
+  const cells = selected.value
+    .filter((k) => !blockedSet.has(k))
+    .map((k) => {
+      const [r, c] = k.split(',').map(Number)
+      return { row: r!, col: c! }
+    })
+  if (editingZoneId.value !== null) {
+    await updateZone(editingZoneId.value, { name, cells, color_hex: zoneColor.value })
+    ws.statusMsg.value = `อัปเดตโซน "${name}" (${cells.length} ที่นั่ง) แล้ว`
+  } else {
+    await createZone(ws.layout.value.id, { name, cells, color_hex: zoneColor.value })
+    ws.statusMsg.value = `สร้างโซน "${name}" (${cells.length} ที่นั่ง) แล้ว`
+  }
+  resetZoneForm()
+  await ws.refreshDashboard()
+}
+
+async function handleDeleteZone(z: DashboardZone) {
+  if (!ws.canManageDesign.value) throw new Error('เฉพาะหัวหน้าหรือนักออกแบบที่ลบโซนได้')
+  await deleteZone(z.id)
+  if (editingZoneId.value === z.id) resetZoneForm()
+  await ws.refreshDashboard()
+  ws.statusMsg.value = `ลบโซน "${z.name}" แล้ว`
+}
+
+async function handleBlockedSeats(block: boolean) {
+  if (!ws.canManageDesign.value) throw new Error('เฉพาะหัวหน้าหรือนักออกแบบที่ตั้งที่นั่งปิดกั้นได้')
+  if (!ws.layout.value) return
+  if (!selected.value.length) throw new Error('กรุณาเลือกที่นั่งบนผังก่อน')
+  const nextSet = new Set(ws.layout.value.blocked_seats.map((b) => `${b.row},${b.col}`))
+  for (const key of selected.value) {
+    if (block) nextSet.add(key)
+    else nextSet.delete(key)
+  }
+  const nextSeats = Array.from(nextSet).map((k) => {
+    const [r, c] = k.split(',').map(Number)
+    return { row: r!, col: c! }
+  })
+  const updated = await setBlockedSeats(ws.layout.value.id, nextSeats)
+  ws.replaceLayout(updated)
+  await ws.refreshDashboard()
+  selected.value = []
+  ws.statusMsg.value = block ? 'ปิดกั้นที่นั่งที่เลือกแล้ว' : 'ปลดบล็อกที่นั่งที่เลือกแล้ว'
+}
+
+// ── Shared grid overlays & inspector ───────────────────────────
+const gridColors = computed<Record<string, string>>(() => {
+  if (mode.value === 'preview') return currentFrameColors.value
+  if (mode.value === 'zones') {
+    const out: Record<string, string> = {}
+    for (const z of zonesList.value) {
+      if (!z.color_hex) continue
+      for (const cell of z.cells) {
+        out[`${cell.row},${cell.col}`] = z.color_hex
+      }
+    }
+    return out
+  }
+  return {}
+})
+
+const seatBadges = computed<Record<string, string>>(() => {
+  const out: Record<string, string> = {}
+  if (mode.value === 'equipment') {
+    const seats = ws.dashboard.value?.equipment.seats ?? {}
+    for (const [k, holdings] of Object.entries(seats)) {
+      if (holdings.length) out[k] = `${holdings.length} ชิ้น`
+    }
+    return out
+  }
+  if (mode.value === 'preview') {
+    for (const r of ws.dashboard.value?.roster ?? []) {
+      out[`${r.row_index},${r.col_index}`] = r.nickname || r.fullname.split(' ')[0] || ''
+    }
+    return out
+  }
+  if (mode.value === 'zones') {
+    for (const z of zonesList.value) {
+      for (const cell of z.cells) {
+        out[`${cell.row},${cell.col}`] = z.name
+      }
+    }
+  }
+  return out
+})
+
+const inspectedKey = computed(() => focusSeatKey.value || inspectedSeat.value || selected.value[0] || '')
+
+const inspectedDetails = computed(() => {
+  const key = inspectedKey.value
+  if (!key || !ws.dashboard.value) return null
+  const holdings = ws.dashboard.value.equipment.seats[key] ?? []
+  const rosterMatch = ws.dashboard.value.roster.find((r) => `${r.row_index},${r.col_index}` === key)
+  const cueMoves = currentCue.value?.moves[key] ?? []
+  return {
+    key,
+    student: rosterMatch
+      ? rosterMatch.nickname
+        ? `${rosterMatch.nickname} (${rosterMatch.fullname})`
+        : rosterMatch.fullname
+      : null,
+    holdings,
+    cueMoves,
+  }
+})
+
+// ── Lifecycle & reactive watchers ──────────────────────────────
+watch(mode, (nextMode) => {
+  stopPlayback()
+  selected.value = []
+  if (nextMode !== 'preview') seatSearch.value = ''
+})
+
+watch(
+  () => ws.dashboard.value?.songs,
+  (songs) => {
+    if (!songs || songs.length === 0) {
+      previewSongId.value = 0
+      previewSong.value = null
+      return
+    }
+    if (!songs.some((s) => s.id === previewSongId.value)) {
+      void loadPreviewSong(songs[0]!.id)
+    }
+  },
+  { immediate: true },
+)
+
+watch(
+  itemNames,
+  (names) => {
+    if (!activeItem.value && names.length > 0) {
+      activeItem.value = names[0]!
+    } else if (activeItem.value && !names.includes(activeItem.value)) {
+      activeItem.value = names[0] ?? ''
+    }
+  },
+  { immediate: true },
+)
+
+watch(metronomeEnabled, (enabled) => {
+  if (!enabled && metronome) {
+    metronome.stop()
+  }
+})
+
+onMounted(() => void ws.runAction(() => ws.ensureLoaded()))
+
+onBeforeUnmount(() => {
+  stopPlayback()
+  if (metronome) {
+    metronome.dispose()
+    metronome = null
+  }
+})
 </script>
 
 <template>
@@ -120,135 +427,366 @@ async function handleDistribute(remove: boolean) {
       :busy="ws.busy.value"
       :status-msg="ws.statusMsg.value"
       :error-msg="ws.errorMsg.value"
-      @select-layout="(id) => ws.runAction(() => ws.selectLayout(id))"
+      @select-layout="
+        (id) => {
+          stopPlayback()
+          void ws.runAction(() => ws.selectLayout(id))
+        }
+      "
       @create-layout="(p) => ws.runAction(() => ws.addLayout(p).then(() => {}))"
     />
 
     <template v-if="ws.layout.value && ws.dashboard.value">
-      <div class="sv-top">
-        <StagePanel title="1. กำหนดคลังอุปกรณ์" meta="ระบุชนิดอุปกรณ์และสีแต่ละหน้าก่อนแจกลงที่นั่ง">
-          <div class="sv-form">
-            <label class="sv-field">
-              <span>ชื่ออุปกรณ์</span>
-              <input v-model="gearName" type="text" placeholder="เช่น เพลทเขียว-ขาว, ป้ายเปิด" />
-            </label>
-            <label class="sv-field">
-              <span>ชนิด</span>
-              <select v-model="gearKind">
-                <option value="หน้าเดียว">หน้าเดียว</option>
-                <option value="สองหน้า">สองหน้า (พลิกหน้า-หลัง)</option>
-                <option value="เปิดปิด">เปิดปิด (ปิด-เปิด)</option>
-              </select>
-            </label>
-            <label class="sv-field">
-              <span>{{ gearKind === 'เปิดปิด' ? 'สีตอนปิด' : 'สีหน้าแรก' }}</span>
-              <div class="sv-color-row">
-                <input v-model="faceFirst" type="color" class="sv-color" />
-                <input v-model="faceFirst" type="text" class="sv-hex" />
-              </div>
-            </label>
-            <label v-if="gearKind !== 'หน้าเดียว'" class="sv-field">
-              <span>{{ gearKind === 'เปิดปิด' ? 'สีตอนเปิด' : 'สีหน้าหลัง' }}</span>
-              <div class="sv-color-row">
-                <input v-model="faceSecond" type="color" class="sv-color" />
-                <input v-model="faceSecond" type="text" class="sv-hex" />
-              </div>
-            </label>
-            <StageButton :disabled="ws.busy.value" @click="ws.runAction(handleDefineItem)">
-              บันทึกชนิดอุปกรณ์
-            </StageButton>
+      <!-- 4 Readiness Cards -->
+      <section class="sv-cards" aria-label="สรุปความพร้อมโชว์">
+        <div class="sv-card">
+          <div class="sv-card-label">เพลงพร้อมโชว์</div>
+          <div class="sv-card-value">
+            {{ songStats.published }} <span class="sv-card-sub">/ {{ songStats.total }} เพลง</span>
           </div>
-
-          <div v-if="itemNames.length" class="sv-chips">
-            <div
-              v-for="(item, name) in ws.dashboard.value.equipment.items"
-              :key="name"
-              class="sv-chip"
-              :class="{ 'sv-chip--active': activeItem === name }"
-              @click="activeItem = String(name)"
-            >
-              <strong>{{ name }}</strong>
-              <span class="sv-chip-kind">{{ item.kind }}</span>
-              <span
-                v-for="(col, face) in item.states"
-                :key="face"
-                class="sv-swatch"
-                :style="{ backgroundColor: col }"
-                :title="`${face}: ${col}`"
-              />
-              <button
-                type="button"
-                class="sv-chip-del"
-                title="ลบอุปกรณ์"
-                @click.stop="ws.runAction(() => handleDeleteItem(String(name)))"
-              >
-                ×
-              </button>
-            </div>
-          </div>
-          <p v-else class="sv-empty">ยังไม่มีอุปกรณ์ในผังนี้ (ท่ามือเปล่าใช้งานได้ทันทีในหน้าใบเพลง)</p>
-        </StagePanel>
-
-        <StagePanel
-          title="2. แจกอุปกรณ์ประจำที่นั่ง"
-          meta="เลือกที่นั่งบนผังด้านล่าง แล้วระบุมือของเด็กและอุปกรณ์"
-        >
-          <div class="sv-form">
-            <label class="sv-field">
-              <span>มือของเด็ก</span>
-              <select v-model="activeHand">
-                <option v-for="h in hands" :key="h" :value="h">มือ{{ h }}</option>
-              </select>
-            </label>
-            <label class="sv-field">
-              <span>อุปกรณ์</span>
-              <select v-model="activeItem">
-                <option value="">-- เลือกอุปกรณ์ --</option>
-                <option v-for="n in itemNames" :key="n" :value="n">{{ n }}</option>
-              </select>
-            </label>
-            <StageButton
-              :disabled="ws.busy.value || !selected.length || !activeItem"
-              @click="ws.runAction(() => handleDistribute(false))"
-            >
-              แจกให้ที่เลือก ({{ selected.length }})
-            </StageButton>
-            <StageButton
-              variant="outline"
-              :disabled="ws.busy.value || !selected.length || !activeItem"
-              @click="ws.runAction(() => handleDistribute(true))"
-            >
-              ถอนจากที่เลือก
-            </StageButton>
-          </div>
-
-          <div v-if="inspectedHoldings.key" class="sv-inspector">
-            <span class="sv-insp-title">
-              ที่นั่ง {{ label(ws.layout.value, inspectedHoldings.key) }}:
+          <div class="sv-card-meta">
+            <span v-if="songStats.unpublishedChanges > 0" class="sv-warn-pill">
+              {{ songStats.unpublishedChanges }} เพลงมีร่างใหม่
             </span>
-            <template v-if="inspectedHoldings.items.length">
-              <span
-                v-for="(h, i) in inspectedHoldings.items"
-                :key="i"
-                class="sv-insp-badge"
-              >
-                มือ{{ h.hand }} · {{ h.item }}
-              </span>
-            </template>
-            <span v-else class="sv-empty">มือเปล่า (ยังไม่ได้แจกอุปกรณ์)</span>
+            <span v-else>เผยแพร่ครบตามร่างล่าสุด</span>
           </div>
-        </StagePanel>
-      </div>
+        </div>
 
+        <div class="sv-card">
+          <div class="sv-card-label">จัดคนลงที่นั่ง</div>
+          <div class="sv-card-value">
+            {{ rosterStats.count }} <span class="sv-card-sub">/ {{ activeSeatCount }} ที่นั่ง</span>
+          </div>
+          <div class="sv-card-meta">
+            {{ rosterStats.pct }}% ของที่นั่งใช้งาน · ปิดกั้น {{ blockedSeatCount }} ที่นั่ง
+          </div>
+        </div>
+
+        <div class="sv-card">
+          <div class="sv-card-label">แจกอุปกรณ์ประจำที่นั่ง</div>
+          <div class="sv-card-value">
+            {{ equipmentStats.equippedSeats }}
+            <span class="sv-card-sub">/ {{ activeSeatCount }} ที่นั่ง</span>
+          </div>
+          <div class="sv-card-meta">คลังมี {{ equipmentStats.itemTypes }} ชนิดอุปกรณ์</div>
+        </div>
+
+        <div class="sv-card">
+          <div class="sv-card-label">โซน &amp; สถานะงาน</div>
+          <div class="sv-card-row">
+            <span class="sv-card-value">{{ zonesList.length }}</span>
+            <span class="sv-card-sub">โซน</span>
+            <LifecycleBadge v-if="ws.project.value" :lifecycle="ws.project.value.lifecycle" />
+          </div>
+          <div class="sv-card-meta">
+            <button
+              v-if="ws.canRunLive.value"
+              type="button"
+              class="st-btn st-btn--outline st-btn--sm"
+              disabled
+              title="หน้าคุมซ้อมสดพร้อมใช้งานใน Phase 5"
+            >
+              <i class="bi bi-broadcast" aria-hidden="true" /> คุมซ้อมสด (Phase 5)
+            </button>
+            <span v-else>ดูภาพรวมตามสิทธิ์ปัจจุบัน</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Mode Switcher -->
+      <StageTabs v-model="mode" :items="modeTabs" />
+
+      <!-- Mode 1: Preview -->
+      <StagePanel
+        v-if="mode === 'preview'"
+        title="โหมดเล่นพรีวิวโชว์"
+        meta="เลือกเพลง กดเล่นเพื่อดูสีอุปกรณ์บนผังตามจังหวะจริง หรือค้นหาที่นั่งเพื่อดูท่าเฉพาะคน"
+      >
+        <div v-if="!ws.dashboard.value.songs.length" class="sv-empty-box">
+          ยังไม่มีเพลงในผังนี้ — สร้างเพลงได้ที่แท็บ
+          <RouterLink :to="{ name: 'stand-songs', params: { projectId } }">ใบเพลง</RouterLink>
+        </div>
+
+        <template v-else>
+          <div class="sv-controls">
+            <label class="sv-field">
+              <span>เลือกเพลง</span>
+              <select
+                :value="previewSongId"
+                @change="loadPreviewSong(Number(($event.target as HTMLSelectElement).value))"
+              >
+                <option v-for="s in ws.dashboard.value.songs" :key="s.id" :value="s.id">
+                  {{ s.show_code ? `[${s.show_code}] ` : '' }}{{ s.title }}
+                </option>
+              </select>
+            </label>
+
+            <div class="sv-transport">
+              <StageButton
+                variant="outline"
+                size="sm"
+                :disabled="!previewSong?.sheet.cues.length || previewCueIdx === 0"
+                @click="stepCue(-1)"
+              >
+                ⏮
+              </StageButton>
+              <StageButton
+                size="sm"
+                :disabled="!previewSong?.sheet.cues.length"
+                @click="togglePlayback"
+              >
+                {{ playing ? '⏸ หยุด' : '▶ เล่น' }}
+              </StageButton>
+              <StageButton
+                variant="outline"
+                size="sm"
+                :disabled="
+                  !previewSong?.sheet.cues.length ||
+                  previewCueIdx >= (previewSong?.sheet.cues.length ?? 1) - 1
+                "
+                @click="stepCue(1)"
+              >
+                ⏭
+              </StageButton>
+            </div>
+
+            <label class="sv-check">
+              <input v-model="metronomeEnabled" type="checkbox" />
+              <span>เสียงเมโทรนอม</span>
+            </label>
+
+            <StageButton
+              v-if="metronomeEnabled && metronomeAudioState === 'suspended'"
+              variant="outline"
+              size="sm"
+              @click="unlockMetronomeAudio"
+            >
+              🔇 แตะเพื่อเปิดเสียงเคาะจังหวะ
+            </StageButton>
+
+            <label class="sv-field sv-search">
+              <span>ค้นหาที่นั่ง / ชื่อ</span>
+              <div class="sv-search-row">
+                <input
+                  v-model="seatSearch"
+                  type="text"
+                  placeholder="เช่น A1, ชื่อเล่น, รหัส"
+                />
+                <button
+                  v-if="seatSearch"
+                  type="button"
+                  class="st-btn st-btn--ghost st-btn--sm"
+                  @click="seatSearch = ''"
+                >
+                  ล้าง
+                </button>
+              </div>
+            </label>
+          </div>
+
+          <div v-if="previewLoading" class="sv-meta-bar">กำลังโหลดคิวเพลง…</div>
+          <div v-else-if="previewError" class="st-error">{{ previewError }}</div>
+          <div v-else-if="previewSong && !previewSong.sheet.cues.length" class="sv-empty-box">
+            เพลงนี้ยังไม่มีคิว
+          </div>
+          <div v-else-if="previewSong && currentCue" class="sv-meta-bar">
+            <strong class="sv-mono">
+              คิว {{ previewCueIdx + 1 }} / {{ previewSong.sheet.cues.length }}
+            </strong>
+            <span>{{ currentCue.signal }}</span>
+            <span class="sv-mono">
+              {{ previewSong.sheet.bpm }} BPM · {{ previewSong.sheet.meter }} ·
+              {{ currentCue.beats }} บีต
+            </span>
+          </div>
+        </template>
+      </StagePanel>
+
+      <!-- Mode 2: Equipment Paint -->
+      <StagePanel
+        v-else-if="mode === 'equipment'"
+        title="โหมดระบายแจกอุปกรณ์ประจำที่นั่ง"
+        meta="เลือกมือและอุปกรณ์ แล้วคลิก/ลากคลุมที่นั่งบนผังด้านล่าง"
+      >
+        <div v-if="!ws.canEditRehearsal.value" class="sv-readonly-note">
+          สถานะงานปัจจุบันไม่อนุญาตให้แก้ไขอุปกรณ์ (สิทธิ์อ่านอย่างเดียว)
+        </div>
+
+        <div v-if="!itemNames.length" class="sv-empty-box">
+          ยังไม่มีชนิดอุปกรณ์ในผังนี้ — เพิ่มชนิดอุปกรณ์ได้ที่แท็บ
+          <RouterLink :to="{ name: 'stand-analytics', params: { projectId } }">
+            คลังอุปกรณ์ &amp; จัดของ
+          </RouterLink>
+        </div>
+
+        <div v-else class="sv-controls">
+          <label class="sv-field">
+            <span>มือของเด็ก</span>
+            <select v-model="activeHand" :disabled="!ws.canEditRehearsal.value">
+              <option v-for="h in hands" :key="h" :value="h">มือ{{ h }}</option>
+            </select>
+          </label>
+          <label class="sv-field">
+            <span>อุปกรณ์</span>
+            <select v-model="activeItem" :disabled="!ws.canEditRehearsal.value">
+              <option value="">-- เลือกอุปกรณ์ --</option>
+              <option v-for="n in itemNames" :key="n" :value="n">{{ n }}</option>
+            </select>
+          </label>
+          <StageButton
+            :disabled="!ws.canEditRehearsal.value || ws.busy.value || !selected.length || !activeItem"
+            @click="ws.runAction(() => handleDistribute(false))"
+          >
+            แจกให้ที่เลือก ({{ selected.length }})
+          </StageButton>
+          <StageButton
+            variant="outline"
+            :disabled="!ws.canEditRehearsal.value || ws.busy.value || !selected.length || !activeItem"
+            @click="ws.runAction(() => handleDistribute(true))"
+          >
+            ถอนจากที่เลือก
+          </StageButton>
+          <RouterLink
+            :to="{ name: 'stand-analytics', params: { projectId } }"
+            class="st-btn st-btn--ghost st-btn--sm"
+          >
+            จัดการคลังชนิดอุปกรณ์ →
+          </RouterLink>
+        </div>
+      </StagePanel>
+
+      <!-- Mode 3: Zones & Blocked Seats -->
+      <StagePanel
+        v-else
+        title="โหมดตั้งโซน & ที่นั่งปิดกั้น"
+        meta="เลือกที่นั่งบนผังเพื่อบันทึกเป็นโซน หรือสลับปิดกั้น/ปลดบล็อกที่นั่ง"
+      >
+        <div v-if="!ws.canManageDesign.value" class="sv-readonly-note">
+          เฉพาะหัวหน้าหรือนักออกแบบที่แก้ไขโซนและที่นั่งปิดกั้นได้ในสถานะงานนี้
+        </div>
+
+        <div class="sv-controls">
+          <label class="sv-field">
+            <span>ชื่อโซน</span>
+            <input
+              v-model="zoneName"
+              type="text"
+              placeholder="เช่น โซนหน้า, ปีกซ้าย"
+              :disabled="!ws.canManageDesign.value"
+            />
+          </label>
+          <label class="sv-field">
+            <span>สีโซน</span>
+            <input
+              v-model="zoneColor"
+              type="color"
+              class="sv-color"
+              :disabled="!ws.canManageDesign.value"
+            />
+          </label>
+          <StageButton
+            :disabled="!ws.canManageDesign.value || ws.busy.value || !zoneName.trim()"
+            @click="ws.runAction(handleSaveZone)"
+          >
+            {{ editingZoneId !== null ? 'บันทึกการแก้โซน' : `สร้างโซน (${selected.length})` }}
+          </StageButton>
+          <StageButton
+            v-if="editingZoneId !== null"
+            variant="ghost"
+            size="sm"
+            @click="resetZoneForm"
+          >
+            ยกเลิกแก้
+          </StageButton>
+
+          <div class="sv-divider-v" aria-hidden="true" />
+
+          <StageButton
+            variant="outline"
+            :disabled="!ws.canManageDesign.value || ws.busy.value || !selected.length"
+            @click="ws.runAction(() => handleBlockedSeats(true))"
+          >
+            ปิดกั้นที่นั่งที่เลือก ({{ selected.length }})
+          </StageButton>
+          <StageButton
+            variant="outline"
+            :disabled="!ws.canManageDesign.value || ws.busy.value || !selected.length"
+            @click="ws.runAction(() => handleBlockedSeats(false))"
+          >
+            ปลดบล็อกที่นั่งที่เลือก
+          </StageButton>
+        </div>
+
+        <div v-if="zonesList.length" class="sv-chips">
+          <div
+            v-for="z in zonesList"
+            :key="z.id"
+            class="sv-chip"
+            :class="{ 'sv-chip--active': editingZoneId === z.id }"
+            @click="startEditZone(z)"
+          >
+            <span
+              class="sv-swatch"
+              :style="{ backgroundColor: z.color_hex || 'var(--st-accent)' }"
+            />
+            <strong>{{ z.name }}</strong>
+            <span class="sv-chip-kind">{{ z.cells.length }} ที่นั่ง</span>
+            <button
+              v-if="ws.canManageDesign.value"
+              type="button"
+              class="sv-chip-del"
+              :aria-label="`ลบโซน ${z.name}`"
+              @click.stop="ws.runAction(() => handleDeleteZone(z))"
+            >
+              ×
+            </button>
+          </div>
+        </div>
+        <p v-else class="sv-empty">ยังไม่มีโซนในผังนี้</p>
+      </StagePanel>
+
+      <!-- Main Shared Seat Grid -->
       <StagePanel title="ผังที่นั่งแสตนเชียร์">
         <RehearsalSeatGrid
           v-model="selected"
           v-model:reverse="reverse"
           :layout="ws.layout.value"
+          :mode="mode === 'preview' ? 'single' : 'multi'"
+          :colors="gridColors"
           :badges="seatBadges"
-          :zones="ws.dashboard.value.zones ?? []"
+          :zones="zonesList"
+          :allow-blocked-select="mode === 'zones'"
+          :focus-seat="mode === 'preview' ? focusSeatKey : ''"
           @seat-click="(k) => (inspectedSeat = k)"
         />
+
+        <div v-if="inspectedDetails" class="sv-inspector">
+          <span class="sv-insp-title">
+            ที่นั่ง {{ label(ws.layout.value, inspectedDetails.key) }}
+          </span>
+          <span v-if="inspectedDetails.student" class="sv-insp-badge">
+            {{ inspectedDetails.student }}
+          </span>
+          <template v-if="inspectedDetails.holdings.length">
+            <span
+              v-for="(h, i) in inspectedDetails.holdings"
+              :key="`h-${i}`"
+              class="sv-insp-badge"
+            >
+              มือ{{ h.hand }} · {{ h.item }}
+            </span>
+          </template>
+          <span v-else class="sv-empty-inline">มือเปล่า</span>
+          <template v-if="mode === 'preview' && inspectedDetails.cueMoves.length">
+            <span
+              v-for="(m, i) in inspectedDetails.cueMoves"
+              :key="`m-${i}`"
+              class="sv-insp-move"
+            >
+              {{ describeMove(m) }}
+            </span>
+          </template>
+        </div>
       </StagePanel>
     </template>
   </div>
@@ -259,16 +797,64 @@ async function handleDistribute(remove: boolean) {
   display: grid;
   gap: 14px;
 }
-.sv-top {
+.sv-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
 }
-.sv-form {
+.sv-card {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--st-line);
+  border-radius: 10px;
+  background: var(--st-panel);
+}
+.sv-card-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--st-text-2);
+}
+.sv-card-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.sv-card-value {
+  font-size: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+.sv-card-sub {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--st-text-2);
+}
+.sv-card-meta {
+  font-size: 12px;
+  color: var(--st-text-3);
+}
+.sv-warn-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  font-weight: 600;
+}
+.sv-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 10px;
+}
+.sv-transport {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .sv-field {
   display: grid;
@@ -279,23 +865,60 @@ async function handleDistribute(remove: boolean) {
 .sv-field input[type='text'],
 .sv-field select {
   padding: 6px 10px;
-  min-width: 140px;
+  min-width: 150px;
   font-size: 13px;
 }
-.sv-color-row {
+.sv-search-row {
   display: inline-flex;
   align-items: center;
   gap: 6px;
 }
+.sv-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  padding: 6px 0;
+}
 .sv-color {
-  width: 34px;
+  width: 36px;
   height: 32px;
   padding: 2px;
 }
-.sv-hex {
-  width: 88px !important;
-  min-width: 88px !important;
+.sv-divider-v {
+  width: 1px;
+  height: 28px;
+  background: var(--st-line);
+}
+.sv-meta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--st-panel-2);
+  font-size: 13px;
+}
+.sv-mono {
   font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
+}
+.sv-readonly-note {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--st-panel-2);
+  font-size: 12px;
+  color: var(--st-text-2);
+}
+.sv-empty-box {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--st-panel-2);
+  font-size: 13px;
+  color: var(--st-text-2);
 }
 .sv-chips {
   display: flex;
@@ -323,8 +946,8 @@ async function handleDistribute(remove: boolean) {
   font-size: 11px;
 }
 .sv-swatch {
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
   border: 1px solid rgba(0, 0, 0, 0.2);
 }
@@ -357,9 +980,21 @@ async function handleDistribute(remove: boolean) {
   border: 1px solid var(--st-line);
   font-size: 12px;
 }
+.sv-insp-move {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 12px;
+  font-weight: 600;
+}
 .sv-empty {
   font-size: 12px;
   color: var(--st-text-3);
   margin: 8px 0 0;
+}
+.sv-empty-inline {
+  font-size: 12px;
+  color: var(--st-text-3);
 }
 </style>

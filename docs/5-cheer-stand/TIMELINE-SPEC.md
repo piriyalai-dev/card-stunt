@@ -1,6 +1,6 @@
 # TIMELINE-SPEC — Canonical Beat Timeline & Cross-Language Compiler Contract
 
-> **สถานะ:** Specification ready for Phase 1 planning (ADR-019) · Python compiler in Phase 1, TypeScript parity in Phase 2, Studio UI in Phases 3–4.
+> **สถานะ:** Python Authoritative Compiler (`✅ Phase 1`) & TypeScript Preview Compiler + Metronome (`✅ Phase 2` — 18/18 Shared Golden Parity Verified) · Studio UI in Phases 3–4 (ADR-019).
 > **บทบาท:** **Single Source of Truth** ของรูปแบบ `TimelineSourceDoc v1` (`stand.songs.timeline_meta`), กติกาการตัดต่อ NLE, อัลกอริทึมคอมไพล์ข้ามภาษา (Python ↔ TypeScript), ขอบเขตขนาดข้อมูล และชุดทดสอบ `stand_timeline_golden.json` (ADR-016, ADR-018)
 > **การอ้างอิง:** ฉบับอื่น (`DATA-MODEL.md`, `API-SPEC.md`, `SPEC.md`, `ARCHITECTURE.md`, `UI-SPEC.md`, `IMPORT-AND-MIGRATION.md`) ให้อ้างอิงไฟล์นี้โดยไม่คัดลอกนิยามสคีมาซ้ำ
 

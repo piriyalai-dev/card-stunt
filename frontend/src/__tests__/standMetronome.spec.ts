@@ -1,0 +1,284 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import {
+  LookaheadMetronome,
+  TapTempoTracker,
+  beatAccent,
+  describeMeter,
+  type AudioContextLike,
+  type MetronomeAudioState,
+  type MetronomeTick,
+} from '@/lib/stand/metronome'
+
+function createFakeAudioContext(initialState: AudioContextState = 'running') {
+  let state: AudioContextState = initialState
+  let currentTime = 0
+  const startedTimes: number[] = []
+  const closedSpy = vi.fn<() => Promise<void>>(async () => {
+    state = 'closed'
+  })
+  const resumeSpy = vi.fn<() => Promise<void>>(async () => {
+    state = 'running'
+  })
+
+  const ctx: AudioContextLike = {
+    get currentTime() {
+      return currentTime
+    },
+    get state() {
+      return state
+    },
+    destination: {},
+    createOscillator() {
+      return {
+        type: 'sine',
+        frequency: {
+          setValueAtTime: vi.fn<() => void>(),
+          exponentialRampToValueAtTime: vi.fn<() => void>(),
+        },
+        connect: vi.fn<() => void>(),
+        start: vi.fn<(when?: number) => void>((when?: number) => {
+          startedTimes.push(when ?? 0)
+        }),
+        stop: vi.fn<() => void>(),
+      }
+    },
+    createGain() {
+      return {
+        gain: {
+          setValueAtTime: vi.fn<() => void>(),
+          exponentialRampToValueAtTime: vi.fn<() => void>(),
+        },
+        connect: vi.fn<() => void>(),
+      }
+    },
+    resume: resumeSpy,
+    close: closedSpy,
+  }
+
+  return {
+    ctx,
+    startedTimes,
+    resumeSpy,
+    closedSpy,
+    advanceTime(deltaSec: number) {
+      currentTime += deltaSec
+    },
+    setState(next: AudioContextState) {
+      state = next
+    },
+  }
+}
+
+describe('standMetronome — beatAccent, describeMeter, TapTempoTracker, LookaheadMetronome', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('computes beatAccent across 4/4, 3/4, 2/4, and 6/8', () => {
+    expect([0, 1, 2, 3].map((i) => beatAccent(i, '4/4'))).toEqual([
+      'primary',
+      'normal',
+      'normal',
+      'normal',
+    ])
+    expect([0, 1, 2].map((i) => beatAccent(i, '3/4'))).toEqual(['primary', 'normal', 'normal'])
+    expect([0, 1].map((i) => beatAccent(i, '2/4'))).toEqual(['primary', 'normal'])
+    expect([0, 1, 2, 3, 4, 5].map((i) => beatAccent(i, '6/8'))).toEqual([
+      'primary',
+      'normal',
+      'normal',
+      'secondary',
+      'normal',
+      'normal',
+    ])
+  })
+
+  it('describes 6/8 and standard meters clearly', () => {
+    expect(describeMeter('6/8', 180)).toContain('6 พัลส์/ห้อง')
+    expect(describeMeter('6/8', 180)).toContain('60 จังหวะใหญ่/นาที')
+    expect(describeMeter('4/4', 120)).toBe('4/4 — 4 บีต/ห้อง (120 BPM)')
+  })
+
+  it('TapTempoTracker requires 3 taps, computes 120 BPM on 500ms taps, and resets after >2500ms', () => {
+    const tracker = new TapTempoTracker()
+    expect(tracker.tap(1000)).toEqual({ bpm: null, tapCount: 1, resetOccurred: false })
+    expect(tracker.tap(1500)).toEqual({ bpm: null, tapCount: 2, resetOccurred: false })
+    expect(tracker.tap(2000)).toEqual({ bpm: 120, tapCount: 3, resetOccurred: false })
+    expect(tracker.tap(2500)).toEqual({ bpm: 120, tapCount: 4, resetOccurred: false })
+
+    // Gap > 2500ms resets sequence
+    expect(tracker.tap(5100)).toEqual({ bpm: null, tapCount: 1, resetOccurred: true })
+    expect(tracker.tap(5600)).toEqual({ bpm: null, tapCount: 2, resetOccurred: false })
+    expect(tracker.tap(6100)).toEqual({ bpm: 120, tapCount: 3, resetOccurred: false })
+  })
+
+  it('TapTempoTracker filters single outlier outside [0.65x, 1.35x] median and clamps to [40, 240]', () => {
+    const tracker = new TapTempoTracker()
+    // Intervals: 500, 500, 1200 (outlier > 1.35 * 500), 500 -> median 500, outlier dropped -> 120 BPM
+    let t = 10_000
+    tracker.tap(t)
+    t += 500
+    tracker.tap(t)
+    t += 500
+    tracker.tap(t)
+    t += 1200
+    tracker.tap(t)
+    t += 500
+    const res = tracker.tap(t)
+    expect(res.bpm).toBe(120)
+
+    // Very slow (< 40 BPM) clamps to 40
+    const slow = new TapTempoTracker()
+    slow.tap(0)
+    slow.tap(2000)
+    expect(slow.tap(4000).bpm).toBe(40)
+
+    // Very fast (> 240 BPM) clamps to 240
+    const fast = new TapTempoTracker()
+    fast.tap(0)
+    fast.tap(100)
+    expect(fast.tap(200).bpm).toBe(240)
+  })
+
+  it('TapTempoTracker keeps at most 8 most recent intervals (sliding window)', () => {
+    const tracker = new TapTempoTracker()
+    let t = 0
+    tracker.tap(t)
+    // 4 taps at 1000ms (60 BPM)
+    for (let i = 0; i < 4; i += 1) {
+      t += 1000
+      tracker.tap(t)
+    }
+    // 8 consecutive intervals at 500ms (120 BPM) completely replace old 1000ms intervals
+    let lastBpm: number | null = null
+    for (let i = 0; i < 8; i += 1) {
+      t += 500
+      lastBpm = tracker.tap(t).bpm
+    }
+    expect(lastBpm).toBe(120)
+  })
+
+  it('LookaheadMetronome emits count-in pre-roll ticks then main beats and supports live tempo/meter changes', async () => {
+    vi.useFakeTimers()
+    const fake = createFakeAudioContext('running')
+    const ticks: MetronomeTick[] = []
+    const metro = new LookaheadMetronome({
+      bpm: 120, // 0.5s per beat
+      meter: '4/4',
+      countInBeats: 2,
+      lookaheadMs: 25,
+      scheduleAheadSec: 0.1,
+      onTick: (tick) => ticks.push(tick),
+      createAudioContext: () => fake.ctx,
+    })
+
+    const state = await metro.start()
+    expect(state).toBe('running')
+    expect(metro.isRunning).toBe(true)
+
+    // Beat -2 scheduled immediately at t=0
+    expect(ticks).toHaveLength(1)
+    expect(ticks[0]).toMatchObject({ beatIndex: -2, isCountIn: true, accent: 'primary' })
+
+    // Advance 0.5s -> beat -1; advance another 0.5s -> beat 0 (first main beat)
+    fake.advanceTime(0.5)
+    vi.advanceTimersByTime(25)
+    fake.advanceTime(0.5)
+    vi.advanceTimersByTime(25)
+    expect(ticks.map((tk) => tk.beatIndex)).toEqual([-2, -1, 0])
+    expect(ticks[2]).toMatchObject({ beatIndex: 0, barBeatIndex: 0, isCountIn: false, accent: 'primary' })
+
+    // Switch to 6/8 @ 240 BPM (0.25s per beat) mid-playback
+    metro.setTempo(240, '6/8')
+    fake.advanceTime(1.0)
+    vi.advanceTimersByTime(25)
+    const beat3 = ticks.find((tk) => tk.beatIndex === 3)
+    expect(beat3).toMatchObject({ barBeatIndex: 3, accent: 'secondary', isCountIn: false })
+
+    metro.stop()
+    expect(metro.isRunning).toBe(false)
+    const countAfterStop = ticks.length
+    fake.advanceTime(2.0)
+    vi.advanceTimersByTime(200)
+    expect(ticks.length).toBe(countAfterStop)
+
+    metro.dispose()
+    expect(fake.closedSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('LookaheadMetronome detects Autoplay suspended state and unlocks via unlockAudio()', async () => {
+    vi.useFakeTimers()
+    const fake = createFakeAudioContext('suspended')
+    // Simulate first resume() blocked by browser Autoplay policy
+    fake.resumeSpy.mockImplementationOnce(async () => {
+      // stays suspended
+    })
+    const stateEvents: MetronomeAudioState[] = []
+    const metro = new LookaheadMetronome({
+      bpm: 120,
+      meter: '4/4',
+      onAudioStateChange: (s) => stateEvents.push(s),
+      createAudioContext: () => fake.ctx,
+    })
+
+    const startState = await metro.start()
+    expect(startState).toBe('suspended')
+    expect(metro.currentAudioState).toBe('suspended')
+    expect(fake.startedTimes).toHaveLength(0)
+
+    // User clicks "🔇 แตะเพื่อเปิดเสียงเคาะจังหวะ" -> unlockAudio() succeeds
+    const unlocked = await metro.unlockAudio()
+    expect(unlocked).toBe(true)
+    expect(metro.currentAudioState).toBe('running')
+    expect(stateEvents).toContain('suspended')
+    expect(stateEvents[stateEvents.length - 1]).toBe('running')
+
+    metro.dispose()
+  })
+
+  it.each(['stop', 'dispose'] as const)('cancels a pending start on %s', async (action) => {
+    vi.useFakeTimers()
+    const fake = createFakeAudioContext('suspended')
+    let finishResume!: () => void
+    const resume = new Promise<void>((resolve) => { finishResume = resolve })
+    fake.resumeSpy.mockReturnValueOnce(resume)
+    const ticks = vi.fn<(tick: MetronomeTick) => void>()
+    const metro = new LookaheadMetronome({
+      bpm: 120,
+      onTick: ticks,
+      createAudioContext: () => fake.ctx,
+    })
+
+    const started = metro.start()
+    metro[action]()
+    finishResume()
+    await started
+
+    expect(metro.isRunning).toBe(false)
+    expect(ticks).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('keeps the requested tempo when AudioContext is unavailable', async () => {
+    vi.useFakeTimers()
+    const ticks: MetronomeTick[] = []
+    const metro = new LookaheadMetronome({
+      bpm: 120,
+      meter: '4/4',
+      countInBeats: 1,
+      onTick: (tick) => ticks.push(tick),
+      createAudioContext: () => null,
+    })
+
+    const state = await metro.start()
+    expect(state).toBe('unsupported')
+    expect(ticks.map((tick) => tick.beatIndex)).toEqual([-1])
+    vi.advanceTimersByTime(499)
+    expect(ticks.map((tick) => tick.beatIndex)).toEqual([-1])
+    vi.advanceTimersByTime(1)
+    expect(ticks.map((tick) => tick.beatIndex)).toEqual([-1, 0])
+    expect(await metro.unlockAudio()).toBe(false)
+    metro.dispose()
+  })
+})

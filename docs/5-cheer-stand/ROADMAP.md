@@ -53,14 +53,16 @@
 
 ---
 
-### Phase 2 — Frontend Compiler Parity, Boundary Lint & Clean Management UI (`📋 Planned`)
-- **Dependencies:** Phase 1
+### Phase 2 — Frontend Compiler Parity, Boundary Lint & Clean Management UI (`✅ Implemented & Verified`)
+
+ผลแก้ไข Independent Code Review อยู่ใน [Phase 2 implementation plan §9](implementation/phase-2-frontend-parity-management-ui.md#9-independent-code-review-resolution)
+- **Dependencies:** Phase 1 · **Execution Plan:** [phase-2-frontend-parity-management-ui.md](implementation/phase-2-frontend-parity-management-ui.md)
 - **Scope:**
-  - สร้าง `frontend/src/lib/stand/timelineCompiler.ts` + `metronome.ts` (integer `beatToMs`, Web Audio Lookahead Clock + Tap Tempo outlier filter). ใช้ Vitest ตรวจทุกกรณีของ TIMELINE-SPEC §8 และเปิด Dual-Runtime Parity ตั้งแต่ Phase 2.
-  - ขยาย `frontend/eslint.config.ts` ทันทีเมื่อ `lib/stand` & `composables/stand` เข้า repo (ครอบ `src/lib/stand/**`, `src/composables/stand/**`, บล็อก relative imports ข้ามไป Pixel และบล็อก Stand import `SeatMapEditor.vue`)
-  - ปรับ `services/stand/rehearsal.ts`, `StandShell.vue`, `StandView.vue` (4 การ์ดพร้อมโชว์ + 3 โหมดผัง), `SongbookView.vue` (เฉพาะลำดับ/BPM/`6/8`/`count_in_beats`/Tap Tempo/เนื้อร้อง/ถังขยะ `songs/trash` ใช้ `PATCH .../meta`), `AnalyticsView.vue` (คลังอุปกรณ์ + Buffer % + จัดของรายแถว), `BadgesView.vue` (สลับพร้อมประวัติจาก `swap-history` + QR), และ `SettingsView.vue` (แก้ปุ่ม lifecycle ให้ตรง `LIFECYCLE_ALLOWED`)
-  - **Continuity Bridge:** แยกตัวแก้คิวเดิมไว้ใน `LegacyCueSheetDrawer.vue` ที่เปิดจากหน้าใบเพลงสำหรับ legacy songs และอัปเดต `frontend/e2e/stand-review.spec.ts` ให้เปิดลิ้นชักและทดสอบ flow สร้าง/เผยแพร่ได้ครบ 100%
-- **Acceptance Gate:** Python/TS Golden Fixtures ตรงกันตาม TIMELINE-SPEC §8. ESLint boundary ครอบ paths ใหม่พร้อม negative checks. หน้าจัดการ + `LegacyCueSheetDrawer.vue` ผ่าน 4 Frontend Gates + E2E.
+  - `✅ Done (Subphase 2B)`: สร้าง `frontend/src/lib/stand/timelineCompiler.ts` + `metronome.ts` (integer `beatToMs`, Web Audio Lookahead Clock + Tap Tempo outlier filter). Vitest ตรวจครบ 18/18 shared golden fixtures ของ TIMELINE-SPEC §8 + unit/parity tests (`standTimelineCompiler.spec.ts` 30/30, `standMetronome.spec.ts` 10/10) เปิด Dual-Runtime Parity สมบูรณ์
+  - `✅ Done (Subphase 2A — Finding #15)`: ขยาย `frontend/eslint.config.ts` ด้วย normalized-path inline rule `stand/no-pixel-imports` ครอบ `views|components|layouts|services|lib|composables/stand/**/*.{vue,ts,mts,tsx}` + `router/stand.{ts,mts,tsx}`, บล็อก alias/relative (รวม `./../` และ traversal), re-export, TS type import และ dynamic `import()` (quoted + constant template literals) ข้ามไป Pixel และบล็อก Stand import `SeatMapEditor.vue` พร้อม 25 negative/positive tests ใน `frontend/src/__tests__/standBoundaryLint.spec.ts`
+  - `✅ Done (Subphases 2C–2F)`: ปรับ `services/stand/rehearsal.ts` (+ additive `kind`/`subtitle`/`notes`/`default_beats` บน `SongReadOut`), `useRehearsalWorkspace.ts`, `StandShell.vue` (5 แท็บใหม่ + live `LifecycleBadge` sync), `StandView.vue` (4 การ์ดพร้อมโชว์ + 3 โหมดผัง), `SongbookView.vue` (ลำดับเพลง drag+↑/↓, BPM/`6/8`/`count_in_beats`, Tap Tempo, เมโทรนอม Web Audio, เนื้อร้องพร้อม `lyric_line_map` + destination remap/`422` confirmation, ถังขยะ `songs/trash` ใช้ `PATCH .../meta`), `AnalyticsView.vue` (คลังอุปกรณ์ + Buffer % + จัดของรายแถว + `.st-mobile-top` print fix), `BadgesView.vue` (ประวัติการสลับจาก `swap-history` + cursor pagination + QR `/stand/e/{slug}` ปลอด PII + `STAND_ROSTER` gating), และ `SettingsView.vue` (ปุ่ม lifecycle ตรง `LIFECYCLE_ALLOWED` + รายงาน `deleted_song_exists`)
+  - `✅ Done (Subphases 2E & 2G)` **Continuity Bridge:** แยกตัวแก้คิวเดิมไว้ใน `LegacyCueSheetDrawer.vue` ที่เปิดจากหน้าใบเพลงสำหรับ legacy songs และอัปเดต `frontend/e2e/stand-review.spec.ts` + `frontend/e2e/stand-real-backend.spec.ts` ให้ทดสอบ flow สร้าง/แก้/เผยแพร่ครบ 100%
+- **Acceptance Gate:** `✅ Verified` — Python/TS Golden Fixtures ตรงกัน 18/18 (`test_stand_timeline_compiler.py` `26/26` + `standTimelineCompiler.spec.ts` `30/30`), ESLint boundary (`25/25`), Frontend 4 Gates (`29` ไฟล์ / `349` unit tests), `stand-review.spec.ts` (`11/11`), Full Mocked E2E (`41 passed, 1 skipped`), Real-Backend Browser Gate (`stand-real-backend.spec.ts` `1/1` บน FastAPI `031` + PostgreSQL), และ Backend Pytest (`102 passed, 1 skipped`).
 - **Verification Commands:**
   ```bash
   cd frontend && npm run type-check && npm run lint && npm run test:unit && npm run build && npm run test:e2e -- stand-review.spec.ts

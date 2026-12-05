@@ -7,13 +7,39 @@ import StageButton from '@/components/stand/StageButton.vue'
 import StagePanel from '@/components/stand/StagePanel.vue'
 import { useRehearsalWorkspace } from '@/composables/stand/useRehearsalWorkspace'
 import { addMember, updateProject } from '@/services/stand/projects'
-import { importGreenBundle } from '@/services/stand/rehearsal'
-import { useAuthStore } from '@/stores/auth'
+import {
+  importGreenBundle,
+  type DeletedSongCollision,
+} from '@/services/stand/rehearsal'
 import type { StandLifecycle, StandMemberRole } from '@/types/stand'
+
+interface LifecycleTransitionOption {
+  next: StandLifecycle
+  label: string
+  variant: 'solid' | 'outline'
+  headOnly?: boolean
+}
+
+const LIFECYCLE_THAI: Record<StandLifecycle, string> = {
+  preparation: 'เตรียมงาน',
+  rehearsal: 'เปิดช่วงทบทวน (ซ้อม)',
+  lockdown: 'ปิดช่วงทบทวน (ล็อก)',
+  showcase: 'หลังจบงาน (Showcase)',
+}
+
+// ตรงตาม LIFECYCLE_ALLOWED ใน backend/core/stand/constants.py 100% (ไม่มี transition กลับไป preparation)
+const LIFECYCLE_TRANSITIONS: Record<StandLifecycle, LifecycleTransitionOption[]> = {
+  preparation: [{ next: 'rehearsal', label: 'เปิดช่วงทบทวน (ซ้อม)', variant: 'solid' }],
+  rehearsal: [{ next: 'lockdown', label: 'ปิดช่วงทบทวน (ล็อก)', variant: 'outline' }],
+  lockdown: [
+    { next: 'rehearsal', label: 'เปิดช่วงทบทวนอีกครั้ง (ซ้อม)', variant: 'outline' },
+    { next: 'showcase', label: 'เปิดโหมดหลังจบงาน (Showcase)', variant: 'solid' },
+  ],
+  showcase: [{ next: 'rehearsal', label: 'กลับสู่ช่วงซ้อม', variant: 'outline', headOnly: true }],
+}
 
 const route = useRoute()
 const projectId = Number(route.params.projectId)
-const auth = useAuthStore()
 const ws = useRehearsalWorkspace(projectId)
 
 const layoutForm = ref({ name: 'แสตนใหม่', rows: 10, cols: 15 })
@@ -24,11 +50,10 @@ const memberRole = ref<StandMemberRole>('staff')
 const pilotOnly = ref(true)
 const files = ref<Record<string, string>>({})
 const importReport = ref('')
+const deletedSongCollisions = ref<DeletedSongCollision[]>([])
 const dryRunPassed = ref(false)
 
-const isHead = computed(
-  () => auth.isAdmin || ws.project.value?.my_role === 'head',
-)
+const isHead = computed(() => ws.isHead.value)
 const sharePath = computed(() => (ws.project.value ? `/stand/e/${ws.project.value.slug}` : ''))
 const shareFullUrl = computed(() =>
   typeof window !== 'undefined' && sharePath.value
@@ -36,12 +61,18 @@ const shareFullUrl = computed(() =>
     : sharePath.value,
 )
 
+const availableTransitions = computed<LifecycleTransitionOption[]>(() => {
+  const current = ws.project.value?.lifecycle
+  if (!current || !isHead.value) return []
+  return LIFECYCLE_TRANSITIONS[current].filter((opt) => !opt.headOnly || isHead.value)
+})
+
 onMounted(() => void ws.runAction(() => ws.ensureLoaded()))
 
 async function changeLifecycle(next: StandLifecycle) {
   const updated = await updateProject(projectId, { lifecycle: next })
   ws.setProject(updated)
-  ws.statusMsg.value = `เปลี่ยนสถานะเป็น ${next} แล้ว`
+  ws.statusMsg.value = `เปลี่ยนสถานะเป็น "${LIFECYCLE_THAI[next]}" แล้ว`
 }
 
 async function handleAddMember() {
@@ -54,6 +85,7 @@ async function handleAddMember() {
 function clearImportReport() {
   dryRunPassed.value = false
   importReport.value = ''
+  deletedSongCollisions.value = []
 }
 
 async function readGreenFiles(e: Event) {
@@ -71,6 +103,7 @@ async function runGreenImport(commit: boolean) {
     pilot: pilotOnly.value,
   })
   importReport.value = `เพลงใหม่ ${r.new_songs} (ทั้งหมดในชุด ${r.songs}) · คิว ${r.cues} · รายชื่อ ${r.seats}`
+  deletedSongCollisions.value = r.deleted_song_exists ?? []
   dryRunPassed.value = !commit
   if (commit) {
     await ws.refreshDashboard()
@@ -100,32 +133,20 @@ async function copyShareLink() {
     <template v-if="ws.project.value">
       <StagePanel
         title="สถานะการเปิดให้เด็กทบทวน (Lifecycle)"
-        meta="โหมด preparation/lockdown จะปิดการเข้าถึงของเด็กทั้งหมด · rehearsal เปิดเฉพาะเพลงที่เผยแพร่"
+        meta="โหมดเตรียมงาน/ล็อกจะปิดการเข้าถึงของเด็กทั้งหมด · ซ้อมและหลังจบงานเปิดเฉพาะเพลงที่เผยแพร่"
       >
         <div class="set-row">
           <LifecycleBadge :lifecycle="ws.project.value.lifecycle" />
-          <template v-if="isHead">
+          <template v-if="availableTransitions.length">
             <StageButton
-              variant="outline"
+              v-for="opt in availableTransitions"
+              :key="opt.next"
+              :variant="opt.variant"
               size="sm"
               :disabled="ws.busy.value"
-              @click="
-                ws.runAction(() =>
-                  changeLifecycle(
-                    ws.project.value!.lifecycle === 'rehearsal' ? 'lockdown' : 'rehearsal',
-                  ),
-                )
-              "
+              @click="ws.runAction(() => changeLifecycle(opt.next))"
             >
-              {{ ws.project.value.lifecycle === 'rehearsal' ? 'ปิดช่วงทบทวน (Lockdown)' : 'เปิดช่วงทบทวน (Rehearsal)' }}
-            </StageButton>
-            <StageButton
-              variant="ghost"
-              size="sm"
-              :disabled="ws.busy.value"
-              @click="ws.runAction(() => changeLifecycle('preparation'))"
-            >
-              กลับไปเตรียมงาน
+              {{ opt.label }}
             </StageButton>
           </template>
         </div>
@@ -220,6 +241,17 @@ async function copyShareLink() {
             </StageButton>
           </div>
           <p v-if="importReport" class="set-report">{{ importReport }}</p>
+          <div v-if="deletedSongCollisions.length" class="set-collision">
+            <strong>
+              พบเพลงที่อยู่ในถังขยะชนกับชุดนำเข้า ({{ deletedSongCollisions.length }} เพลง):
+            </strong>
+            <ul>
+              <li v-for="(c, i) in deletedSongCollisions" :key="i">
+                {{ c.show_code ? `[${c.show_code}] ` : '' }}{{ c.title || `song_id=${c.song_id}` }}
+                — หากต้องการใช้ต่อ กรุณากู้คืนจากถังขยะในแท็บใบเพลง
+              </li>
+            </ul>
+          </div>
         </div>
       </StagePanel>
     </template>
@@ -292,5 +324,16 @@ async function copyShareLink() {
   font-weight: 600;
   color: var(--st-info);
   margin: 0;
+}
+.set-collision {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 12px;
+}
+.set-collision ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
 }
 </style>

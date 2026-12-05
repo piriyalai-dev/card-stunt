@@ -51,34 +51,49 @@ test.describe('Phase 1 Real-Backend Compatibility Gate (030 FE x 031 BE)', () =>
     expect(layoutRes.status()).toBe(201)
     const layout = await layoutRes.json()
 
-    // 2. Shipped 030 StandView: load real 031 dashboard & define/save equipment
-    await headPage.goto(`/stand/${project.id}/stand`)
-    await expect(headPage.getByText('1. กำหนดคลังอุปกรณ์')).toBeVisible()
+    // 2. Phase 2 AnalyticsView (Equipment catalog) + StandView readiness cards on real 031 backend
+    await headPage.goto(`/stand/${project.id}/analytics`)
+    await expect(headPage.getByText('คลังชนิดอุปกรณ์ของผัง')).toBeVisible()
     await headPage.getByLabel('ชื่ออุปกรณ์').fill('เพลท')
     await headPage.getByRole('button', { name: 'บันทึกชนิดอุปกรณ์' }).click()
     await expect(headPage.getByText('บันทึกอุปกรณ์ "เพลท" แล้ว')).toBeVisible()
 
-    // 3. Shipped 030 SongbookView: create cue, save & publish against real 031 backend
+    await headPage.goto(`/stand/${project.id}/stand`)
+    await expect(headPage.getByText('คลังมี 1 ชนิดอุปกรณ์')).toBeVisible()
+
+    // 3. Phase 2 SongbookView + LegacyCueSheetDrawer + PATCH /meta against real 031 backend
     await headPage.goto(`/stand/${project.id}/songs`)
-    await headPage.getByLabel('ชื่อเพลง').fill('เพลงทดสอบจริง')
-    await headPage.getByRole('button', { name: 'เพิ่มคิว' }).click()
-    await headPage.getByLabel('สัญญาณเริ่ม').fill('เริ่มนับ')
-    await headPage.getByRole('button', { name: 'ฝั่งซ้ายของพี่', exact: true }).click()
-    await headPage.getByRole('button', { name: 'ใส่ท่าให้ที่เลือก' }).click()
-    await headPage.getByRole('button', { name: 'บันทึกและเผยแพร่' }).click()
-    await expect(headPage.getByRole('status')).toHaveText('เผยแพร่แล้ว')
+    await headPage.getByRole('button', { name: '+ สร้างเพลงใหม่ (Legacy)' }).click()
+    const drawer = headPage.getByRole('dialog', { name: 'ตัวแก้คิว Legacy' })
+    await expect(drawer).toBeVisible()
+    await drawer.getByLabel('ชื่อเพลง').fill('เพลงทดสอบจริง')
+    await drawer.getByRole('button', { name: 'เพิ่มคิว' }).click()
+    await drawer.getByLabel('สัญญาณเริ่ม').fill('เริ่มนับ')
+    await drawer.getByRole('button', { name: 'ฝั่งซ้ายของพี่', exact: true }).click()
+    await drawer.getByRole('button', { name: 'ใส่ท่าให้ที่เลือก' }).click()
+    await drawer.getByRole('button', { name: 'บันทึกและเผยแพร่' }).click()
+    await expect(drawer.getByText('เผยแพร่แล้ว')).toBeVisible()
+    await drawer.getByRole('button', { name: 'ปิดหน้าต่าง' }).click()
 
     await headPage.reload()
     await expect(headPage.getByLabel('ชื่อเพลง')).toHaveValue('เพลงทดสอบจริง')
-    await expect(headPage.getByLabel('สัญญาณเริ่ม')).toHaveValue('เริ่มนับ')
-    await headPage.getByLabel('สัญญาณเริ่ม').fill('นับรอบใหม่')
+    await headPage.getByLabel('รหัสโชว์ (show_code)').fill('01-R')
+    await headPage.getByLabel('นับเข้า (count_in_beats)').fill('4')
+    await headPage.getByRole('button', { name: 'บันทึกข้อมูลเพลง' }).click()
+    await expect(headPage.getByRole('status')).toHaveText('บันทึกข้อมูลเพลงและจังหวะแล้ว')
+
+    await headPage.getByRole('button', { name: 'แก้คิว (Legacy)' }).first().click()
+    await expect(drawer).toBeVisible()
+    await expect(drawer.getByLabel('สัญญาณเริ่ม')).toHaveValue('เริ่มนับ')
+    await drawer.getByLabel('สัญญาณเริ่ม').fill('นับรอบใหม่')
     const savedEdit = headPage.waitForResponse((response) =>
       response.request().method() === 'PUT' &&
       /\/songs\/[1-9]\d*$/.test(new URL(response.url()).pathname),
     )
-    await headPage.getByRole('button', { name: 'บันทึกและเผยแพร่' }).click()
+    await drawer.getByRole('button', { name: 'บันทึกและเผยแพร่' }).click()
     expect((await savedEdit).ok()).toBeTruthy()
-    await expect(headPage.getByRole('status')).toHaveText('เผยแพร่แล้ว')
+    await expect(drawer.getByText('เผยแพร่แล้ว')).toBeVisible()
+    await drawer.getByRole('button', { name: 'ปิดหน้าต่าง' }).click()
 
     // Assign student & open rehearsal lifecycle
     const assignRes = await request.put(`${apiBase}/stand/layouts/${layout.id}/assignment`, {
