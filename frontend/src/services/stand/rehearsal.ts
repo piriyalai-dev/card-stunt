@@ -111,6 +111,9 @@ export interface StudentReviewSheet {
   lyrics: string[]
   cues: StudentCue[]
   equipment?: SeatEquipmentSummary[]
+  layout_id?: number
+  my_seat_key?: string
+  release_id?: string | null
 }
 
 export interface StudentReviewHome {
@@ -118,7 +121,7 @@ export interface StudentReviewHome {
   seats: Record<string, string>
   seat_keys?: Record<string, string>
   equipment?: Record<string, SeatEquipmentSummary[]>
-  songs: { id: number; title: string; layout_id: number; overview_enabled: boolean }[]
+  songs: { id: number; title: string; layout_id: number; overview_enabled: boolean; release_id?: string | null }[]
 }
 
 export interface StudentOverviewPayload extends Geometry {

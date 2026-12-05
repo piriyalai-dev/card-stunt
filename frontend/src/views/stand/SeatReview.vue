@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import '@/styles/stand.css'
+import { useAuthStore } from '@/stores/auth'
 import {
   describe,
   fetchStudentReviewHome,
@@ -16,8 +17,20 @@ import {
   type StudentReviewHome,
   type StudentReviewSheet,
 } from '@/services/stand/rehearsal'
+import {
+  ACTIVE_USER_KEY,
+  isCacheFallbackAllowed,
+  isTerminalAuthError,
+  purgeLegacyReviewV1Keys,
+  purgeProjectReviewCache,
+  readReviewCache,
+  writeReviewCache,
+} from '@/services/stand/reviewCache'
+
+const REVALIDATE_INTERVAL_MS = 60_000
 
 const route = useRoute()
+const authStore = useAuthStore()
 const home = ref<StudentReviewHome>()
 const sheet = ref<StudentReviewSheet>()
 const song = ref(0)
@@ -27,6 +40,7 @@ const overview = ref<StudentOverviewPayload>()
 const error = ref('')
 const offlineNotice = ref('')
 const loop = ref(false)
+const cacheExpiresAt = ref<number | null>(null)
 
 const slug = computed(() => String(route.params.slug || ''))
 const current = computed(() => sheet.value?.cues[index.value])
@@ -42,28 +56,16 @@ const activeEquipment = computed<SeatEquipmentSummary[]>(() => {
 })
 
 let timer: ReturnType<typeof setTimeout> | undefined
+let revalidateTimer: ReturnType<typeof setInterval> | undefined
+let expiryTimer: ReturnType<typeof setTimeout> | undefined
 let generation = 0
+let revalidation = 0
+let browserSessionChanged = false
 
-function cacheKey(suffix: string) {
-  return `stand:review:v1:${slug.value}:${suffix}`
-}
-
-function saveCache(suffix: string, value: unknown) {
-  try {
-    localStorage.setItem(cacheKey(suffix), JSON.stringify({ savedAt: Date.now(), value }))
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
-function loadCache<T>(suffix: string): { savedAt: number; value: T } | null {
-  try {
-    const raw = localStorage.getItem(cacheKey(suffix))
-    if (!raw) return null
-    return JSON.parse(raw) as { savedAt: number; value: T }
-  } catch {
-    return null
-  }
+function currentUserId(): number | null {
+  const id = authStore.user?.id
+  if (id == null || !authStore.isAuthenticated || browserSessionChanged) return null
+  return localStorage.getItem(ACTIVE_USER_KEY) === String(id) ? id : null
 }
 
 function stop() {
@@ -71,8 +73,51 @@ function stop() {
   clearTimeout(timer)
 }
 
+function clearReviewState(purgeSlugCache: boolean, targetUserId?: number | null, targetSlug?: string) {
+  generation++
+  stop()
+  home.value = undefined
+  sheet.value = undefined
+  overview.value = undefined
+  offlineNotice.value = ''
+  cacheExpiresAt.value = null
+  index.value = 0
+  if (purgeSlugCache) {
+    const uid = targetUserId ?? currentUserId()
+    const s = targetSlug ?? slug.value
+    if (uid !== null && s) {
+      purgeProjectReviewCache(uid, s)
+    }
+  }
+}
+
+function checkCacheExpiry(): boolean {
+  if (cacheExpiresAt.value !== null && Date.now() >= cacheExpiresAt.value) {
+    clearReviewState(true)
+    error.value = 'ข้อมูลที่บันทึกไว้หมดอายุแล้ว กรุณาเชื่อมต่ออินเทอร์เน็ตเพื่อโหลดใหม่'
+    return true
+  }
+  return false
+}
+
+function songScope(h: StudentReviewHome | undefined, id: number): string | undefined {
+  const meta = h?.songs.find((s) => s.id === id)
+  if (!h || !meta) return undefined
+  return JSON.stringify([meta.layout_id, h.seat_keys?.[meta.layout_id] ?? h.seats[meta.layout_id], meta.release_id])
+}
+
+function matchesSongScope(h: StudentReviewHome, id: number, next: StudentReviewSheet): boolean {
+  const meta = h.songs.find((s) => s.id === id)
+  return !!meta &&
+    (next.layout_id === undefined || next.layout_id === meta.layout_id) &&
+    (next.my_seat_key === undefined || next.my_seat_key === h.seat_keys?.[meta.layout_id]) &&
+    (next.release_id === undefined || next.release_id === meta.release_id)
+}
+
 async function open(id: number) {
   const gen = ++generation
+  const reqUserId = currentUserId()
+  const reqSlug = slug.value
   stop()
   error.value = ''
   offlineNotice.value = ''
@@ -81,60 +126,157 @@ async function open(id: number) {
   index.value = 0
   song.value = id
 
+  purgeLegacyReviewV1Keys()
+  if (reqUserId === null || !reqSlug) {
+    clearReviewState(false)
+    return
+  }
+  const isStale = () =>
+    gen !== generation || currentUserId() !== reqUserId || slug.value !== reqSlug
+
+  let freshHome: StudentReviewHome | undefined
   try {
-    const h = await fetchStudentReviewHome(slug.value)
-    if (gen !== generation) return
-    home.value = h
-    saveCache('home', h)
+    freshHome = await fetchStudentReviewHome(reqSlug)
+    if (isStale()) return
+    let next: StudentReviewSheet | undefined
     if (id) {
-      const next = await fetchStudentReviewSong(slug.value, id)
-      if (gen !== generation) return
-      sheet.value = next
-      saveCache(`song:${id}`, next)
+      next = await fetchStudentReviewSong(reqSlug, id)
+      if (isStale()) return
+      if (!matchesSongScope(freshHome, id, next)) {
+        clearReviewState(true)
+        return
+      }
     }
+    home.value = freshHome
+    sheet.value = next
+    const homeExpiry = writeReviewCache(reqUserId, reqSlug, 'home', freshHome)
+    cacheExpiresAt.value = next
+      ? Math.min(homeExpiry, writeReviewCache(reqUserId, reqSlug, `song:${id}`, next))
+      : homeExpiry
   } catch (e) {
-    if (gen !== generation) return
-    const cachedHome = loadCache<StudentReviewHome>('home')
-    const cachedSong = id ? loadCache<StudentReviewSheet>(`song:${id}`) : null
-    if (cachedHome && (!id || cachedSong)) {
-      home.value = cachedHome.value
-      if (cachedSong) sheet.value = cachedSong.value
-      offlineNotice.value = 'กำลังแสดงข้อมูลที่บันทึกไว้ในเครื่อง (ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้)'
-    } else {
+    if (isStale()) return
+    if (isTerminalAuthError(e)) {
+      clearReviewState(true, reqUserId, reqSlug)
+      error.value = (e as Error).message
+      return
+    }
+    if (isCacheFallbackAllowed(e)) {
+      const cachedHome = readReviewCache<StudentReviewHome>(reqUserId, reqSlug, 'home')
+      const cachedSong = id
+        ? readReviewCache<StudentReviewSheet>(reqUserId, reqSlug, `song:${id}`)
+        : null
+      if (cachedHome && (!id || (cachedSong &&
+        (!freshHome || songScope(freshHome, id) === songScope(cachedHome.value, id)) &&
+        matchesSongScope(cachedHome.value, id, cachedSong.value)))) {
+        home.value = freshHome ?? cachedHome.value
+        if (cachedSong) sheet.value = cachedSong.value
+        cacheExpiresAt.value = cachedSong
+          ? Math.min(cachedHome.expiresAt, cachedSong.expiresAt)
+          : cachedHome.expiresAt
+        offlineNotice.value = 'กำลังแสดงข้อมูลที่บันทึกไว้ในเครื่อง (ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้)'
+        return
+      }
+      clearReviewState(true, reqUserId, reqSlug)
+      error.value = (e as Error).message
+      return
+    }
+    error.value = (e as Error).message
+  }
+}
+
+async function revalidate() {
+  checkCacheExpiry()
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return
+  let gen = generation
+  const attempt = ++revalidation
+  const reqUserId = currentUserId()
+  const reqSlug = slug.value
+  const reqSong = song.value
+  if (reqUserId === null || !reqSlug) return
+
+  const isStale = () =>
+    gen !== generation || currentUserId() !== reqUserId || slug.value !== reqSlug
+
+  try {
+    const h = await fetchStudentReviewHome(reqSlug)
+    if (isStale() || attempt !== revalidation) return
+    const scope = songScope(h, reqSong)
+    if (reqSong && scope !== songScope(home.value, reqSong)) {
+      clearReviewState(true)
+      gen = generation
+    }
+
+    home.value = h
+    const homeExpiry = writeReviewCache(reqUserId, reqSlug, 'home', h)
+    if (!sheet.value) cacheExpiresAt.value = homeExpiry
+    if (!h.songs.find((s) => s.id === reqSong)?.overview_enabled) overview.value = undefined
+    if (scope) {
+      const next = await fetchStudentReviewSong(reqSlug, reqSong)
+      if (isStale() || attempt !== revalidation) return
+      if (!matchesSongScope(h, reqSong, next)) {
+        clearReviewState(true)
+        return
+      }
+      sheet.value = next
+      index.value = Math.min(index.value, Math.max(0, next.cues.length - 1))
+      cacheExpiresAt.value = Math.min(homeExpiry, writeReviewCache(reqUserId, reqSlug, `song:${reqSong}`, next))
+    }
+    offlineNotice.value = ''
+    error.value = ''
+  } catch (e) {
+    if (isStale()) return
+    if (isTerminalAuthError(e)) {
+      clearReviewState(true, reqUserId, reqSlug)
       error.value = (e as Error).message
     }
   }
 }
 
 async function toggleOverview() {
+  if (checkCacheExpiry()) return
   if (overview.value) {
     overview.value = undefined
     return
   }
   const gen = generation
+  const reqUserId = currentUserId()
+  const reqSlug = slug.value
+  if (reqUserId === null || !reqSlug) return
+
+  const isStale = () =>
+    gen !== generation || currentUserId() !== reqUserId || slug.value !== reqSlug
+
   try {
-    const result = await fetchStudentReviewOverview(slug.value, song.value)
-    if (gen === generation) overview.value = result
+    const result = await fetchStudentReviewOverview(reqSlug, song.value)
+    if (isStale() || !activeSongMeta.value?.overview_enabled) return
+    overview.value = result
   } catch (e) {
+    if (isStale()) return
+    if (isTerminalAuthError(e)) {
+      clearReviewState(true, reqUserId, reqSlug)
+    }
     error.value = (e as Error).message
   }
 }
 
 function go(i: number) {
+  if (checkCacheExpiry()) return
   stop()
   index.value = i
 }
 
 function play() {
+  if (checkCacheExpiry()) return
   if (!sheet.value || !current.value) return
   playing.value = true
   timer = setTimeout(
     () => {
-      const cues = sheet.value!.cues
+      if (checkCacheExpiry() || !sheet.value || !current.value) return
+      const cues = sheet.value.cues
       let next = index.value + 1
-      if (loop.value && (next >= cues.length || cues[next]!.line !== current.value!.line)) {
+      if (loop.value && (next >= cues.length || cues[next]!.line !== current.value.line)) {
         next = index.value
-        while (next > 0 && cues[next - 1]!.line === current.value!.line) next--
+        while (next > 0 && cues[next - 1]!.line === current.value.line) next--
       }
       if (next >= cues.length) {
         stop()
@@ -161,18 +303,66 @@ function kindBadgeClass(kind: string): string {
   return 'sr-kind--count'
 }
 
+function onVisibilityChange() {
+  if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+    void revalidate()
+  }
+}
+
+function onOnline() {
+  void revalidate()
+}
+
+function onStorage(event: StorageEvent) {
+  if (event.key !== null && event.key !== ACTIVE_USER_KEY) return
+  if (localStorage.getItem(ACTIVE_USER_KEY) === String(authStore.user?.id)) return
+  browserSessionChanged = true
+  clearReviewState(false)
+}
+
 watch(
-  slug,
-  () => {
-    home.value = undefined
-    void open(0)
+  [slug, () => authStore.user?.id, () => authStore.isAuthenticated],
+  ([nextSlug, nextUserId], previous) => {
+    if (nextUserId !== previous?.[1]) browserSessionChanged = false
+    clearReviewState(false)
+    if (currentUserId() !== null && nextSlug) {
+      void open(0)
+    }
   },
   { immediate: true },
 )
 
+watch(cacheExpiresAt, (expiresAt) => {
+  clearTimeout(expiryTimer)
+  if (expiresAt !== null) {
+    expiryTimer = setTimeout(checkCacheExpiry, Math.max(0, expiresAt - Date.now()))
+  }
+})
+
+onMounted(() => {
+  purgeLegacyReviewV1Keys()
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisibilityChange)
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', onOnline)
+    window.addEventListener('storage', onStorage)
+  }
+  revalidateTimer = setInterval(() => void revalidate(), REVALIDATE_INTERVAL_MS)
+})
+
 onBeforeUnmount(() => {
   generation++
   stop()
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', onVisibilityChange)
+  }
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('online', onOnline)
+    window.removeEventListener('storage', onStorage)
+  }
+  clearInterval(revalidateTimer)
+  clearTimeout(expiryTimer)
 })
 
 const print = () => window.print()
