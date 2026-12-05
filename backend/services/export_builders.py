@@ -4,7 +4,7 @@
 ทั้งหมดเป็น **pure functions**: รับแถวข้อมูลธรรมดา (dict) และคืน `bytes`
 ⇒ service/worker ทำหน้าที่แค่ query + เขียนไฟล์ · เทสต์ได้โดยไม่ต้องมี DB/Redis
 
-PDF ใช้ Pillow วาดเป็นภาพ A4 (150 DPI) แล้วรวมเป็น PDF แทน reportlab เพราะ:
+PDF ใช้ Pillow วาดเป็นภาพ A4 (150 DPI) แล้วบันทึกภาพแบบ lossless ลง PDF:
 - ข้อความไทยต้องผ่าน text shaping (Raqm) — reportlab ไม่ทำ GPOS ให้สระ/วรรณยุกต์ซ้อนถูกตำแหน่ง
 - Pillow binary wheel มี Raqm ฝังมาแล้ว (`PIL.features.check("raqm")`)
 """
@@ -15,11 +15,15 @@ import io
 import json
 import re
 import zipfile
+import zlib
 from datetime import date
+from functools import lru_cache
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+import segno
+from PIL import Image, ImageDraw, ImageFont, PdfParser
 
+from core.exceptions import ValidationError
 from core.grid import StandGeometry, extract_plate, normalize_blocked, seat_labels
 
 # ── palette / colors ────────────────────────────────────────────────
@@ -27,15 +31,19 @@ from core.grid import StandGeometry, extract_plate, normalize_blocked, seat_labe
 WHITE = (255, 255, 255)
 INK = (31, 35, 40)
 MUTED = (95, 99, 104)
-LINE = (231, 231, 234)
-CANVAS = (247, 247, 248)
+LINE = (211, 219, 229)
 EMPTY_CELL = (226, 232, 240)
+ACCENT = (25, 55, 84)
 
 # A4 ที่ 150 DPI — Pillow PDF plugin ใช้ `resolution` แปลง px → pt
 PAGE_W, PAGE_H = 1240, 1754
 DPI = 150
-MARGIN = 44
-GAP = 22
+MARGIN = 60
+BODY_TOP = 242
+CUE_HEADING = 66
+GAP = 26
+MIN_CELL = 34
+QR_SIZE = 160
 
 
 def _as_list(value) -> list:
@@ -83,17 +91,6 @@ def _plate(grid: list, g: StandGeometry, r: int, c: int):
     return extract_plate(grid, g, r, c)
 
 
-def _distinct(plate) -> list[int]:
-    if not plate:
-        return []
-    seen: list[int] = []
-    for row in plate:
-        for cell in row:
-            if cell is not None and int(cell) not in seen:
-                seen.append(int(cell))
-    return seen
-
-
 # ── seat records ────────────────────────────────────────────────────
 
 def seat_records(event: dict, stands: list[dict], palettes: list[dict],
@@ -102,14 +99,15 @@ def seat_records(event: dict, stands: list[dict], palettes: list[dict],
 
     `stand.blocked_seats` (ช่องบันได/ทางเดิน) ถูกข้าม — ไม่มีนักเรียนนั่งตรงนั้น
     """
-    colors = _color_map(palettes)
     roster_index = {
         (int(r["stand_id"]), int(r["row_index"]), int(r["col_index"])): r
         for r in rosters
     }
-    stunts_by_stand: dict[int, list[dict]] = {}
+    stunts_by_stand: dict[int, list[tuple[dict, list]]] = {}
     for stunt in stunts:
-        stunts_by_stand.setdefault(int(stunt["stand_id"]), []).append(stunt)
+        stunts_by_stand.setdefault(int(stunt["stand_id"]), []).append(
+            (stunt, _as_list(stunt.get("grid_data"))),
+        )
 
     records: list[dict] = []
     for stand in stands:
@@ -126,8 +124,7 @@ def seat_records(event: dict, stands: list[dict], palettes: list[dict],
                 )
                 student = roster_index.get((int(stand["id"]), r, c))
                 cues = []
-                for stunt in stunts_by_stand.get(int(stand["id"]), []):
-                    grid = _as_list(stunt.get("grid_data"))
+                for stunt, grid in stunts_by_stand.get(int(stand["id"]), []):
                     cues.append({
                         "stunt_id": stunt["id"],
                         "code": stunt["code"],
@@ -175,15 +172,6 @@ def _plate_codes(plate, colors: dict[int, dict]) -> str:
                 color = colors.get(int(cell))
                 out.append(color["code"] if color else str(cell))
     return " ".join(out)
-
-
-def _distinct_codes(plate, colors: dict[int, dict]) -> str:
-    codes = []
-    for cid in _distinct(plate):
-        color = colors.get(cid)
-        if color:
-            codes.append(f"{color['code']} {color['name_th']}")
-    return " · ".join(codes)
 
 
 def build_csv(records: list[dict], palettes: list[dict]) -> bytes:
@@ -239,9 +227,11 @@ def _font(size: int):
 def _fit_text(draw: ImageDraw.ImageDraw, text: str, font, max_width: float) -> str:
     """ตัดข้อความ (ใส่ …) ให้พอดีความกว้าง — ข้อความไทยตัดกลาง clustered mark ได้บ้าง แต่พอดีกว่า overflow."""
     text = text or ""
-    if max_width <= 0 or draw.textlength(text, font=font) <= max_width:
+    if draw.textlength(text, font=font) <= max_width:
         return text
     ellipsis = "…"
+    if draw.textlength(ellipsis, font=font) > max_width:
+        return ""
     lo, hi = 0, len(text)
     while lo < hi:
         mid = (lo + hi + 1) // 2
@@ -254,180 +244,266 @@ def _fit_text(draw: ImageDraw.ImageDraw, text: str, font, max_width: float) -> s
 
 # ── PDF ─────────────────────────────────────────────────────────────
 
-def _draw_mini_grid(draw, plate, colors, x: int, y: int, cell: int, label: str | None = None):
-    if not plate:
-        return 0, 0
-    rows, cols = len(plate), len(plate[0]) if plate else 0
-    if label:
-        draw.text((x, y), label, font=_font(11), fill=MUTED)
-        y += 14
-    cell_font = _font(max(7, min(11, cell - 3)))
-    for r in range(rows):
-        for c in range(cols):
-            value = plate[r][c]
+@lru_cache(maxsize=128)
+def _grid_layout(count: int, rows: int, cols: int) -> tuple[int, int, int]:
+    """เลือกจำนวนคอลัมน์ที่ทำให้ช่องสีใหญ่ที่สุดบน A4."""
+    width = PAGE_W - 2 * MARGIN
+    height = PAGE_H - MARGIN - BODY_TOP
+    best = (0, 0, 0)
+    for columns in range(1, min(count, (width + GAP) // (cols * MIN_CELL + GAP)) + 1):
+        lines = (count + columns - 1) // columns
+        slot_w = (width - GAP * (columns - 1)) // columns
+        slot_h = (height - GAP * (lines - 1)) // lines
+        cell = min(slot_w // cols, (slot_h - CUE_HEADING) // rows)
+        if cell > best[2]:
+            best = columns, slot_w, cell
+    if best[2] < MIN_CELL:
+        raise ValidationError("ตารางสีจะเล็กเกินไปบน A4 แผ่นเดียว — กรุณาลดจำนวนฉากหลักของแสตนแล้วส่งออกใหม่")
+    return best
+
+
+def _single_line(value: str) -> str:
+    return " ".join(value.splitlines())
+
+
+def _best_font(text: str, size: int, min_size: int, width: int):
+    while size > min_size and _font(size).getlength(text) > width:
+        size -= 1
+    return _font(size)
+
+
+@lru_cache(maxsize=8192)
+def _color_label(code: str, cell: int) -> tuple[tuple[str, ...], int]:
+    """ใช้ตัวใหญ่เป็นหลัก และขึ้นบรรทัดเพิ่มเมื่อรหัสสียาว."""
+    available = cell - max(4, cell // 10)
+    for size in range(max(12, cell * 47 // 100), 9, -1):
+        font = _font(size)
+        if font.getlength(code) <= available:
+            return (code,), size
+        if size > cell // 4:
+            continue
+        for count in (2, 3):
+            length = (len(code) + count - 1) // count
+            parts = tuple(code[i:i + length] for i in range(0, len(code), length))
+            if size * 5 * len(parts) // 4 <= cell * 64 // 100 and all(
+                font.getlength(part) <= available for part in parts
+            ):
+                return parts, size
+    raise ValidationError(f"รหัสสี {code} ยาวเกินพื้นที่ในโพย A4 — กรุณาลดจำนวนฉากหลักหรือใช้รหัสสีที่สั้นลง")
+
+
+@lru_cache(maxsize=512)
+def _label_ink(fill: tuple[int, int, int]) -> tuple[int, int, int]:
+    def linear(channel: int) -> float:
+        value = channel / 255
+        return value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+
+    r, g, b = map(linear, fill)
+    luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    return (0, 0, 0) if luminance >= 0.179 else WHITE
+
+
+def _draw_plate(draw: ImageDraw.ImageDraw, plate: list, colors: dict[int, dict],
+                side: str, x: int, y: int, cell: int) -> None:
+    gutter = max(2, cell // 32)
+    side_font = _font(max(10, cell * 27 // 100))
+    for r, row in enumerate(plate):
+        for c, value in enumerate(row):
             color = colors.get(int(value)) if value is not None else None
-            fill = _rgb(color["hex"]) if color else EMPTY_CELL
+            fill = _rgb(color["hex"], EMPTY_CELL) if color else EMPTY_CELL
             x0, y0 = x + c * cell, y + r * cell
-            draw.rectangle([x0, y0, x0 + cell - 1, y0 + cell - 1], fill=fill, outline=WHITE)
-            if color and cell >= 13:
-                text_color = _rgb(color.get("text_color"), INK)
-                code = str(color["code"])[:2]
-                draw.text((x0 + cell / 2, y0 + cell / 2), code,
-                          font=cell_font, fill=text_color, anchor="mm")
-    return cols * cell, rows * cell + (14 if label else 0)
+            draw.rounded_rectangle(
+                (x0, y0, x0 + cell - gutter, y0 + cell - gutter),
+                radius=min(8, cell // 12), fill=fill, outline=LINE if fill == WHITE else None,
+                width=max(1, cell // 90),
+            )
+            cx = x0 + (cell - gutter) / 2
+            cy = y0 + (cell - gutter) / 2
+            if value is None:
+                draw.text((cx, cy), "—", font=side_font, fill=MUTED, anchor="mm")
+                continue
+
+            ink = _label_ink(fill)
+            code = _single_line(str(color["code"])).lstrip("#").strip() if color else ""
+            code = code or str(value)
+            lines, size = _color_label(code, cell)
+            draw.text((cx, y0 + cell * 0.24), side, font=side_font, fill=ink, anchor="mm")
+            step = size * 1.15
+            for index, line in enumerate(lines):
+                label_y = y0 + cell * 0.64 + (index - (len(lines) - 1) / 2) * step
+                draw.text((cx, label_y), line, font=_font(size), fill=ink, anchor="mm")
 
 
-def _draw_cue(draw, cue: dict, colors: dict[int, dict], x: int, y: int, w: int, h: int) -> None:
-    # รหัสฉาก + ชื่อ
-    draw.text((x, y), f"{cue['code']}", font=_font(15), fill=INK)
-    code_w = draw.textlength(f"{cue['code']} ", font=_font(15))
-    title = _fit_text(draw, cue["title"], _font(14), w - code_w)
-    draw.text((x + code_w, y + 1), title, font=_font(14), fill=MUTED)
+def _draw_cue(draw: ImageDraw.ImageDraw, cue: dict, colors: dict[int, dict],
+              x: int, y: int, slot_w: int, cell: int, rows: int, cols: int) -> None:
+    side = cue["side"]
+    code, title = _single_line(cue["code"]), _single_line(cue["title"])
+    width = max(cols * cell, min(288, slot_w))
+    gx = x + (slot_w - cols * cell) // 2
+    hx = x + (slot_w - width) // 2
 
-    gy = y + 24
-    cell = max(8, min(13, int((h - 30) / 5)))
-    used_w = 0
+    badge = f"หน้า {side}"
+    badge_font = _best_font(badge, 30, 13, max(25, width * 2 // 5))
+    badge_w = int(badge_font.getlength(badge)) + 16
+    code_width = max(1, width - badge_w - 10)
+    code_font = _best_font(code, 36, 10, code_width)
+    draw.text((hx, y + 17), _fit_text(draw, code, code_font, code_width),
+              font=code_font, fill=ACCENT, anchor="lm")
+    badge_x = hx + width - badge_w
+    draw.rounded_rectangle((badge_x, y, hx + width, y + 36), radius=8, outline=LINE, width=2)
+    draw.text((badge_x + badge_w / 2, y + 17), badge, font=badge_font, fill=ACCENT, anchor="mm")
+    title_font = _font(20)
+    draw.text((hx, y + 43), _fit_text(draw, title, title_font, width),
+              font=title_font, fill=MUTED, anchor="lt")
+
     if cue["plate"]:
-        gw, _ = _draw_mini_grid(draw, cue["plate"], colors, x, gy, cell, cue["side"])
-        used_w = gw
-
-    # รายชื่อสีที่ต้องใช้ (ไม่เกิน 4 สี)
-    codes = _distinct_codes(cue["plate"], colors) or "—"
-    more = _distinct(cue["plate"])
-    if len(more) > 4:
-        shown = " · ".join(
-            f"{colors[c]['code']} {colors[c]['name_th']}" for c in more[:4] if c in colors
-        )
-        codes = f"{shown} +{len(more) - 4}"
-    draw.text((x + used_w + 16, gy + 6),
-              _fit_text(draw, codes, _font(11), max(20, w - used_w - 16)),
-              font=_font(11), fill=MUTED)
+        _draw_plate(draw, cue["plate"], colors, side, gx, y + CUE_HEADING, cell)
+    else:
+        draw.text((x + slot_w / 2, y + CUE_HEADING + rows * cell / 2),
+                  "ยังไม่มีตารางสี", font=_font(25), fill=MUTED, anchor="mm")
 
 
-def _draw_card(draw, box, rec: dict, colors: dict[int, dict]) -> None:
-    x0, y0, x1, y1 = box
-    draw.rounded_rectangle(box, radius=20, fill=WHITE, outline=LINE, width=2)
+def _viewer_qr(viewer_url: str) -> Image.Image:
+    qr = segno.make_qr(viewer_url, error="m")
+    size, _ = qr.symbol_size(border=4)
+    pixels = bytes(0 if module else 255 for row in qr.matrix_iter(border=4) for module in row)
+    scale = max(1, QR_SIZE // size)
+    with Image.frombytes("L", (size, size), pixels) as source:
+        return source.resize((size * scale, size * scale), Image.Resampling.NEAREST)
 
-    # หัวการ์ด
-    draw.text((x0 + 24, y0 + 18), rec["seat_label"], font=_font(40), fill=INK)
-    seat_w = draw.textlength(rec["seat_label"], font=_font(40))
-    draw.text((x0 + 30 + seat_w, y0 + 32), f"แถว {rec['row_label']}",
-              font=_font(15), fill=MUTED)
 
-    student = rec["student_name"] or "—"
-    if rec["student_code"]:
-        student = f"{student} · {rec['student_code']}"
-    draw.text((x0 + 24, y0 + 70), _fit_text(draw, student, _font(14), x1 - x0 - 48),
-              font=_font(14), fill=INK)
-
-    draw.line([x0 + 24, y0 + 98, x1 - 24, y0 + 98], fill=LINE, width=2)
-
-    cues = rec["cues"]
-    if not cues:
-        draw.text((x0 + 24, y0 + 120), "ยังไม่มีฉากที่เผยแพร่", font=_font(14), fill=MUTED)
+def _draw_student_name(draw: ImageDraw.ImageDraw, student: str, width: int) -> None:
+    if _font(34).getlength(student) <= width:
+        font = _best_font(student, 55, 34, width)
+        draw.text((MARGIN, 130), student, font=font, fill=INK, anchor="lm")
         return
 
-    inner_x, inner_y = x0 + 24, y0 + 112
-    inner_w, inner_h = (x1 - x0) - 48, (y1 - y0) - 136
-    columns = 2 if len(cues) > 3 else 1
-    per_col = (len(cues) + columns - 1) // columns
-    col_w = (inner_w - (columns - 1) * 20) / columns
-    item_h = min(112, inner_h / max(per_col, 1))
+    middle = len(student) // 2
+    spaces = [i for i in range(len(student) // 3, len(student) * 2 // 3) if student[i].isspace()]
+    split = min(spaces, key=lambda i: abs(i - middle), default=middle)
+    lines = (student[:split].rstrip(), student[split:].lstrip())
+    larger = max(lines, key=_font(36).getlength)
+    font = _best_font(larger, 36, 9, width)
+    for y, line in zip((111, 151), lines):
+        draw.text((MARGIN, y), _fit_text(draw, line, font, width), font=font, fill=INK, anchor="lm")
 
-    for idx, cue in enumerate(cues):
-        col = idx // per_col
-        row = idx % per_col
-        _draw_cue(draw, cue, colors, int(inner_x + col * (col_w + 20)),
-                  int(inner_y + row * item_h), int(col_w), int(item_h - 6))
+
+def _draw_header(draw: ImageDraw.ImageDraw, event: dict, rec: dict | None, with_qr: bool) -> None:
+    width = PAGE_W - 2 * MARGIN - (QR_SIZE + 28 if with_qr else 0)
+    title = _single_line(event["name"])
+    label = _font(28)
+    draw.text((MARGIN, 65), _fit_text(draw, title, label, width),
+              font=label, fill=ACCENT, anchor="lt")
+
+    if rec:
+        student = _single_line(rec["student_name"] or "ยังไม่ระบุชื่อ").strip() or "ยังไม่ระบุชื่อ"
+        _draw_student_name(draw, student, width)
+        seat = f"แถว {rec['row_label']}  ·  ที่นั่ง {rec['seat_label']}"
+        stand = _single_line(rec["stand_name"])
+        seat_font = _best_font(seat, 29, 20, width)
+        stand_width = width - int(seat_font.getlength(seat)) - 20
+        draw.text((MARGIN, 186), seat, font=seat_font, fill=ACCENT, anchor="lm")
+        if stand_width >= 60:
+            draw.text((MARGIN + width - stand_width, 186),
+                      _fit_text(draw, stand, label, stand_width), font=label, fill=MUTED, anchor="lm")
+
+    draw.line((MARGIN, 215, PAGE_W - MARGIN, 215), fill=LINE, width=2)
+
+
+def _draw_seat_page(draw: ImageDraw.ImageDraw, rec: dict | None, colors: dict[int, dict]) -> None:
+    if rec is None or not rec["cues"]:
+        message = "ยังไม่มีฉากหลักที่เผยแพร่" if rec else "ยังไม่มีที่นั่งสำหรับส่งออก"
+        draw.text((PAGE_W / 2, (BODY_TOP + PAGE_H - MARGIN) / 2), message,
+                  font=_font(33), fill=MUTED, anchor="mm")
+        return
+
+    cues = rec["cues"]
+    rows, cols = rec["sub_rows"], rec["sub_cols"]
+    columns, slot_w, cell = _grid_layout(len(cues), rows, cols)
+    lines = (len(cues) + columns - 1) // columns
+    item_h = CUE_HEADING + rows * cell
+    body_h = lines * item_h + (lines - 1) * GAP
+    top = BODY_TOP + (PAGE_H - MARGIN - BODY_TOP - body_h) // 2
+
+    for index, cue in enumerate(cues):
+        line, col = divmod(index, columns)
+        count = min(columns, len(cues) - line * columns)
+        line_width = count * slot_w + (count - 1) * GAP
+        x = (PAGE_W - line_width) // 2 + col * (slot_w + GAP)
+        _draw_cue(draw, cue, colors, x, top + line * (item_h + GAP), slot_w, cell, rows, cols)
 
 
 def _watermark_tile(text: str) -> Image.Image:
     """ตัวอักษรลายน้ำเอียง ~28° เป็น RGBA tile — paste ซ้ำเต็มหน้า PDF."""
     font = _font(18)
-    probe = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
-    tw = int(probe.textlength(text, font=font))
-    tile = Image.new("RGBA", (max(1, tw + 90), 90), (0, 0, 0, 0))
-    ImageDraw.Draw(tile).text(((tile.width - tw) / 2, 32), text, font=font, fill=(31, 35, 40, 42))
-    return tile.rotate(28, expand=True)
+    tw = int(font.getlength(text))
+    with Image.new("RGBA", (max(1, tw + 90), 90)) as tile:
+        ImageDraw.Draw(tile).text(((tile.width - tw) / 2, 32), text,
+                                  font=font, fill=(31, 35, 40, 24))
+        return tile.rotate(28, expand=True)
 
 
 def _apply_watermark(page: Image.Image, tile: Image.Image) -> None:
     step_x, step_y = tile.width + 24, tile.height + 36
-    y = -step_y // 2
-    while y < page.height:
-        x = -step_x // 2
-        while x < page.width:
-            page.paste(tile, (int(x), int(y)), tile)
-            x += step_x
-        y += step_y
+    for y in range(-step_y // 2, page.height, step_y):
+        for x in range(-step_x // 2, page.width, step_x):
+            page.paste(tile, (x, y), tile)
+
+
+def _write_pdf_page(pdf: PdfParser.PdfParser, index: int, page: Image.Image) -> None:
+    # Flate เก็บขอบตัวอักษรและ QR คมชัด และบีบอัดพื้นที่สีเรียบของโพยได้ดี
+    image_ref = pdf.write_obj(
+        None, Type=PdfParser.PdfName("XObject"), Subtype=PdfParser.PdfName("Image"),
+        Width=page.width, Height=page.height, BitsPerComponent=8,
+        ColorSpace=PdfParser.PdfName("DeviceRGB"), Filter=PdfParser.PdfName("FlateDecode"),
+        stream=zlib.compress(page.tobytes()),
+    )
+    width, height = page.width * 72 / DPI, page.height * 72 / DPI
+    content = pdf.write_obj(None, stream=b"q %f 0 0 %f 0 0 cm /Seat Do Q\n" % (width, height))
+    pdf.write_page(
+        index, MediaBox=[0, 0, width, height], Contents=content,
+        Resources=PdfParser.PdfDict(XObject=PdfParser.PdfDict(Seat=image_ref)),
+    )
 
 
 def build_pdf(event: dict, records: list[dict], palettes: list[dict],
-              watermark: str | None = None) -> bytes:
+              watermark: str | None = None, *, viewer_url: str | None = None) -> bytes:
     colors = _color_map(palettes)
-    cards_per_page = 4
-    pages: list[Image.Image] = []
-
-    # แบ่งที่นั่งตาม stand เพื่อขึ้นหัวการ์ดถูกแสตน
     groups: dict[int, list[dict]] = {}
     for rec in records:
         groups.setdefault(rec["stand_id"], []).append(rec)
-    ordered = [rec for group in groups.values() for rec in group]
-
-    if not ordered:
-        ordered = []  # ยังไม่มีที่นั่ง — สร้างหน้าปกเปล่า
-
-    card_w = (PAGE_W - MARGIN * 2 - GAP) / 2
-    card_h = (PAGE_H - MARGIN * 2 - GAP) / 2
-
-    total_pages = max(1, (len(ordered) + cards_per_page - 1) // cards_per_page)
-    for page_no in range(total_pages):
-        page = Image.new("RGB", (PAGE_W, PAGE_H), CANVAS)
-        draw = ImageDraw.Draw(page)
-        title = f"โพยรายที่นั่ง · {event['name']}"
-        draw.text((MARGIN, 16), _fit_text(draw, title, _font(18), PAGE_W - MARGIN * 2 - 120),
-                  font=_font(18), fill=INK)
-        draw.text((PAGE_W - MARGIN - 90, 18), f"หน้า {page_no + 1}/{total_pages}",
-                  font=_font(12), fill=MUTED)
-
-        chunk = ordered[page_no * cards_per_page:(page_no + 1) * cards_per_page]
-        if not chunk:
-            draw.text((PAGE_W / 2, PAGE_H / 2), "ยังไม่มีที่นั่ง/รายชื่อให้ export",
-                      font=_font(22), fill=MUTED, anchor="mm")
-        for i, rec in enumerate(chunk):
-            col, row = i % 2, i // 2
-            x0 = MARGIN + col * (card_w + GAP)
-            y0 = MARGIN + row * (card_h + GAP)
-            _draw_card(draw, (x0, y0, x0 + card_w, y0 + card_h), rec, colors)
-
-        # legend สีล่างหน้า (เฉพาะสีที่ใช้จริงในหน้านี้)
-        used: list[int] = []
-        for rec in chunk:
-            for cue in rec["cues"]:
-                for cid in _distinct(cue["plate"]):
-                    if cid not in used:
-                        used.append(cid)
-        if used:
-            lx, ly = MARGIN, PAGE_H - MARGIN + 6
-            for cid in used[:14]:
-                color = colors.get(cid)
-                if not color:
-                    continue
-                draw.rectangle([lx, ly + 4, lx + 14, ly + 18], fill=_rgb(color["hex"]), outline=LINE)
-                label = f"{color['code']} {color['name_th']}"
-                draw.text((lx + 20, ly), _fit_text(draw, label, _font(11), 150), font=_font(11), fill=MUTED)
-                lx += 20 + min(150, draw.textlength(label, font=_font(11))) + 26
-
-        if watermark:
-            _apply_watermark(page, _watermark_tile(watermark))
-        pages.append(page)
+    ordered = [rec for group in groups.values() for rec in group] or [None]
+    qr = _viewer_qr(viewer_url) if viewer_url else None
+    tile = _watermark_tile(_single_line(watermark)) if watermark else None
 
     out = io.BytesIO()
-    pages[0].save(
-        out, format="PDF", save_all=True, append_images=pages[1:],
-        resolution=DPI, quality=88,
-    )
-    return out.getvalue()
+    pdf = PdfParser.PdfParser(f=out, mode="w+b")
+    try:
+        pdf.start_writing()
+        pdf.write_header()
+        pdf.pages = [pdf.next_object_id(0) for _ in ordered]
+        pdf.write_catalog()
+        for index, rec in enumerate(ordered):
+            with Image.new("RGB", (PAGE_W, PAGE_H), WHITE) as page:
+                draw = ImageDraw.Draw(page)
+                _draw_header(draw, event, rec, qr is not None)
+                _draw_seat_page(draw, rec, colors)
+                if tile is not None:
+                    _apply_watermark(page, tile)
+                if qr is not None:
+                    qr_x = PAGE_W - MARGIN - QR_SIZE // 2
+                    page.paste(qr, (qr_x - qr.width // 2, 32))
+                    draw.text((qr_x, 196), "สแกนดูโพยสดของตัวเอง",
+                              font=_font(17), fill=MUTED, anchor="mm")
+                _write_pdf_page(pdf, index, page)
+        pdf.write_xref_and_trailer()
+        return out.getvalue()
+    finally:
+        pdf.close()
+        if qr is not None:
+            qr.close()
+        if tile is not None:
+            tile.close()
 
 
 # ── ZIP ─────────────────────────────────────────────────────────────

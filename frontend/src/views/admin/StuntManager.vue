@@ -467,10 +467,15 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
             <option value="B">ด้าน B</option>
           </select>
         </div>
-        <label class="flex items-center gap-2 self-end pb-2 text-sm">
-          <input v-model="draft.is_main" type="checkbox" class="h-4 w-4" />
-          โค้ดหลัก (ปริ้นท์ลงแผ่น)
-        </label>
+        <div class="self-end">
+          <label class="flex items-center gap-2 text-sm">
+            <input v-model="draft.is_main" type="checkbox" class="h-4 w-4" aria-describedby="main-stunt-print-hint" />
+            โค้ดหลัก (ปริ้นท์ลงแผ่น)
+          </label>
+          <p id="main-stunt-print-hint" class="mt-1 text-caption text-ink-3">
+            แนะนำไม่เกิน 6 ฉากหลักต่อแสตน เพื่อให้ตาราง 5×5 ในโพย A4 อ่านง่าย
+          </p>
+        </div>
         <div v-if="draft.id !== null">
           <label class="block text-caption font-semibold text-ink-2 mb-1">สถานะ</label>
           <select v-model="draft.status" class="field">

@@ -5,13 +5,8 @@ import {
   type GesturePointerInput,
 } from '@/lib/gestures'
 
-function touch(
-  id: number,
-  x: number,
-  y: number,
-  extra: Partial<GesturePointerInput> = {},
-): GesturePointerInput {
-  return { id, pointerType: 'touch', clientX: x, clientY: y, button: 0, width: 10, height: 10, ...extra }
+function touch(id: number, x: number, y: number): GesturePointerInput {
+  return { id, pointerType: 'touch', clientX: x, clientY: y, button: 0 }
 }
 
 function pen(id: number, x: number, y: number): GesturePointerInput {
@@ -156,7 +151,7 @@ describe('single-finger pan + inertia', () => {
 })
 
 describe('stylus-only + palm rejection', () => {
-  it('stylus-only: นิ้วเดียว pan, สองนิ้ว pinch', () => {
+  it('stylus-only: นิ้วเดียว pan', () => {
     const r = new GestureRecognizer()
     r.pointerDown(touch(1, 0, 0), { now: 0, stylusOnly: true })
     expect(r.currentState).toBe('pending-pan')
@@ -171,15 +166,9 @@ describe('stylus-only + palm rejection', () => {
     expect(r.currentState).toBe('drawing')
   })
 
-  it('ฝ่ามือ (สัมผัสใหญ่) ถูกเพิกเฉย', () => {
+  it.each([pen, mouse])('%s กำลังวาด → นิ้วใหม่ถูกเพิกเฉย (palm rejection)', (input) => {
     const r = new GestureRecognizer()
-    expect(r.pointerDown(touch(1, 0, 0, { width: 60 }), { now: 0 })).toEqual([])
-    expect(r.currentState).toBe('idle')
-  })
-
-  it('ปากกากำลังวาด → นิ้วใหม่ถูกเพิกเฉย (palm rejection)', () => {
-    const r = new GestureRecognizer()
-    r.pointerDown(pen(1, 10, 10), { now: 0 })
+    r.pointerDown(input(1, 10, 10), { now: 0 })
     expect(r.pointerDown(touch(2, 50, 50), { now: 5 })).toEqual([])
     expect(r.hasPointer(2)).toBe(false)
     expect(r.currentState).toBe('drawing')

@@ -528,8 +528,6 @@ function pointerInput(event: PointerEvent): GesturePointerInput {
     clientX: event.clientX,
     clientY: event.clientY,
     button: event.button,
-    width: event.width,
-    height: event.height,
   }
 }
 
@@ -661,12 +659,15 @@ function processActions(actions: GestureAction[]): void {
         )
         cameraMoved = true
         break
-      case 'pinch':
+      case 'pinch': {
+        const rect = canvas.value?.getBoundingClientRect()
+        if (!rect) break
+        const { prev, next } = action
         applyCameraState(
           pinchCamera(
             camera.value,
-            action.prev,
-            action.next,
+            { ...prev, anchorX: prev.anchorX - rect.left, anchorY: prev.anchorY - rect.top },
+            { ...next, anchorX: next.anchorX - rect.left, anchorY: next.anchorY - rect.top },
             viewport.value,
             props.width,
             props.height,
@@ -674,6 +675,7 @@ function processActions(actions: GestureAction[]): void {
         )
         cameraMoved = true
         break
+      }
       case 'inertia-start':
         startInertia(action.vx, action.vy)
         break
