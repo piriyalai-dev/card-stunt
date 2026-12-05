@@ -27,8 +27,8 @@ describe.each([false, true])('Studio Canvas pinch (stylusOnly=%s)', (stylusOnly)
     vi.stubGlobal('cancelAnimationFrame', vi.fn())
 
     const onCellDown = vi.fn<(cell: CanvasCellEvent) => void>()
-    const onCellMove = vi.fn()
-    const onCellUp = vi.fn()
+    const onCellMove = vi.fn<(cell: CanvasCellEvent) => void>()
+    const onCellUp = vi.fn<() => void>()
     const app = createApp(StudioCanvas, {
       grid: createGrid(40, 40),
       revision: 0,
@@ -56,7 +56,7 @@ describe.each([false, true])('Studio Canvas pinch (stylusOnly=%s)', (stylusOnly)
 
     try {
       const canvas = host.querySelector<HTMLCanvasElement>('canvas.touch-none')!
-      Object.assign(canvas, { setPointerCapture: vi.fn(), hasPointerCapture: () => false })
+      Object.assign(canvas, { setPointerCapture: vi.fn<(pointerId: number) => void>(), hasPointerCapture: () => false })
       const centerX = bounds.left + 180
       const centerY = bounds.top + 210
 
