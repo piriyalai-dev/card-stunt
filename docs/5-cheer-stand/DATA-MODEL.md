@@ -3,6 +3,10 @@
 > **ไฟล์นี้เป็นเจ้าของนิยามตาราง/enum/constraint ทั้งหมด** ฉบับอื่นอ้างอิง ไม่นิยามซ้ำ
 > DB: Postgres เดิม · schema `stand` · driver: asyncpg (ไม่มี ORM) · migration runner เดิม (`backend/core/migrations.py`)
 > convention: snake_case, timestamp `TIMESTAMPTZ`, soft delete ด้วย `deleted_at`, id `BIGSERIAL`
+>
+> **สถานะ Migration:** `023`–`026` (`✅ Implemented`) · `030_stand_rehearsal` (`✅ Implemented`) · `031_stand_studio_timeline` (`📋 Accepted: Phase 1`)
+> **กฎ Migration Runner (`core/migrations.py`):** รันทุกไฟล์ใน `conn.transaction()` เดียวร่วมกับ `pg_advisory_xact_lock` → **ห้ามใช้ `CREATE INDEX CONCURRENTLY`** ในไฟล์ migration เด็ดขาด
+> **สคีมา `timeline_meta`:** นิยามฉบับเดียวอยู่ที่ [TIMELINE-SPEC.md](TIMELINE-SPEC.md) (ADR-016)
 
 ---
 
@@ -115,6 +119,11 @@ Index: `uniq_projects_slug (slug)`, `idx_projects_active (deleted_at) WHERE dele
 | seat_aspect_ratio | DOUBLE PRECISION NOT NULL DEFAULT 1.0 CHECK (0.4–2.5) | |
 | blocked_seats | JSONB NOT NULL DEFAULT '[]' | array `[{row:int,col:int}]` 0-based |
 | order_index | INT NOT NULL DEFAULT 0 | |
+| equipment | JSONB NOT NULL DEFAULT '{"items":{},"seats":{}}' | `✅ 030` คลังอุปกรณ์ของผังและการถือประจำที่นั่ง (`Equipment`) |
+| equipment_version | INT NOT NULL DEFAULT 1 | `✅ 030` OCC ป้องกันแก้ equipment ชนกัน (`409 ERR-STAND-VERSION-CONFLICT`) |
+| saved_patterns | JSONB NOT NULL DEFAULT '[]' | `📋 031` คลังแพทเทิร์นใช้ซ้ำใน Studio ของผัง (`<= 64` แพทเทิร์น, Copy-on-Apply Snapshot ดู [TIMELINE-SPEC.md](TIMELINE-SPEC.md) §3) |
+| patterns_version | INT NOT NULL DEFAULT 1 | `📋 031` OCC ป้องกันแก้ `saved_patterns` ชนกัน |
+| zones_version | INT NOT NULL DEFAULT 1 | `📋 031` bump ทุกครั้งที่สร้าง/แก้/ลบ `stand.zones` ของผัง (ใช้ใน `has_unpublished_changes` และ Studio local draft recovery) |
 | created_at / updated_at / deleted_at | | |
 
 Constraints: `CHECK (rows * cols <= 10000)`, `UNIQUE (project_id, name) WHERE deleted_at IS NULL`,
@@ -133,6 +142,7 @@ Constraints: `CHECK (rows * cols <= 10000)`, `UNIQUE (project_id, name) WHERE de
 | created_at / updated_at | | |
 
 Constraints: `UNIQUE (layout_id, name)`; validation ฝั่ง service: cells อยู่ใน bounds, ไม่ซ้ำภายในโซน (โซนต่างกันทับกันได้)
+> ⚠️ `stand.zones` **ไม่มีคอลัมน์ `deleted_at`** (ลบจริงด้วย `DELETE`): ทุก mutation ของ `stand.zones` (`create`/`update`/`delete`) ใช้ project → layout lock ตาม API-SPEC §2.3 (`📋 Phase 1`, ADR-018) เพื่อ serialize กับ `rehearsal_service.py`, bump `layouts.zones_version += 1`, และตรวจการใช้งานทั้งในตารางเดิม (`✅ Implemented`) และ **`stand.songs.timeline_meta`** (`📋 Phase 1`, ดู [TIMELINE-SPEC.md](TIMELINE-SPEC.md) §7.1) เพื่อป้องกัน dangling reference
 
 ---
 
@@ -183,35 +193,55 @@ Constraints: `UNIQUE (project_id, name) WHERE deleted_at IS NULL`
 | project_id | BIGINT NOT NULL REFERENCES stand.projects(id) ON DELETE CASCADE | |
 | layout_id | BIGINT NULL | composite FK ด้านล่าง; NULL เฉพาะ choreography |
 | song_group_id | UUID NULL | เพลงเดียวกันข้ามผัง |
-| order_index | INT NOT NULL DEFAULT 0 | ลำดับในใบเพลง |
-| code | TEXT NOT NULL | เช่น `1`, `14–15` — unique per project |
-| show_code | TEXT NULL | รหัสบนป้าย (legacy: ลำดับแสดงยึดตัวนี้) |
+| order_index | INT NOT NULL DEFAULT 0 | **ลำดับการแสดงจริงในใบเพลง (canonical saved order)** เรียงร่วมกับ `id` และอัปเดตเมื่อ drag-reorder |
+| code | TEXT NOT NULL | **immutable internal key** (`uuid4().hex` หรือ `green-{layout_id}-{sid}`) — ห้ามใช้เก็บรหัสที่ผู้ใช้พิมพ์เองเพราะ `uq_songs_project_code` ไม่มี `WHERE deleted_at IS NULL` |
+| show_code | TEXT NULL | **ป้ายรหัสหน้าใบเพลงที่ผู้ใช้แก้ได้** (ซ้ำได้, ใช้เป็น import seed สำหรับ `order_index` — หาก `NULL` UI แสดง `order_index + 1`) |
 | kind | TEXT NOT NULL DEFAULT 'grid_timeline' | enum §9.2 |
 | title | TEXT NOT NULL | |
 | subtitle | TEXT NULL | |
 | status | TEXT NOT NULL DEFAULT 'draft' | enum §9.3 |
-| bpm | INT NOT NULL DEFAULT 180 CHECK (bpm BETWEEN 40 AND 240) | |
+| bpm | INT NOT NULL DEFAULT 180 CHECK (bpm BETWEEN 40 AND 240) | จำนวนพัลส์ (บีตบนไทม์ไลน์) ต่อนาทีเสมอ |
 | default_beats | INT NOT NULL DEFAULT 16 CHECK (default_beats BETWEEN 1 AND 128) | |
-| time_signature | TEXT NOT NULL DEFAULT '4/4' | |
+| count_in_beats | INT NOT NULL DEFAULT 0 CHECK (count_in_beats BETWEEN 0 AND 64) | `📋 031` จังหวะเคาะนำช่วง pre-roll `[-count_in_beats, 0)` (ไม่เลื่อน `start_beat`) |
+| time_signature | TEXT NOT NULL DEFAULT '4/4' | รองรับหลัก `4/4`, `3/4`, `2/4`, `6/8` (pattern `^[1-9][0-9]?/(2\|4\|8\|16)$`) |
 | slot_mode | TEXT NOT NULL DEFAULT 'single' | enum §9.6 |
-| audio_path | TEXT NULL | ไฟล์เสียงใน media dir ของ stand |
-| video_path | TEXT NULL | คลิปสาธิตท่า (optional) |
+| audio_path | TEXT NULL | `⏸️ Deferred` (ADR-016: Studio v1 ยังไม่ใช้ไฟล์เสียงอัปโหลด) |
+| video_path | TEXT NULL | `⏸️ Deferred` (optional) |
 | theme_a / theme_b | TEXT NULL | สีไล่ระดับของ UI (legacy) |
-| notes | TEXT NULL | |
-| version | INT NOT NULL DEFAULT 1 | bump ทุก mutation ของ song/frames/tracks |
+| notes | TEXT NULL | คู่มือวิธีใช้เพลง / หมายเหตุ |
+| release | JSONB NULL | `✅ 030` (อัปเกรดโครงสร้าง `📋 Phase 1`) Snapshot ที่เผยแพร่ล่าสุดฉบับเดียว (ดูโครงสร้างด้านล่าง) |
+| overview_enabled | BOOLEAN NOT NULL DEFAULT FALSE | `✅ 030` เปิดให้นักเรียนดูภาพรวมผังของเพลงนี้ |
+| timeline_meta | JSONB NOT NULL DEFAULT '{}'::jsonb | `📋 031` Canonical `TimelineSourceDoc v1` — ดูสเปกเต็มที่ [TIMELINE-SPEC.md](TIMELINE-SPEC.md) |
+| version | INT NOT NULL DEFAULT 1 | bump ทุก mutation ของ song/frames/timeline_meta (OCC) |
 | created_by / updated_by | INT NULL REFERENCES public.users(id) ON DELETE SET NULL | |
 | created_at / updated_at / deleted_at | | |
 
 Constraints:
-- `UNIQUE (project_id, code)`
-- `CHECK (kind = 'choreography' OR layout_id IS NOT NULL)`
+- `UNIQUE (project_id, code)` (`uq_songs_project_code` — **ไม่มี `WHERE deleted_at IS NULL`** จึงต้องคง `code` เป็น immutable internal key เสมอ และใช้ `show_code` สำหรับรหัสที่ผู้ใช้แก้ไข/นำกลับมาใช้ซ้ำได้หลัง soft-delete)
+- `CHECK (kind = 'choreography' OR layout_id IS NOT NULL)` (`songs_layout_required`)
 - `FOREIGN KEY (layout_id, project_id) REFERENCES stand.layouts(id, project_id)` (composite; NULL allowed)
 - `idx_songs_project_order (project_id, order_index)`
 
-**กฎ timing (บังคับตอน publish):** `SUM(COALESCE(frame.beats, song.default_beats)) % 4 = 0`
-(ผิดได้ใน draft/staff — publish ต้องผ่าน หรือใช้ `force` พร้อม audit เฉพาะ head)
+**โครงสร้าง `stand.songs.release` (Immutable Release Snapshot — `📋 Phase 1`, ADR-017, ADR-018):**
+- เก็บ Snapshot ล่าสุดฉบับเดียวต่อเพลง (backward-compatible กับ `030` โดยคง top-level `rows, cols, row_direction, col_direction` สำหรับ `SeatReview` overview adapter ไว้คู่กับ `layout_meta`):
+  `{release_id, published_version, equipment_version, zones_version, layout_updated_at, published_at, published_by, rows, cols, row_direction, col_direction, layout_meta, show_code, count_in_beats, timing_mode, equipment, sheet, frames}`
+- **Release identity invariant (ADR-019):** 031 DDL is additive. After old writers drain, the activation repair in [ARCHITECTURE.md §10](ARCHITECTURE.md#10-deploy--writer-compatibility-rollout-gate-adr-019) fills missing/null/invalid IDs with UUIDv4 and verifies valid IDs are unique. Keep valid IDs and all existing snapshot content intact. Before activation the legacy reader tolerates a missing ID; live does not run against such a row.
+- หลัง activation ทุกครั้งที่ `publish_song` สำเร็จสร้าง UUIDv4 ใหม่ใน transaction เดียว. Snapshot sheet/frames เป็นคู่ลำดับเดียวกัน, `sheet.cues[i]` ใช้ `beats` ตาม 030 shape. `timing_mode` คือ `integer_beat_v1` สำหรับ NLE หรือ `legacy` สำหรับ legacy. เพดาน release `4 MiB` ใช้เฉพาะ v1 ตาม TIMELINE-SPEC §7.2.
+- `layout_meta` เก็บ `{rows, cols, row_direction, col_direction, row_label_style, col_label_style, row_label_prefix, col_label_prefix, blocked_seats}` ณ เวลาเผยแพร่
+- อ่านข้อมูลเพลงจาก snapshot เดียว. `layout_meta` ของ snapshot v1/031 ใช้กับ geometry และป้ายที่นั่ง; student equipment ใช้ snapshot สำหรับ seat เดียว. Student home ใช้ assignment/gear ปัจจุบันเป็นข้อมูลของผัง. Student song/overview และ staff published reader คืน `release_id` ตาม API-SPEC.
+- **Dirty detection:** ถ้าไม่มี release ให้ `has_unpublished_changes=false`. ถ้ามี release ให้ true เมื่อ `published_version`, `equipment_version`, `zones_version` หรือ `layout_updated_at` ตัวใดขาด หรือไม่เท่าค่าปัจจุบัน. การ repair ID ไม่เติม revisions ย้อนหลัง. Legacy release ที่ไม่มี revisions จึงขึ้นเตือนให้ตรวจและเผยแพร่ใหม่ แต่ยังใช้คิวเดิมได้.
+- **Soft Delete & Restore Policy (ADR-018):** `DELETE /layouts/{layout}/songs/{song}` (ต้องตรวจ OCC `version` + bump `version`) ตั้ง `deleted_at = now()`, ล้าง `release = NULL, status = 'draft', overview_enabled = FALSE`, และปิด `live_state` หากกำลังรันเพลงนี้อยู่ใน transaction เดียวกัน; `POST .../restore` กู้คืนเฉพาะ **draft** หลัง revalidate กับ `layout`/`zones`/`equipment` ปัจจุบัน (ต้องกด `publish` ใหม่ก่อนเปิดให้นักเรียน)
+- **Single-Release Live Lock:** ใช้ลำดับ lock ใน API-SPEC §2.3. `publish_song` คืน `409 ERR-STAND-LIVE-SONG-ACTIVE` หากเพลงกำลังรัน live และยังไม่ stale. Update release/status แบบ atomic.
 
-### 6.2 `stand.patterns` (คลังแพทเทิร์น)
+**Read fallback for releases written by 030.** Preserve `sheet`, `frames`, the top-level snapshot dimensions/directions and the seat-scoped view of saved `equipment`. If an old release lacks an equipment snapshot, retain the existing current-layout, seat-scoped fallback. Use the 030 label function with the student's current assignment and current label styles/prefixes if the snapshot lacks them. Staff published readers can combine the frozen geometry/directions with current label styles/prefixes, clearly treated as a legacy fallback. Missing blocked-seat metadata is unknown (nullable), rather than inferred from the live layout. Missing `count_in_beats` defaults to 0, `show_code` to null, and `timing_mode` to `legacy`. Practice uses the shipped legacy duration calculation; a report requiring integer durations uses `compute_frame_timings`. Missing publish audit and revision fields remain unknown. The ID repair changes none of these values.
+
+**Draft revisions and reads (ADR-019).** Version tuple for reviewed v1 publish is `{version, equipment_version, zones_version, layout_updated_at}` from one draft GET. Use the exact returned timestamp value for comparison. Under the common write lock, recheck all four before compiling and replacing the release. For example, changing zone membership while `version=8` stays unchanged still invalidates the reviewed preview and returns `409`. Draft GET/seat-preview and draft print compile v1 from current source/dependencies in one consistent read. Persisted `stand.frames` is the projection of the last successful source write, not a current-input cache. Never use it as authored input or as fresh preview after a dependency change. Save/meta rewrite it atomically with source; published reads use the immutable release only. Legacy mode continues using its stored sheet/frames and the shipped publish version check.
+
+**กฎ timing ตอน publish:** v1 บล็อกเมื่อ output ว่างหรือ `CompiledTimeline.has_errors` เป็น true. `BAR_ALIGNMENT_WARNING` ไม่บล็อก (TIMELINE-SPEC §5.5). Legacy `Sheet` ใช้ 030 validation ของคิว/อุปกรณ์ต่อไป.
+
+### 6.2 `stand.patterns` (คลังแพทเทิร์น — `✅ 024 Schema` · `⏸️ Inactive ใน Studio v1`)
+
+> หมายเหตุ (ADR-016): ตารางนี้คงอยู่ใน schema `stand` ตาม Migration `024` โดยไม่ drop · สำหรับ Stand Studio Redesign v1 ใช้ `stand.layouts.saved_patterns` (+ `patterns_version`) แทนเพื่อให้ทำงานร่วมกับ `TimelineSourceDoc v1` ได้ตรงๆ
 
 | column | type | notes |
 |---|---|---|
@@ -261,6 +291,10 @@ Constraints:
 | pattern_id | BIGINT NULL REFERENCES stand.patterns(id) ON DELETE RESTRICT | |
 | grid_data / grid_l / grid_r | JSONB NULL | ใช้เมื่อ pattern_id IS NULL |
 | grid_hash | TEXT NULL | sha256 ของผัง resolved (ใช้ gallery dedupe/เปลี่ยนสี) |
+| instructions | JSONB NOT NULL DEFAULT '{}' | `✅ 030` คำสั่งท่าต่อที่นั่ง (`dict[seat_key, list[Move]]`) — เมื่อเพลงใช้ `TimelineSourceDoc v1` ค่านี้เป็น **Derived Compiled Output** |
+| targets | JSONB NOT NULL DEFAULT '{}' | `✅ 030` สีภาพเป้าหมายต่อที่นั่ง (`dict[seat_key, hex_or_label]`) |
+| movement_confirmed | BOOLEAN NOT NULL DEFAULT TRUE | `✅ 030` ยืนยันการเปลี่ยนท่าของคิวนี้แล้วหรือไม่ |
+| signal_type | TEXT NOT NULL DEFAULT 'count' | `✅ 030` ประเภทสัญญาณคิว (map กับ `SignalKind`) |
 | notes | TEXT NULL | |
 | created_at / updated_at / deleted_at | | |
 
@@ -270,13 +304,17 @@ Constraints:
 - `idx_frames_song_order (song_id, order_index)`
 - `idx_frames_pattern (pattern_id) WHERE pattern_id IS NOT NULL`
 
+> **หมายเหตุ (ADR-016):** เมื่อ `stand.songs.timeline_meta` มี `schema_version == 1`, `stand.frames` เป็น **One-Way Derived Output** จาก Compiler เท่านั้น ห้ามคอมไพล์ย้อนกลับ; ช่วงคิวที่ยาวเกิน `128` บีตจะถูก Auto-chunk ออกเป็นเฟรมต่อเนื่องไม่เกิน `128` บีต (ก้อนต่อเนื่องตั้ง `instructions = {}`) เพื่อให้ผ่าน `CHECK (beats BETWEEN 1 AND 128)` เสมอ (ดู [TIMELINE-SPEC.md](TIMELINE-SPEC.md) §4–§6)
+
 **Validation (service):**
 - grid length = layout.rows×layout.cols; ค่าอยู่ใน props ของ project หรือ NULL
 - `slot_mode='dual'` → ใช้ grid_l/grid_r (ห้าม grid_data) ; single → grid_data
 - เฟรมทำท่าไม่มีสี = grid ทุกตัว NULL (ถูกต้อง ไม่ใช่ error)
 - `lyric_line` ต้องมีใน `lyric_lines` ของ song (ถ้ามีค่า)
 
-### 6.4 `stand.action_tracks`
+### 6.4 `stand.action_tracks` (`✅ 024 Schema` · `⏸️ Inactive ใน Studio v1`)
+
+> หมายเหตุ (ADR-016): คงตาราง `action_tracks`, `action_clips`, `lyric_clips` จาก Migration `024` ไว้โดยไม่ drop · ใน Studio Redesign v1 แทร็กท่าเสริมและบล็อกคำร้องเก็บใน `stand.songs.timeline_meta` (`OverlayTrack`, `LyricTimelineBlock`) แทน ดู [TIMELINE-SPEC.md](TIMELINE-SPEC.md) §3
 
 | column | type | notes |
 |---|---|---|
@@ -403,11 +441,17 @@ Constraints/Indexes (ADR-004):
 | project_id | BIGINT NOT NULL REFERENCES stand.projects(id) ON DELETE CASCADE | |
 | layout_id | BIGINT NOT NULL REFERENCES stand.layouts(id) ON DELETE CASCADE | |
 | song_id | BIGINT NULL REFERENCES stand.songs(id) ON DELETE SET NULL | |
-| frame_index | INT NOT NULL DEFAULT 0 | index ใน song (0-based) |
+| release_id | TEXT NULL | `📋 031` UUIDv4 ของ `stand.songs.release` ที่กำลังรันอยู่ (ใช้ตรวจ mismatch ฝั่งน้อง) |
+| frame_index | INT NOT NULL DEFAULT 0 | index คิวใน `release` (0-based, discrete sync เท่านั้น — ไม่ซิงก์นาฬิกาบีต) |
 | is_active | BOOLEAN NOT NULL DEFAULT FALSE | |
-| updated_by | INT NULL REFERENCES public.users(id) ON DELETE SET NULL | |
+| mode | TEXT NOT NULL DEFAULT 'manual' | `📋 031` `CHECK (mode IN ('manual','hold','auto'))` (enum §9.14) |
+| seq | BIGINT NOT NULL DEFAULT 0 | `📋 031` monotonic sequence เพิ่มเฉพาะการเปลี่ยนสถานะ (`PUT /live` start/cue/mode/takeover/stop หรือลบเพลง; **heartbeat ไม่เพิ่ม `seq`**) |
+| heartbeat_at | TIMESTAMPTZ NULL | `📋 031` เวลารายงานชีพจรล่าสุดของผู้กำกับ (`30s` interval; stale เมื่อเกิน `120s`; ตรวจ `expected_release_id` กันปลุก release เก่า) |
+| updated_by | INT NULL REFERENCES public.users(id) ON DELETE SET NULL | ผู้กำกับที่ถือสิทธิ์คุมอยู่ปัจจุบัน |
 | updated_at | TIMESTAMPTZ NOT NULL DEFAULT now() | |
 | **PK** | (project_id, layout_id) | |
+
+> **Serialization & Scope:** Live writes, heartbeat, publish และ delete ใช้ lock order project → layout → live/song ตาม API-SPEC §2.3. Live จำกัดเฉพาะเพลงที่ผูกกับ layout และมี published release ID; project-wide choreography ที่ layout เป็น null ยัง defer.
 
 ---
 
@@ -510,6 +554,13 @@ Constraints/Indexes (ADR-004):
 
 > `viewer_access_start/end` ถ้าตั้ง ต้องอยู่ในช่วงเวลาเสมอ (ทุกโหมดที่นักเรียนเข้าได้)
 
+### 9.14 Rehearsal & Studio enums (`✅ 030` / `📋 031`)
+- **`hand`** (`✅ 030`, `rehearsal_schemas.py`): `"ซ้าย"` · `"ขวา"` · `"สองมือ"` (หมายถึงมือของตัวนักเรียนเองเสมอ)
+- **`item_kind`** (`✅ 030`, `rehearsal_schemas.py`): `"หน้าเดียว"` · `"สองหน้า"` · `"เปิดปิด"`
+- **`signal_kind`** (`✅ 030`, `rehearsal_schemas.py`): `"คำร้อง"` · `"นับ"` · `"กลอง"` · `"กลองเปลี่ยนเพลง"`
+- **`live_mode`** (`📋 031`, `stand.live_state.mode`): `manual` · `hold` · `auto`
+- **`LIFECYCLE_ALLOWED`** (`✅ Implemented`, `core/stand/constants.py`): `preparation → rehearsal`, `rehearsal → lockdown`, `lockdown → showcase | rehearsal`, `showcase → rehearsal` (เฉพาะ `head` / system admin) — **ไม่อนุญาต `rehearsal → preparation`**
+
 ---
 
 ## 10. Derived queries / กติกาที่คำนวณ
@@ -517,8 +568,8 @@ Constraints/Indexes (ADR-004):
 | ข้อมูล | สูตร/กติกา |
 |---|---|
 | `effective_beats` ของเฟรม | `COALESCE(frame.beats, song.default_beats)` |
-| `frame_ms` | `ROUND(effective_beats * 60000 / song.bpm)` |
-| `start_ms` ของเฟรม | prefix sum ของ `frame_ms` ตาม `order_index` |
+| `frame_ms` / `start_ms` (Legacy `timing.py`) | Legacy `024`/import report: `int(round(effective_beats * 60000 / bpm))` + prefix sum |
+| `start_ms` / `duration_ms` (`TimelineSourceDoc v1`, ADR-018) | Integer half-up boundary-difference: `beat_to_ms(b, bpm) = (b * 60_000 + bpm // 2) // bpm`, `duration_ms = end_ms - start_ms` (ดู [TIMELINE-SPEC.md](TIMELINE-SPEC.md) §1.2) |
 | ผัง resolved ของเฟรม | `pattern.grid_*` ถ้า `pattern_id` ไม่ null; ไม่งั้น `frame.grid_*` (NULL = ว่างทั้งหมด) |
 | `grid_hash` | sha256 ของ canonical JSON ของผัง resolved (+ slot_mode) |
 | จำนวนใช้ pattern `×N` | `COUNT(frames WHERE pattern_id=p.id AND deleted_at IS NULL)` |
@@ -574,8 +625,8 @@ Constraints/Indexes (ADR-004):
 3. pattern: geometry ตรงกับ layout ตอน attach; hash คำนวณจาก canonical JSON (เรียง key, no whitespace)
 4. seats: อยู่ใน bounds, ไม่ใช่ blocked seat, 1 active/ที่นั่ง, 1 active/คน; `roster_member.project_id` ต้องตรงกับ `layout.project_id`
 5. target individual: seats อยู่ใน bounds; zone ต้องเป็น layout ของ song; `action.project_id` ต้องตรงกับ `song.project_id`
-6. song publish: `SUM(effective_beats) % 4 == 0`; `bpm` 40–240; ชื่อ/รหัสไม่ซ้ำ
-7. live: `song_id` ต้องเป็นเพลงของ project (และ layout เดียวกัน หรือ choreography project-wide)
+6. song publish: มีอย่างน้อย 1 คิว, ไม่มี `CompiledIssue` ที่ `severity == "error"`, `bpm` 40–240; unique constraint คือ `(project_id, code)` เท่านั้น (`title` และ `show_code` ซ้ำได้/นำกลับมาใช้ใหม่ได้); ความไม่ลงตัวของห้องเป็น non-blocking `BAR_ALIGNMENT_WARNING`
+7. live (Studio v1, ADR-018): `song_id` ต้องเป็นเพลงของ `layout_id` เดียวกัน (`song.layout_id == layout.id`), ไม่ถูกลบ, มี `release` เผยแพร่แล้ว, และ `release->>'release_id' == expected_release_id` (project-wide `choreography` ที่ `layout_id IS NULL` ถูก defer ใน Live v1)
 8. import: legacy bundle ต้องครบ 10 แถวต่อเฟรม, row 10→1, col A–O, cell 1 ตัวอักษรใน palette
 9. roster: whitelist 9 คีย์; `fullname = title + first_name + ' ' + last_name`; `student_number` 1–99
 10. pattern attach: `rows/cols/slot_mode` ตรงกับ layout และ resolved grid ผ่าน validation
