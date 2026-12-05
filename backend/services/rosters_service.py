@@ -186,7 +186,7 @@ def _parse_file(content: bytes, filename: str) -> list:
             out.append(dict(zip(header, row)))
         return out
     if lower.endswith(".xls"):
-        # openpyxl อ่าน legacy BIFF/OLE .xls ไม่ได้ → กัน 500 ดิบ (บทเรียน prsc_portal skills.md)
+        # BIFF/OLE .xls ตอบ 400 ตามสัญญา roster ใน docs/2-staff-operations/README.md#roster-file-format
         raise ValidationError("ไฟล์ .xls (BIFF/OLE) ไม่รองรับ — เซฟเป็น .xlsx หรือ CSV แล้วลองใหม่")
     # CSV
     text = content.decode("utf-8-sig", errors="replace")

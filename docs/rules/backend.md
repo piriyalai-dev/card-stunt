@@ -22,7 +22,7 @@ routers ไม่เขียน SQL · services ไม่แตะ HTTP (รั
 
 - `get_current_user` (JWT `user_id` claim) → `{"user_id", ...}`
 - permission ตรวจใน service ด้วย `require_permission(conn, user_id, perm)` (จาก `core/rbac.py`)
-- 3 roles (admin/designer/staff) + ~10 perms อยู่ใน `config/roles.json` — แหล่งความจริงเดียว
+- Role อยู่ที่ `users.role` และ permissions ของ admin/designer/staff/student มาจาก `backend/config/roles.json`.
 
 ## Router / Error
 
