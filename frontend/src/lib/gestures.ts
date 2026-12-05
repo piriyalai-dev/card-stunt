@@ -27,9 +27,6 @@ export interface GesturePointerInput {
   clientY: number
   /** 0 = ปุ่มซ้าย, 1 = กลาง */
   button?: number
-  /** ขนาดสัมผัส (touch) — ใช้คัดกรองฝ่ามือ */
-  width?: number
-  height?: number
 }
 
 export interface GesturePointer {
@@ -70,7 +67,6 @@ export interface GestureConfig {
   strayWindowMs: number
   strayMaxMovePx: number
   strayMaxSamples: number
-  palmContactPx: number
   inertiaStartPxPerMs: number
   inertiaMaxPxPerMs: number
   inertiaRecentMs: number
@@ -94,7 +90,6 @@ export const GESTURE_DEFAULTS: GestureConfig = {
   strayWindowMs: 300,
   strayMaxMovePx: 6,
   strayMaxSamples: 2,
-  palmContactPx: 40,
   inertiaStartPxPerMs: 0.12,
   inertiaMaxPxPerMs: 4,
   inertiaRecentMs: 80,
@@ -208,12 +203,8 @@ export class GestureRecognizer {
       samples: 0,
     }
 
-    // palm / simultaneous pen / simultaneous mouse
-    if (kind === 'touch') {
-      if ((input.width ?? 0) > this.config.palmContactPx) return actions
-      if ((input.height ?? 0) > this.config.palmContactPx) return actions
-      if (this.hasKind('pen') || this.hasKind('mouse')) return actions
-    }
+    // Reject incidental touches while a pen or mouse is actively in use.
+    if (kind === 'touch' && (this.hasKind('pen') || this.hasKind('mouse'))) return actions
     // นิ้ว/เมาส์/ปากกาที่สองระหว่าง stroke — ไม่รับ (ยกเว้นนิ้วที่ทำให้เข้า camera)
     if (kind !== 'touch' && this.state !== 'idle') return actions
     if (kind !== 'touch' && this.touchCount() > 0) return actions
