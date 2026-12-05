@@ -140,19 +140,19 @@
 |---|---|---|---|---|
 | `/launcher` | App picker (Pixel / Stand) | Light | non-student — ครั้งแรก + เปิดจากเมนูได้ตลอด | `✅ Implemented` |
 | `/stand` | `ProjectHome` (งานของฉัน) | Light | ทุกคนที่ล็อกอิน | `✅ Implemented` |
-| `/stand/:projectId/stand` | `StandView` (แท็บ 1: ภาพรวมแสตน) | Light | membership | `✅ Implemented` (`📋 Phase 2` ปรับ 3 โหมด) |
-| `/stand/:projectId/songs` | `SongbookView` (แท็บ 2: ใบเพลง) | Light | membership | `✅ Implemented` (`📋 Phase 2` แยกเฉพาะลำดับ/BPM/เนื้อร้อง) |
+| `/stand/:projectId/stand` | `StandView` (แท็บ 1: ภาพรวมแสตน) | Light | membership | `✅ Implemented (Phase 2)` (4 การ์ด + 3 โหมดผัง) |
+| `/stand/:projectId/songs` | `SongbookView` (แท็บ 2: ใบเพลง) | Light | membership | `✅ Implemented (Phase 2)` (แยกเฉพาะลำดับ/BPM/เนื้อร้อง + `LegacyCueSheetDrawer`) |
 | `/stand/:projectId/gallery` | `GalleryView` (แท็บ 3: ตรวจคิว & ใบพิมพ์) | Light | membership | `✅ Implemented` (`📋 Phase 5` ครบ 3 มุมมองพิมพ์ A4) |
-| `/stand/:projectId/analytics` | `AnalyticsView` (แท็บ 4: คลังอุปกรณ์ & จัดของ) | Light | membership | `✅ Implemented` (`📋 Phase 2` + Buffer % & จัดของรายแถว) |
-| `/stand/:projectId/badges` | `BadgesView` (แท็บ 5: จัดคน & ป้ายชื่อ) | Light | membership | `✅ Implemented` (`📋 Phase 2` ขยายประวัติสลับ + QR) |
-| `/stand/:projectId/settings` | `SettingsView` (ตั้งค่าแสตน) | Light | STAND_ADMIN/DESIGN/staff | `✅ Implemented` (`📋 Phase 2` แก้ปุ่ม lifecycle) |
+| `/stand/:projectId/analytics` | `AnalyticsView` (แท็บ 4: คลังอุปกรณ์ & จัดของ) | Light | membership | `✅ Implemented (Phase 2)` (คลังอุปกรณ์ + Buffer % & จัดของรายแถว) |
+| `/stand/:projectId/badges` | `BadgesView` (แท็บ 5: จัดคน & ป้ายชื่อ) | Light | membership | `✅ Implemented (Phase 2)` (ประวัติสลับ + QR ปลอด PII) |
+| `/stand/:projectId/settings` | `SettingsView` (ตั้งค่าแสตน) | Light | STAND_ADMIN/DESIGN/staff | `✅ Implemented (Phase 2)` (ปุ่ม lifecycle ตรง `LIFECYCLE_ALLOWED`) |
 | `/stand/:projectId/studio/:songId` | `StandStudioView` (fullscreen NLE) | Dark (`.stand-studio-dark`) | STAND_REHEARSAL_EDIT / STAND_DESIGN | `📋 Accepted (Phase 3)` |
 | `/stand/:projectId/live` | `LiveConductorView` (fullscreen) | Dark (`.stand-studio-dark`) | STAND_LIVE | `📋 Accepted (Phase 5)` |
 | `/stand/e/:slug` | `SeatReview` (หน้าทบทวนน้อง) | Light | student | `✅ Implemented` (`📋 Phase 5` Live sync + TTL 12h) |
 | `/stand/:projectId/cinema` | `CinemaPlayer` (fullscreen) | Dark | membership | `⏸️ Deferred` |
 | `/stand/showcase/:slug` | `ShowcaseView` | Light | student (lifecycle showcase) | `⏸️ Deferred` |
 
-> **ชื่อ 5 แท็บใน `StandShell.vue`:** ปัจจุบัน (`✅ Implemented`) ใช้ `แสตนเชียร์ / ใบเพลง / ตรวจรายที่นั่ง / รายการจัดของ / จัดที่นั่ง` · ใน Phase 2 ปรับป้ายสื่อหน้าที่ให้ชัดเป็น **`ภาพรวมแสตน · ใบเพลง · ตรวจคิว & ใบพิมพ์ · คลังอุปกรณ์ & จัดของ · จัดคน & ป้ายชื่อ`** (คง path และ 5 แท็บเดิม)
+> **ชื่อ 5 แท็บใน `StandShell.vue` (`✅ Implemented Phase 2`):** **`ภาพรวมแสตน · ใบเพลง · ตรวจคิว & ใบพิมพ์ · คลังอุปกรณ์ & จัดของ · จัดคน & ป้ายชื่อ`** (คง path และ 5 แท็บเดิม)
 
 > **App picker:** ผู้ใช้ admin/designer/staff เห็นหน้าเลือก Pixel vs Stand ครั้งแรกหลังล็อกอิน
 > จำ choice ต่อบัญชีใน localStorage (ครั้งแรกครั้งเดียว) และสลับได้จากเมนูของทั้งสองฝั่ง
@@ -180,7 +180,7 @@
 
 ## 5. แท็บ 1: ภาพรวมแสตน (`StandView`)
 
-> **สถานะ:** `✅ Implemented` (ผังซ้อม + แจกอุปกรณ์พื้นฐาน) · **Redesign (`📋 Phase 2`):** แถบสรุปความพร้อมโชว์ 4 การ์ด + ผังแสตนขนาดใหญ่สลับได้ **3 โหมดในบริบทเดียว**:
+> **สถานะ:** `✅ Implemented (Phase 2)` — แถบสรุปความพร้อมโชว์ 4 การ์ด + ผังแสตนขนาดใหญ่สลับได้ **3 โหมดในบริบทเดียว**:
 > 1. `▶ เล่นพรีวิวโชว์` — พรีวิวลำดับเพลง/คิว/สีอุปกรณ์บนผังพร้อมป้าย 4 ด้านและ focus ที่นั่ง
 > 2. `🎒 ระบายแจกอุปกรณ์` — เลือกอุปกรณ์และมือ (`ซ้าย`/`ขวา`/`สองมือ`) แล้วลากระบายแจกให้แต่ละที่นั่ง (บันทึกพร้อม OCC `equipment_version`)
 > 3. `🗺️ ตั้งโซน & ที่นั่งปิดกั้น` — สร้าง/แก้โซนและสลับที่นั่งปิดกั้น (`blocked_seats`) บนผังเดียวกัน

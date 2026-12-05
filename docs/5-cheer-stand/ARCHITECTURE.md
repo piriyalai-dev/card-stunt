@@ -108,35 +108,35 @@ frontend/src/
     appChoice.ts                   # ✅ Implemented — ความจำ Pixel/Stand ต่อผู้ใช้
     geometry.ts  wakeLock.ts       # ✅ Implemented — shared pure utilities (ใช้ร่วมได้)
     stand/
-      timelineCompiler.ts          # 📋 Phase 2 — TypeScript Preview Compiler (parity กับ Python)
-      metronome.ts                 # 📋 Phase 2 — Web Audio Lookahead Clock + Tap Tempo
+      timelineCompiler.ts          # ✅ Implemented (Phase 2) — TypeScript Preview Compiler (18/18 parity กับ Python)
+      metronome.ts                 # ✅ Implemented (Phase 2) — Web Audio Lookahead Clock + Tap Tempo
   composables/stand/
-    useRehearsalWorkspace.ts       # ✅ Implemented · 📋 Phase 2 ขยาย
+    useRehearsalWorkspace.ts       # ✅ Implemented (Phase 2) — Role × Lifecycle permissions + project-scoped workspace
     useStudioEditor.ts             # 📋 Phase 3 — 3-layer Studio state, Undo/Redo, Autosave draft
   layouts/stand/
-    StandShell.vue                 # ✅ Implemented — shell 5 แท็บ (โทนสว่าง)
+    StandShell.vue                 # ✅ Implemented (Phase 2) — shell 5 แท็บใหม่ + live LifecycleBadge sync
   views/stand/
     ProjectHome.vue                # ✅ Implemented — รายการงานของฉัน
-    StandView.vue                  # ✅ Implemented · 📋 Phase 2 (4 การ์ดพร้อมโชว์ + 3 โหมดผัง)
-    SongbookView.vue               # ✅ Implemented · 📋 Phase 2 (ลำดับเพลง/BPM/เนื้อร้อง + ถังขยะ)
+    StandView.vue                  # ✅ Implemented (Phase 2) — 4 การ์ดพร้อมโชว์ + 3 โหมดผัง
+    SongbookView.vue               # ✅ Implemented (Phase 2) — ลำดับเพลง/BPM/6/8/เมโทรนอม/เนื้อร้อง + ถังขยะ
     GalleryView.vue                # ✅ Implemented · 📋 Phase 5 (ตรวจคิว & ใบพิมพ์ A4 3 มุมมอง)
-    AnalyticsView.vue              # ✅ Implemented · 📋 Phase 2 (คลังอุปกรณ์ + Buffer % + จัดของรายแถว)
-    BadgesView.vue                 # ✅ Implemented · 📋 Phase 2 (จัดคน/สลับพร้อมประวัติ/QR)
-    SettingsView.vue               # ✅ Implemented · 📋 Phase 2 (แก้ปุ่ม lifecycle ตาม LIFECYCLE_ALLOWED)
+    AnalyticsView.vue              # ✅ Implemented (Phase 2) — คลังอุปกรณ์ + Buffer % + จัดของรายแถว
+    BadgesView.vue                 # ✅ Implemented (Phase 2) — จัดคน/ประวัติการสลับ/QR ปลอด PII
+    SettingsView.vue               # ✅ Implemented (Phase 2) — ปุ่ม lifecycle ตาม LIFECYCLE_ALLOWED + Green collision
     SeatReview.vue                 # ✅ Implemented (Phase 1 Cache Security Patch) · 📋 Phase 5 (Live polling)
     StandStudioView.vue            # 📋 Phase 3 — Full-screen Premiere Pro NLE (.stand-studio-dark)
     LiveConductorView.vue          # 📋 Phase 5 — Full-screen Live Conductor (.stand-studio-dark)
   components/stand/
     StageButton.vue StagePanel.vue StageTabs.vue StageMenu.vue  # ✅ Implemented
     LifecycleBadge.vue StandProjectCard.vue LayoutBar.vue       # ✅ Implemented
-    RehearsalSeatGrid.vue          # ✅ Implemented · 📋 Phase 3 (+v-memo, +onionColors)
-    LegacyCueSheetDrawer.vue       # 📋 Phase 2 legacy editor fallback สำหรับเพลงที่ยังไม่แปลง (ROADMAP Phase 3)
+    RehearsalSeatGrid.vue          # ✅ Implemented (Phase 2: allowBlockedSelect/focusSeat) · 📋 Phase 3 (+v-memo, +onionColors)
+    LegacyCueSheetDrawer.vue       # ✅ Implemented (Phase 2) — legacy editor continuity bridge / fallback
     studio/
       StudioAssetBin.vue           # 📋 Phase 3 — แผงซ้าย (พับได้)
       StudioInspector.vue          # 📋 Phase 3 — แผงขวา (พับได้)
       StudioTimeline.vue           # 📋 Phase 3–4 — Multi-track Timeline + Quick Step Table
   services/stand/
-    api.ts projects.ts layouts.ts props.ts actions.ts rehearsal.ts reviewCache.ts  # ✅ Implemented (Phase 1) · 📋 Phase 2 ขยาย rehearsal.ts
+    api.ts projects.ts layouts.ts props.ts actions.ts rehearsal.ts reviewCache.ts  # ✅ Implemented (Phase 1–2)
   styles/
     stand.css                      # ✅ Implemented (.stand-root) · 📋 Phase 3 เพิ่ม .stand-studio-dark
   public fonts: frontend/public/fonts/stand/jetbrains-mono-*.woff2  # ✅ Implemented
@@ -241,7 +241,7 @@ SeatReview (polling GET /api/v1/stand/review/{slug}/live?layout_id={id} ทุ�
 - **ข้อยกเว้นที่บันทึกไว้ (CLAUDE.md กฎข้อ 7):** `frontend/src/components/stand/SeatMapEditor.vue` เป็นคอมโพเนนต์ของ **Pixel** (`views/admin/StandConfigurator.vue` เป็นผู้เรียกใช้ เพียงแต่ชื่อโฟลเดอร์ซ้ำ) — โค้ดของระบบแสตน **ห้าม** import ไฟล์นี้ (และ `eslint.config.ts` คง `ignores` ไว้เฉพาะไฟล์ตัวมันเองจนกว่าจะย้ายออกในรอบ cleanup ของ Pixel)
 - ห้ามใช้ Tailwind token ของ Pixel (`bg-brand`, `text-ink-*`, `bg-canvas`, ...) ในหน้า stand
 - ทุก style ของ stand อยู่ใต้ `.stand-root` (และ `.stand-studio-dark` ภายใน `.stand-root`)
-- `frontend/eslint.config.ts`: ปัจจุบันครอบ `views|components|layouts|services/stand/**` + `router/stand.ts` (`✅ Implemented`) · **`📋 Phase 2`** ขยายครอบ `src/lib/stand/**` และ `src/composables/stand/**` พร้อมกฎห้าม relative import ข้ามไป Pixel และห้าม Stand import `SeatMapEditor.vue` ทันทีเมื่อไฟล์ใหม่เข้าสู่ repo
+- `frontend/eslint.config.ts`: `✅ Implemented (Phase 2A)` — `stand/import-boundary` ใช้ inline rule `stand/no-pixel-imports` (normalize path เทียบ `frontend/src` ก่อนตรวจ) ครอบ `views|components|layouts|services|lib|composables/stand/**/*.{vue,ts,mts,tsx}` + `router/stand.{ts,mts,tsx}` (ยกเว้นเฉพาะตัวไฟล์ `SeatMapEditor.vue`), บล็อกทั้ง alias/relative (รวม `./../` และ traversal), re-export, TS `import type`, และ dynamic `import()` (ทั้ง string literal, constant template literal และ constant concatenation) ข้ามไป Pixel และห้าม Stand import `SeatMapEditor.vue` พร้อม negative/positive tests ใน `frontend/src/__tests__/standBoundaryLint.spec.ts`
 
 ### 7.3 API
 - path ทั้งหมดอยู่ใต้ `/api/v1/stand`; ไม่เพิ่ม path ของ stand ใน router เดิม

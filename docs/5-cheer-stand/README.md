@@ -1,6 +1,6 @@
 # ระบบแสตนเชียร์ (Cheer Stand & Stand Studio) — ชุดเอกสารสเปก
 
-> **สถานะ:** Phase 1 Implemented & Verified (ADR-019 · Migrations `023`–`031` + Authoritative Python Compiler + Rollout/Deploy Guards + Early Frontend Cache Security Patch · Phases 2–6 Planned) · **เจ้าของ:** ทีมพัฒนา Pixel Stand
+> **สถานะ:** Phase 1–2 Implemented & Verified (รวม [ผลแก้ไข Independent Code Review ของ Phase 2](implementation/phase-2-frontend-parity-management-ui.md#9-independent-code-review-resolution)) · Phases 3–6 Planned · **เจ้าของ:** ทีมพัฒนา Pixel Stand
 > **ขอบเขต:** ระบบแสตนเชียร์แบบมีหลังบ้าน อยู่ในระบบเดียวกับ Pixel Stand (API เดียวกัน)
 > แต่แยก **ตารางข้อมูล**, **service ฝั่ง backend** และ **หน้าเว็บ/หน้าตา** ของตัวเอง
 > **ที่มา:** แทนที่โหมด `events.project_mode = 'cheering_stand'` (migrations 014–021) ด้วยโมดูล `stand` ที่แยกขาด และต่อยอดสู่ **Stand Studio Redesign (Premiere Pro NLE + Hybrid Theme + Live Conductor)** ตาม ADR-015..019
@@ -21,8 +21,8 @@
 5. **Hybrid Theme + NLE Studio (ADR-015, ADR-016)** — หน้าจัดการ/พิมพ์/มือถือน้องใช้โทนสว่าง `.stand-root` สบายตา; หน้าเต็มจอ `StandStudioView` และ `LiveConductorView` ใช้ `.stand-studio-dark` ระดับสตูดิโอตัดต่อ
 
 ### สถานะปัจจุบัน (Implemented vs Accepted)
-- **`✅ Implemented` (บนสาขา `feat/stand-rehearsal` — Baseline `023`–`030` + Phase 1):** Schema `stand` (`023`–`026`, `030_stand_rehearsal.py`, `031_stand_studio_timeline.py`), Rollout/Deploy Guards (`rollout.py`, `stand_rollout_031.py`, `stand-deploy-guard.sh`), Authoritative Python Timeline Compiler + 18 Golden Fixtures (`timeline_compiler.py`, `stand_timeline_golden.json`), Shared Write Guard/Lock Order & Typed `030`-Compatible Rehearsal/Live/Row-Sheet/Patterns/Trash/Swap-History APIs, Hardened Student Review + Early Frontend Cache Security Patch (`reviewCache.ts`, `auth.ts`, `SeatReview.vue`: Hard TTL `12h` + Revocation), `green_import.py`, App Launcher (`/launcher`), 5 แท็บหลัก และ `SeatReview` (`/stand/e/:slug`)
-- **`📋 Accepted (Planned: Phase 2–6)`:** TypeScript Compiler Parity (`timelineCompiler.ts`, `metronome.ts`), ESLint Boundary Expansion, การแยกหน้าที่ 5 แท็บใหม่ + `LegacyCueSheetDrawer`, Full-screen Premiere Pro NLE `StandStudioView`, `LiveConductorView` + Live Polling UI (`SeatReview`), และใบพิมพ์ A4 3 มุมมอง (`ROADMAP.md`)
+- **`✅ Implemented` (Baseline `023`–`030` + Phase 1–2):** Schema `stand` (`023`–`026`, `030_stand_rehearsal.py`, `031_stand_studio_timeline.py`), Rollout/Deploy Guards (`rollout.py`, `stand_rollout_031.py`, `stand-deploy-guard.sh`), Dual-Runtime Python↔TypeScript Timeline Compiler + 18 Shared Golden Fixtures (`timeline_compiler.py`, `timelineCompiler.ts`, `stand_timeline_golden.json`), Web Audio Lookahead Metronome & Tap Tempo (`metronome.ts`), Normalized ESLint Stand/Pixel Boundary (`stand/no-pixel-imports`), Shared Write Guard/Lock Order & Typed `030`-Compatible Rehearsal/Live/Row-Sheet/Patterns/Trash/Swap-History APIs, Hardened Student Review + Early Frontend Cache Security Patch (`reviewCache.ts`, `auth.ts`, `SeatReview.vue`), `green_import.py`, App Launcher (`/launcher`), Clean 5-Tab Management UI (`StandShell`, `StandView`, `SongbookView`, `AnalyticsView`, `BadgesView`, `SettingsView`), Continuity Bridge (`LegacyCueSheetDrawer.vue`), และ `SeatReview` (`/stand/e/:slug`)
+- **`📋 Accepted (Planned: Phase 3–6)`:** Full-screen Premiere Pro NLE `StandStudioView` (`.stand-studio-dark`, Phase 3–4), `LiveConductorView` + Live Polling UI (`SeatReview`, Phase 5), ใบพิมพ์ A4 3 มุมมอง (`GalleryView`, Phase 5), และ Cross-Module Sign-Off Benchmark (Phase 6, `ROADMAP.md`)
 
 ## 2. ลำดับการอ่าน
 
