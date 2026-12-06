@@ -309,7 +309,7 @@ const menuItems = computed<StageMenuItem[]>(() => {
           </div>
         </div>
 
-        <RouterView v-else :key="route.fullPath" />
+        <RouterView v-else :key="route.path" />
       </main>
 
       <!-- mobile bottom nav -->

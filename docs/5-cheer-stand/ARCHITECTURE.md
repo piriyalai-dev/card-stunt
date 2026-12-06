@@ -100,7 +100,7 @@ backend/
 ```
 frontend/src/
   router/
-    stand.ts                       # ✅ Implemented · 📋 Phase 3 (+studio) · Phase 5 (+live)
+    stand.ts                       # ✅ Implemented (Phase 3E: +stand-studio) · 📋 Phase 5 (+live)
   views/
     AppEntry.vue                   # ✅ Implemented — ทางเข้า `/`
     launcher/AppLauncher.vue       # ✅ Implemented — app picker Pixel/Stand
@@ -110,35 +110,37 @@ frontend/src/
     stand/
       timelineCompiler.ts          # ✅ Implemented (Phase 2) — TypeScript Preview Compiler (18/18 parity กับ Python)
       metronome.ts                 # ✅ Implemented (Phase 2) — Web Audio Lookahead Clock + Tap Tempo
+      studioOps.ts                 # ✅ Implemented (Phase 3B) — Pure immutable NLE ops (Split/Duplicate/Merge/Trim/Lyric/Move/Target)
   composables/stand/
     useRehearsalWorkspace.ts       # ✅ Implemented (Phase 2) — Role × Lifecycle permissions + project-scoped workspace
-    useStudioEditor.ts             # 📋 Phase 3 — 3-layer Studio state, Undo/Redo, Autosave draft
+    useStudioEditor.ts             # ✅ Implemented (Phase 3C) — 3-layer Studio state, 60fps playback, 50-step Undo/Redo, Autosave & OCC
   layouts/stand/
-    StandShell.vue                 # ✅ Implemented (Phase 2) — shell 5 แท็บใหม่ + live LifecycleBadge sync
+    StandShell.vue                 # ✅ Implemented (Phase 2–3: shell 5 แท็บ + live LifecycleBadge sync + :key="route.path")
   views/stand/
     ProjectHome.vue                # ✅ Implemented — รายการงานของฉัน
     StandView.vue                  # ✅ Implemented (Phase 2) — 4 การ์ดพร้อมโชว์ + 3 โหมดผัง
-    SongbookView.vue               # ✅ Implemented (Phase 2) — ลำดับเพลง/BPM/6/8/เมโทรนอม/เนื้อร้อง + ถังขยะ
+    SongbookView.vue               # ✅ Implemented (Phase 2–3: ลำดับเพลง/BPM/6/8/เมโทรนอม/เนื้อร้อง/ถังขยะ + ทางเข้า Studio และ ?legacySong=)
     GalleryView.vue                # ✅ Implemented · 📋 Phase 5 (ตรวจคิว & ใบพิมพ์ A4 3 มุมมอง)
     AnalyticsView.vue              # ✅ Implemented (Phase 2) — คลังอุปกรณ์ + Buffer % + จัดของรายแถว
     BadgesView.vue                 # ✅ Implemented (Phase 2) — จัดคน/ประวัติการสลับ/QR ปลอด PII
     SettingsView.vue               # ✅ Implemented (Phase 2) — ปุ่ม lifecycle ตาม LIFECYCLE_ALLOWED + Green collision
     SeatReview.vue                 # ✅ Implemented (Phase 1 Cache Security Patch) · 📋 Phase 5 (Live polling)
-    StandStudioView.vue            # 📋 Phase 3 — Full-screen Premiere Pro NLE (.stand-studio-dark)
+    StandStudioView.vue            # ✅ Implemented (Phase 3E) — Full-screen Premiere Pro NLE (.stand-studio-dark) · 📋 Phase 4 (+overlays/waves/patterns)
     LiveConductorView.vue          # 📋 Phase 5 — Full-screen Live Conductor (.stand-studio-dark)
   components/stand/
     StageButton.vue StagePanel.vue StageTabs.vue StageMenu.vue  # ✅ Implemented
     LifecycleBadge.vue StandProjectCard.vue LayoutBar.vue       # ✅ Implemented
-    RehearsalSeatGrid.vue          # ✅ Implemented (Phase 2: allowBlockedSelect/focusSeat) · 📋 Phase 3 (+v-memo, +onionColors)
-    LegacyCueSheetDrawer.vue       # ✅ Implemented (Phase 2) — legacy editor continuity bridge / fallback
+    RehearsalSeatGrid.vue          # ✅ Implemented (Phase 3A: v-memo, onionColors, showZoneOverlay, dark contrast)
+    LegacyCueSheetDrawer.vue       # ✅ Implemented (Phase 2–3) — permanent legacy fallback สำหรับเพลงที่ยังไม่แปลง/เกินเพดาน (ADR-019 #6/#16)
     studio/
-      StudioAssetBin.vue           # 📋 Phase 3 — แผงซ้าย (พับได้)
-      StudioInspector.vue          # 📋 Phase 3 — แผงขวา (พับได้)
-      StudioTimeline.vue           # 📋 Phase 3–4 — Multi-track Timeline + Quick Step Table
+      StudioAssetBin.vue           # ✅ Implemented (Phase 3D) — แผงซ้าย (พับได้: อุปกรณ์/สี, โซน & ท่า, เนื้อร้อง)
+      StudioInspector.vue          # ✅ Implemented (Phase 3D) — แผงขวา (พับได้: คลิป/คำร้อง/ท่า/สีเป้าหมาย/Issues)
+      StudioTimeline.vue           # ✅ Implemented (Phase 3D) · 📋 Phase 4 (+overlays/waves) — Multi-track Timeline + Quick Step Table
   services/stand/
     api.ts projects.ts layouts.ts props.ts actions.ts rehearsal.ts reviewCache.ts  # ✅ Implemented (Phase 1–2)
+    studioDraftCache.ts            # ✅ Implemented (Phase 3B) — User-scoped Studio crash-recovery cache (stand:studio:draft:v1:*)
   styles/
-    stand.css                      # ✅ Implemented (.stand-root) · 📋 Phase 3 เพิ่ม .stand-studio-dark
+    stand.css                      # ✅ Implemented (.stand-root + Phase 3A .stand-studio-dark)
   public fonts: frontend/public/fonts/stand/jetbrains-mono-*.woff2  # ✅ Implemented
 ```
 

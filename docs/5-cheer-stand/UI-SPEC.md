@@ -2,7 +2,7 @@
 
 > **อัปเดต 2026-12-05 (ADR-015 Hybrid Theme):**
 > - **โทนสว่าง (`.stand-root`, `✅ Implemented` ตาม ADR-013):** ใช้สำหรับหน้าจัดการข้อมูล เอกสารพิมพ์ และหน้าทบทวนน้องทั้งหมด (`ProjectHome`, `StandView`, `SongbookView`, `GalleryView`, `AnalyticsView`, `BadgesView`, `SettingsView`, `SeatReview`)
-> - **โทนมืดระดับสตูดิโอ (`.stand-studio-dark` ภายใน `.stand-root`, `📋 Phase 3 & 5` ตาม ADR-015):** ใช้เฉพาะหน้าเต็มจอ **`StandStudioView`** และ **`LiveConductorView`** เพื่อให้สีอุปกรณ์บนผังแสตนและไทม์ไลน์หลายแทร็กคมชัด
+> - **โทนมืดระดับสตูดิโอ (`.stand-studio-dark` ภายใน `.stand-root`, `✅ Implemented Phase 3` สำหรับ `StandStudioView` · `📋 Phase 5` สำหรับ `LiveConductorView` ตาม ADR-015):** ใช้เฉพาะหน้าเต็มจอ **`StandStudioView`** และ **`LiveConductorView`** เพื่อให้สีอุปกรณ์บนผังแสตนและไทม์ไลน์หลายแทร็กคมชัด
 > - **ขอบเขต:** หน้าใหม่ทั้งหมดใต้ `/stand/**` — ห้ามใช้ layout/component ของ Pixel (`SEP-5`)
 > - **สถานะ:** `✅ Implemented` (มีในโค้ดปัจจุบัน) · `📋 Accepted (Phase N)` (แผน Redesign v2.1) · `⏸️ Deferred`
 
@@ -55,7 +55,7 @@
 }
 ```
 
-**2) Scope โทนมืดสำหรับ Studio & Live Conductor (`.stand-root .stand-studio-dark` — `📋 Accepted Phase 3`, ADR-015):**
+**2) Scope โทนมืดสำหรับ Studio & Live Conductor (`.stand-root .stand-studio-dark` — `✅ Implemented (Phase 3A)` ใน `frontend/src/styles/stand.css`, ADR-015):**
 ```css
 .stand-root .stand-studio-dark {
   --st-bg: #09090b;
@@ -146,7 +146,7 @@
 | `/stand/:projectId/analytics` | `AnalyticsView` (แท็บ 4: คลังอุปกรณ์ & จัดของ) | Light | membership | `✅ Implemented (Phase 2)` (คลังอุปกรณ์ + Buffer % & จัดของรายแถว) |
 | `/stand/:projectId/badges` | `BadgesView` (แท็บ 5: จัดคน & ป้ายชื่อ) | Light | membership | `✅ Implemented (Phase 2)` (ประวัติสลับ + QR ปลอด PII) |
 | `/stand/:projectId/settings` | `SettingsView` (ตั้งค่าแสตน) | Light | STAND_ADMIN/DESIGN/staff | `✅ Implemented (Phase 2)` (ปุ่ม lifecycle ตรง `LIFECYCLE_ALLOWED`) |
-| `/stand/:projectId/studio/:songId` | `StandStudioView` (fullscreen NLE) | Dark (`.stand-studio-dark`) | STAND_REHEARSAL_EDIT / STAND_DESIGN | `📋 Accepted (Phase 3)` |
+| `/stand/:projectId/studio/:songId` | `StandStudioView` (fullscreen NLE) | Dark (`.stand-studio-dark`) | STAND_REHEARSAL_EDIT / STAND_DESIGN | `✅ Implemented (Phase 3)` |
 | `/stand/:projectId/live` | `LiveConductorView` (fullscreen) | Dark (`.stand-studio-dark`) | STAND_LIVE | `📋 Accepted (Phase 5)` |
 | `/stand/e/:slug` | `SeatReview` (หน้าทบทวนน้อง) | Light | student | `✅ Implemented` (`📋 Phase 5` Live sync + TTL 12h) |
 | `/stand/:projectId/cinema` | `CinemaPlayer` (fullscreen) | Dark | membership | `⏸️ Deferred` |
@@ -248,7 +248,7 @@ Toolbar ใต้ผัง:
 
 ## 6. แท็บ 2: ใบเพลง (`SongbookView`)
 
-> **สถานะ:** `✅ 030` มีฟอร์มแก้คิวในหน้าเดียว. Phase 2 ใช้ `LegacyCueSheetDrawer.vue`. เมื่อ Studio เปิดใน Phase 3 ให้ Studio เป็น editor หลักและคง drawer เป็นเส้นทางแก้/เผยแพร่สำหรับเพลงที่ยังไม่แปลง รวมเพลงที่แปลงไม่ได้หรือเกินเพดาน (TIMELINE-SPEC §6).
+> **สถานะ:** `✅ Phase 3`: `StandStudioView` เปิดเป็น editor หลักจาก `SongbookView` และคง `LegacyCueSheetDrawer.vue` เป็นเส้นทางแก้/เผยแพร่ถาวรสำหรับเพลงที่ยังไม่แปลง รวมเพลงที่แปลงไม่ได้หรือเกินเพดาน (TIMELINE-SPEC §6, ADR-019 #6/#16).
 
 - **แถบสรุป:** จำนวนเพลง, คิว/เฟรม, เวลารวม, สถานะเผยแพร่ (`has_unpublished_changes` ใช้กฎ revisions/legacy fallback ใน DATA-MODEL §6.1)
 - **Setlist (drag-reorder) + ตัวเตือนรอยต่ออุปกรณ์ข้ามเพลง:** แสดง `[show_code]`, `title`, `kind`, `status`, ความยาว, และเตือนอัตโนมัติเมื่ออุปกรณ์ระหว่างเพลงติดกันเปลี่ยนโดยไม่มีช่วงเปลี่ยนอุปกรณ์
@@ -344,7 +344,7 @@ Sections (sidebar ในหน้า):
 
 ---
 
-## 11. Premiere Pro NLE Studio (`StandStudioView`, fullscreen `.stand-studio-dark`, `📋 Accepted Phase 3–4`)
+## 11. Premiere Pro NLE Studio (`StandStudioView`, fullscreen `.stand-studio-dark`, `✅ Phase 3 MVP Implemented · 📋 Phase 4 Planned`)
 
 > หน้าเต็มจอโทนมืด (`.stand-studio-dark` ภายใน `.stand-root`, ADR-015) สำหรับตัดต่อโชว์เพลงบน `TimelineSourceDoc v1` ([TIMELINE-SPEC.md](TIMELINE-SPEC.md)) — รองรับจอโน้ตบุ๊กตั้งแต่ `1280×720` ขึ้นไป (และ `< 1024px` แปลงแผงซ้าย/ขวาเป็น Slide-over Drawer)
 
@@ -436,11 +436,11 @@ Sections (sidebar ในหน้า):
 |---|---|---|
 | `StageButton` / `StagePanel` / `StageTabs` / `StageMenu` | `✅ Implemented` | UI primitives พื้นฐานของ stand (แยกจาก Pixel `components/ui/`) |
 | `LifecycleBadge` / `StandProjectCard` / `LayoutBar` | `✅ Implemented` | ป้ายสถานะ lifecycle, การ์ดโปรเจกต์, แถบเลือกผัง |
-| `RehearsalSeatGrid` | `✅ Implemented` (`📋 Phase 3` ขยาย `v-memo` + `onionColors`) | ผังแสตนหลัก ใช้ทั้งใน `StandView` และ Program Monitor ของ `StandStudioView` |
-| `LegacyCueSheetDrawer` | `📋 Phase 2` (ชั่วคราว → ถอดใน Phase 3) | ลิ้นชักแก้คิวแบบเดิมจากหน้าใบเพลงระหว่างรอ Studio MVP ผ่าน E2E |
-| `StudioAssetBin` (`components/stand/studio/`) | `📋 Phase 3` | แผงซ้าย Studio: คลังอุปกรณ์/สี, โซน, แพทเทิร์น (พับได้ `[`) |
-| `StudioInspector` (`components/stand/studio/`) | `📋 Phase 3` | แผงขวา Studio: คุณสมบัติคลิป, เป้าหมาย/เวฟ, รายการ issues (พับได้ `]`) |
-| `StudioTimeline` (`components/stand/studio/`) | `📋 Phase 3–4` | Multi-track NLE Timeline (`sections`, `lyrics`, `main_clips`, `overlay_tracks`) + `Quick Step Table` |
+| `RehearsalSeatGrid` | `✅ Implemented (Phase 3A: v-memo + onionColors + showZoneOverlay)` | ผังแสตนหลัก ใช้ทั้งใน `StandView` และ Program Monitor ของ `StandStudioView` |
+| `LegacyCueSheetDrawer` | `✅ Implemented (Permanent Legacy Fallback)` | ลิ้นชักแก้คิวแบบเดิมจากหน้าใบเพลง คงไว้ถาวรสำหรับเพลงที่ยังไม่แปลง/เกินเพดาน (ADR-019 #6/#16) |
+| `StudioAssetBin` (`components/stand/studio/`) | `✅ Implemented (Phase 3D)` | แผงซ้าย Studio: คลังอุปกรณ์/สี, โซน & ท่า, เนื้อร้อง (พับได้ `[`) |
+| `StudioInspector` (`components/stand/studio/`) | `✅ Implemented (Phase 3D)` | แผงขวา Studio: คุณสมบัติคลิป/คำร้อง, ท่า/สีเป้าหมาย, รายการ issues (พับได้ `]`) |
+| `StudioTimeline` (`components/stand/studio/`) | `✅ Phase 3D Implemented · 📋 Phase 4 (+overlays/waves)` | Multi-track NLE Timeline (`lyrics`, `main_clips`, read-only `overlay_tracks`) + `Quick Step Table` |
 | `CinemaPlayer` / `Waveform` / `BadgePreview` | `⏸️ Deferred` | ฟีเจอร์ v1 ระยะหลัง (Cinema/Audio/IG Story export) |
 
 ### 13.1 SeatGrid performance (ADR-016)
