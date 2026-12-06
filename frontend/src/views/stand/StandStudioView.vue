@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import RehearsalSeatGrid from '@/components/stand/RehearsalSeatGrid.vue'
 import StageButton from '@/components/stand/StageButton.vue'
 import StudioAssetBin, { type StudioMovePreset } from '@/components/stand/studio/StudioAssetBin.vue'
 import StudioInspector from '@/components/stand/studio/StudioInspector.vue'
 import StudioTimeline from '@/components/stand/studio/StudioTimeline.vue'
+import StudioWaveModal from '@/components/stand/studio/StudioWaveModal.vue'
 import { useRehearsalWorkspace } from '@/composables/stand/useRehearsalWorkspace'
-import { useStudioEditor } from '@/composables/stand/useStudioEditor'
+import { useStudioEditor, type CreateWaveClipPayload } from '@/composables/stand/useStudioEditor'
 import { describeMeter } from '@/lib/stand/metronome'
 import type { AmbiguousSeatMatch } from '@/lib/stand/studioOps'
 import {
@@ -17,8 +18,9 @@ import {
   type CompilerMove,
   type CompilerMoveInput,
   type LyricTimelineBlock,
+  type TargetSelector,
 } from '@/lib/stand/timelineCompiler'
-import { fetchDashboard } from '@/services/stand/rehearsal'
+import { fetchDashboard, type DashboardZone, type SavedPattern } from '@/services/stand/rehearsal'
 import { useAuthStore } from '@/stores/auth'
 
 const MIN_TIMELINE_HEIGHT = 180
@@ -51,6 +53,8 @@ let bootSeq = 0
 const leftPanelOpen = ref(true)
 const rightPanelOpen = ref(true)
 const timelineHeight = ref(DEFAULT_TIMELINE_HEIGHT)
+const waveModalOpen = ref(false)
+const assetBinRef = ref<InstanceType<typeof StudioAssetBin> | null>(null)
 
 // Shared preset & target auto-match feedback between AssetBin & Inspector
 const activePreset = ref<Partial<StudioMovePreset> | null>(null)
@@ -68,7 +72,12 @@ const accentStyle = computed<Record<string, string>>(() => {
   return style
 })
 
+const EMPTY_ZONES: DashboardZone[] = []
 const selectedSeatsArray = computed<string[]>(() => [...editor.selectedSeats.value])
+const dashboardZones = computed<DashboardZone[]>(() => editor.dashboard.value?.zones ?? EMPTY_ZONES)
+function handleReverseUpdate(value: boolean): void {
+  editor.reverse.value = value
+}
 
 const selectedClipIndex = computed(() =>
   editor.doc.value.main_clips.findIndex((c) => c.id === editor.selectedClipId.value),
@@ -224,6 +233,9 @@ async function bootStudio(targetSongId = routeSongId.value): Promise<void> {
     } else {
       await editor.loadExistingSong(activeLayout, activeDashboard, targetSongId)
     }
+    if (seq === bootSeq) {
+      void editor.loadPatterns(activeLayout.id)
+    }
   } catch (err) {
     if (seq !== bootSeq) return
     bootError.value = err instanceof Error ? err.message : 'ไม่สามารถเปิด Stand Studio ได้'
@@ -339,6 +351,91 @@ function handleJumpToIssue(issue: CompiledIssue): void {
   editor.jumpToIssue(issue)
 }
 
+// ── Phase 4: Patterns, Wave Modal, Overlay & Sections handlers ───────────────
+function handleSavePattern(name: string, category: string): void {
+  const clip = selectedClip.value
+  if (!clip) return
+  void editor.savePatternFromClip(clip.id, name, category)
+}
+
+function handleApplyPattern(pattern: SavedPattern, mode: 'replace' | 'merge'): void {
+  const clip = selectedClip.value
+  if (!clip) return
+  editor.applyPatternToClip(clip.id, pattern, mode)
+}
+
+function handleReloadPatterns(): void {
+  const layoutId = editor.layout.value?.id
+  if (!layoutId) return
+  void editor.loadPatterns(layoutId)
+}
+
+async function handleFocusSavePattern(clipId: string): Promise<void> {
+  const clip = editor.doc.value.main_clips.find((c) => c.id === clipId)
+  leftPanelOpen.value = true
+  await nextTick()
+  assetBinRef.value?.openPatternsTab(clip?.signal ?? '')
+}
+
+function openWaveModal(): void {
+  if (editor.readOnly.value) return
+  waveModalOpen.value = true
+}
+
+function handleCreateWave(payload: CreateWaveClipPayload): void {
+  const res = editor.createWaveClipAction(payload)
+  if (res.ok) {
+    waveModalOpen.value = false
+  }
+}
+
+function handleTimelineAddOverlayClip(trackId: string, startBeat: number): void {
+  const track = editor.doc.value.overlay_tracks.find((t) => t.id === trackId)
+  const target: TargetSelector =
+    editor.selectedSeats.value.size > 0
+      ? { type: 'seats', zone_id: null, seats: [...editor.selectedSeats.value] }
+      : track?.default_target
+        ? {
+            type: track.default_target.type,
+            zone_id: track.default_target.zone_id,
+            seats: [...track.default_target.seats],
+          }
+        : { type: 'global', zone_id: null, seats: [] }
+
+  const preset = activePreset.value
+  const move: CompilerMoveInput = {
+    action: preset?.action?.trim() || 'ยก',
+    hand: preset?.hand ?? 'ขวา',
+    item: preset?.item ?? '',
+    state: preset?.item ? (preset.state ?? '') : '',
+    appearance: '',
+    visible: preset?.visible ?? true,
+    retrigger: preset?.retrigger ?? false,
+  }
+
+  editor.addOverlayClipAction(trackId, {
+    start_beat: startBeat,
+    duration_beats: 4,
+    label: 'คลิปเสริม',
+    target,
+    move,
+  })
+}
+
+function handleInspectorSplitOverlayClip(trackId: string, clipId: string): void {
+  const track = editor.doc.value.overlay_tracks.find((t) => t.id === trackId)
+  const clip = track?.clips.find((c) => c.id === clipId)
+  if (!clip) return
+  const playhead = Math.floor(editor.playheadBeat.value)
+  const minSplit = clip.start_beat + 1
+  const maxSplit = clip.start_beat + clip.duration_beats - 1
+  const splitBeat =
+    playhead >= minSplit && playhead <= maxSplit
+      ? playhead
+      : clip.start_beat + Math.floor(clip.duration_beats / 2)
+  editor.splitOverlayClipAction(trackId, clipId, splitBeat)
+}
+
 // ── Timeline event handlers ──────────────────────────────────────────────────
 function handleTimelineResize(deltaY: number): void {
   timelineHeight.value = Math.max(
@@ -443,6 +540,10 @@ function onKeyDown(ev: KeyboardEvent): void {
   }
 
   if (key === 'Escape') {
+    if (waveModalOpen.value) {
+      waveModalOpen.value = false
+      return
+    }
     if (editor.inTransaction.value) {
       editor.cancelTransaction()
       return
@@ -517,6 +618,7 @@ watch([projectId, routeSongId], () => void bootStudio())
 watch(() => auth.user?.id, () => {
   bootSeq += 1
   bootLoading.value = false
+  waveModalOpen.value = false
   pendingLeaveRoute.value = null
   allowLeaveOnce.value = false
   activePreset.value = null
@@ -852,17 +954,28 @@ onBeforeUnmount(() => {
             data-testid="studio-left-panel"
           >
             <StudioAssetBin
+              ref="assetBinRef"
               :dashboard="editor.dashboard.value"
               :lyrics="editor.lyrics.value"
               :selected-seat-count="editor.selectedSeats.value.size"
               :has-selected-clip="Boolean(selectedClip)"
               :read-only="editor.readOnly.value"
               :active-preset="activePreset"
+              :patterns="editor.savedPatterns.value"
+              :patterns-loading="editor.patternsLoading.value"
+              :patterns-saving="editor.patternsSaving.value"
+              :patterns-error="editor.patternsError.value"
+              :can-mutate-patterns="editor.canMutatePatterns.value"
               @select-preset="handleSelectPreset"
               @apply-preset-move="handleApplyPresetMove"
               @select-zone-seats="handleSelectZoneSeats"
               @bind-lyric-to-clip="handleBindLyricToClip"
               @add-lyric-block="handleAddLyricFromAssetBin"
+              @save-pattern="handleSavePattern"
+              @apply-pattern="handleApplyPattern"
+              @rename-pattern="(id, name) => void editor.renameSavedPattern(id, name)"
+              @delete-pattern="(id) => void editor.deleteSavedPattern(id)"
+              @reload-patterns="handleReloadPatterns"
               @collapse="leftPanelOpen = false"
             />
           </div>
@@ -943,10 +1056,10 @@ onBeforeUnmount(() => {
                   :colors="editor.currentFrameColors.value"
                   :onion-colors="editor.previousFrameColors.value"
                   :issue-seats="editor.activeIssueSeats.value"
-                  :zones="editor.dashboard.value?.zones ?? []"
+                  :zones="dashboardZones"
                   :show-zone-overlay="editor.showZoneOverlay.value"
                   @update:model-value="editor.setSelectedSeats"
-                  @update:reverse="(v) => (editor.reverse.value = v)"
+                  @update:reverse="handleReverseUpdate"
                 />
               </div>
             </div>
@@ -1064,6 +1177,10 @@ onBeforeUnmount(() => {
               :selected-clip="selectedClip"
               :selected-clip-index="selectedClipIndex"
               :selected-lyric-block="selectedLyricBlock"
+              :selected-overlay-track="editor.selectedOverlayTrack.value"
+              :selected-overlay-clip="editor.selectedOverlayClip.value"
+              :selected-section="editor.selectedSection.value"
+              :overlay-tracks="editor.doc.value.overlay_tracks"
               :selected-seats="editor.selectedSeats.value"
               :compiled="editor.compiled.value"
               :compile-fatal-error="editor.compileFatalError.value"
@@ -1081,6 +1198,16 @@ onBeforeUnmount(() => {
               @update-lyric="(id, patch) => editor.updateLyric(id, patch)"
               @delete-lyric="(id) => editor.deleteLyric(id)"
               @clear-lyric-selection="editor.selectLyricBlock('')"
+              @update-overlay-track="(trackId, patch) => editor.updateOverlayTrackAction(trackId, patch)"
+              @update-overlay-clip="(trackId, clipId, patch) => editor.updateOverlayClipAction(trackId, clipId, patch)"
+              @split-overlay-clip="handleInspectorSplitOverlayClip"
+              @bake-wave-clip="(trackId, clipId) => editor.bakeWaveClipAction(trackId, clipId)"
+              @delete-overlay-clip="(trackId, clipId) => editor.deleteOverlayClipAction(trackId, clipId)"
+              @clear-overlay-selection="editor.clearSecondarySelections()"
+              @update-section="(sectionId, patch) => editor.updateSectionAction(sectionId, patch)"
+              @delete-section="(sectionId) => editor.deleteSectionAction(sectionId)"
+              @clear-section-selection="editor.clearSecondarySelections()"
+              @save-clip-as-pattern="handleFocusSavePattern"
               @clear-selected-seats="editor.clearSelectedSeats()"
               @jump-to-issue="handleJumpToIssue"
               @collapse="rightPanelOpen = false"
@@ -1106,11 +1233,19 @@ onBeforeUnmount(() => {
             :playhead-beat="editor.playheadBeat.value"
             :selected-clip-id="editor.selectedClipId.value"
             :selected-lyric-block-id="editor.selectedLyricBlockId.value"
+            :selected-overlay-track-id="editor.selectedOverlayTrackId.value"
+            :selected-overlay-clip-id="editor.selectedOverlayClipId.value"
+            :selected-section-id="editor.selectedSectionId.value"
             :editor-mode="editor.editorMode.value"
+            :edit-mode="editor.editMode.value"
+            :zones="editor.dashboard.value?.zones ?? []"
             :read-only="editor.readOnly.value"
             @update:editor-mode="(m) => (editor.editorMode.value = m)"
+            @update:edit-mode="(m) => editor.setEditMode(m)"
             @select-clip="(id, seek) => editor.selectClip(id, seek)"
             @select-lyric-block="(id, seek) => editor.selectLyricBlock(id, seek)"
+            @select-overlay-clip="(trackId, clipId, seek) => editor.selectOverlayClip(trackId, clipId, seek)"
+            @select-section="(sectionId, seek) => editor.selectSection(sectionId, seek)"
             @seek-beat="(b) => editor.seekBeat(b)"
             @add-clip="editor.addClip()"
             @duplicate-clip="(id) => editor.duplicateClip(id)"
@@ -1120,10 +1255,28 @@ onBeforeUnmount(() => {
             @delete-clip="(id) => editor.deleteClip(id)"
             @reorder-clip="(id, targetIdx) => editor.reorderClip(id, targetIdx)"
             @trim-clip="(id, beats) => editor.trimClip(id, beats)"
+            @rolling-trim="(leftClipId, delta) => editor.rollingTrimClips(leftClipId, delta)"
             @update-clip-meta="(id, patch) => editor.updateClipMeta(id, patch)"
             @add-lyric-block="handleTimelineAddLyric"
             @move-lyric="(id, beat) => editor.moveLyric(id, beat)"
             @trim-lyric="(id, beats) => editor.trimLyric(id, beats)"
+            @toggle-lyric-sync-lock="editor.toggleLyricSyncLock()"
+            @open-wave-modal="openWaveModal"
+            @add-overlay-track="editor.addOverlayTrackAction()"
+            @reorder-overlay-track="(trackId, targetIndex) => editor.reorderOverlayTrackAction(trackId, targetIndex)"
+            @toggle-overlay-mute="(trackId) => editor.toggleOverlayTrackMute(trackId)"
+            @toggle-overlay-sync-lock="(trackId) => editor.toggleOverlayTrackSyncLock(trackId)"
+            @delete-overlay-track="(trackId) => editor.deleteOverlayTrackAction(trackId)"
+            @add-overlay-clip="handleTimelineAddOverlayClip"
+            @move-overlay-clip="(trackId, clipId, beat) => editor.moveOverlayClipAction(trackId, clipId, beat)"
+            @trim-overlay-clip="(trackId, clipId, beats) => editor.trimOverlayClipAction(trackId, clipId, beats)"
+            @trim-overlay-clip-left="(trackId, clipId, startBeat) => editor.trimOverlayClipLeftAction(trackId, clipId, startBeat)"
+            @split-overlay-clip="(trackId, clipId, beat) => editor.splitOverlayClipAction(trackId, clipId, beat)"
+            @delete-overlay-clip="(trackId, clipId) => editor.deleteOverlayClipAction(trackId, clipId)"
+            @add-section="(startBeat) => editor.addSectionAction({ start_beat: startBeat })"
+            @move-section="(id, beat) => editor.moveSectionAction(id, beat)"
+            @trim-section="(id, beats) => editor.trimSectionAction(id, beats)"
+            @delete-section="(id) => editor.deleteSectionAction(id)"
             @begin-transaction="editor.beginTransaction()"
             @commit-transaction="editor.commitTransaction()"
             @cancel-transaction="editor.cancelTransaction()"
@@ -1131,6 +1284,21 @@ onBeforeUnmount(() => {
           />
         </section>
       </div>
+
+      <!-- Phase 4 Wave Generator Modal -->
+      <StudioWaveModal
+        :open="waveModalOpen"
+        :layout="editor.layout.value"
+        :dashboard="editor.dashboard.value"
+        :overlay-tracks="editor.doc.value.overlay_tracks"
+        :selected-seats="editor.selectedSeats.value"
+        :playhead-beat="editor.playheadBeat.value"
+        :total-beats="editor.totalBeats.value"
+        :active-preset="activePreset"
+        :read-only="editor.readOnly.value"
+        @close="waveModalOpen = false"
+        @create-wave="handleCreateWave"
+      />
 
       <!-- Dirty Route Leave Confirmation Modal -->
       <div
@@ -1391,6 +1559,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   background: var(--st-panel);
   overflow: hidden;
+  contain: layout style;
 }
 
 .stv-side--left {
@@ -1429,6 +1598,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   background: var(--st-bg);
   overflow: hidden;
+  contain: layout style;
 }
 
 .stv-monitor-bar {
@@ -1513,6 +1683,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   padding: 12px;
+  contain: layout style;
 }
 
 .stv-stage-inner {

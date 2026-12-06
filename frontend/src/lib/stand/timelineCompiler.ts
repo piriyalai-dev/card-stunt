@@ -334,8 +334,6 @@ export const MAX_ISSUES_RETURNED = 200
 export const MAX_FRAME_BEATS = 128
 export const MAX_RELEASE_BYTES = 4 * 1024 * 1024 // 4 MiB
 
-const HAND_ORDER: readonly Hand[] = ['ซ้าย', 'ขวา', 'สองมือ']
-const COLOR_HAND_ORDER: readonly Hand[] = ['ขวา', 'สองมือ', 'ซ้าย']
 
 export class TimelineCompilerError extends Error {
   readonly code: string
@@ -418,7 +416,18 @@ function seatKeys(layout: CompilerLayout): Set<string> {
   return out
 }
 
+function isNormalizedMove(raw: CompilerMoveInput): raw is CompilerMove {
+  return (
+    raw.item !== undefined &&
+    raw.state !== undefined &&
+    raw.appearance !== undefined &&
+    raw.visible !== undefined &&
+    raw.retrigger !== undefined
+  )
+}
+
 function normalizeMove(raw: CompilerMoveInput): CompilerMove {
+  if (isNormalizedMove(raw)) return raw
   return {
     action: raw.action,
     hand: raw.hand,
@@ -509,10 +518,28 @@ export function validateWaveSpec(input: WaveSpecInput): WaveSpec {
 
 function normalizeTimelineDoc(input: TimelineSourceDocInput): TimelineSourceDoc {
   const mainClips: BaseStateClip[] = (input.main_clips ?? []).map((c) => {
-    const moves: Record<string, CompilerMove[]> = {}
-    if (c.moves) {
-      for (const [seat, list] of Object.entries(c.moves)) {
-        moves[seat] = list.map(normalizeMove)
+    let moves: Record<string, CompilerMove[]>
+    if (!c.moves) {
+      moves = {}
+    } else {
+      const moveKeys = Object.keys(c.moves)
+      let allNormalized = true
+      outer: for (let ki = 0; ki < moveKeys.length; ki += 1) {
+        const list = c.moves[moveKeys[ki]!]!
+        for (let i = 0; i < list.length; i += 1) {
+          if (!isNormalizedMove(list[i]!)) {
+            allNormalized = false
+            break outer
+          }
+        }
+      }
+      if (allNormalized) {
+        moves = c.moves as Record<string, CompilerMove[]>
+      } else {
+        moves = {}
+        for (const seat in c.moves) {
+          moves[seat] = c.moves[seat]!.map(normalizeMove)
+        }
       }
     }
     return {
@@ -524,7 +551,7 @@ function normalizeTimelineDoc(input: TimelineSourceDocInput): TimelineSourceDoc 
       highlight: c.highlight ?? '',
       movement_confirmed: c.movement_confirmed ?? true,
       moves,
-      targets: c.targets ? { ...c.targets } : {},
+      targets: c.targets ?? {},
     }
   })
 
@@ -655,44 +682,6 @@ function sameHeldState(a: CompilerMove, b: CompilerMove): boolean {
     a.appearance === b.appearance &&
     a.visible === b.visible
   )
-}
-
-function applyMove(held: Partial<Record<Hand, CompilerMove>>, move: CompilerMove): void {
-  if (move.hand === 'สองมือ') {
-    delete held['ซ้าย']
-    delete held['ขวา']
-    delete held['สองมือ']
-  } else {
-    delete held['สองมือ']
-  }
-  if (isEmptySlot(move)) {
-    delete held[move.hand]
-  } else {
-    held[move.hand] = move
-  }
-}
-
-function seatColor(held: Partial<Record<Hand, CompilerMove>>): string {
-  const colors: string[] = []
-  for (const h of COLOR_HAND_ORDER) {
-    const m = held[h]
-    if (m && m.visible && m.appearance && !colors.includes(m.appearance)) {
-      colors.push(m.appearance)
-    }
-  }
-  return colors.join(' / ')
-}
-
-function syntheticHide(hand: Hand): CompilerMove {
-  return {
-    action: 'เก็บท่า',
-    hand,
-    item: '',
-    state: '',
-    appearance: '',
-    visible: false,
-    retrigger: false,
-  }
 }
 
 function syntheticRestore(move: CompilerMove, fromOverlay: boolean): CompilerMove {
@@ -828,16 +817,18 @@ export function validateTimelineReferences(
         `คลิปหลัก ${idx} อ้างบรรทัดคำร้องที่ไม่มี (${clip.line})`,
       )
     }
-    for (const s of Object.keys(clip.moves)) {
-      if (!validSeats.has(s)) {
+    const moveKeys = Object.keys(clip.moves)
+    for (let mi = 0; mi < moveKeys.length; mi += 1) {
+      if (!validSeats.has(moveKeys[mi]!)) {
         throw new TimelineCompilerError(
           'ERR-STAND-CLIP-TARGET-INVALID',
           `คลิปหลัก ${idx} มีที่นั่งนอกผังหรือถูกบล็อก`,
         )
       }
     }
-    for (const s of Object.keys(clip.targets)) {
-      if (!validSeats.has(s)) {
+    const targetKeys = Object.keys(clip.targets)
+    for (let ti = 0; ti < targetKeys.length; ti += 1) {
+      if (!validSeats.has(targetKeys[ti]!)) {
         throw new TimelineCompilerError(
           'ERR-STAND-CLIP-TARGET-INVALID',
           `คลิปหลัก ${idx} มีที่นั่งนอกผังหรือถูกบล็อก`,
@@ -993,29 +984,113 @@ interface OverlayInterval {
   clipId: string
   startBeat: number
   endBeat: number
-  seats: Set<string>
+  seats: readonly string[]
   move: CompilerMove
   isContinuation: boolean
 }
 
-function resolveValidatedMove(
+interface SeatSlots {
+  left: CompilerMove | undefined
+  right: CompilerMove | undefined
+  two: CompilerMove | undefined
+}
+
+const SYNTH_HIDE_LEFT: CompilerMove = {
+  action: 'เก็บท่า',
+  hand: 'ซ้าย',
+  item: '',
+  state: '',
+  appearance: '',
+  visible: false,
+  retrigger: false,
+}
+const SYNTH_HIDE_RIGHT: CompilerMove = {
+  action: 'เก็บท่า',
+  hand: 'ขวา',
+  item: '',
+  state: '',
+  appearance: '',
+  visible: false,
+  retrigger: false,
+}
+const SYNTH_HIDE_TWO: CompilerMove = {
+  action: 'เก็บท่า',
+  hand: 'สองมือ',
+  item: '',
+  state: '',
+  appearance: '',
+  visible: false,
+  retrigger: false,
+}
+
+function getSlot(slots: SeatSlots, hand: Hand): CompilerMove | undefined {
+  if (hand === 'ซ้าย') return slots.left
+  if (hand === 'ขวา') return slots.right
+  return slots.two
+}
+
+function applyMoveSlots(slots: SeatSlots, move: CompilerMove): void {
+  const empty = isEmptySlot(move)
+  if (move.hand === 'สองมือ') {
+    slots.left = undefined
+    slots.right = undefined
+    slots.two = empty ? undefined : move
+  } else if (move.hand === 'ซ้าย') {
+    slots.two = undefined
+    slots.left = empty ? undefined : move
+  } else {
+    slots.two = undefined
+    slots.right = empty ? undefined : move
+  }
+}
+
+function seatColorSlots(slots: SeatSlots): string {
+  // _COLOR_HAND_ORDER = ('ขวา', 'สองมือ', 'ซ้าย')
+  const r = slots.right
+  const t = slots.two
+  const l = slots.left
+  const c1 = r !== undefined && r.visible && r.appearance ? r.appearance : ''
+  const c2 = t !== undefined && t.visible && t.appearance ? t.appearance : ''
+  const c3 = l !== undefined && l.visible && l.appearance ? l.appearance : ''
+  if (!c1 && !c2 && !c3) return ''
+  let out = ''
+  if (c1) out = c1
+  if (c2 && c2 !== c1) out = out ? `${out} / ${c2}` : c2
+  if (c3 && c3 !== c1 && c3 !== c2) out = out ? `${out} / ${c3}` : c3
+  return out
+}
+
+function shouldKeepAuthoredSlots(prev: SeatSlots, edge: CompilerMove): boolean {
+  if (edge.item === '' || edge.retrigger) return true
+  const prevM = getSlot(prev, edge.hand)
+  if (prevM === undefined) return true
+  if (!sameHeldState(prevM, edge)) return true
+  return prevM.action !== edge.action
+}
+
+function resolveValidatedMoveIndexed(
   move: CompilerMove,
-  seat: string,
-  kit: CompilerEquipment,
+  seatIdx: number,
+  kitItemStates: Map<string, Record<string, string>>,
+  seatHoldings: Array<readonly EquipmentHolding[] | undefined>,
 ): CompilerMove | null {
   if (!move.item) return move
-  const item = Object.prototype.hasOwnProperty.call(kit.items, move.item)
-    ? kit.items[move.item]
-    : undefined
-  const holdings = kit.seats[seat] ?? []
-  if (
-    !item ||
-    !Object.prototype.hasOwnProperty.call(item.states, move.state) ||
-    !holdings.some((h) => h.item === move.item && h.hand === move.hand)
-  ) {
+  const states = kitItemStates.get(move.item)
+  if (!states || !Object.prototype.hasOwnProperty.call(states, move.state)) {
     return null
   }
-  const resolvedAppearance = item.states[move.state]!
+  const holdings = seatHoldings[seatIdx]
+  if (!holdings) return null
+  let found = false
+  for (let i = 0; i < holdings.length; i += 1) {
+    const h = holdings[i]!
+    if (h.item === move.item && h.hand === move.hand) {
+      found = true
+      break
+    }
+  }
+  if (!found) return null
+  const resolvedAppearance = states[move.state]!
   if (resolvedAppearance === move.appearance) return move
   return { ...move, appearance: resolvedAppearance }
 }
@@ -1093,11 +1168,54 @@ function normalizeZoneSeats(rawCells: readonly ZoneCellInput[]): string[] {
   return out
 }
 
-function expandWaveGroups(
-  clip: OverlayClip,
+function resolveOverlayTargetSeatsInternal(
+  target: TargetSelector,
+  validSeats: ReadonlySet<string>,
+  activeSeats: readonly string[],
+  zonesMap: Record<number, ZoneCellInput[]>,
+): string[] {
+  if (target.type === 'global') {
+    return [...activeSeats]
+  }
+  if (target.type === 'zone') {
+    const rawZoneSeats = normalizeZoneSeats(zonesMap[target.zone_id ?? 0] ?? [])
+    const filtered = new Set<string>()
+    for (const s of rawZoneSeats) {
+      if (validSeats.has(s)) filtered.add(s)
+    }
+    return [...filtered].sort(compareSeats)
+  }
+  const filtered = new Set<string>()
+  for (const s of target.seats) {
+    if (validSeats.has(s)) filtered.add(s)
+  }
+  return [...filtered].sort(compareSeats)
+}
+
+/**
+ * หาชุดพิกัดที่นั่ง active จาก TargetSelector ของ OverlayClip (ตัดที่นั่งถูกบล็อก/นอกผัง และเรียงตาม (row, col))
+ * ใช้สูตรเดียวกับ compileTimeline (TIMELINE-SPEC §5.2) สำหรับ Wave Generator preview และ Bake Wave
+ */
+export function resolveOverlayTargetSeats(
+  target: TargetSelector,
+  layout: CompilerLayout,
+  zonesById?: Record<number, ZoneCellInput[]> | null,
+): string[] {
+  const validSeats = seatKeys(layout)
+  const activeSeats = [...validSeats].sort(compareSeats)
+  return resolveOverlayTargetSeatsInternal(target, validSeats, activeSeats, zonesById ?? {})
+}
+
+/**
+ * ขยายกลุ่มเวฟ (sub_start, raw_end, group_seats) ด้วย integer rank และ dense grouping (TIMELINE-SPEC §5.2)
+ * คืน [] เมื่อ targetSeats ว่าง; ใช้ร่วมกันระหว่าง compileTimeline, Wave Generator preview และ Bake Wave
+ */
+export function expandWaveGroups(
+  clip: Pick<OverlayClip, 'start_beat' | 'duration_beats' | 'wave'>,
   targetSeats: readonly string[],
   layout: CompilerLayout,
 ): Array<[number, number, string[]]> {
+  if (targetSeats.length === 0) return []
   const clipEnd = clip.start_beat + clip.duration_beats
   if (clip.wave === null) {
     return [[clip.start_beat, clipEnd, [...targetSeats]]]
@@ -1255,9 +1373,31 @@ export function compileTimeline(
     )
   }
 
-  const activeSeats = [...validSeats].sort(compareSeats)
   const rowsCount = Math.trunc(options.layout.rows)
   const colsCount = Math.trunc(options.layout.cols)
+  const activeSeats: string[] = []
+  const seatRank = new Map<string, number>()
+  for (const k of validSeats) {
+    seatRank.set(k, activeSeats.length)
+    activeSeats.push(k)
+  }
+  const compareByRank = (a: string, b: string): number =>
+    (seatRank.get(a) ?? 0) - (seatRank.get(b) ?? 0)
+
+  const kitItemStates = new Map<string, Record<string, string>>()
+  for (const name in equipment.items) {
+    kitItemStates.set(name, equipment.items[name]!.states)
+  }
+  const seatHoldings: Array<readonly EquipmentHolding[] | undefined> = []
+  for (let i = 0; i < activeSeats.length; i += 1) {
+    seatHoldings.push(undefined)
+  }
+  for (const seat in equipment.seats) {
+    const idx = seatRank.get(seat)
+    if (idx === undefined) continue
+    seatHoldings[idx] = equipment.seats[seat]
+  }
+
   let workOps = 0
 
   // 1. Pre-resolve overlays with Budget Component (1) BEFORE resolving/expanding wave
@@ -1328,23 +1468,12 @@ export function compileTimeline(
         )
       }
 
-      let resolvedSeats: string[]
-      if (clip.target.type === 'global') {
-        resolvedSeats = activeSeats
-      } else if (clip.target.type === 'zone') {
-        const rawZoneSeats = normalizeZoneSeats(zonesMap[clip.target.zone_id ?? 0] ?? [])
-        const filtered = new Set<string>()
-        for (const s of rawZoneSeats) {
-          if (validSeats.has(s)) filtered.add(s)
-        }
-        resolvedSeats = [...filtered].sort(compareSeats)
-      } else {
-        const filtered = new Set<string>()
-        for (const s of clip.target.seats) {
-          if (validSeats.has(s)) filtered.add(s)
-        }
-        resolvedSeats = [...filtered].sort(compareSeats)
-      }
+      const resolvedSeats = resolveOverlayTargetSeatsInternal(
+        clip.target,
+        validSeats,
+        activeSeats,
+        zonesMap,
+      )
 
       if (resolvedSeats.length === 0) {
         issuesAll.push(
@@ -1377,13 +1506,14 @@ export function compileTimeline(
         const clampedEnd = Math.max(0, Math.min(rawEnd, totalBeats))
         // ADR-019: discard empty/inverted intervals BEFORE cut collection or evaluation
         if (clampedStart >= clampedEnd) continue
+        const sortedGroupSeats = [...new Set(groupSeats)].sort(compareByRank)
         intervals.push({
           trackOrder: track.order_index,
           trackId: track.id,
           clipId: clip.id,
           startBeat: clampedStart,
           endBeat: clampedEnd,
-          seats: new Set(groupSeats),
+          seats: sortedGroupSeats,
           move: clip.move,
           isContinuation: clip.is_continuation,
         })
@@ -1480,7 +1610,7 @@ export function compileTimeline(
   for (const iv of intervals) {
     const lo = bisectLeft(sliceStarts, iv.startBeat)
     const hi = bisectLeft(sliceStarts, iv.endBeat)
-    workOps += iv.seats.size * Math.max(0, hi - lo)
+    workOps += iv.seats.length * Math.max(0, hi - lo)
     if (workOps > MAX_WORK_OPS) {
       throw new TimelineCompilerError(
         'ERR-STAND-TIMELINE-LIMIT-EXCEEDED',
@@ -1489,13 +1619,68 @@ export function compileTimeline(
     }
   }
 
-  // 5. Two-register reducer evaluation per slice
-  const baseHeld = new Map<string, Partial<Record<Hand, CompilerMove>>>()
-  const effectiveHeld = new Map<string, Partial<Record<Hand, CompilerMove>>>()
-  for (const s of activeSeats) {
-    baseHeld.set(s, {})
-    effectiveHeld.set(s, {})
+  // 5. Two-register reducer evaluation per slice (monomorphic 3-slot arrays indexed by seatIdx)
+  const seatCount = activeSeats.length
+  const baseHeld: SeatSlots[] = []
+  const effectiveHeld: SeatSlots[] = []
+  const currentColorArr: string[] = []
+  for (let i = 0; i < seatCount; i += 1) {
+    baseHeld.push({ left: undefined, right: undefined, two: undefined })
+    effectiveHeld.push({ left: undefined, right: undefined, two: undefined })
+    currentColorArr.push('')
   }
+  let lastFrameColors: Record<string, string> = {}
+  const overlayCoveredMask = new Uint8Array(seatCount)
+  let prevOverlayList: number[] = []
+  const dirtyMark = new Uint8Array(seatCount)
+  // Preallocated 3-slot overlay winner buffers (hand offset: 0=ซ้าย, 1=ขวา, 2=สองมือ)
+  const ovSlotsLen = seatCount * 3
+  const ovMoveArr: Array<CompilerMove | undefined> = []
+  const ovTrackArr: Array<string | undefined> = []
+  for (let i = 0; i < ovSlotsLen; i += 1) {
+    ovMoveArr.push(undefined)
+    ovTrackArr.push(undefined)
+  }
+  const ovEdgeArr = new Uint8Array(ovSlotsLen)
+
+  // Pre-sort baseClip.targets once per clip in deterministic (row, col) order; reuse clip.targets when already sorted
+  const sortedTargetsByClip: Array<{
+    seats: string[]
+    seatIndices: number[]
+    colors: string[]
+    map: Record<string, string>
+  }> = baseSpans.map(([, , clip]) => {
+    const rawTargets = clip.targets
+    const rawTargetKeys = Object.keys(rawTargets)
+    const seats: string[] = []
+    const indices: number[] = []
+    const colors: string[] = []
+    let sorted = true
+    let prevR = -1
+    for (let ti = 0; ti < rawTargetKeys.length; ti += 1) {
+      const s = rawTargetKeys[ti]!
+      const r = seatRank.get(s) ?? 0
+      seats.push(s)
+      indices.push(r)
+      colors.push(rawTargets[s]!)
+      if (r < prevR) sorted = false
+      prevR = r
+    }
+    if (seats.length === 0) return { seats, seatIndices: indices, colors, map: rawTargets }
+    if (sorted) {
+      return { seats, seatIndices: indices, colors, map: rawTargets }
+    }
+    seats.sort(compareByRank)
+    const map: Record<string, string> = {}
+    for (let i = 0; i < seats.length; i += 1) {
+      const s = seats[i]!
+      const c = rawTargets[s]!
+      indices[i] = seatRank.get(s)!
+      colors[i] = c
+      map[s] = c
+    }
+    return { seats, seatIndices: indices, colors, map }
+  })
 
   // Index intervals descending by precedence (order_index, track_id, clip_id)
   const intervalsByPrecedence = [...intervals].sort((a, b) => {
@@ -1504,12 +1689,18 @@ export function compileTimeline(
     if (tCmp !== 0) return tCmp
     return compareCodePoints(b.clipId, a.clipId)
   })
+  const intervalSeatIndices: number[][] = intervalsByPrecedence.map((iv) =>
+    iv.seats.map((s) => seatRank.get(s)!),
+  )
 
   const cuesOut: CompiledCue[] = []
   const framesOut: Record<string, string>[] = []
 
   let baseIdx = 0
   let lyricIdx = 0
+  let lastTargetCheckBaseIdx = -1
+  let lastTargetCheckClean = false
+  let lastTargetHadOverlay = false
 
   for (let sliceIdx = 0; sliceIdx < slices.length; sliceIdx += 1) {
     const [sStart, sEnd] = slices[sliceIdx]!
@@ -1542,20 +1733,20 @@ export function compileTimeline(
       )
     }
 
-    const activeIvs = intervalsByPrecedence.filter(
-      (iv) => iv.startBeat <= sStart && sStart < iv.endBeat,
-    )
+    const overlayCoveredList: number[] = []
 
-    // winnersBySeat: seat -> hand -> [resolvedMove, isAuthoredEdge]
-    const winnersBySeat = new Map<string, Partial<Record<Hand, [CompilerMove, boolean]>>>()
-    const winnerTrackBySeatHand = new Map<string, string>()
-    const overlayCoveredSeats = new Set<string>()
-
-    for (const iv of activeIvs) {
+    for (let ivIdx = 0; ivIdx < intervalsByPrecedence.length; ivIdx += 1) {
+      const iv = intervalsByPrecedence[ivIdx]!
+      if (!(iv.startBeat <= sStart && sStart < iv.endBeat)) continue
       const isIvEdge = sStart === iv.startBeat && !iv.isContinuation
-      const ivSeatsSorted = [...iv.seats].sort(compareSeats)
-      for (const seat of ivSeatsSorted) {
-        const resolvedOv = resolveValidatedMove(iv.move, seat, equipment)
+      const ivSeats = iv.seats
+      const ivIndices = intervalSeatIndices[ivIdx]!
+      const hand = iv.move.hand
+      const hOff = hand === 'ซ้าย' ? 0 : hand === 'ขวา' ? 1 : 2
+      for (let j = 0; j < ivSeats.length; j += 1) {
+        const seat = ivSeats[j]!
+        const sIdx = ivIndices[j]!
+        const resolvedOv = resolveValidatedMoveIndexed(iv.move, sIdx, kitItemStates, seatHoldings)
         if (resolvedOv === null) {
           if (sStart === iv.startBeat) {
             issuesAll.push(
@@ -1573,29 +1764,33 @@ export function compileTimeline(
           continue
         }
 
-        let seatWinners = winnersBySeat.get(seat)
-        if (!seatWinners) {
-          seatWinners = {}
-          winnersBySeat.set(seat, seatWinners)
-        }
-        const hand = resolvedOv.hand
-        const conflictTracks: string[] = []
-        if (hand === 'สองมือ') {
-          for (const existingH of HAND_ORDER) {
-            if (seatWinners[existingH] !== undefined) {
-              conflictTracks.push(winnerTrackBySeatHand.get(`${seat}|${existingH}`)!)
-            }
+        const baseSlot = sIdx * 3
+        let conflictTracks: string[] | null = null
+        if (hOff === 2) {
+          if (ovMoveArr[baseSlot] !== undefined) {
+            if (!conflictTracks) conflictTracks = []
+            conflictTracks.push(ovTrackArr[baseSlot]!)
+          }
+          if (ovMoveArr[baseSlot + 1] !== undefined) {
+            if (!conflictTracks) conflictTracks = []
+            conflictTracks.push(ovTrackArr[baseSlot + 1]!)
+          }
+          if (ovMoveArr[baseSlot + 2] !== undefined) {
+            if (!conflictTracks) conflictTracks = []
+            conflictTracks.push(ovTrackArr[baseSlot + 2]!)
           }
         } else {
-          if (seatWinners[hand] !== undefined) {
-            conflictTracks.push(winnerTrackBySeatHand.get(`${seat}|${hand}`)!)
+          if (ovMoveArr[baseSlot + hOff] !== undefined) {
+            if (!conflictTracks) conflictTracks = []
+            conflictTracks.push(ovTrackArr[baseSlot + hOff]!)
           }
-          if (seatWinners['สองมือ'] !== undefined) {
-            conflictTracks.push(winnerTrackBySeatHand.get(`${seat}|สองมือ`)!)
+          if (ovMoveArr[baseSlot + 2] !== undefined) {
+            if (!conflictTracks) conflictTracks = []
+            conflictTracks.push(ovTrackArr[baseSlot + 2]!)
           }
         }
 
-        if (conflictTracks.length > 0) {
+        if (conflictTracks !== null) {
           const uniqueWinners = [...new Set(conflictTracks)].sort(compareCodePoints)
           for (const wt of uniqueWinners) {
             const pair = [wt, iv.trackId].sort(compareCodePoints)
@@ -1614,217 +1809,333 @@ export function compileTimeline(
           continue
         }
 
-        seatWinners[hand] = [resolvedOv, isIvEdge]
-        winnerTrackBySeatHand.set(`${seat}|${hand}`, iv.trackId)
-        overlayCoveredSeats.add(seat)
+        ovMoveArr[baseSlot + hOff] = resolvedOv
+        ovEdgeArr[baseSlot + hOff] = isIvEdge ? 1 : 0
+        ovTrackArr[baseSlot + hOff] = iv.trackId
+        if (overlayCoveredMask[sIdx] === 0) {
+          overlayCoveredMask[sIdx] = 1
+          overlayCoveredList.push(sIdx)
+        }
       }
     }
 
     const emittedMovesSlice: Record<string, CompilerMove[]> = {}
-    const frameColors: Record<string, string> = {}
+    const dirtyIndices: number[] = []
+    if (isBaseStart) {
+      for (const s in baseClip.moves) {
+        const sIdx = seatRank.get(s)!
+        if (dirtyMark[sIdx] === 0) {
+          dirtyMark[sIdx] = 1
+          dirtyIndices.push(sIdx)
+        }
+      }
+    }
+    for (let i = 0; i < prevOverlayList.length; i += 1) {
+      const sIdx = prevOverlayList[i]!
+      if (dirtyMark[sIdx] === 0) {
+        dirtyMark[sIdx] = 1
+        dirtyIndices.push(sIdx)
+      }
+    }
+    for (let i = 0; i < overlayCoveredList.length; i += 1) {
+      const sIdx = overlayCoveredList[i]!
+      if (dirtyMark[sIdx] === 0) {
+        dirtyMark[sIdx] = 1
+        dirtyIndices.push(sIdx)
+      }
+    }
+    if (dirtyIndices.length > 1) {
+      dirtyIndices.sort((a, b) => a - b)
+    }
 
-    for (const seat of activeSeats) {
-      const seatBase = baseHeld.get(seat)!
-      const seatEff = effectiveHeld.get(seat)!
+    let colorChanged = false
+
+    for (let di = 0; di < dirtyIndices.length; di += 1) {
+      const sIdx = dirtyIndices[di]!
+      dirtyMark[sIdx] = 0
+      const seat = activeSeats[sIdx]!
+      const seatBase = baseHeld[sIdx]!
+      const seatEff = effectiveHeld[sIdx]!
 
       // Step A: Update base_held at BaseStateClip start
-      const baseAuthoredEdges: Partial<Record<Hand, CompilerMove>> = {}
+      let baseEdgeLeft: CompilerMove | undefined
+      let baseEdgeRight: CompilerMove | undefined
+      let baseEdgeTwo: CompilerMove | undefined
       const rawMoves = isBaseStart ? baseClip.moves[seat] : undefined
       if (rawMoves !== undefined) {
-        const handsInBase = rawMoves.map((m) => m.hand)
-        const hasDup = new Set(handsInBase).size !== handsInBase.length
-        const hasMixedTwo = rawMoves.length > 1 && handsInBase.includes('สองมือ')
-        if (hasDup || hasMixedTwo) {
-          issuesAll.push(
-            makeIssue({
-              severity: 'error',
-              code: 'HAND_DUPLICATE',
-              slice_index: sliceIdx,
-              beat: sStart,
-              seat,
-              message: `ที่นั่ง ${seat} มีคำสั่งมือซ้ำหรือใช้สองมือร่วมกับมือเดี่ยว`,
-            }),
-          )
+        if (rawMoves.length === 1) {
+          const rawM = rawMoves[0]!
+          const resolvedB = resolveValidatedMoveIndexed(rawM, sIdx, kitItemStates, seatHoldings)
+          if (resolvedB === null) {
+            issuesAll.push(
+              makeIssue({
+                severity: 'error',
+                code: 'EQUIPMENT_MISMATCH',
+                slice_index: sliceIdx,
+                beat: sStart,
+                seat,
+                message: `ที่นั่ง ${seat} ไม่มีอุปกรณ์ ${rawM.item} (${rawM.state}) ในมือ${rawM.hand}`,
+              }),
+            )
+          } else {
+            applyMoveSlots(seatBase, resolvedB)
+            if (resolvedB.hand === 'ซ้าย') baseEdgeLeft = resolvedB
+            else if (resolvedB.hand === 'ขวา') baseEdgeRight = resolvedB
+            else baseEdgeTwo = resolvedB
+          }
         } else {
-          for (const rawM of rawMoves) {
-            const resolvedB = resolveValidatedMove(rawM, seat, equipment)
-            if (resolvedB === null) {
-              issuesAll.push(
-                makeIssue({
-                  severity: 'error',
-                  code: 'EQUIPMENT_MISMATCH',
-                  slice_index: sliceIdx,
-                  beat: sStart,
-                  seat,
-                  message: `ที่นั่ง ${seat} ไม่มีอุปกรณ์ ${rawM.item} (${rawM.state}) ในมือ${rawM.hand}`,
-                }),
-              )
-              continue
+          const handsInBase = rawMoves.map((m) => m.hand)
+          const hasDup = new Set(handsInBase).size !== handsInBase.length
+          const hasMixedTwo = rawMoves.length > 1 && handsInBase.includes('สองมือ')
+          if (hasDup || hasMixedTwo) {
+            issuesAll.push(
+              makeIssue({
+                severity: 'error',
+                code: 'HAND_DUPLICATE',
+                slice_index: sliceIdx,
+                beat: sStart,
+                seat,
+                message: `ที่นั่ง ${seat} มีคำสั่งมือซ้ำหรือใช้สองมือร่วมกับมือเดี่ยว`,
+              }),
+            )
+          } else {
+            for (const rawM of rawMoves) {
+              const resolvedB = resolveValidatedMoveIndexed(rawM, sIdx, kitItemStates, seatHoldings)
+              if (resolvedB === null) {
+                issuesAll.push(
+                  makeIssue({
+                    severity: 'error',
+                    code: 'EQUIPMENT_MISMATCH',
+                    slice_index: sliceIdx,
+                    beat: sStart,
+                    seat,
+                    message: `ที่นั่ง ${seat} ไม่มีอุปกรณ์ ${rawM.item} (${rawM.state}) ในมือ${rawM.hand}`,
+                  }),
+                )
+                continue
+              }
+              applyMoveSlots(seatBase, resolvedB)
+              if (resolvedB.hand === 'ซ้าย') baseEdgeLeft = resolvedB
+              else if (resolvedB.hand === 'ขวา') baseEdgeRight = resolvedB
+              else baseEdgeTwo = resolvedB
             }
-            applyMove(seatBase, resolvedB)
-            baseAuthoredEdges[resolvedB.hand] = resolvedB
           }
         }
       }
 
-      // Step B: Compute desired_held + source + visible authored edges
-      const desired: Partial<Record<Hand, CompilerMove>> = { ...seatBase }
-      const desiredSource: Partial<Record<Hand, 'base' | 'overlay'>> = {}
-      for (const h of HAND_ORDER) {
-        if (desired[h] !== undefined) desiredSource[h] = 'base'
-      }
-      let visibleEdges: Partial<Record<Hand, CompilerMove>> = {}
+      // Step B: Compute desired slots + overlay source flags + visible authored edges
+      let desiredLeft = seatBase.left
+      let desiredRight = seatBase.right
+      let desiredTwo = seatBase.two
+      let srcLeftOverlay = false
+      let srcRightOverlay = false
+      let srcTwoOverlay = false
+      let visEdgeLeft = baseEdgeLeft
+      let visEdgeRight = baseEdgeRight
+      let visEdgeTwo = baseEdgeTwo
 
-      const seatOv = winnersBySeat.get(seat)
-      const hasSeatOv = seatOv !== undefined && Object.keys(seatOv).length > 0
-      if (!hasSeatOv) {
-        visibleEdges = { ...baseAuthoredEdges }
-      } else {
-        const ovHasTwo = seatOv['สองมือ'] !== undefined
-        for (const bh of HAND_ORDER) {
-          const bm = baseAuthoredEdges[bh]
-          if (bm === undefined) continue
-          if (ovHasTwo || seatOv[bh] !== undefined || bh === 'สองมือ') continue
-          visibleEdges[bh] = bm
-        }
-        for (const h of HAND_ORDER) {
-          const ovEntry = seatOv[h]
-          if (ovEntry === undefined) continue
-          const [ovMove, isOvEdge] = ovEntry
-          if (h === 'สองมือ') {
-            delete desired['ซ้าย']
-            delete desired['ขวา']
-            delete desired['สองมือ']
-            delete desiredSource['ซ้าย']
-            delete desiredSource['ขวา']
-            delete desiredSource['สองมือ']
+      if (overlayCoveredMask[sIdx] === 1) {
+        const baseSlot = sIdx * 3
+        const ovLeftMove = ovMoveArr[baseSlot]
+        const ovRightMove = ovMoveArr[baseSlot + 1]
+        const ovTwoMove = ovMoveArr[baseSlot + 2]
+        const ovHasTwo = ovTwoMove !== undefined
+
+        if (ovHasTwo || ovLeftMove !== undefined) visEdgeLeft = undefined
+        if (ovHasTwo || ovRightMove !== undefined) visEdgeRight = undefined
+        visEdgeTwo = undefined
+
+        if (ovLeftMove !== undefined) {
+          desiredTwo = undefined
+          srcTwoOverlay = false
+          if (isEmptySlot(ovLeftMove)) {
+            desiredLeft = undefined
+            srcLeftOverlay = false
           } else {
-            delete desired['สองมือ']
-            delete desiredSource['สองมือ']
+            desiredLeft = ovLeftMove
+            srcLeftOverlay = true
           }
-          if (isEmptySlot(ovMove)) {
-            delete desired[h]
-            delete desiredSource[h]
+          if (ovEdgeArr[baseSlot] === 1) visEdgeLeft = ovLeftMove
+        }
+        if (ovRightMove !== undefined) {
+          desiredTwo = undefined
+          srcTwoOverlay = false
+          if (isEmptySlot(ovRightMove)) {
+            desiredRight = undefined
+            srcRightOverlay = false
           } else {
-            desired[h] = ovMove
-            desiredSource[h] = 'overlay'
+            desiredRight = ovRightMove
+            srcRightOverlay = true
           }
-          if (isOvEdge) {
-            visibleEdges[h] = ovMove
+          if (ovEdgeArr[baseSlot + 1] === 1) visEdgeRight = ovRightMove
+        }
+        if (ovTwoMove !== undefined) {
+          desiredLeft = undefined
+          desiredRight = undefined
+          srcLeftOverlay = false
+          srcRightOverlay = false
+          if (isEmptySlot(ovTwoMove)) {
+            desiredTwo = undefined
+            srcTwoOverlay = false
+          } else {
+            desiredTwo = ovTwoMove
+            srcTwoOverlay = true
           }
+          if (ovEdgeArr[baseSlot + 2] === 1) visEdgeTwo = ovTwoMove
         }
       }
 
-      // Step C: Compute minimal emitted_moves replaying effective_held -> desired
-      const prev = seatEff
+      // Step C: Compute minimal emitted_moves replaying seatEff -> desired
       const seatEmitted: CompilerMove[] = []
 
-      const shouldKeepAuthored = (edge: CompilerMove): boolean => {
-        if (edge.item === '' || edge.retrigger) return true
-        const prevM = prev[edge.hand]
-        if (prevM === undefined) return true
-        if (!sameHeldState(prevM, edge)) return true
-        return prevM.action !== edge.action
-      }
-
-      const desiredKeys = HAND_ORDER.filter((h) => desired[h] !== undefined)
-      const prevKeys = HAND_ORDER.filter((h) => prev[h] !== undefined)
-
-      if (desired['สองมือ'] !== undefined) {
-        const targetTwo = desired['สองมือ']
-        const edgeTwo = visibleEdges['สองมือ']
-        const prevTwo = prev['สองมือ']
+      if (desiredTwo !== undefined) {
+        const prevTwo = seatEff.two
         const stateChanged =
-          prevKeys.length !== 1 ||
-          prevKeys[0] !== 'สองมือ' ||
+          seatEff.left !== undefined ||
+          seatEff.right !== undefined ||
           prevTwo === undefined ||
-          !sameHeldState(prevTwo, targetTwo)
-        if (edgeTwo !== undefined && (stateChanged || shouldKeepAuthored(edgeTwo))) {
-          seatEmitted.push(edgeTwo)
+          !sameHeldState(prevTwo, desiredTwo)
+        if (visEdgeTwo !== undefined && (stateChanged || shouldKeepAuthoredSlots(seatEff, visEdgeTwo))) {
+          seatEmitted.push(visEdgeTwo)
         } else if (stateChanged) {
-          seatEmitted.push(syntheticRestore(targetTwo, desiredSource['สองมือ'] === 'overlay'))
+          seatEmitted.push(syntheticRestore(desiredTwo, srcTwoOverlay))
         }
-      } else if (desiredKeys.length === 0) {
-        const edgeTwo = visibleEdges['สองมือ']
-        if (edgeTwo !== undefined && shouldKeepAuthored(edgeTwo)) {
-          seatEmitted.push(edgeTwo)
-        } else if (prev['สองมือ'] !== undefined) {
-          const singleEdges: CompilerMove[] = []
-          for (const h of ['ซ้าย', 'ขวา'] as const) {
-            const eh = visibleEdges[h]
-            if (eh !== undefined && shouldKeepAuthored(eh)) singleEdges.push(eh)
-          }
-          if (singleEdges.length > 0) {
-            seatEmitted.push(...singleEdges)
-          } else {
-            seatEmitted.push(syntheticHide('สองมือ'))
+      } else if (desiredLeft === undefined && desiredRight === undefined) {
+        if (visEdgeTwo !== undefined && shouldKeepAuthoredSlots(seatEff, visEdgeTwo)) {
+          seatEmitted.push(visEdgeTwo)
+        } else if (seatEff.two !== undefined) {
+          const singleL = visEdgeLeft !== undefined && shouldKeepAuthoredSlots(seatEff, visEdgeLeft)
+          const singleR = visEdgeRight !== undefined && shouldKeepAuthoredSlots(seatEff, visEdgeRight)
+          if (singleL) seatEmitted.push(visEdgeLeft!)
+          if (singleR) seatEmitted.push(visEdgeRight!)
+          if (!singleL && !singleR) {
+            seatEmitted.push(SYNTH_HIDE_TWO)
           }
         } else {
-          for (const h of ['ซ้าย', 'ขวา'] as const) {
-            const edgeH = visibleEdges[h]
-            if (edgeH !== undefined && shouldKeepAuthored(edgeH)) {
-              seatEmitted.push(edgeH)
-            } else if (prev[h] !== undefined) {
-              seatEmitted.push(syntheticHide(h))
-            }
+          if (visEdgeLeft !== undefined && shouldKeepAuthoredSlots(seatEff, visEdgeLeft)) {
+            seatEmitted.push(visEdgeLeft)
+          } else if (seatEff.left !== undefined) {
+            seatEmitted.push(SYNTH_HIDE_LEFT)
+          }
+          if (visEdgeRight !== undefined && shouldKeepAuthoredSlots(seatEff, visEdgeRight)) {
+            seatEmitted.push(visEdgeRight)
+          } else if (seatEff.right !== undefined) {
+            seatEmitted.push(SYNTH_HIDE_RIGHT)
           }
         }
       } else {
-        const hadTwo = prev['สองมือ'] !== undefined
-        for (const h of ['ซ้าย', 'ขวา'] as const) {
-          const targetM = desired[h]
-          if (targetM !== undefined) {
-            const edgeM = visibleEdges[h]
-            const prevM = prev[h]
-            const stateChanged =
-              hadTwo || prevM === undefined || !sameHeldState(prevM, targetM)
-            if (edgeM !== undefined && (stateChanged || shouldKeepAuthored(edgeM))) {
-              seatEmitted.push(edgeM)
-            } else if (stateChanged) {
-              seatEmitted.push(syntheticRestore(targetM, desiredSource[h] === 'overlay'))
-            }
-          } else {
-            const edgeM = visibleEdges[h]
-            if (edgeM !== undefined && shouldKeepAuthored(edgeM)) {
-              seatEmitted.push(edgeM)
-            } else if (prev[h] !== undefined) {
-              seatEmitted.push(syntheticHide(h))
-            }
+        const hadTwo = seatEff.two !== undefined
+        if (desiredLeft !== undefined) {
+          const prevL = seatEff.left
+          const stateChanged = hadTwo || prevL === undefined || !sameHeldState(prevL, desiredLeft)
+          if (visEdgeLeft !== undefined && (stateChanged || shouldKeepAuthoredSlots(seatEff, visEdgeLeft))) {
+            seatEmitted.push(visEdgeLeft)
+          } else if (stateChanged) {
+            seatEmitted.push(syntheticRestore(desiredLeft, srcLeftOverlay))
           }
+        } else if (visEdgeLeft !== undefined && shouldKeepAuthoredSlots(seatEff, visEdgeLeft)) {
+          seatEmitted.push(visEdgeLeft)
+        } else if (seatEff.left !== undefined) {
+          seatEmitted.push(SYNTH_HIDE_LEFT)
+        }
+        if (desiredRight !== undefined) {
+          const prevR = seatEff.right
+          const stateChanged = hadTwo || prevR === undefined || !sameHeldState(prevR, desiredRight)
+          if (visEdgeRight !== undefined && (stateChanged || shouldKeepAuthoredSlots(seatEff, visEdgeRight))) {
+            seatEmitted.push(visEdgeRight)
+          } else if (stateChanged) {
+            seatEmitted.push(syntheticRestore(desiredRight, srcRightOverlay))
+          }
+        } else if (visEdgeRight !== undefined && shouldKeepAuthoredSlots(seatEff, visEdgeRight)) {
+          seatEmitted.push(visEdgeRight)
+        } else if (seatEff.right !== undefined) {
+          seatEmitted.push(SYNTH_HIDE_RIGHT)
         }
       }
 
-      // Step D: Replay seatEmitted onto effective_held[seat]
-      for (const em of seatEmitted) {
-        applyMove(seatEff, em)
-      }
+      // Step D: Replay seatEmitted onto effectiveHeld[sIdx]
       if (seatEmitted.length > 0) {
+        for (let ei = 0; ei < seatEmitted.length; ei += 1) {
+          applyMoveSlots(seatEff, seatEmitted[ei]!)
+        }
         emittedMovesSlice[seat] = seatEmitted
-      }
-      const color = seatColor(seatEff)
-      if (color) {
-        frameColors[seat] = color
+        const color = seatColorSlots(seatEff)
+        if (currentColorArr[sIdx] !== color) {
+          currentColorArr[sIdx] = color
+          colorChanged = true
+        }
       }
     }
 
-    // Step E: Check BaseStateClip.targets ONLY on seats NOT covered by active overlay
-    const sortedTargetSeats = Object.keys(baseClip.targets).sort(compareSeats)
-    for (const seat of sortedTargetSeats) {
-      if (overlayCoveredSeats.has(seat)) continue
-      const targetColor = baseClip.targets[seat]!
-      if (targetColor !== frameColors[seat]) {
-        issuesAll.push(
-          makeIssue({
-            severity: 'error',
-            code: 'TARGET_MISMATCH',
-            slice_index: sliceIdx,
-            beat: sStart,
-            seat,
-            message: `คิวที่ ${sliceIdx + 1} ที่นั่ง ${seat} ต้องการสี ${targetColor}`,
-          }),
-        )
+    if (colorChanged) {
+      const nextFrame: Record<string, string> = {}
+      for (let i = 0; i < seatCount; i += 1) {
+        const c = currentColorArr[i]!
+        if (c) nextFrame[activeSeats[i]!] = c
       }
+      lastFrameColors = nextFrame
     }
+    const frameColors = lastFrameColors
+
+    // Step E: Check BaseStateClip.targets ONLY on seats NOT covered by active overlay
+    const clipTargets = sortedTargetsByClip[baseIdx]!
+    const targetSeats = clipTargets.seats
+    const hasOverlay = overlayCoveredList.length > 0
+    if (targetSeats.length > 0) {
+      if (
+        baseIdx === lastTargetCheckBaseIdx &&
+        !colorChanged &&
+        !hasOverlay &&
+        !lastTargetHadOverlay &&
+        lastTargetCheckClean
+      ) {
+        // Same base clip, identical frame colors, no overlay now or previously, and previous check had 0 mismatches
+      } else {
+        const targetIndices = clipTargets.seatIndices
+        const targetColors = clipTargets.colors
+        const issuesBefore = issuesAll.length
+        for (let ti = 0; ti < targetSeats.length; ti += 1) {
+          const sIdx = targetIndices[ti]!
+          if (hasOverlay && overlayCoveredMask[sIdx] === 1) continue
+          const targetColor = targetColors[ti]!
+          if (targetColor !== (currentColorArr[sIdx] || undefined)) {
+            issuesAll.push(
+              makeIssue({
+                severity: 'error',
+                code: 'TARGET_MISMATCH',
+                slice_index: sliceIdx,
+                beat: sStart,
+                seat: targetSeats[ti]!,
+                message: `คิวที่ ${sliceIdx + 1} ที่นั่ง ${targetSeats[ti]!} ต้องการสี ${targetColor}`,
+              }),
+            )
+          }
+        }
+        lastTargetCheckBaseIdx = baseIdx
+        lastTargetCheckClean = issuesAll.length === issuesBefore
+        lastTargetHadOverlay = hasOverlay
+      }
+    } else {
+      lastTargetCheckBaseIdx = baseIdx
+      lastTargetCheckClean = true
+      lastTargetHadOverlay = hasOverlay
+    }
+
+    for (let i = 0; i < overlayCoveredList.length; i += 1) {
+      const sIdx = overlayCoveredList[i]!
+      overlayCoveredMask[sIdx] = 0
+      const baseSlot = sIdx * 3
+      ovMoveArr[baseSlot] = undefined
+      ovMoveArr[baseSlot + 1] = undefined
+      ovMoveArr[baseSlot + 2] = undefined
+      ovTrackArr[baseSlot] = undefined
+      ovTrackArr[baseSlot + 1] = undefined
+      ovTrackArr[baseSlot + 2] = undefined
+      ovEdgeArr[baseSlot] = 0
+      ovEdgeArr[baseSlot + 1] = 0
+      ovEdgeArr[baseSlot + 2] = 0
+    }
+    prevOverlayList = overlayCoveredList
 
     // Lyric/signal resolution (TIMELINE-SPEC §5.3)
     const sig = activeLyric !== null ? activeLyric.text || baseClip.signal : baseClip.signal
@@ -1834,11 +2145,6 @@ export function compileTimeline(
 
     const startMs = beatToMs(sStart, bpm)
     const endMs = beatToMs(sEnd, bpm)
-
-    const sortedTargets: Record<string, string> = {}
-    for (const s of sortedTargetSeats) {
-      sortedTargets[s] = baseClip.targets[s]!
-    }
 
     cuesOut.push({
       start_beat: sStart,
@@ -1851,7 +2157,7 @@ export function compileTimeline(
       highlight: sigHighlight,
       movement_confirmed: baseClip.movement_confirmed,
       moves: emittedMovesSlice,
-      targets: sortedTargets,
+      targets: clipTargets.map,
     })
     framesOut.push(frameColors)
   }

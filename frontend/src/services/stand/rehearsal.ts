@@ -12,6 +12,8 @@ export type Hand = 'ซ้าย' | 'ขวา' | 'สองมือ'
 export type ItemKind = 'หน้าเดียว' | 'สองหน้า' | 'เปิดปิด'
 export type SignalKind = 'คำร้อง' | 'นับ' | 'กลอง' | 'กลองเปลี่ยนเพลง'
 export type SongKind = 'grid_timeline' | 'choreography' | 'transition'
+export type LiveMode = 'manual' | 'hold' | 'auto'
+export type TimingMode = 'integer_beat_v1' | 'legacy'
 
 export interface Move {
   visible?: boolean
@@ -217,6 +219,20 @@ export interface SwapHistoryPage {
   next_cursor: number | null
 }
 
+export interface SavedPattern {
+  id: string
+  name: string
+  category: string
+  moves: Record<string, Move[]>
+  targets: Record<string, string>
+  created_at: string
+}
+
+export interface PatternsResponse {
+  patterns: SavedPattern[]
+  patterns_version: number
+}
+
 export interface DeletedSongCollision {
   song_id?: number
   title?: string
@@ -262,7 +278,10 @@ export interface StudentReviewSheet {
   equipment?: SeatEquipmentSummary[]
   layout_id?: number
   my_seat_key?: string
+  seat_label?: string | null
   release_id?: string | null
+  count_in_beats?: number
+  timing_mode?: TimingMode
 }
 
 export interface StudentReviewHome {
@@ -274,8 +293,138 @@ export interface StudentReviewHome {
 }
 
 export interface StudentOverviewPayload extends Geometry {
+  release_id?: string | null
+  published_version?: number | null
   frames: Record<string, string>[]
   my_seat?: string
+}
+
+export interface PublishedLayoutMeta {
+  rows: number
+  cols: number
+  row_direction: StandLayout['row_direction']
+  col_direction: StandLayout['col_direction']
+  row_label_style: StandLayout['row_label_style']
+  col_label_style: StandLayout['col_label_style']
+  row_label_prefix: string
+  col_label_prefix: string
+  blocked_seats?: Array<{ row: number; col: number }> | null
+}
+
+export interface PublishedReleaseSnapshot {
+  layout_id: number
+  song_id: number
+  release_id: string
+  published_version: number
+  layout_meta: PublishedLayoutMeta
+  count_in_beats: number
+  timing_mode: TimingMode
+  sheet: Sheet
+  frames: Record<string, string>[]
+}
+
+export interface LiveState {
+  layout_id: number
+  is_active: boolean
+  is_stale: boolean
+  song_id: number | null
+  release_id: string | null
+  frame_index: number
+  mode: LiveMode
+  seq: number
+  controller_id: number | null
+  controller_name: string | null
+  heartbeat_at: string | null
+  updated_at: string | null
+}
+
+export interface LiveUpdatePayload {
+  song_id: number | null
+  expected_release_id: string | null
+  frame_index: number
+  is_active: boolean
+  mode: LiveMode
+  expected_seq: number
+  takeover?: boolean
+}
+
+export interface LiveHeartbeatPayload {
+  expected_seq: number
+  expected_release_id: string
+}
+
+export interface LiveHeartbeatResponse {
+  ok: boolean
+  seq: number
+  heartbeat_at: string
+}
+
+export interface StudentLivePollState {
+  layout_id: number
+  my_seat_key: string
+  is_active: boolean
+  is_stale: boolean
+  song_id: number | null
+  release_id: string | null
+  frame_index: number
+  seq: number
+}
+
+export interface StudentLivePollMap {
+  layouts: Record<string, StudentLivePollState>
+}
+
+export interface RowSheetMember {
+  id: number
+  fullname: string
+  nickname: string | null
+  student_code: string | null
+}
+
+export interface RowSheetSeat {
+  seat_key: string
+  seat_label: string
+  member: RowSheetMember | null
+  equipment: SeatEquipmentSummary[]
+}
+
+export interface RowSheetRow {
+  row_index: number
+  row_label: string
+  seats: RowSheetSeat[]
+}
+
+export interface RowSheetCue {
+  index: number
+  start_ms: number
+  duration_ms: number
+  beats: number
+  kind: string
+  signal: string
+  line: number | null
+  highlight: string
+  row_summary: Record<string, string[]>
+}
+
+export interface RowSheetSong {
+  song_id: number
+  show_code: string | null
+  title: string
+  bpm: number
+  meter: string
+  count_in_beats: number
+  release_id: string | null
+  is_published: boolean
+  layout_meta: PublishedLayoutMeta
+  cues: RowSheetCue[]
+}
+
+export interface RowSheetResponse {
+  layout_meta: PublishedLayoutMeta
+  source: 'published' | 'draft'
+  generated_at: string
+  rows: RowSheetRow[]
+  songs: RowSheetSong[]
 }
 
 export type Geometry = Pick<StandLayout, 'cols' | 'rows' | 'col_direction' | 'row_direction'>
@@ -608,6 +757,21 @@ export function reorderSongs(
   return api.put<never, { saved: boolean }>(`/layouts/${layoutId}/song-order`, { ids, previous })
 }
 
+export function fetchPatterns(layoutId: number): Promise<PatternsResponse> {
+  return api.get<never, PatternsResponse>(`/layouts/${layoutId}/patterns`)
+}
+
+export function savePatterns(
+  layoutId: number,
+  version: number,
+  patterns: SavedPattern[],
+): Promise<PatternsResponse> {
+  return api.put<never, PatternsResponse>(`/layouts/${layoutId}/patterns`, {
+    version,
+    patterns,
+  })
+}
+
 export function assignSeat(
   layoutId: number,
   payload: { code: string; name: string; seat: string },
@@ -673,4 +837,48 @@ export function fetchStudentReviewOverview(
   return api.get<never, StudentOverviewPayload>(`/review/${encodeURIComponent(slug)}/${songId}`, {
     params: { overview: true },
   })
+}
+
+export function fetchLiveState(layoutId: number): Promise<LiveState> {
+  return api.get<never, LiveState>(`/layouts/${layoutId}/live`)
+}
+
+export function updateLiveState(layoutId: number, payload: LiveUpdatePayload): Promise<LiveState> {
+  return api.put<never, LiveState>(`/layouts/${layoutId}/live`, payload)
+}
+
+export function sendLiveHeartbeat(
+  layoutId: number,
+  payload: LiveHeartbeatPayload,
+): Promise<LiveHeartbeatResponse> {
+  return api.post<never, LiveHeartbeatResponse>(`/layouts/${layoutId}/live/heartbeat`, payload)
+}
+
+export function fetchPublishedRelease(
+  layoutId: number,
+  songId: number,
+): Promise<PublishedReleaseSnapshot> {
+  return api.get<never, PublishedReleaseSnapshot>(`/layouts/${layoutId}/songs/${songId}/release`)
+}
+
+export function fetchRowSheet(
+  layoutId: number,
+  source: 'published' | 'draft' = 'published',
+): Promise<RowSheetResponse> {
+  return api.get<never, RowSheetResponse>(`/layouts/${layoutId}/row-sheet`, {
+    params: { source },
+  })
+}
+
+export function fetchStudentLiveState(
+  slug: string,
+  layoutId: number,
+): Promise<StudentLivePollState> {
+  return api.get<never, StudentLivePollState>(`/review/${encodeURIComponent(slug)}/live`, {
+    params: { layout_id: layoutId },
+  })
+}
+
+export function fetchStudentLiveMap(slug: string): Promise<StudentLivePollMap> {
+  return api.get<never, StudentLivePollMap>(`/review/${encodeURIComponent(slug)}/live`)
 }

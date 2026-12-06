@@ -31,6 +31,26 @@ GOLDEN_DATA = json.loads(GOLDEN_PATH.read_text(encoding="utf-8"))
 GOLDEN_CASES = GOLDEN_DATA["cases"]
 
 
+def test_empty_target_requires_a_rendered_color():
+    doc = TimelineSourceDoc(
+        main_clips=[BaseStateClip(id="blank", duration_beats=4, signal="Hold", targets={"0,0": ""})]
+    )
+    compiled = compile_timeline(
+        doc,
+        bpm=120,
+        meter="4/4",
+        count_in_beats=0,
+        lyrics=[],
+        layout={"rows": 1, "cols": 1, "blocked_seats": []},
+        zones_by_id={},
+        kit=Equipment(),
+    )
+
+    assert compiled.frames == [{}]
+    assert compiled.has_errors
+    assert [(issue.code, issue.seat) for issue in compiled.issues] == [("TARGET_MISMATCH", "0,0")]
+
+
 def _replay_frames_from_cues(cues: list[dict]) -> list[dict[str, str]]:
     """Replay emitted moves ด้วยกฎ rehearsal.py เพื่อยืนยันว่า emitted transitions คืนภาพสีตรง 100%."""
     hands: dict[str, dict[str, str]] = {}

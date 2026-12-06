@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| สถานะ | Phase 1 Implemented & Verified (ADR-019 · Migrations `023`–`031` + Early Cache Security Patch · Phases 2–6 Planned) |
+| สถานะ | Phases 1–3 Implemented & Verified · Phases 4–6 implemented, pending final approval and Git checkpoint · Phase 6 performance and visual sign-off remain open. See [Phase 6 report](implementation/phase-6-regression-benchmark-signoff.md#11-completion-report-after-independent-review). |
 | ขอบเขต | โมดูล `stand` ในระบบ Pixel Stand เดิม (API/deploy/auth เดียวกัน) |
 | เอกสารประกอบ | `TIMELINE-SPEC.md` · `ARCHITECTURE.md` · `DATA-MODEL.md` · `API-SPEC.md` · `UI-SPEC.md` · `EXPORTS.md` · `IMPORT-AND-MIGRATION.md` · `ROADMAP.md` |
 | นิยาม enum | `DATA-MODEL.md` §9 |
@@ -196,17 +196,17 @@ Project (งาน/คณะสี/ปี)
 
 ### FR-LIVE — คุมสด (ADR-017)
 - **FR-LIVE-1** live state ต่อ `(project, layout)`: `(song_id, release_id, frame_index, is_active, mode, seq, heartbeat_at)` (`📋 Phase 1`)
-- **FR-LIVE-2** `LiveConductorView` (`.stand-studio-dark`): เลือก song, แสดง NOW/NEXT + cue/lyric, รองรับ `Manual Step / Hold` (ค่าเริ่มต้น + ปุ่มนับเข้า 1-2-3-4) และ `Local Auto-BPM` (`📋 Phase 5`)
+- **FR-LIVE-2** `LiveConductorView` (`.stand-studio-dark`): เลือก song, แสดง NOW/NEXT + cue/lyric, รองรับ `Manual Step / Hold` (ค่าเริ่มต้น + ปุ่มนับเข้า 1-2-3-4) และ `Local Auto-BPM` (`✅ Implemented Phase 5`)
 - **FR-LIVE-3** **Adaptive HTTP Polling** (`2s` active ผ่าน `standApi`, latest-wins coalescing) แทน SSE (`🔁 Superseded` ADR-017); ซิงก์เฉพาะตำแหน่งคิวแบบไม่ต่อเนื่อง `(layout_id, song_id, release_id, frame_index, is_active, seq)` ไม่ซิงก์นาฬิกาบีตข้ามเครือข่าย; บังคับ `expected_seq` + `expected_release_id` + `takeover`, heartbeat `30s` (ไม่เพิ่ม `seq`), stale detection `120s`, และจำกัด Live v1 เฉพาะเพลงที่ผูก `layout_id` (`ADR-018`)
-- **FR-LIVE-4** `SeatReview` แยกโหมดตามคิวซ้อมสด (layout-scoped `/review/{slug}/live?layout_id=`, ปิด Auto-BPM ในเครื่อง, โหลด `/review/{slug}/{song}` ใหม่เมื่อ `release_id` เปลี่ยน, ตรวจ `my_seat_key` กันข้อมูลค้างหลังสลับที่นั่ง) ออกจากโหมดซ้อมเอง (`📋 Phase 5`)
+- **FR-LIVE-4** `SeatReview` แยกโหมดตามคิวซ้อมสด (layout-scoped `/review/{slug}/live?layout_id=`, ปิด Auto-BPM ในเครื่อง, โหลด `/review/{slug}/{song}` ใหม่เมื่อ `release_id` เปลี่ยน, ตรวจ `my_seat_key` กันข้อมูลค้างหลังสลับที่นั่ง) ออกจากโหมดซ้อมเอง (`✅ Implemented Phase 5`). [Phase 5 acceptance](implementation/phase-5-live-conductor-review-printing.md#102-acceptance-criteria-and-remaining-gaps)
 - **FR-LIVE-5** เมื่อ `is_stale == true` หรือเน็ตหลุด แจ้งเตือนให้นักเรียนสลับซ้อมเองต่อได้ และเมื่อกลับมาออนไลน์/active จะปรับคิวตรงตามเซิร์ฟเวอร์ทันที (แม้ `seq` ไม่เปลี่ยน, `ADR-018`)
 
 ### FR-VIEWER — นักเรียน (`SeatReview` `/stand/e/:slug`)
 - **FR-VIEWER-1** นักเรียนเข้า `/stand/e/:slug` ผ่าน PIRIvoice SSO (QR ปราศจาก Token/PII); ผู้ที่ไม่มีที่นั่ง active ในโปรเจกต์ถูกปฏิเสธด้วย `403 ERR-STAND-FORBIDDEN` (`📋 Phase 1`); เมื่อสลับที่นั่งได้คิวพิกัดใหม่จาก `seat_assignments WHERE valid_to IS NULL` ทันที (`✅ Implemented`)
 - **FR-VIEWER-2** ระบุที่นั่งอัตโนมัติ; ไม่มีช่องค้นหาคนอื่น (`✅ Implemented`)
 - **FR-VIEWER-3** แสดงพิกัดที่นั่ง, รายการอุปกรณ์ประจำมือ, และคิวของเพลงที่เผยแพร่ (`stand.songs.release`) พร้อม `release_id` (`✅ Implemented` / `📋 Phase 1`)
-- **FR-VIEWER-4** แสดงสัญญาณ/คำร้อง/คิวกลอง, ท่ามือซ้าย/ขวาจากมุมเด็ก, change highlight, toggle กรองเฉพาะคิวที่เปลี่ยน (`✅ Implemented` / `📋 Phase 5`)
-- **FR-VIEWER-5** practice player: Web Audio Lookahead Metronome (พร้อมปุ่ม Autoplay fallback), NOW/NEXT, ความเร็ว `0.5/0.75/1.0/1.15`, `wakeLock`, โหมดตามคิวสดแยกจาก Auto-BPM (`📋 Phase 5`)
+- **FR-VIEWER-4** แสดงสัญญาณ/คำร้อง/คิวกลอง, ท่ามือซ้าย/ขวาจากมุมเด็ก, change highlight, toggle กรองเฉพาะคิวที่เปลี่ยน (`✅ Implemented` รวมตัวกรอง Phase 5)
+- **FR-VIEWER-5** practice player: Web Audio Lookahead Metronome (พร้อมปุ่ม Autoplay fallback), NOW/NEXT, ความเร็ว `0.5/0.75/1.0/1.15`, `wakeLock`, โหมดตามคิวสดแยกจาก Auto-BPM (`✅ Implemented Phase 5`)
 - **FR-VIEWER-6** **Warm-Cache / In-Session Offline (`📋 Phase 1 Rollout Prerequisite`, ADR-017, ADR-018)**: ล้างคีย์ `stand:review:v1:*`, แยกคีย์ `localStorage` ตาม `userId` (`stand:review:v2:u{userId}:{slug}:*`) + ผูก in-flight identity, **Hard TTL 12 ชั่วโมง** (ตรวจทั้งตอนอ่านและระหว่าง render), ใช้แคชเฉพาะ Network Error/`5xx`, **ล้าง storage + state + หยุด playback ทันทีเมื่อ `401/403/404`/logout/สลับบัญชี**, และ revalidate ออนไลน์เมื่อ `visibilitychange`/`online`/เปลี่ยนเพลง/ทุก `60s` (ไม่รองรับ Cold Reload ขณะไร้เน็ตเพราะ `public/sw.js` ปลด SW)
 - **FR-VIEWER-7** `⏸️ Deferred` แท็บ "โชว์ของเรา" (showcase): gallery/cinema หลัง lifecycle `showcase`
 - **FR-VIEWER-8** `⏸️ Deferred` badge IG Story 9:16 ฝั่ง client (ป้ายชื่อ QR พิมพ์ฝั่งสตาฟอยู่ใน `BadgesView`)
@@ -247,9 +247,9 @@ Project (งาน/คณะสี/ปี)
 - **FR-UI-2** Hybrid Theme ตาม `UI-SPEC.md` §2 & ADR-015 (`.stand-root` โทนสว่าง + `.stand-studio-dark` เฉพาะ `StandStudioView` และ `LiveConductorView`, แบนเรียบไม่มี gradient/glow)
 - **FR-UI-3** `StandStudioView` เต็มจอแบบ Premiere Pro NLE + โหมดผู้เริ่มต้น `Quick Step Table` (`📋 Phase 3`)
 - **FR-UI-4** `SettingsView` ของ stand — หน้าใหม่ ไม่ใช้ฟอร์ม Pixel (`✅ Implemented` · `📋 Phase 2` แก้ปุ่ม lifecycle ตาม `LIFECYCLE_ALLOWED`)
-- **FR-UI-5** `SeatReview` (`/stand/e/:slug`) สำหรับนักเรียน (`✅ Implemented` · `📋 Phase 5` อัปเกรด Live & Offline TTL)
+- **FR-UI-5** `SeatReview` (`/stand/e/:slug`) สำหรับนักเรียน (`✅ Implemented` รวม Phase 1 Offline TTL และ Phase 5 Live/Practice). [ROADMAP.md](ROADMAP.md)
 - **FR-UI-6** responsive 360px+ สำหรับหน้าจัดการ/น้อง และ `1280×720+` (พร้อม `< 1024px` Slide-over Drawer) สำหรับ Studio
-- **FR-UI-7** Studio tools (`📋 Phase 3–4`): Multi-track timeline (`main_clips`, `lyric_blocks`, `overlay_tracks`, `sections`), Split `✂` ไม่สั่งท่าซ้ำ, Duplicate/Merge/Trim, Ripple/Rolling Trim + Sync-Lock, `Wave Generator` + `Bake Wave`, `saved_patterns` (OCC), onionColors, Tap Tempo, Web Audio Metronome, Undo/Redo 50 steps (รวมจังหวะลาก), Local Crash-Recovery Draft + Dirty Guards (ดู [TIMELINE-SPEC.md](TIMELINE-SPEC.md) & `UI-SPEC.md` §11)
+- **FR-UI-7** Studio tools (`✅ Implemented Phase 3–4`): Multi-track timeline (`main_clips`, `lyric_blocks`, `overlay_tracks`, `sections`), Split `✂` ไม่สั่งท่าซ้ำ, Duplicate/Merge/Trim, Ripple/Rolling Trim + Sync-Lock, `Wave Generator` + `Bake Wave`, `saved_patterns` (OCC), onionColors, Tap Tempo, Web Audio Metronome, Undo/Redo 50 steps (รวมจังหวะลาก), Local Crash-Recovery Draft + Dirty Guards. [TIMELINE-SPEC.md](TIMELINE-SPEC.md) · [UI-SPEC.md](UI-SPEC.md)
 - **FR-UI-8** `⏸️ Deferred` (stretch) pixel text stamp (ฟอนต์ bitmap 5×7)
 
 ### FR-SEC — ความปลอดภัย/กันหลุด
@@ -267,7 +267,7 @@ Project (งาน/คณะสี/ปี)
 
 | ID | ข้อกำหนด |
 |---|---|
-| NFR-PERF-1 | Studio playhead 60fps (`transform: translate3d`); คอมไพล์ 150 ที่นั่ง `< 3ms`; สลับคิวบนผัง `150–500` ที่นั่ง `< 16ms` ด้วย `RehearsalSeatGrid.vue` + `v-memo` (พิจารณา `<canvas>` เฉพาะเมื่อผัง `> 1,000` ช่องวัดได้เกิน `16ms`, ADR-016) |
+| NFR-PERF-1 | Studio playhead 60fps (`transform: translate3d`), interactive TypeScript compile median `< 3 ms` for 150 seats, and Chromium cue-switch median `< 16 ms` for 150–500 seats with `RehearsalSeatGrid.vue` + `v-memo`. The authoritative Python compile benchmark uses the approved `< 15 ms` server median alongside NFR-PERF-2. พิจารณา `<canvas>` เฉพาะเมื่อผัง `> 1,000` ช่องวัดได้เกิน `16ms` (ADR-016). |
 | NFR-PERF-2 | API admin p95 < 300ms (ไม่รวม export); student review p95 < 400ms |
 | NFR-PERF-3 | Student seat-scoped payload target ≤ 200 KB. NLE/legacy ingress และ v1 compiler/release budgets ใช้ API-SPEC §1 และ TIMELINE-SPEC §7.2. |
 | NFR-PERF-4 | Live Sync ผ่าน Adaptive HTTP Polling (`2s` active, latest-wins coalescing): **p95 ≤ `2.5s`** (หน่วงเฉลี่ย ~`1.0s`, ADR-017/018); คิวถี่ระดับ `< 1s` ให้ซ้อมด้วยเมโทรนอมในเครื่อง |
@@ -324,7 +324,7 @@ Project (งาน/คณะสี/ปี)
 5. **Seat Swap & Multi-Layout Isolation (Phase 1–2 & 5)**: สลับ A1↔B2 → คิวพิกัดคงที่ + `swap-history` แสดงประวัติครบ; นักเรียนที่มีที่นั่ง 2 ผังรับ polling เฉพาะผังที่ได้รับอนุญาต (`?layout_id=`) และทิ้ง stale response เมื่อถูกสลับ/ถอดที่นั่ง
 6. **Live Sync, Single-Release Lock & Concurrency (Phase 1 & 5)**: บล็อก `publish` ขณะรันซ้อมสด (`409 ERR-STAND-LIVE-SONG-ACTIVE`); บังคับ `expected_release_id` (`409 ERR-STAND-LIVE-RELEASE-MISMATCH`) และ `expected_seq`/`takeover`; conductor ใช้ ID+cues จาก snapshot เดียวและ heartbeat ตรวจทั้งสอง token; `SeatReview` รับคิวล่าสุดภายใน **p95 ≤ `2.5s`** (latest-wins coalescing) และโหลด `/review/{slug}/{song}` ใหม่เมื่อ `release_id` เปลี่ยน
 7. **Cache Security & Honest Offline Boundary (Phase 1 Gate & Phase 5)**: ล้าง `v1` keys; คีย์ + in-flight ผูก `userId`; logout/สลับบัญชี/`401`/`403`/`404` ล้าง storage + state + หยุด playback ทันที; แท็บที่เปิดค้าง revalidate ออนไลน์ได้จริง รวม overview ที่เพิกถอนขณะ live poll ยังสำเร็จใน Phase 5; เครื่องที่ออฟไลน์แล้วหมดอายุที่ Hard TTL `12h`
-8. **3-Mode A4 Printing & Performance Benchmark (Phase 5–6)**: `GalleryView` พิมพ์ครบ 3 มุมมองจาก `row-sheet?source=published` (และป้าย draft เมื่อ `source=draft`); คอมไพล์ 150 ที่นั่ง `< 3ms`, สลับคิว `150–500` ที่นั่ง `< 16ms`, worst-case expansion & applicable ingress limits ผ่านครบ
+8. **3-Mode A4 Printing & Performance Benchmark (Phase 5–6)** — `GalleryView` prints all three views using the selected source and marks draft output. Verify both 150-seat compiler budgets, Chromium cue switching and playhead cadence under NFR-PERF-1, worst-case expansion, and applicable ingress limits.
 
 ### 11.2 Post-Redesign / Deferred Acceptance Scenarios (`⏸️ Deferred Gate`)
 - **D1 (`024` Live-Ref Pattern ×N)**: สร้าง pattern ใน `stand.patterns`, attach 5 เฟรม → ×5, detach 1 เฟรม

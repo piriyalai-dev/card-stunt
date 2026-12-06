@@ -176,6 +176,23 @@ describe('RehearsalSeatGrid (Phase 3A: v-memo, onionColors, showZoneOverlay & da
     expect(seatButton('A1').querySelector('.rsg-onion')).toBeNull()
   })
 
+  it.each(['#00ff00', ''])(
+    'clears a two-color swatch when reversing the grid and changing the seat color to %j',
+    async (nextColor) => {
+      const { state, seatButton } = mountGrid({ colors: { '0,0': '#ff0000 / #0000ff' } })
+      const seat = seatButton('A1')
+      expect(seat.style.backgroundImage).toContain('linear-gradient')
+
+      state.reverse = true
+      state.colors = { '0,0': nextColor }
+      await nextTick()
+
+      expect(seatButton('A1')).toBe(seat)
+      expect(seat.style.backgroundImage).toBe('')
+      expect(seat.style.backgroundColor).toBe(nextColor ? 'rgb(0, 255, 0)' : '')
+    },
+  )
+
   it('toggles showZoneOverlay with zone color_hex, fallback color, and tooltip title', async () => {
     const { state, seatButton } = mountGrid({
       zones: [

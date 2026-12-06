@@ -12,6 +12,7 @@ let restoredThisBoot = false
 export function safeRestorableRoute(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
   if (raw.startsWith('//') || raw.includes('\\')) return null
+  if (raw === '/stand/e' || raw.startsWith('/stand/e/')) return null
   if (!raw.startsWith('/admin/') && !raw.startsWith('/stand/')) return null
   return raw
 }

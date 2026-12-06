@@ -12,23 +12,31 @@ import { syncActiveStandUser } from '@/services/stand/reviewCache'
 import type { StandLayout, StandProject } from '@/types/stand'
 import type {
   Dashboard,
+  PatternsResponse,
   PublishResponse,
+  SavedPattern,
   SongResponse,
 } from '@/services/stand/rehearsal'
 import type { TimelineSourceDoc } from '@/lib/stand/timelineCompiler'
 
 const getProjectMock = vi.fn<(projectId: number) => Promise<StandProject>>()
 const listLayoutsMock = vi.fn<(projectId: number) => Promise<StandLayout[]>>()
+const getLayoutMock = vi.fn<(layoutId: number) => Promise<StandLayout>>()
 const fetchDashboardMock = vi.fn<(layoutId: number) => Promise<Dashboard>>()
 const fetchSongMock = vi.fn<(layoutId: number, songId: number) => Promise<SongResponse>>()
 const saveSongMock = vi.fn<(...args: unknown[]) => Promise<SongResponse & { id: number }>>()
 const publishSongMock = vi.fn<(...args: unknown[]) => Promise<PublishResponse>>()
+const fetchPatternsMock = vi.fn<(layoutId: number) => Promise<PatternsResponse>>()
+const savePatternsMock = vi.fn<
+  (layoutId: number, version: number, patterns: SavedPattern[]) => Promise<PatternsResponse>
+>()
 
 vi.mock('@/services/stand/projects', () => ({
   getProject: (projectId: number) => getProjectMock(projectId),
 }))
 vi.mock('@/services/stand/layouts', () => ({
   listLayouts: (projectId: number) => listLayoutsMock(projectId),
+  getLayout: (layoutId: number) => getLayoutMock(layoutId),
   createLayout: vi.fn<() => Promise<StandLayout>>(),
 }))
 vi.mock('@/services/stand/rehearsal', async (importOriginal) => {
@@ -39,6 +47,9 @@ vi.mock('@/services/stand/rehearsal', async (importOriginal) => {
     fetchSong: (layoutId: number, songId: number) => fetchSongMock(layoutId, songId),
     saveSong: (...args: unknown[]) => saveSongMock(...args),
     publishSong: (...args: unknown[]) => publishSongMock(...args),
+    fetchPatterns: (layoutId: number) => fetchPatternsMock(layoutId),
+    savePatterns: (layoutId: number, version: number, patterns: SavedPattern[]) =>
+      savePatternsMock(layoutId, version, patterns),
   }
 })
 
@@ -252,8 +263,14 @@ describe('StandStudioView (Subphase 3E)', () => {
 
     getProjectMock.mockResolvedValue(baseProject)
     listLayoutsMock.mockResolvedValue([baseLayout])
+    getLayoutMock.mockResolvedValue(baseLayout)
     fetchDashboardMock.mockResolvedValue(baseDashboard)
     fetchSongMock.mockResolvedValue(hydratedLegacySong)
+    fetchPatternsMock.mockResolvedValue({ patterns: [], patterns_version: 1 })
+    savePatternsMock.mockImplementation(async (_layoutId, version, patterns) => ({
+      patterns,
+      patterns_version: version + 1,
+    }))
     saveSongMock.mockResolvedValue({
       ...hydratedLegacySong,
       id: 7,
@@ -493,5 +510,152 @@ describe('StandStudioView (Subphase 3E)', () => {
 
     expect(router.currentRoute.value.name).toBe('stand-songs')
     expect(host.querySelector('[data-testid="dummy-songs-view"]')).not.toBeNull()
+  })
+
+  it('Phase 4: opens Wave Generator modal, creates wave overlay clip, bakes wave, and reverts Bake Wave in 1 Undo step', async () => {
+    const { host } = await mountStudio()
+
+    // Open Wave Generator modal from Timeline toolbar
+    host.querySelector<HTMLButtonElement>('[data-testid="timeline-open-wave-modal"]')!.click()
+    await nextTick()
+    expect(host.querySelector('[data-testid="wave-generator-modal"]')).not.toBeNull()
+
+    // Choose global target (2x2 left_to_right => 2 wave groups) and submit
+    host.querySelector<HTMLButtonElement>('[data-testid="wave-target-global"]')!.click()
+    await nextTick()
+    host.querySelector<HTMLButtonElement>('[data-testid="wave-submit-btn"]')!.click()
+    await flushUi()
+
+    expect(host.querySelector('[data-testid="wave-generator-modal"]')).toBeNull()
+    expect(host.querySelector('[data-testid="inspector-overlay-form"]')).not.toBeNull()
+    expect(host.querySelectorAll('[data-testid^="timeline-overlay-clip-"]')).toHaveLength(1)
+
+    // Click Bake Wave in Inspector -> expands into 2 non-wave overlay clips
+    host.querySelector<HTMLButtonElement>('[data-testid="inspector-bake-wave"]')!.click()
+    await flushUi()
+    expect(host.querySelectorAll('[data-testid^="timeline-overlay-clip-"]').length).toBe(2)
+
+    // 1 Undo step reverts back to the single unbaked wave clip
+    host.querySelector<HTMLButtonElement>('[data-testid="studio-undo-btn"]')!.click()
+    await flushUi()
+    const restoredClips = host.querySelectorAll<HTMLElement>('[data-testid^="timeline-overlay-clip-"]')
+    expect(restoredClips).toHaveLength(1)
+    restoredClips[0]!.click()
+    await flushUi()
+    expect(host.querySelector('[data-testid="inspector-bake-wave"]')).not.toBeNull()
+  })
+
+  it('Phase 4: saves and renames a pattern with OCC, syncs the layout revision, and Copy-on-Applies it', async () => {
+    const updatedLayout: StandLayout = {
+      ...baseLayout,
+      updated_at: '2026-01-05T12:05:00Z',
+    }
+    getLayoutMock.mockResolvedValue(updatedLayout)
+    fetchSongMock.mockResolvedValue({
+      ...hydratedLegacySong,
+      timeline: {
+        ...sampleTimeline,
+        main_clips: [
+          {
+            ...sampleTimeline.main_clips[0]!,
+            moves: {
+              '0,0': [
+                {
+                  hand: 'ซ้าย',
+                  item: 'ป้ายสี',
+                  action: 'ยก',
+                  state: 'แดง',
+                  appearance: '#ef4444',
+                  visible: true,
+                  retrigger: false,
+                },
+              ],
+            },
+          },
+        ],
+      },
+    })
+
+    const { host } = await mountStudio()
+    expect(fetchPatternsMock).toHaveBeenCalledWith(101)
+
+    // Click "+ บันทึกแพทเทิร์น" shortcut in Inspector -> opens Patterns tab with prefilled name
+    host.querySelector<HTMLButtonElement>('[data-testid="inspector-save-pattern"]')!.click()
+    await flushUi()
+    const nameInput = host.querySelector<HTMLInputElement>('[data-testid="pattern-name-input"]')!
+    expect(nameInput.value).toBe('นับ 1-8')
+
+    nameInput.value = 'เปิดแดงซ้าย'
+    nameInput.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick()
+    host.querySelector<HTMLButtonElement>('[data-testid="pattern-save-btn"]')!.click()
+    await flushUi()
+
+    expect(savePatternsMock).toHaveBeenCalledTimes(1)
+    expect(savePatternsMock.mock.calls[0]?.[0]).toBe(101)
+    expect(savePatternsMock.mock.calls[0]?.[1]).toBe(1)
+    expect(savePatternsMock.mock.calls[0]?.[2]).toHaveLength(1)
+    expect(getLayoutMock).toHaveBeenCalledWith(101)
+
+    const saved = savePatternsMock.mock.calls[0]![2][0]!
+    host.querySelector<HTMLButtonElement>(`[data-testid="pattern-rename-${saved.id}"]`)!.click()
+    await nextTick()
+    const renameInput = host.querySelector<HTMLInputElement>(`[data-testid="pattern-rename-input-${saved.id}"]`)!
+    expect(renameInput.value).toBe(saved.name)
+    renameInput.value = 'ชื่อท่าเปิดใหม่'
+    renameInput.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick()
+    renameInput.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await flushUi()
+    expect(savePatternsMock).toHaveBeenLastCalledWith(101, 2, [{ ...saved, name: 'ชื่อท่าเปิดใหม่' }])
+    expect(host.querySelector(`[data-testid="pattern-card-${saved.id}"]`)?.textContent).toContain('ชื่อท่าเปิดใหม่')
+    expect(host.querySelector(`[data-testid="pattern-rename-input-${saved.id}"]`)).toBeNull()
+
+    // Add a second clip and Copy-on-Apply (replace) the saved pattern
+    host.querySelector<HTMLButtonElement>('[data-testid="timeline-add-clip"]')!.click()
+    await flushUi()
+    const applyBtn = host.querySelector<HTMLButtonElement>('[data-testid^="pattern-apply-replace-"]')!
+    applyBtn.click()
+    await flushUi()
+
+    // Save + Publish should use the re-synced layout_updated_at (2026-01-05T12:05:00Z) without drift error!
+    host.querySelector<HTMLButtonElement>('[data-testid="studio-save-btn"]')!.click()
+    await flushUi()
+    host.querySelector<HTMLButtonElement>('[data-testid="studio-publish-btn"]')!.click()
+    await flushUi()
+
+    expect(publishSongMock).toHaveBeenCalledWith(101, 7, 4, {
+      equipment_version: 4,
+      zones_version: 2,
+      layout_updated_at: '2026-01-05T12:05:00Z',
+    })
+  })
+
+  it('Phase 4: adds Section marker, edits it in Inspector, and toggles Ripple / Rolling edit modes', async () => {
+    const { host } = await mountStudio()
+
+    // Add Section marker from Timeline toolbar
+    host.querySelector<HTMLButtonElement>('[data-testid="timeline-add-section"]')!.click()
+    await flushUi()
+    expect(host.querySelector('[data-testid="inspector-section-form"]')).not.toBeNull()
+
+    const secLabelInput = host.querySelector<HTMLInputElement>('[data-testid="inspector-section-label"]')!
+    secLabelInput.value = 'ฮุค 1'
+    secLabelInput.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushUi()
+    expect(host.querySelector('[data-testid="timeline-sections-row"]')?.textContent).toContain('ฮุค 1')
+
+    // Switch edit mode to Ripple and Rolling
+    host.querySelector<HTMLButtonElement>('[data-testid="timeline-edit-mode-ripple"]')!.click()
+    await nextTick()
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-testid="timeline-edit-mode-ripple"]')?.getAttribute('aria-pressed'),
+    ).toBe('true')
+
+    host.querySelector<HTMLButtonElement>('[data-testid="timeline-edit-mode-rolling"]')!.click()
+    await nextTick()
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-testid="timeline-edit-mode-rolling"]')?.getAttribute('aria-pressed'),
+    ).toBe('true')
   })
 })

@@ -132,20 +132,45 @@ def _seat_color(held: dict[Hand, Move]) -> str:
     return " / ".join(colors)
 
 
+_SYNTH_HIDE_LEFT = Move.model_construct(
+    action="เก็บท่า",
+    hand="ซ้าย",
+    item="",
+    state="",
+    appearance="",
+    visible=False,
+    retrigger=False,
+)
+_SYNTH_HIDE_RIGHT = Move.model_construct(
+    action="เก็บท่า",
+    hand="ขวา",
+    item="",
+    state="",
+    appearance="",
+    visible=False,
+    retrigger=False,
+)
+_SYNTH_HIDE_TWO = Move.model_construct(
+    action="เก็บท่า",
+    hand="สองมือ",
+    item="",
+    state="",
+    appearance="",
+    visible=False,
+    retrigger=False,
+)
+
+
 def _synthetic_hide(hand: Hand) -> Move:
-    return Move(
-        action="เก็บท่า",
-        hand=hand,
-        item="",
-        state="",
-        appearance="",
-        visible=False,
-        retrigger=False,
-    )
+    if hand == "ซ้าย":
+        return _SYNTH_HIDE_LEFT
+    if hand == "ขวา":
+        return _SYNTH_HIDE_RIGHT
+    return _SYNTH_HIDE_TWO
 
 
 def _synthetic_restore(move: Move, *, from_overlay: bool) -> Move:
-    return Move(
+    return Move.model_construct(
         action="กลับท่าเสริม" if from_overlay else "กลับท่าหลัก",
         hand=move.hand,
         item=move.item,
@@ -154,6 +179,61 @@ def _synthetic_restore(move: Move, *, from_overlay: bool) -> Move:
         visible=move.visible,
         retrigger=False,
     )
+
+
+def _apply_move_slots(slots: list[Move | None], move: Move) -> None:
+    empty = (
+        move.item == ""
+        and move.state == ""
+        and move.appearance == ""
+        and move.visible is False
+    )
+    hand = move.hand
+    if hand == "สองมือ":
+        slots[0] = None
+        slots[1] = None
+        slots[2] = None if empty else move
+    elif hand == "ซ้าย":
+        slots[2] = None
+        slots[0] = None if empty else move
+    else:
+        slots[2] = None
+        slots[1] = None if empty else move
+
+
+def _seat_color_slots(slots: list[Move | None]) -> str:
+    # _COLOR_HAND_ORDER = ("ขวา", "สองมือ", "ซ้าย") -> indices 1, 2, 0
+    r = slots[1]
+    t = slots[2]
+    l = slots[0]
+    c1 = r.appearance if (r is not None and r.visible and r.appearance) else ""
+    c2 = t.appearance if (t is not None and t.visible and t.appearance) else ""
+    c3 = l.appearance if (l is not None and l.visible and l.appearance) else ""
+    if not c1 and not c2 and not c3:
+        return ""
+    out = c1
+    if c2 and c2 != c1:
+        out = f"{out} / {c2}" if out else c2
+    if c3 and c3 != c1 and c3 != c2:
+        out = f"{out} / {c3}" if out else c3
+    return out
+
+
+def _should_keep_authored_slots(prev: list[Move | None], edge: Move) -> bool:
+    if edge.item == "" or edge.retrigger:
+        return True
+    hand = edge.hand
+    prev_m = prev[0] if hand == "ซ้าย" else (prev[1] if hand == "ขวา" else prev[2])
+    if prev_m is None:
+        return True
+    if (
+        prev_m.item != edge.item
+        or prev_m.state != edge.state
+        or prev_m.appearance != edge.appearance
+        or prev_m.visible != edge.visible
+    ):
+        return True
+    return prev_m.action != edge.action
 
 
 def validate_timeline_limits(
@@ -231,8 +311,7 @@ def validate_timeline_references(
         _register_id(clip.id, f"main_clip[{idx}]")
         if clip.line is not None and clip.line > lyric_count:
             raise invalid("ERR-STAND-REHEARSAL-INVALID", f"คลิปหลัก {idx} อ้างบรรทัดคำร้องที่ไม่มี ({clip.line})")
-        bad_seats = (clip.moves.keys() | clip.targets.keys()) - valid_seats
-        if bad_seats:
+        if not (clip.moves.keys() <= valid_seats and clip.targets.keys() <= valid_seats):
             raise invalid("ERR-STAND-CLIP-TARGET-INVALID", f"คลิปหลัก {idx} มีที่นั่งนอกผังหรือถูกบล็อก")
 
     for idx, block in enumerate(doc.lyric_blocks, 1):
@@ -335,9 +414,30 @@ class _OverlayInterval:
     clip_id: str
     start_beat: int
     end_beat: int
-    seats: frozenset[str]
+    seats: tuple[str, ...]
     move: Move
     is_continuation: bool
+
+
+def _resolve_validated_move_indexed(
+    move: Move,
+    seat: str,
+    kit_item_states: dict[str, dict[str, str]],
+    seat_holdings: dict[str, set[tuple[str, str]]],
+) -> Move | None:
+    """Fast-path move validation using pre-indexed kit tables (identical semantics to _resolve_validated_move)."""
+    if not move.item:
+        return move
+    states = kit_item_states.get(move.item)
+    if states is None or move.state not in states:
+        return None
+    holdings = seat_holdings.get(seat)
+    if not holdings or (move.item, move.hand) not in holdings:
+        return None
+    resolved_appearance = states[move.state]
+    if resolved_appearance == move.appearance:
+        return move
+    return move.model_copy(update={"appearance": resolved_appearance})
 
 
 def _resolve_validated_move(
@@ -553,10 +653,23 @@ def compile_timeline(
             )
         )
 
-    active_seats = sorted(valid_seats, key=_seat_sort_key)
     rows_count = int(layout["rows"])
     cols_count = int(layout["cols"])
+    active_seats = [
+        k
+        for r in range(rows_count)
+        for c in range(cols_count)
+        if (k := f"{r},{c}") in valid_seats
+    ]
+    seat_rank = {s: idx for idx, s in enumerate(active_seats)}
     work_ops = 0
+
+    kit_item_states: dict[str, dict[str, str]] = {
+        name: item.states for name, item in equipment.items.items()
+    }
+    seat_holdings: dict[str, set[tuple[str, str]]] = {
+        seat: {(h.item, h.hand) for h in hs} for seat, hs in equipment.seats.items()
+    }
 
     # 1. Pre-resolve overlays with Budget Component (1) BEFORE resolving/expanding wave
     intervals: list[_OverlayInterval] = []
@@ -615,9 +728,9 @@ def compile_timeline(
                 resolved_seats = active_seats
             elif clip.target.type == "zone":
                 raw_zone_seats = _normalize_zone_seats(zones_map.get(int(clip.target.zone_id or 0), []))
-                resolved_seats = sorted(set(raw_zone_seats) & valid_seats, key=_seat_sort_key)
+                resolved_seats = sorted(set(raw_zone_seats) & valid_seats, key=seat_rank.__getitem__)
             else:
-                resolved_seats = sorted(set(clip.target.seats) & valid_seats, key=_seat_sort_key)
+                resolved_seats = sorted(set(clip.target.seats) & valid_seats, key=seat_rank.__getitem__)
 
             if not resolved_seats:
                 issues_all.append(
@@ -656,7 +769,7 @@ def compile_timeline(
                         clip_id=clip.id,
                         start_beat=clamped_start,
                         end_beat=clamped_end,
-                        seats=frozenset(group_seats),
+                        seats=tuple(sorted(group_seats, key=seat_rank.__getitem__)),
                         move=clip.move,
                         is_continuation=clip.is_continuation,
                     )
@@ -744,9 +857,27 @@ def compile_timeline(
                 f"ปริมาณงานคอมไพล์เกินเพดาน {MAX_WORK_OPS} seat operations",
             )
 
-    # 5. Two-register reducer evaluation per slice
-    base_held: dict[str, dict[Hand, Move]] = {s: {} for s in active_seats}
-    effective_held: dict[str, dict[Hand, Move]] = {s: {} for s in active_seats}
+    # 5. Two-register reducer evaluation per slice (3-slot lists indexed by seat_idx: 0=ซ้าย, 1=ขวา, 2=สองมือ)
+    seat_count = len(active_seats)
+    base_held: list[list[Move | None]] = [[None, None, None] for _ in range(seat_count)]
+    effective_held: list[list[Move | None]] = [[None, None, None] for _ in range(seat_count)]
+    current_color_arr: list[str] = [""] * seat_count
+    last_frame_colors: dict[str, str] = {}
+    prev_overlay_indices: list[int] = []
+    seat_holdings_by_idx: list[set[tuple[str, str]] | None] = [
+        seat_holdings.get(s) for s in active_seats
+    ]
+
+    # Pre-sort base_clip.targets once per clip in deterministic (row, col) order
+    sorted_targets_by_clip: list[tuple[list[tuple[int, str, str]], dict[str, str]]] = []
+    for _, _, clip in base_spans:
+        if not clip.targets:
+            sorted_targets_by_clip.append(([], {}))
+        else:
+            ordered_s = sorted(clip.targets, key=seat_rank.__getitem__)
+            t_map = {s: clip.targets[s] for s in ordered_s}
+            t_list = [(seat_rank[s], s, t_map[s]) for s in ordered_s]
+            sorted_targets_by_clip.append((t_list, t_map))
 
     # Index intervals descending by precedence (order_index, id) for fast winner resolution
     intervals_by_precedence = sorted(
@@ -754,12 +885,20 @@ def compile_timeline(
         key=lambda iv: (iv.track_order, iv.track_id, iv.clip_id),
         reverse=True,
     )
+    interval_seat_pairs: list[list[tuple[int, str]]] = [
+        [(seat_rank[s], s) for s in iv.seats] for iv in intervals_by_precedence
+    ]
 
     cues_out: list[CompiledCue] = []
     frames_out: list[dict[str, str]] = []
 
     base_idx = 0
     lyric_idx = 0
+    last_target_base_idx = -1
+    last_target_clean = False
+    last_target_had_overlay = False
+    get_rank = seat_rank.__getitem__
+    resolve_item_states = kit_item_states.get
 
     for slice_idx, (s_start, s_end) in enumerate(slices):
         while base_idx + 1 < len(base_spans) and base_spans[base_idx][1] <= s_start:
@@ -786,19 +925,44 @@ def compile_timeline(
                 )
             )
 
-        # Active intervals covering this slice, already sorted highest precedence first
-        active_ivs = [iv for iv in intervals_by_precedence if iv.start_beat <= s_start < iv.end_beat]
-
         # Build per-seat winning overlays & hand conflicts
-        # winners[seat] -> dict[Hand, tuple[Move, bool]]  (resolved_move, is_authored_edge_at_slice)
-        winners_by_seat: dict[str, dict[Hand, tuple[Move, bool]]] = {}
-        winner_track_by_seat_hand: dict[tuple[str, Hand], str] = {}
-        overlay_covered_seats: set[str] = set()
+        # winners[s_idx] -> list[tuple[Move, bool] | None] (len 3: 0=ซ้าย, 1=ขวา, 2=สองมือ)
+        winners_by_seat: dict[int, list[tuple[Move, bool] | None]] = {}
+        winner_track_by_seat_hand: dict[tuple[int, int], str] = {}
+        overlay_covered_set: set[int] = set()
 
-        for iv in active_ivs:
+        for iv_idx, iv in enumerate(intervals_by_precedence):
+            if not (iv.start_beat <= s_start < iv.end_beat):
+                continue
             is_iv_edge = (s_start == iv.start_beat) and (not iv.is_continuation)
-            for seat in sorted(iv.seats, key=_seat_sort_key):
-                resolved_ov = _resolve_validated_move(iv.move, seat, equipment)
+            iv_move = iv.move
+            iv_item = iv_move.item
+            iv_states = resolve_item_states(iv_item) if iv_item else None
+            iv_state_ok = (not iv_item) or (iv_states is not None and iv_move.state in iv_states)
+            iv_resolved_move: Move | None = None
+            if iv_state_ok:
+                if not iv_item:
+                    iv_resolved_move = iv_move
+                else:
+                    assert iv_states is not None
+                    app = iv_states[iv_move.state]
+                    iv_resolved_move = (
+                        iv_move if app == iv_move.appearance else iv_move.model_copy(update={"appearance": app})
+                    )
+            iv_hand = iv_move.hand
+            iv_hand_idx = 0 if iv_hand == "ซ้าย" else (1 if iv_hand == "ขวา" else 2)
+            iv_pair_key = (iv_item, iv_hand)
+
+            for s_idx, seat in interval_seat_pairs[iv_idx]:
+                if iv_resolved_move is None:
+                    resolved_ov = None
+                elif not iv_item:
+                    resolved_ov = iv_resolved_move
+                else:
+                    holdings = seat_holdings_by_idx[s_idx]
+                    resolved_ov = (
+                        iv_resolved_move if (holdings is not None and iv_pair_key in holdings) else None
+                    )
                 if resolved_ov is None:
                     if s_start == iv.start_beat:
                         issues_all.append(
@@ -809,26 +973,28 @@ def compile_timeline(
                                 beat=s_start,
                                 seat=seat,
                                 track_ids=[iv.track_id],
-                                message=f"ที่นั่ง {seat} ไม่มีอุปกรณ์ {iv.move.item} ({iv.move.state}) ในมือ{iv.move.hand}",
+                                message=f"ที่นั่ง {seat} ไม่มีอุปกรณ์ {iv_move.item} ({iv_move.state}) ในมือ{iv_move.hand}",
                             )
                         )
                     continue
 
-                seat_winners = winners_by_seat.setdefault(seat, {})
-                hand = resolved_ov.hand
+                seat_winners = winners_by_seat.get(s_idx)
+                if seat_winners is None:
+                    seat_winners = [None, None, None]
+                    winners_by_seat[s_idx] = seat_winners
+
                 conflict_tracks: list[str] = []
-                if hand == "สองมือ":
-                    for existing_h in _HAND_ORDER:
-                        if existing_h in seat_winners:
-                            conflict_tracks.append(winner_track_by_seat_hand[(seat, existing_h)])
+                if iv_hand_idx == 2:
+                    for eh in (0, 1, 2):
+                        if seat_winners[eh] is not None:
+                            conflict_tracks.append(winner_track_by_seat_hand[(s_idx, eh)])
                 else:
-                    if hand in seat_winners:
-                        conflict_tracks.append(winner_track_by_seat_hand[(seat, hand)])
-                    if "สองมือ" in seat_winners:
-                        conflict_tracks.append(winner_track_by_seat_hand[(seat, "สองมือ")])
+                    if seat_winners[iv_hand_idx] is not None:
+                        conflict_tracks.append(winner_track_by_seat_hand[(s_idx, iv_hand_idx)])
+                    if seat_winners[2] is not None:
+                        conflict_tracks.append(winner_track_by_seat_hand[(s_idx, 2)])
 
                 if conflict_tracks:
-                    # Drop entire losing move & report conflict against winner(s)
                     for wt in sorted(set(conflict_tracks)):
                         pair = sorted([wt, iv.track_id])
                         issues_all.append(
@@ -839,200 +1005,351 @@ def compile_timeline(
                                 beat=s_start,
                                 seat=seat,
                                 track_ids=pair,
-                                message=f"ที่นั่ง {seat} มือ{hand} ชนกันระหว่างแทร็ก {pair[0]} และ {pair[1]}",
+                                message=f"ที่นั่ง {seat} มือ{iv_hand} ชนกันระหว่างแทร็ก {pair[0]} และ {pair[1]}",
                             )
                         )
                     continue
 
-                seat_winners[hand] = (resolved_ov, is_iv_edge)
-                winner_track_by_seat_hand[(seat, hand)] = iv.track_id
-                overlay_covered_seats.add(seat)
+                seat_winners[iv_hand_idx] = (resolved_ov, is_iv_edge)
+                winner_track_by_seat_hand[(s_idx, iv_hand_idx)] = iv.track_id
+                overlay_covered_set.add(s_idx)
 
-        # Evaluate each active seat deterministically in (row, col) order
+        # Evaluate only touched seats in deterministic (row, col) index order
         emitted_moves_slice: dict[str, list[Move]] = {}
-        frame_colors: dict[str, str] = {}
+        base_moves = base_clip.moves if is_base_start else None
+        if base_moves or winners_by_seat or prev_overlay_indices:
+            if base_moves is not None and len(base_moves) == seat_count:
+                dirty_indices: range | list[int] = range(seat_count)
+            else:
+                dirty_idx_set: set[int] = set(prev_overlay_indices)
+                if base_moves:
+                    for s in base_moves:
+                        dirty_idx_set.add(get_rank(s))
+                if winners_by_seat:
+                    dirty_idx_set.update(winners_by_seat.keys())
+                dirty_indices = sorted(dirty_idx_set)
+        else:
+            dirty_indices = ()
 
-        for seat in active_seats:
-            # Step A: Update base_held at BaseStateClip start (even if occluded by overlay)
-            base_authored_edges: dict[Hand, Move] = {}
-            if is_base_start and seat in base_clip.moves:
-                raw_moves = base_clip.moves[seat]
-                hands_in_base = [m.hand for m in raw_moves]
-                if len(set(hands_in_base)) != len(hands_in_base) or (
-                    len(raw_moves) > 1 and "สองมือ" in hands_in_base
-                ):
-                    issues_all.append(
-                        CompiledIssue(
-                            severity="error",
-                            code="HAND_DUPLICATE",
-                            slice_index=slice_idx,
-                            beat=s_start,
-                            seat=seat,
-                            message=f"ที่นั่ง {seat} มีคำสั่งมือซ้ำหรือใช้สองมือร่วมกับมือเดี่ยว",
+        color_changed = False
+
+        for s_idx in dirty_indices:
+            seat = active_seats[s_idx]
+            seat_base = base_held[s_idx]
+            prev = effective_held[s_idx]
+
+            # Step A: Update base_held at BaseStateClip start
+            base_edge_0: Move | None = None
+            base_edge_1: Move | None = None
+            base_edge_2: Move | None = None
+            raw_moves = base_moves.get(seat) if base_moves else None
+            if raw_moves is not None:
+                if len(raw_moves) == 1:
+                    raw_m = raw_moves[0]
+                    if not raw_m.item:
+                        resolved_b: Move | None = raw_m
+                    else:
+                        st_map = resolve_item_states(raw_m.item)
+                        holdings = seat_holdings_by_idx[s_idx]
+                        if (
+                            st_map is None
+                            or raw_m.state not in st_map
+                            or holdings is None
+                            or (raw_m.item, raw_m.hand) not in holdings
+                        ):
+                            resolved_b = None
+                        else:
+                            app = st_map[raw_m.state]
+                            resolved_b = (
+                                raw_m
+                                if app == raw_m.appearance
+                                else raw_m.model_copy(update={"appearance": app})
+                            )
+                    if resolved_b is None:
+                        issues_all.append(
+                            CompiledIssue(
+                                severity="error",
+                                code="EQUIPMENT_MISMATCH",
+                                slice_index=slice_idx,
+                                beat=s_start,
+                                seat=seat,
+                                message=f"ที่นั่ง {seat} ไม่มีอุปกรณ์ {raw_m.item} ({raw_m.state}) ในมือ{raw_m.hand}",
+                            )
                         )
-                    )
+                    else:
+                        _apply_move_slots(seat_base, resolved_b)
+                        rh = resolved_b.hand
+                        if rh == "ซ้าย":
+                            base_edge_0 = resolved_b
+                        elif rh == "ขวา":
+                            base_edge_1 = resolved_b
+                        else:
+                            base_edge_2 = resolved_b
                 else:
-                    for raw_m in raw_moves:
-                        resolved_b = _resolve_validated_move(raw_m, seat, equipment)
-                        if resolved_b is None:
+                    hands_in_base = [m.hand for m in raw_moves]
+                    if len(set(hands_in_base)) != len(hands_in_base) or ("สองมือ" in hands_in_base):
+                        issues_all.append(
+                            CompiledIssue(
+                                severity="error",
+                                code="HAND_DUPLICATE",
+                                slice_index=slice_idx,
+                                beat=s_start,
+                                seat=seat,
+                                message=f"ที่นั่ง {seat} มีคำสั่งมือซ้ำหรือใช้สองมือร่วมกับมือเดี่ยว",
+                            )
+                        )
+                    else:
+                        holdings = seat_holdings_by_idx[s_idx]
+                        for raw_m in raw_moves:
+                            if not raw_m.item:
+                                resolved_b = raw_m
+                            else:
+                                st_map = resolve_item_states(raw_m.item)
+                                if (
+                                    st_map is None
+                                    or raw_m.state not in st_map
+                                    or holdings is None
+                                    or (raw_m.item, raw_m.hand) not in holdings
+                                ):
+                                    resolved_b = None
+                                else:
+                                    app = st_map[raw_m.state]
+                                    resolved_b = (
+                                        raw_m
+                                        if app == raw_m.appearance
+                                        else raw_m.model_copy(update={"appearance": app})
+                                    )
+                            if resolved_b is None:
+                                issues_all.append(
+                                    CompiledIssue(
+                                        severity="error",
+                                        code="EQUIPMENT_MISMATCH",
+                                        slice_index=slice_idx,
+                                        beat=s_start,
+                                        seat=seat,
+                                        message=f"ที่นั่ง {seat} ไม่มีอุปกรณ์ {raw_m.item} ({raw_m.state}) ในมือ{raw_m.hand}",
+                                    )
+                                )
+                                continue
+                            _apply_move_slots(seat_base, resolved_b)
+                            rh = resolved_b.hand
+                            if rh == "ซ้าย":
+                                base_edge_0 = resolved_b
+                            elif rh == "ขวา":
+                                base_edge_1 = resolved_b
+                            else:
+                                base_edge_2 = resolved_b
+
+            # Step B: Compute desired slots + overlay source flags + visible authored edges
+            d0 = seat_base[0]
+            d1 = seat_base[1]
+            d2 = seat_base[2]
+            src0_ov = False
+            src1_ov = False
+            src2_ov = False
+            ve0 = base_edge_0
+            ve1 = base_edge_1
+            ve2 = base_edge_2
+
+            seat_ov = winners_by_seat.get(s_idx)
+            if seat_ov is not None:
+                ov0 = seat_ov[0]
+                ov1 = seat_ov[1]
+                ov2 = seat_ov[2]
+                ov_has_two = ov2 is not None
+                if ov_has_two or ov0 is not None:
+                    ve0 = None
+                if ov_has_two or ov1 is not None:
+                    ve1 = None
+                ve2 = None
+
+                if ov0 is not None:
+                    ov_m, is_ov_e = ov0
+                    d2 = None
+                    src2_ov = False
+                    if _is_empty_slot(ov_m):
+                        d0 = None
+                        src0_ov = False
+                    else:
+                        d0 = ov_m
+                        src0_ov = True
+                    if is_ov_e:
+                        ve0 = ov_m
+                if ov1 is not None:
+                    ov_m, is_ov_e = ov1
+                    d2 = None
+                    src2_ov = False
+                    if _is_empty_slot(ov_m):
+                        d1 = None
+                        src1_ov = False
+                    else:
+                        d1 = ov_m
+                        src1_ov = True
+                    if is_ov_e:
+                        ve1 = ov_m
+                if ov2 is not None:
+                    ov_m, is_ov_e = ov2
+                    d0 = None
+                    d1 = None
+                    src0_ov = False
+                    src1_ov = False
+                    if _is_empty_slot(ov_m):
+                        d2 = None
+                        src2_ov = False
+                    else:
+                        d2 = ov_m
+                        src2_ov = True
+                    if is_ov_e:
+                        ve2 = ov_m
+
+            # Step C: Compute minimal emitted_moves replaying prev -> desired
+            seat_emitted: list[Move] = []
+            p0, p1, p2 = prev[0], prev[1], prev[2]
+
+            if d2 is not None:
+                state_changed = (
+                    p0 is not None
+                    or p1 is not None
+                    or p2 is None
+                    or p2.item != d2.item
+                    or p2.state != d2.state
+                    or p2.appearance != d2.appearance
+                    or p2.visible != d2.visible
+                )
+                if ve2 is not None and (state_changed or _should_keep_authored_slots(prev, ve2)):
+                    seat_emitted.append(ve2)
+                elif state_changed:
+                    seat_emitted.append(_synthetic_restore(d2, from_overlay=src2_ov))
+            elif d0 is None and d1 is None:
+                if ve2 is not None and _should_keep_authored_slots(prev, ve2):
+                    seat_emitted.append(ve2)
+                elif p2 is not None:
+                    sl = ve0 is not None and _should_keep_authored_slots(prev, ve0)
+                    sr = ve1 is not None and _should_keep_authored_slots(prev, ve1)
+                    if sl:
+                        assert ve0 is not None
+                        seat_emitted.append(ve0)
+                    if sr:
+                        assert ve1 is not None
+                        seat_emitted.append(ve1)
+                    if not sl and not sr:
+                        seat_emitted.append(_SYNTH_HIDE_TWO)
+                else:
+                    if ve0 is not None and _should_keep_authored_slots(prev, ve0):
+                        seat_emitted.append(ve0)
+                    elif p0 is not None:
+                        seat_emitted.append(_SYNTH_HIDE_LEFT)
+                    if ve1 is not None and _should_keep_authored_slots(prev, ve1):
+                        seat_emitted.append(ve1)
+                    elif p1 is not None:
+                        seat_emitted.append(_SYNTH_HIDE_RIGHT)
+            else:
+                had_two = p2 is not None
+                # Left (0)
+                if d0 is not None:
+                    sc0 = (
+                        had_two
+                        or p0 is None
+                        or p0.item != d0.item
+                        or p0.state != d0.state
+                        or p0.appearance != d0.appearance
+                        or p0.visible != d0.visible
+                    )
+                    if ve0 is not None and (sc0 or _should_keep_authored_slots(prev, ve0)):
+                        seat_emitted.append(ve0)
+                    elif sc0:
+                        seat_emitted.append(_synthetic_restore(d0, from_overlay=src0_ov))
+                elif ve0 is not None and _should_keep_authored_slots(prev, ve0):
+                    seat_emitted.append(ve0)
+                elif p0 is not None:
+                    seat_emitted.append(_SYNTH_HIDE_LEFT)
+                # Right (1)
+                if d1 is not None:
+                    sc1 = (
+                        had_two
+                        or p1 is None
+                        or p1.item != d1.item
+                        or p1.state != d1.state
+                        or p1.appearance != d1.appearance
+                        or p1.visible != d1.visible
+                    )
+                    if ve1 is not None and (sc1 or _should_keep_authored_slots(prev, ve1)):
+                        seat_emitted.append(ve1)
+                    elif sc1:
+                        seat_emitted.append(_synthetic_restore(d1, from_overlay=src1_ov))
+                elif ve1 is not None and _should_keep_authored_slots(prev, ve1):
+                    seat_emitted.append(ve1)
+                elif p1 is not None:
+                    seat_emitted.append(_SYNTH_HIDE_RIGHT)
+
+            # Step D: Replay seat_emitted onto effective_held[s_idx]
+            if seat_emitted:
+                for em in seat_emitted:
+                    _apply_move_slots(prev, em)
+                emitted_moves_slice[seat] = seat_emitted
+                color = _seat_color_slots(prev)
+                if current_color_arr[s_idx] != color:
+                    current_color_arr[s_idx] = color
+                    color_changed = True
+
+        prev_overlay_indices = list(overlay_covered_set)
+        if color_changed:
+            last_frame_colors = {
+                active_seats[i]: c
+                for i, c in enumerate(current_color_arr)
+                if c
+            }
+        frame_colors = last_frame_colors
+
+        # Step E: Check BaseStateClip.targets ONLY on seats NOT covered by active overlay
+        clip_target_list, clip_target_map = sorted_targets_by_clip[base_idx]
+        has_overlay = bool(overlay_covered_set)
+        if clip_target_list:
+            if (
+                base_idx == last_target_base_idx
+                and not color_changed
+                and not has_overlay
+                and not last_target_had_overlay
+                and last_target_clean
+            ):
+                pass
+            else:
+                issues_before = len(issues_all)
+                if has_overlay:
+                    for s_idx, seat, target_color in clip_target_list:
+                        if s_idx in overlay_covered_set:
+                            continue
+                        if target_color != (current_color_arr[s_idx] or None):
                             issues_all.append(
                                 CompiledIssue(
                                     severity="error",
-                                    code="EQUIPMENT_MISMATCH",
+                                    code="TARGET_MISMATCH",
                                     slice_index=slice_idx,
                                     beat=s_start,
                                     seat=seat,
-                                    message=f"ที่นั่ง {seat} ไม่มีอุปกรณ์ {raw_m.item} ({raw_m.state}) ในมือ{raw_m.hand}",
+                                    message=f"คิวที่ {slice_idx + 1} ที่นั่ง {seat} ต้องการสี {target_color}",
                                 )
                             )
-                            continue
-                        _apply_move(base_held[seat], resolved_b)
-                        base_authored_edges[resolved_b.hand] = resolved_b
-
-            # Step B: Compute desired_held + source ('base' | 'overlay') + authored edges visible at this slice
-            desired: dict[Hand, Move] = dict(base_held[seat])
-            desired_source: dict[Hand, str] = {h: "base" for h in desired}
-            visible_edges: dict[Hand, Move] = {}
-
-            seat_ov = winners_by_seat.get(seat, {})
-            if not seat_ov:
-                visible_edges = dict(base_authored_edges)
-            else:
-                # Apply winning overlays on top of base_held
-                # First keep base authored edges that are NOT occluded by any winning overlay
-                ov_has_two = "สองมือ" in seat_ov
-                for bh, bm in base_authored_edges.items():
-                    if ov_has_two or bh in seat_ov or (bh == "สองมือ" and seat_ov):
-                        continue
-                    visible_edges[bh] = bm
-
-                for h in _HAND_ORDER:
-                    if h not in seat_ov:
-                        continue
-                    ov_move, is_ov_edge = seat_ov[h]
-                    if h == "สองมือ":
-                        desired.clear()
-                        desired_source.clear()
-                    else:
-                        desired.pop("สองมือ", None)
-                        desired_source.pop("สองมือ", None)
-                    if _is_empty_slot(ov_move):
-                        desired.pop(h, None)
-                        desired_source.pop(h, None)
-                    else:
-                        desired[h] = ov_move
-                        desired_source[h] = "overlay"
-                    if is_ov_edge:
-                        visible_edges[h] = ov_move
-
-            # Step C: Compute minimal emitted_moves that replay effective_held -> desired
-            prev = effective_held[seat]
-            seat_emitted: list[Move] = []
-
-            def _should_keep_authored(edge: Move) -> bool:
-                # Action-only (item == ""), retrigger=True, or changed state/action MUST emit
-                if edge.item == "" or edge.retrigger:
-                    return True
-                prev_m = prev.get(edge.hand)
-                if prev_m is None:
-                    return True
-                if not _same_held_state(prev_m, edge):
-                    return True
-                return prev_m.action != edge.action
-
-            if "สองมือ" in desired:
-                target_two = desired["สองมือ"]
-                edge_two = visible_edges.get("สองมือ")
-                prev_two = prev.get("สองมือ")
-                state_changed = (
-                    set(prev.keys()) != {"สองมือ"}
-                    or prev_two is None
-                    or not _same_held_state(prev_two, target_two)
-                )
-                if edge_two is not None and (state_changed or _should_keep_authored(edge_two)):
-                    seat_emitted.append(edge_two)
-                elif state_changed:
-                    seat_emitted.append(
-                        _synthetic_restore(
-                            target_two,
-                            from_overlay=(desired_source.get("สองมือ") == "overlay"),
-                        )
-                    )
-            elif not desired:
-                # Desired is completely empty; check for authored hide/action-only edges or clear prev
-                if "สองมือ" in visible_edges and _should_keep_authored(visible_edges["สองมือ"]):
-                    seat_emitted.append(visible_edges["สองมือ"])
-                elif "สองมือ" in prev:
-                    # Single synthetic two-hand hide clears two-hand held state
-                    single_edges = [
-                        visible_edges[h]
-                        for h in ("ซ้าย", "ขวา")
-                        if h in visible_edges and _should_keep_authored(visible_edges[h])
-                    ]
-                    if single_edges:
-                        seat_emitted.extend(single_edges)
-                    else:
-                        seat_emitted.append(_synthetic_hide("สองมือ"))
                 else:
-                    for h in ("ซ้าย", "ขวา"):
-                        edge_h = visible_edges.get(h)
-                        if edge_h is not None and _should_keep_authored(edge_h):
-                            seat_emitted.append(edge_h)
-                        elif h in prev:
-                            seat_emitted.append(_synthetic_hide(h))
-            else:
-                # Desired has single hand(s) ("ซ้าย" and/or "ขวา")
-                had_two = "สองมือ" in prev
-                for h in ("ซ้าย", "ขวา"):
-                    if h in desired:
-                        target_m = desired[h]
-                        edge_m = visible_edges.get(h)
-                        prev_m = prev.get(h)
-                        state_changed = had_two or prev_m is None or not _same_held_state(prev_m, target_m)
-                        if edge_m is not None and (state_changed or _should_keep_authored(edge_m)):
-                            seat_emitted.append(edge_m)
-                        elif state_changed:
-                            seat_emitted.append(
-                                _synthetic_restore(
-                                    target_m,
-                                    from_overlay=(desired_source.get(h) == "overlay"),
+                    for s_idx, seat, target_color in clip_target_list:
+                        if target_color != (current_color_arr[s_idx] or None):
+                            issues_all.append(
+                                CompiledIssue(
+                                    severity="error",
+                                    code="TARGET_MISMATCH",
+                                    slice_index=slice_idx,
+                                    beat=s_start,
+                                    seat=seat,
+                                    message=f"คิวที่ {slice_idx + 1} ที่นั่ง {seat} ต้องการสี {target_color}",
                                 )
                             )
-                    else:
-                        # Hand not in desired; hide only if previously held as single hand (two-hand is auto-cleared by emitting the other single hand)
-                        edge_m = visible_edges.get(h)
-                        if edge_m is not None and _should_keep_authored(edge_m):
-                            seat_emitted.append(edge_m)
-                        elif h in prev:
-                            seat_emitted.append(_synthetic_hide(h))
-
-            # Step D: Replay seat_emitted onto effective_held[seat]
-            for em in seat_emitted:
-                _apply_move(effective_held[seat], em)
-
-            if seat_emitted:
-                emitted_moves_slice[seat] = seat_emitted
-
-            color = _seat_color(effective_held[seat])
-            if color:
-                frame_colors[seat] = color
-
-        # Step E: Check BaseStateClip.targets ONLY on seats NOT covered by active overlay
-        for seat in sorted(base_clip.targets.keys(), key=_seat_sort_key):
-            if seat in overlay_covered_seats:
-                continue
-            target_color = base_clip.targets[seat]
-            if target_color != frame_colors.get(seat):
-                issues_all.append(
-                    CompiledIssue(
-                        severity="error",
-                        code="TARGET_MISMATCH",
-                        slice_index=slice_idx,
-                        beat=s_start,
-                        seat=seat,
-                        message=f"คิวที่ {slice_idx + 1} ที่นั่ง {seat} ต้องการสี {target_color}",
-                    )
-                )
+                last_target_base_idx = base_idx
+                last_target_clean = len(issues_all) == issues_before
+                last_target_had_overlay = has_overlay
+        else:
+            last_target_base_idx = base_idx
+            last_target_clean = True
+            last_target_had_overlay = has_overlay
 
         # Lyric/signal resolution (TIMELINE-SPEC §5.3)
         if active_lyric is not None:
@@ -1050,7 +1367,7 @@ def compile_timeline(
         end_ms = beat_to_ms(s_end, bpm)
 
         cues_out.append(
-            CompiledCue(
+            CompiledCue.model_construct(
                 start_beat=s_start,
                 duration_beats=s_end - s_start,
                 start_ms=start_ms,
@@ -1061,16 +1378,13 @@ def compile_timeline(
                 highlight=sig_highlight,
                 movement_confirmed=base_clip.movement_confirmed,
                 moves=emitted_moves_slice,
-                targets={
-                    s: base_clip.targets[s]
-                    for s in sorted(base_clip.targets.keys(), key=_seat_sort_key)
-                },
+                targets=clip_target_map,
             )
         )
         frames_out.append(frame_colors)
 
     issues, truncated, has_errors = _finalize_issues(issues_all)
-    return CompiledTimeline(
+    return CompiledTimeline.model_construct(
         total_beats=total_beats,
         total_ms=total_ms,
         pre_roll_ms=pre_roll_ms,

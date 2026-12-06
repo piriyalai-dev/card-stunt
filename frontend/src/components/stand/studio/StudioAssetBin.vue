@@ -1,8 +1,17 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import StageButton from '@/components/stand/StageButton.vue'
-import type { CompilerMoveInput, Hand } from '@/lib/stand/timelineCompiler'
-import { swatch, type Dashboard, type DashboardZone } from '@/services/stand/rehearsal'
+import {
+  MAX_SAVED_PATTERNS,
+  type CompilerMoveInput,
+  type Hand,
+} from '@/lib/stand/timelineCompiler'
+import {
+  swatch,
+  type Dashboard,
+  type DashboardZone,
+  type SavedPattern,
+} from '@/services/stand/rehearsal'
 
 export interface StudioMovePreset {
   hand: Hand
@@ -13,7 +22,7 @@ export interface StudioMovePreset {
   retrigger: boolean
 }
 
-type AssetTab = 'equipment' | 'zones' | 'lyrics'
+type AssetTab = 'equipment' | 'patterns' | 'zones' | 'lyrics'
 
 const HANDS: readonly Hand[] = ['ซ้าย', 'ขวา', 'สองมือ']
 const COMMON_ACTIONS: readonly string[] = ['ยก', 'พลิก', 'ลง', 'เก็บ', 'โบก', 'ตบมือ', 'ชู']
@@ -27,11 +36,23 @@ const props = withDefaults(
     readOnly?: boolean
     activePreset?: Partial<StudioMovePreset> | null
     collapsible?: boolean
+    patterns?: readonly SavedPattern[]
+    patternsLoading?: boolean
+    patternsSaving?: boolean
+    patternsError?: string
+    canMutatePatterns?: boolean
+    maxPatterns?: number
   }>(),
   {
     readOnly: false,
     activePreset: null,
     collapsible: true,
+    patterns: () => [],
+    patternsLoading: false,
+    patternsSaving: false,
+    patternsError: '',
+    canMutatePatterns: true,
+    maxPatterns: MAX_SAVED_PATTERNS,
   },
 )
 
@@ -41,11 +62,21 @@ const emit = defineEmits<{
   (e: 'select-zone-seats', seatKeys: string[], zoneId: number): void
   (e: 'bind-lyric-to-clip', lineNo: number, text: string): void
   (e: 'add-lyric-block', lineNo: number, text: string): void
+  (e: 'save-pattern', name: string, category: string): void
+  (e: 'apply-pattern', pattern: SavedPattern, mode: 'replace' | 'merge'): void
+  (e: 'rename-pattern', patternId: string, name: string): void
+  (e: 'delete-pattern', patternId: string): void
+  (e: 'reload-patterns'): void
   (e: 'collapse'): void
 }>()
 
 const activeTab = ref<AssetTab>('equipment')
 const searchQuery = ref('')
+const patternSearchQuery = ref('')
+const newPatternName = ref('')
+const newPatternCategory = ref('')
+const renamingPatternId = ref('')
+const renamedPatternName = ref('')
 
 const hand = ref<Hand>(props.activePreset?.hand ?? 'ซ้าย')
 const selectedItem = ref<string>(props.activePreset?.item ?? '')
@@ -104,6 +135,81 @@ const filteredLyrics = computed(() => {
 const hasAnyEquipment = computed(
   () => Object.keys(props.dashboard?.equipment?.items ?? {}).length > 0,
 )
+
+const filteredPatterns = computed<SavedPattern[]>(() => {
+  const q = patternSearchQuery.value.trim().toLowerCase()
+  return props.patterns.filter(
+    (p) =>
+      !q ||
+      p.name.toLowerCase().includes(q) ||
+      p.category.toLowerCase().includes(q),
+  )
+})
+
+const isPatternLimitReached = computed(() => props.patterns.length >= props.maxPatterns)
+const patternWriteDisabled = computed(
+  () => props.readOnly || !props.canMutatePatterns || props.patternsLoading || props.patternsSaving,
+)
+
+function patternSeatCount(pattern: SavedPattern): number {
+  const seats = new Set<string>([
+    ...Object.keys(pattern.moves ?? {}),
+    ...Object.keys(pattern.targets ?? {}),
+  ])
+  return seats.size
+}
+
+function patternColorDots(pattern: SavedPattern): string[] {
+  const colors = new Set<string>()
+  for (const hex of Object.values(pattern.targets ?? {})) {
+    if (hex) colors.add(hex)
+    if (colors.size >= 5) return [...colors]
+  }
+  for (const list of Object.values(pattern.moves ?? {})) {
+    for (const m of list) {
+      if (m.visible !== false && m.appearance) {
+        colors.add(m.appearance)
+        if (colors.size >= 5) return [...colors]
+      }
+    }
+  }
+  return [...colors]
+}
+
+function handleSavePattern(): void {
+  if (patternWriteDisabled.value || !props.hasSelectedClip || isPatternLimitReached.value) return
+  const name = newPatternName.value.trim()
+  if (!name) return
+  emit('save-pattern', name, newPatternCategory.value.trim())
+  newPatternName.value = ''
+  newPatternCategory.value = ''
+}
+
+function handleApplyPattern(pattern: SavedPattern, mode: 'replace' | 'merge'): void {
+  if (props.readOnly || !props.hasSelectedClip) return
+  emit('apply-pattern', pattern, mode)
+}
+
+function handleDeletePattern(patternId: string): void {
+  if (patternWriteDisabled.value) return
+  emit('delete-pattern', patternId)
+}
+
+function beginPatternRename(pattern: SavedPattern): void {
+  renamingPatternId.value = pattern.id
+  renamedPatternName.value = pattern.name
+}
+
+function handleRenamePattern(pattern: SavedPattern): void {
+  const name = renamedPatternName.value.trim()
+  if (patternWriteDisabled.value || !name || name === pattern.name) return
+  emit('rename-pattern', pattern.id, name)
+}
+
+watch(() => props.patterns, (patterns) => {
+  const editing = patterns.find(({ id }) => id === renamingPatternId.value)
+  if (!editing || editing.name === renamedPatternName.value.trim()) renamingPatternId.value = ''
+})
 
 function currentPreset(): StudioMovePreset {
   return {
@@ -191,6 +297,15 @@ function handleAddLyricBlock(lineNo: number, text: string): void {
   if (props.readOnly) return
   emit('add-lyric-block', lineNo, text)
 }
+
+function openPatternsTab(prefillName = ''): void {
+  activeTab.value = 'patterns'
+  if (prefillName.trim() && !newPatternName.value.trim()) {
+    newPatternName.value = prefillName.trim()
+  }
+}
+
+defineExpose({ openPatternsTab })
 </script>
 
 <template>
@@ -225,6 +340,17 @@ function handleAddLyricBlock(lineNo: number, text: string): void {
         @click="activeTab = 'equipment'"
       >
         อุปกรณ์/สี
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="st-tab"
+        :class="{ 'st-tab--active': activeTab === 'patterns' }"
+        :aria-selected="activeTab === 'patterns'"
+        data-testid="asset-tab-patterns"
+        @click="activeTab = 'patterns'"
+      >
+        แพทเทิร์น ({{ patterns.length }})
       </button>
       <button
         type="button"
@@ -321,14 +447,184 @@ function handleAddLyricBlock(lineNo: number, text: string): void {
 
         <div v-else-if="!hasAnyEquipment" class="sab-empty">
           <p class="sab-empty-title">ยังไม่มีอุปกรณ์ในคลังของผังนี้</p>
-          <p class="sab-empty-sub">
-            เพิ่มอุปกรณ์ได้ที่แท็บคลังอุปกรณ์ · คลังแพทเทิร์นและท่าเวฟจะเปิดใช้งานใน Phase 4
-          </p>
+          <p class="sab-empty-sub">เพิ่มอุปกรณ์ได้ที่แท็บคลังอุปกรณ์ & จัดของ</p>
         </div>
 
         <div v-else class="sab-empty">
           <p class="sab-empty-title">ไม่พบอุปกรณ์ที่ตรงกับ "{{ searchQuery }}"</p>
-          <p class="sab-empty-sub">คลังแพทเทิร์นใช้ซ้ำและท่าเวฟจะเปิดใช้งานใน Phase 4</p>
+        </div>
+      </section>
+
+      <!-- ── แท็บ 2: แพทเทิร์น (Copy-on-Apply) ── -->
+      <section v-else-if="activeTab === 'patterns'" class="sab-section" data-testid="asset-patterns-section">
+        <div class="sab-pat-form">
+          <div class="sab-eq-head">
+            <span class="st-label">บันทึกคิวปัจจุบันเป็นแพทเทิร์น</span>
+            <span class="sab-eq-kind st-mono" data-testid="patterns-count-badge">
+              {{ patterns.length }} / {{ maxPatterns }}
+            </span>
+          </div>
+          <input
+            v-model="newPatternName"
+            type="text"
+            maxlength="120"
+            class="st-field sab-search"
+            placeholder="ชื่อแพทเทิร์น (เช่น เปิดธงแดง)..."
+            :disabled="patternWriteDisabled || isPatternLimitReached"
+            data-testid="pattern-name-input"
+          />
+          <input
+            v-model="newPatternCategory"
+            type="text"
+            maxlength="80"
+            class="st-field sab-search"
+            placeholder="หมวดหมู่ (ไม่บังคับ)"
+            :disabled="patternWriteDisabled || isPatternLimitReached"
+            data-testid="pattern-category-input"
+          />
+          <StageButton
+            size="sm"
+            :disabled="
+              patternWriteDisabled ||
+              !hasSelectedClip ||
+              isPatternLimitReached ||
+              !newPatternName.trim()
+            "
+            data-testid="pattern-save-btn"
+            @click="handleSavePattern"
+          >
+            {{ patternsSaving ? 'กำลังบันทึก...' : '+ บันทึกเป็นแพทเทิร์น' }}
+          </StageButton>
+          <p v-if="isPatternLimitReached" class="sab-pat-limit">
+            คลังแพทเทิร์นครบเพดาน {{ maxPatterns }} รายการต่อผังแล้ว
+          </p>
+        </div>
+
+        <div v-if="patternsError" class="sab-pat-err" role="alert" data-testid="patterns-error">
+          <span>{{ patternsError }}</span>
+          <button
+            type="button"
+            class="st-btn st-btn--outline st-btn--sm"
+            :disabled="patternsSaving"
+            data-testid="patterns-reload-btn"
+            @click="emit('reload-patterns')"
+          >
+            ลองโหลดใหม่
+          </button>
+        </div>
+
+        <input
+          v-if="patterns.length > 0"
+          v-model="patternSearchQuery"
+          type="search"
+          class="st-field sab-search"
+          placeholder="ค้นหาชื่อหรือหมวดแพทเทิร์น..."
+          aria-label="ค้นหาแพทเทิร์น"
+          data-testid="pattern-search-input"
+        />
+
+        <div v-if="patternsLoading && patterns.length === 0" class="sab-empty" data-testid="patterns-loading">
+          <p class="sab-empty-title">กำลังโหลดคลังแพทเทิร์น...</p>
+        </div>
+
+        <div
+          v-else-if="!patternsLoading && !patternsError && patterns.length === 0"
+          class="sab-empty"
+          data-testid="patterns-empty"
+        >
+          <p class="sab-empty-title">ยังไม่มีแพทเทิร์นในผังนี้</p>
+          <p class="sab-empty-sub">
+            บันทึกคิวที่ใช้บ่อยไว้ด้านบน แล้วกดวางแบบ Copy-on-Apply ลงคิวใดก็ได้
+          </p>
+        </div>
+
+        <div v-else-if="filteredPatterns.length > 0" class="sab-list">
+          <div
+            v-for="pat in filteredPatterns"
+            :key="pat.id"
+            class="sab-eq-card"
+            :data-testid="`pattern-card-${pat.id}`"
+          >
+            <div class="sab-eq-head">
+              <strong class="sab-eq-name">{{ pat.name }}</strong>
+              <span v-if="pat.category" class="sab-pat-cat">{{ pat.category }}</span>
+            </div>
+            <div class="sab-pat-meta">
+              <div class="sab-pat-dots">
+                <span
+                  v-for="(hex, idx) in patternColorDots(pat)"
+                  :key="`${pat.id}-dot-${idx}`"
+                  class="sab-swatch"
+                  :style="swatch(hex)"
+                />
+              </div>
+              <span class="sab-eq-kind st-mono">{{ patternSeatCount(pat) }} ที่นั่ง</span>
+            </div>
+            <div class="sab-lyric-actions">
+              <button
+                type="button"
+                class="st-btn st-btn--outline st-btn--sm"
+                :disabled="readOnly || !hasSelectedClip"
+                :data-testid="`pattern-apply-replace-${pat.id}`"
+                @click="handleApplyPattern(pat, 'replace')"
+              >
+                ใช้แทนคิวนี้
+              </button>
+              <button
+                type="button"
+                class="st-btn st-btn--ghost st-btn--sm"
+                :disabled="readOnly || !hasSelectedClip"
+                :data-testid="`pattern-apply-merge-${pat.id}`"
+                @click="handleApplyPattern(pat, 'merge')"
+              >
+                แปะทับ
+              </button>
+              <button
+                type="button"
+                class="st-btn st-btn--ghost st-btn--sm"
+                :disabled="patternWriteDisabled"
+                :data-testid="`pattern-rename-${pat.id}`"
+                @click="beginPatternRename(pat)"
+              >
+                แก้ชื่อ
+              </button>
+              <button
+                type="button"
+                class="st-btn st-btn--ghost st-btn--sm sab-pat-del"
+                :disabled="patternWriteDisabled"
+                :data-testid="`pattern-delete-${pat.id}`"
+                @click="handleDeletePattern(pat.id)"
+              >
+                ลบ
+              </button>
+            </div>
+            <form v-if="renamingPatternId === pat.id" class="sab-pat-form" @submit.prevent="handleRenamePattern(pat)">
+              <input
+                v-model="renamedPatternName"
+                type="text"
+                maxlength="120"
+                aria-label="ชื่อใหม่ของแพทเทิร์น"
+                class="st-field"
+                :disabled="patternWriteDisabled"
+                :data-testid="`pattern-rename-input-${pat.id}`"
+              />
+              <div class="sab-lyric-actions">
+                <StageButton
+                  type="submit"
+                  size="sm"
+                  :disabled="patternWriteDisabled || !renamedPatternName.trim() || renamedPatternName.trim() === pat.name"
+                  :data-testid="`pattern-rename-save-${pat.id}`"
+                >
+                  บันทึกชื่อ
+                </StageButton>
+                <StageButton size="sm" variant="ghost" @click="renamingPatternId = ''">ยกเลิก</StageButton>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <div v-else-if="patterns.length > 0" class="sab-empty">
+          <p class="sab-empty-title">ไม่พบแพทเทิร์นที่ตรงกับ "{{ patternSearchQuery }}"</p>
         </div>
       </section>
 
@@ -793,5 +1089,58 @@ function handleAddLyricBlock(lineNo: number, text: string): void {
   font-size: 12px;
   color: var(--st-text-3);
   line-height: 1.45;
+}
+
+.sab-pat-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid var(--st-line);
+  border-radius: var(--st-r-ctl);
+  background: var(--st-panel-2);
+  padding: 8px;
+}
+
+.sab-pat-limit {
+  font-size: 11px;
+  color: var(--st-warn);
+}
+
+.sab-pat-err {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid var(--st-danger);
+  border-radius: var(--st-r-ctl);
+  background: color-mix(in srgb, var(--st-danger) 12%, transparent);
+  padding: 8px;
+  font-size: 12px;
+  color: var(--st-danger);
+}
+
+.sab-pat-cat {
+  font-size: 10px;
+  color: var(--st-text-2);
+  border: 1px solid var(--st-line-strong);
+  border-radius: var(--st-r-tag);
+  padding: 1px 5px;
+}
+
+.sab-pat-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.sab-pat-dots {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.sab-pat-del {
+  margin-left: auto;
+  color: var(--st-danger);
 }
 </style>
