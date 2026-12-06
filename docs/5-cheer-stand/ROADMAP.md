@@ -70,16 +70,20 @@
 
 ---
 
-### Phase 3 — Studio MVP & Legacy Continuity (`📋 Planned`)
-- **Dependencies:** Phase 2
+### Phase 3 — Studio MVP & Legacy Continuity (`✅ Implemented & Verified`)
+
+ผลแก้ไข Independent Review อยู่ใน [Phase 3 implementation plan §9](implementation/phase-3-studio-mvp.md#9-independent-review-resolution)
+- **Dependencies:** Phase 2 · **Execution Plan:** [phase-3-studio-mvp.md](implementation/phase-3-studio-mvp.md)
 - **Scope:**
-  - เพิ่ม `.stand-studio-dark` ใต้ `.stand-root` ใน `styles/stand.css` และ route `/stand/:projectId/studio/:songId`
-  - พัฒนา `useStudioEditor.ts`, `StandStudioView.vue`, `StudioAssetBin.vue`, `StudioInspector.vue`, `StudioTimeline.vue` (`main_clips` + `lyric_blocks`, พาเนลพับ `[` `]`, Playhead `translate3d` 60fps, เมโทรนอม Web Audio, ลากเลื่อน/ยืดหด/หั่น `✂` ไม่สั่งท่าซ้ำ, `Quick Step Table` สำหรับผู้เริ่มต้น, Undo/Redo 50 ขั้นรวมจังหวะลาก, Local Crash-Recovery Draft `{baseSongVersion, baseEquipmentVersion, baseZonesVersion}` และ Dirty Guards, Oversized Legacy Banner) + เสริม `v-memo`/`onionColors` ใน `RehearsalSeatGrid.vue`
-  - **Real-backend legacy gates:** เพลงที่แปลงได้ต้อง hydrate → save v1 → ยืนยันว่า SeatReview ยังเห็น release เดิม → publish → เห็นคิวใหม่. เพลงเกินเพดานหรือแปลงไม่ปลอดภัยต้องยังเปิด `LegacyCueSheetDrawer.vue` จาก Songbook, แก้และ publish ได้. หลังผ่านทั้งสองกรณีจึงเลิกใช้ drawer เป็น editor หลักสำหรับเพลงที่เข้า Studio ได้. คง legacy entry สำหรับเพลงที่ยังไม่แปลง.
+  - `✅ Done (Subphase 3A)`: เพิ่ม `.stand-studio-dark` ใต้ `.stand-root` ใน `styles/stand.css` และเสริม `v-memo`, `onionColors`, `showZoneOverlay`, และ dark contrast ใน `RehearsalSeatGrid.vue`
+  - `✅ Done (Subphases 3B–3C)`: สร้าง `lib/stand/studioOps.ts` (pure immutable NLE ops: Split ไม่สั่งท่าซ้ำ, Duplicate snapshot `base_held`, strict Merge ตาม ADR-019 Finding #5, คง `overlay_tracks`/`sections`/`lyric_sync_locked`), `services/stand/studioDraftCache.ts` (`stand:studio:draft:v1:u{userId}:s{songId}`, TTL 12h + drift classifier), และ `composables/stand/useStudioEditor.ts` (3-layer state, 60fps playback + Web Audio metronome, 50-step Undo/Redo + drag transaction coalescing, `1.5s` debounced autosave, OCC + 4-revision publish)
+  - `✅ Done (Subphases 3D–3E)`: สร้าง `StudioAssetBin.vue`, `StudioInspector.vue`, `StudioTimeline.vue` (`main_clips` + `lyric_blocks`, `NLE Timeline` ↔ `Quick Step Table`, Playhead `translate3d`), `StandStudioView.vue` (`/stand/:projectId/studio/:songId`, พาเนลพับ `[` `]`, Dirty Guards, Oversized Legacy Banner, Crash-Recovery Banner), ลงทะเบียน fullscreen route ใน `router/stand.ts`, และเปิด `เปิดใน Studio` + `+ สร้างเพลงใหม่ (Studio)` ใน `SongbookView.vue` พร้อมคง `LegacyCueSheetDrawer.vue` ถาวรสำหรับเพลงที่ยังไม่แปลง/เกินเพดาน (รวม `?legacySong=` auto-open และแก้ `StandShell.vue` `:key="route.path"`)
+  - `✅ Done (Subphase 3F)` **Real-backend legacy gates:** ผ่านครบทั้ง Gate A (convertible legacy hydrate → save v1 → `SeatReview` ยังเห็น release เดิม → publish → `SeatReview` เห็นคิวใหม่) และ Gate B (oversized `260`-cue legacy → Studio blocker banner → `LegacyCueSheetDrawer` edit & publish → `SeatReview` เห็นคิวใหม่) บน FastAPI `031` + PostgreSQL (`STAND_STUDIO_V1_WRITES_ENABLED=true`)
+- **Acceptance Gate:** `✅ Verified` — Frontend 4 Gates (`vue-tsc` 0 errors, `lint` 0 errors, Vitest `34` ไฟล์ / `394` tests, `vite build`), `stand-review.spec.ts` (`14/14`), Full Mocked E2E (`44 passed, 2 skipped`), Real-Backend Phase 3 Gate (`stand-real-backend.spec.ts` `2/2` บน FastAPI `031` + PostgreSQL), และ Backend Stand Pytest (`102 passed, 1 skipped`).
 - **Verification Commands:**
   ```bash
   cd frontend && npm run type-check && npm run lint && npm run test:unit && npm run build && npm run test:e2e -- stand-review.spec.ts
-  docker compose -f docker-compose.test.yml run --rm test_runner pytest tests/test_stand_timeline_compiler.py tests/test_stand_rehearsal.py
+  docker compose -f docker-compose.test.yml run --rm test_runner pytest tests/test_stand_timeline_compiler.py tests/test_stand_rehearsal.py tests/test_stand_boundary.py
   ```
 
 ---
