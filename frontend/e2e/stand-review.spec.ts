@@ -606,3 +606,333 @@ test.describe('Phase 1 Cache Security Prerequisite (SeatReview)', () => {
     expect(await page.evaluate(() => localStorage.getItem('stand:review:v2:u605:green:song:1'))).toBeNull()
   })
 })
+
+test.describe('Phase 3 Stand Studio MVP (Mocked E2E)', () => {
+  const studioLayout = {
+    id: 2,
+    project_id: 1,
+    name: 'Main',
+    rows: 1,
+    cols: 2,
+    row_direction: 'bottom_to_top',
+    col_direction: 'left_to_right',
+    row_label_style: 'numeric',
+    col_label_style: 'alpha',
+    row_label_prefix: '',
+    col_label_prefix: '',
+    blocked_seats: [],
+    updated_at: '2026-01-05T00:00:00Z',
+  }
+
+  const baseDashboard = {
+    version: 2,
+    equipment_version: 2,
+    zones_version: 1,
+    equipment: {
+      items: {
+        เพลท: { kind: 'หน้าเดียว', states: { แดง: '#ef4444' } },
+      },
+      seats: {
+        '0,0': [{ item: 'เพลท', hand: 'ซ้าย' }],
+      },
+    },
+    songs: [
+      {
+        id: 7,
+        title: 'เพลงเปิดสนาม',
+        version: 3,
+        overview_enabled: false,
+        published: true,
+        has_unpublished_changes: false,
+        show_code: '01',
+        bpm: 120,
+        meter: '4/4',
+        count_in_beats: 0,
+        kind: 'grid_timeline',
+        order_index: 0,
+        is_timeline_persisted: false,
+      },
+      {
+        id: 8,
+        title: 'เพลง Legacy เกินเพดาน',
+        version: 1,
+        overview_enabled: false,
+        published: false,
+        has_unpublished_changes: false,
+        show_code: '02',
+        bpm: 120,
+        meter: '4/4',
+        count_in_beats: 0,
+        kind: 'grid_timeline',
+        order_index: 1,
+        is_timeline_persisted: false,
+      },
+    ],
+    roster: [],
+    zones: [{ id: 1, name: 'แถวหน้า', color_hex: '#3b82f6', cells: [{ row: 0, col: 0 }] }],
+  }
+
+  const hydratedTimeline = {
+    schema_version: 1,
+    ticks_per_beat: 1,
+    lyric_sync_locked: true,
+    sections: [],
+    lyric_blocks: [],
+    main_clips: [
+      {
+        id: 'clip-1',
+        duration_beats: 8,
+        signal: 'นับ 1-8',
+        kind: 'นับ',
+        line: null,
+        highlight: '',
+        movement_confirmed: true,
+        moves: {
+          '0,0': [
+            {
+              hand: 'ซ้าย',
+              item: 'เพลท',
+              action: 'ยก',
+              state: 'แดง',
+              appearance: '#ef4444',
+              visible: true,
+              retrigger: false,
+            },
+          ],
+        },
+        targets: {},
+      },
+    ],
+    overlay_tracks: [],
+  }
+
+  test('เปิดจาก Songbook → Split ✂ (ไม่สั่งท่าซ้ำ) → Quick Step Table → Undo/Redo → บันทึกและเผยแพร่', async ({
+    page,
+  }) => {
+    await mockPublicApi(page)
+    await page.route('**/stand/projects/1', (r) =>
+      r.fulfill({
+        json: {
+          id: 1,
+          slug: 'studio-e2e',
+          name: 'แสตนทดสอบ',
+          color_hex: '#e11d48',
+          my_role: 'head',
+          lifecycle: 'rehearsal',
+        },
+      }),
+    )
+    await page.route('**/stand/projects/1/layouts', (r) => r.fulfill({ json: [studioLayout] }))
+    await page.route('**/stand/layouts/2/rehearsal', (r) => r.fulfill({ json: baseDashboard }))
+
+    let savedPayload: Record<string, unknown> | null = null
+    let publishUrl = ''
+
+    await page.route('**/stand/layouts/2/songs/7', (r) => {
+      if (r.request().method() === 'PUT') {
+        savedPayload = r.request().postDataJSON() as Record<string, unknown>
+        return r.fulfill({
+          json: {
+            id: 7,
+            version: 4,
+            issues: [],
+            frames: [{ '0,0': '#ef4444' }, { '0,0': '#ef4444' }],
+            is_timeline_persisted: true,
+            equipment_version: 2,
+            zones_version: 1,
+            layout_updated_at: '2026-01-05T00:00:00Z',
+            timeline: savedPayload.timeline,
+            sheet: savedPayload.sheet,
+          },
+        })
+      }
+      return r.fulfill({
+        json: {
+          id: 7,
+          version: 3,
+          issues: [],
+          frames: [{ '0,0': '#ef4444' }],
+          show_code: '01',
+          kind: 'grid_timeline',
+          default_beats: 8,
+          count_in_beats: 0,
+          is_timeline_persisted: false,
+          timeline_upgrade_blocker: null,
+          equipment_version: 2,
+          zones_version: 1,
+          layout_updated_at: '2026-01-05T00:00:00Z',
+          timeline: hydratedTimeline,
+          sheet: {
+            title: 'เพลงเปิดสนาม',
+            bpm: 120,
+            meter: '4/4',
+            lyrics: ['เฮ้ เฮ้'],
+            cues: [{ signal: 'นับ 1-8', kind: 'นับ', beats: 8, line: null, highlight: '', moves: {}, targets: {} }],
+          },
+        },
+      })
+    })
+
+    await page.route('**/stand/layouts/2/songs/7/publish**', (r) => {
+      publishUrl = r.request().url()
+      return r.fulfill({ json: { published: true, release_id: 'rel-studio-1', warnings: [] } })
+    })
+
+    await page.goto('/stand/1/songs')
+    await page.getByRole('button', { name: 'เปิดใน Studio' }).first().click()
+
+    await expect(page).toHaveURL(/\/stand\/1\/studio\/7\?layout=2/)
+    await expect(page.locator('.stand-root .stand-studio-dark')).toBeVisible()
+    await expect(page.getByTestId('hydrated-legacy-banner')).toBeVisible()
+
+    // Split clip at midpoint -> second clip must not repeat moves
+    await page.getByTestId('timeline-split-clip').click()
+
+    // Switch to Quick Step Table -> verify 2 rows and edit first row signal
+    await page.getByTestId('timeline-mode-table').click()
+    await expect(page.getByTestId('timeline-quick-table')).toBeVisible()
+    const firstSignalInput = page.getByTestId('quick-table-signal-clip-1')
+    await firstSignalInput.fill('สัญญาณใหม่')
+    await expect(firstSignalInput).toHaveValue('สัญญาณใหม่')
+
+    // Undo restores prior signal, Redo reapplies it
+    await page.getByTestId('studio-undo-btn').click()
+    await expect(firstSignalInput).toHaveValue('นับ 1-8')
+    await page.getByTestId('studio-redo-btn').click()
+    await expect(firstSignalInput).toHaveValue('สัญญาณใหม่')
+
+    // Save draft -> PUT sends timeline + empty sheet.cues + split clip has empty moves
+    await page.getByTestId('studio-save-btn').click()
+    await expect(page.getByTestId('studio-save-status')).toContainText('บันทึกแล้ว v4')
+    expect(savedPayload).not.toBeNull()
+    const sheet = savedPayload!.sheet as { cues: unknown[] }
+    const timeline = savedPayload!.timeline as {
+      schema_version: number
+      main_clips: Array<{ signal: string; moves: Record<string, unknown> }>
+    }
+    expect(sheet.cues).toEqual([])
+    expect(timeline.schema_version).toBe(1)
+    expect(timeline.main_clips).toHaveLength(2)
+    expect(timeline.main_clips[0]!.signal).toBe('สัญญาณใหม่')
+    expect(timeline.main_clips[1]!.moves).toEqual({})
+
+    // Publish draft -> POST sends version + 3 dependency revisions
+    await page.getByTestId('studio-publish-btn').click()
+    await expect(page.getByText('เผยแพร่แล้ว')).toBeVisible()
+    const parsedUrl = new URL(publishUrl)
+    expect(parsedUrl.searchParams.get('version')).toBe('4')
+    expect(parsedUrl.searchParams.get('equipment_version')).toBe('2')
+    expect(parsedUrl.searchParams.get('zones_version')).toBe('1')
+    expect(parsedUrl.searchParams.get('layout_updated_at')).toBe('2026-01-05T00:00:00Z')
+  })
+
+  test('Crash-Recovery แจ้งเตือน dependency drift และกู้คืนร่างจาก localStorage ได้', async ({
+    page,
+  }) => {
+    await mockPublicApi(page)
+    await page.route('**/stand/projects/1', (r) =>
+      r.fulfill({ json: { id: 1, slug: 'studio-e2e', name: 'แสตนทดสอบ', my_role: 'head', lifecycle: 'rehearsal' } }),
+    )
+    await page.route('**/stand/projects/1/layouts', (r) => r.fulfill({ json: [studioLayout] }))
+    await page.route('**/stand/layouts/2/rehearsal', (r) => r.fulfill({ json: baseDashboard }))
+    await page.route('**/stand/layouts/2/songs/7', (r) =>
+      r.fulfill({
+        json: {
+          id: 7,
+          version: 3,
+          issues: [],
+          frames: [{}],
+          is_timeline_persisted: true,
+          equipment_version: 2,
+          zones_version: 1,
+          layout_updated_at: '2026-01-05T00:00:00Z',
+          timeline: hydratedTimeline,
+          sheet: { title: 'เพลงเปิดสนาม', bpm: 120, meter: '4/4', lyrics: [], cues: [] },
+        },
+      }),
+    )
+
+    await page.addInitScript(
+      ({ userId, timeline }) => {
+        localStorage.setItem('stand:active-user-id', String(userId))
+        localStorage.setItem(
+          `stand:studio:draft:v1:u${userId}:s7`,
+          JSON.stringify({
+            savedAt: Date.now(),
+            expiresAt: Date.now() + 12 * 60 * 60 * 1000,
+            userId,
+            projectId: 1,
+            layoutId: 2,
+            songId: 7,
+            baseSongVersion: 3,
+            baseEquipmentVersion: 1,
+            baseZonesVersion: 1,
+            title: 'ร่างกู้คืน Studio',
+            bpm: 128,
+            meter: '4/4',
+            countInBeats: 0,
+            lyrics: [],
+            timeline,
+          }),
+        )
+      },
+      { userId: authUser.id, timeline: hydratedTimeline },
+    )
+
+    await page.goto('/stand/1/studio/7?layout=2')
+    const recoveryBanner = page.getByTestId('crash-recovery-banner')
+    await expect(recoveryBanner).toBeVisible()
+    await expect(recoveryBanner).toContainText('อุปกรณ์เปลี่ยนจาก v1 เป็น v2')
+
+    await page.getByTestId('apply-recovery-btn').click()
+    await expect(recoveryBanner).toHaveCount(0)
+    await expect(page.getByTestId('studio-title-input')).toHaveValue('ร่างกู้คืน Studio')
+    await expect(page.getByTestId('conflict-drift-banner')).toBeVisible()
+  })
+
+  test('Oversized Legacy Banner ปิดการบันทึกและพาไปเปิด LegacyCueSheetDrawer บน SongbookView', async ({
+    page,
+  }) => {
+    await mockPublicApi(page)
+    await page.route('**/stand/projects/1', (r) =>
+      r.fulfill({ json: { id: 1, slug: 'studio-e2e', name: 'แสตนทดสอบ', my_role: 'head', lifecycle: 'rehearsal' } }),
+    )
+    await page.route('**/stand/projects/1/layouts', (r) => r.fulfill({ json: [studioLayout] }))
+    await page.route('**/stand/layouts/2/rehearsal', (r) => r.fulfill({ json: baseDashboard }))
+    await page.route('**/stand/layouts/2/songs/8', (r) =>
+      r.fulfill({
+        json: {
+          id: 8,
+          version: 1,
+          issues: [],
+          frames: [{}],
+          is_timeline_persisted: false,
+          timeline: null,
+          timeline_upgrade_blocker: {
+            code: 'ERR-STAND-TIMELINE-LIMIT-EXCEEDED',
+            message: 'เพลงมี 260 คิว เกินเพดาน 256 คลิปของ Studio v1',
+          },
+          sheet: {
+            title: 'เพลง Legacy เกินเพดาน',
+            bpm: 120,
+            meter: '4/4',
+            lyrics: [],
+            cues: [{ signal: 'คิวแรก Legacy', kind: 'นับ', beats: 4, line: null, highlight: '', moves: {}, targets: {} }],
+          },
+        },
+      }),
+    )
+
+    await page.goto('/stand/1/studio/8?layout=2')
+    await expect(page.getByTestId('oversized-legacy-banner')).toBeVisible()
+    await expect(page.getByTestId('oversized-legacy-banner')).toContainText('เกินเพดาน 256 คลิป')
+    await expect(page.getByTestId('studio-save-btn')).toBeDisabled()
+    await expect(page.getByTestId('studio-publish-btn')).toBeDisabled()
+
+    await page.getByTestId('goto-legacy-drawer-btn').click()
+    await expect(page).toHaveURL(/\/stand\/1\/songs/)
+    const drawer = page.getByRole('dialog', { name: 'ตัวแก้คิว Legacy' })
+    await expect(drawer).toBeVisible()
+    await expect(drawer.getByLabel('สัญญาณเริ่ม')).toHaveValue('คิวแรก Legacy')
+  })
+})

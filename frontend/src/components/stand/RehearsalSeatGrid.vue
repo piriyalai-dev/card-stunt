@@ -18,9 +18,11 @@ const props = withDefaults(
     mode?: 'multi' | 'single'
     reverse?: boolean
     colors?: Record<string, string>
+    onionColors?: Record<string, string>
     issueSeats?: Set<string>
     badges?: Record<string, string>
     zones?: DashboardZone[]
+    showZoneOverlay?: boolean
     showShortcuts?: boolean
     allowBlockedSelect?: boolean
     focusSeat?: string
@@ -29,9 +31,11 @@ const props = withDefaults(
     mode: 'multi',
     reverse: false,
     colors: () => ({}),
+    onionColors: () => ({}),
     issueSeats: () => new Set<string>(),
     badges: () => ({}),
     zones: () => [],
+    showZoneOverlay: false,
     showShortcuts: true,
     allowBlockedSelect: false,
     focusSeat: '',
@@ -46,6 +50,34 @@ const emit = defineEmits<{
 
 const rows = computed(() => rowIndices(props.layout))
 const cols = computed(() => colIndices(props.layout, props.reverse))
+const seatCells = computed(() => {
+  const out: Array<{
+    key: string
+    r: number
+    c: number
+    gridRow: number
+    gridCol: number
+    seatLabel: string
+  }> = []
+  const rowList = rows.value
+  const colList = cols.value
+  for (let ri = 0; ri < rowList.length; ri += 1) {
+    const r = rowList[ri]!
+    for (let ci = 0; ci < colList.length; ci += 1) {
+      const c = colList[ci]!
+      const key = `${r},${c}`
+      out.push({
+        key,
+        r,
+        c,
+        gridRow: ri + 2,
+        gridCol: ci + 2,
+        seatLabel: label(props.layout, key),
+      })
+    }
+  }
+  return out
+})
 const blocked = computed(
   () => new Set(props.layout.blocked_seats.map((s) => `${s.row},${s.col}`)),
 )
@@ -60,6 +92,28 @@ const activeKeys = computed(() => {
   return out
 })
 const selectedSet = computed(() => new Set(props.modelValue))
+
+const DEFAULT_ZONE_OVERLAY_COLOR = '#60a5fa'
+const HEX_COLOR_RE = /^#[a-f0-9]{3,8}$/i
+
+const seatZoneOverlay = computed(() => {
+  const colors = new Map<string, string>()
+  const names = new Map<string, string>()
+  for (const zone of props.zones) {
+    const color =
+      zone.color_hex && HEX_COLOR_RE.test(zone.color_hex.trim())
+        ? zone.color_hex.trim()
+        : DEFAULT_ZONE_OVERLAY_COLOR
+    for (const cell of zone.cells) {
+      const key = `${cell.row},${cell.col}`
+      if (!colors.has(key)) {
+        colors.set(key, color)
+        names.set(key, zone.name)
+      }
+    }
+  }
+  return { colors, names }
+})
 
 // Drag-select support
 const dragging = ref(false)
@@ -231,12 +285,13 @@ function clearSelection() {
         class="rsg-grid"
         :style="{ gridTemplateColumns: `2.4rem repeat(${layout.cols}, minmax(2.6rem, 1fr))` }"
       >
-        <div class="rsg-corner" aria-hidden="true" />
+        <div class="rsg-corner" style="grid-column: 1; grid-row: 1" aria-hidden="true" />
         <button
-          v-for="c in cols"
+          v-for="(c, ci) in cols"
           :key="'col-' + c"
           type="button"
           class="rsg-axis"
+          :style="{ gridColumn: ci + 2, gridRow: 1 }"
           :disabled="mode !== 'multi'"
           :title="`เลือกหลัก ${colLabel(layout, c)}`"
           @click="toggleCol(c)"
@@ -244,48 +299,84 @@ function clearSelection() {
           {{ colLabel(layout, c) }}
         </button>
 
-        <template v-for="r in rows" :key="'row-' + r">
-          <button
-            type="button"
-            class="rsg-axis"
-            :disabled="mode !== 'multi'"
-            :title="`เลือกแถว ${rowLabel(layout, r)}`"
-            @click="toggleRow(r)"
-          >
-            {{ rowLabel(layout, r) }}
-          </button>
+        <button
+          v-for="(r, ri) in rows"
+          :key="'row-' + r"
+          type="button"
+          class="rsg-axis"
+          :style="{ gridColumn: 1, gridRow: ri + 2 }"
+          :disabled="mode !== 'multi'"
+          :title="`เลือกแถว ${rowLabel(layout, r)}`"
+          @click="toggleRow(r)"
+        >
+          {{ rowLabel(layout, r) }}
+        </button>
 
-          <button
-            v-for="c in cols"
-            :key="`${r},${c}`"
-            type="button"
-            class="rsg-seat"
-            :class="{
-              'rsg-seat--blocked': blocked.has(`${r},${c}`),
-              'rsg-seat--blocked-selectable': blocked.has(`${r},${c}`) && allowBlockedSelect,
-              'rsg-seat--selected': selectedSet.has(`${r},${c}`),
-              'rsg-seat--issue': issueSeats.has(`${r},${c}`),
-              'rsg-seat--focused': focusSeat === `${r},${c}`,
-              'rsg-seat--dimmed': Boolean(focusSeat) && focusSeat !== `${r},${c}`,
-            }"
-            :disabled="blocked.has(`${r},${c}`) && !allowBlockedSelect"
-            :aria-pressed="selectedSet.has(`${r},${c}`)"
-            :style="swatch(colors[`${r},${c}`], reverse)"
-            :title="
-              [label(layout, `${r},${c}`), colors[`${r},${c}`], badges[`${r},${c}`]]
-                .filter(Boolean)
-                .join(' · ')
-            "
-            @pointerdown.prevent="onSeatPointerDown(`${r},${c}`)"
-            @pointerenter="onSeatPointerEnter(`${r},${c}`)"
-          >
-            <span class="rsg-seat-label">{{ label(layout, `${r},${c}`) }}</span>
-            <span v-if="badges[`${r},${c}`]" class="rsg-seat-badge">{{
-              badges[`${r},${c}`]
-            }}</span>
-            <span v-if="issueSeats.has(`${r},${c}`)" class="rsg-issue-dot" aria-label="มีจุดต้องแก้" />
-          </button>
-        </template>
+        <button
+          v-for="cell in seatCells"
+          :key="cell.key"
+          v-memo="[
+            cell.gridCol,
+            cell.gridRow,
+            cell.seatLabel,
+            colors[cell.key] ?? '',
+            onionColors[cell.key] ?? '',
+            selectedSet.has(cell.key),
+            issueSeats.has(cell.key),
+            badges[cell.key] ?? '',
+            focusSeat === cell.key,
+            Boolean(focusSeat),
+            reverse,
+            blocked.has(cell.key),
+            allowBlockedSelect,
+            showZoneOverlay ? (seatZoneOverlay.colors.get(cell.key) ?? '') : '',
+            showZoneOverlay ? (seatZoneOverlay.names.get(cell.key) ?? '') : '',
+          ]"
+          type="button"
+          class="rsg-seat"
+          :class="{
+            'rsg-seat--blocked': blocked.has(cell.key),
+            'rsg-seat--blocked-selectable': blocked.has(cell.key) && allowBlockedSelect,
+            'rsg-seat--selected': selectedSet.has(cell.key),
+            'rsg-seat--issue': issueSeats.has(cell.key),
+            'rsg-seat--focused': focusSeat === cell.key,
+            'rsg-seat--dimmed': Boolean(focusSeat) && focusSeat !== cell.key,
+          }"
+          :disabled="blocked.has(cell.key) && !allowBlockedSelect"
+          :aria-pressed="selectedSet.has(cell.key)"
+          :style="[
+            swatch(colors[cell.key], reverse),
+            { gridColumn: cell.gridCol, gridRow: cell.gridRow },
+          ]"
+          :title="
+            [
+              cell.seatLabel,
+              showZoneOverlay ? seatZoneOverlay.names.get(cell.key) : '',
+              colors[cell.key],
+              badges[cell.key],
+            ]
+              .filter(Boolean)
+              .join(' · ')
+          "
+          @pointerdown.prevent="onSeatPointerDown(cell.key)"
+          @pointerenter="onSeatPointerEnter(cell.key)"
+        >
+          <span
+            v-if="onionColors[cell.key] && !colors[cell.key]"
+            class="rsg-onion"
+            :style="swatch(onionColors[cell.key], reverse)"
+            aria-hidden="true"
+          />
+          <span
+            v-if="showZoneOverlay && seatZoneOverlay.colors.has(cell.key)"
+            class="rsg-zone-frame"
+            :style="{ borderColor: seatZoneOverlay.colors.get(cell.key) }"
+            aria-hidden="true"
+          />
+          <span class="rsg-seat-label">{{ cell.seatLabel }}</span>
+          <span v-if="badges[cell.key]" class="rsg-seat-badge">{{ badges[cell.key] }}</span>
+          <span v-if="issueSeats.has(cell.key)" class="rsg-issue-dot" aria-label="มีจุดต้องแก้" />
+        </button>
       </div>
     </div>
   </div>
@@ -400,12 +491,29 @@ function clearSelection() {
 .rsg-seat--selected {
   outline: 2px solid var(--st-accent);
   outline-offset: -1px;
-  box-shadow: 0 0 0 2px rgba(185, 28, 28, 0.18);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--st-accent) 24%, transparent);
 }
 .rsg-seat--issue {
   border-color: var(--st-danger);
 }
+.rsg-onion {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  opacity: 0.18;
+  pointer-events: none;
+}
+.rsg-zone-frame {
+  position: absolute;
+  inset: 1px;
+  border: 2px solid;
+  border-radius: 3px;
+  opacity: 0.85;
+  pointer-events: none;
+}
 .rsg-seat-label {
+  position: relative;
+  z-index: 1;
   font-family: 'JetBrains Mono', monospace;
   font-size: 11px;
   font-weight: 600;
@@ -416,6 +524,8 @@ function clearSelection() {
   line-height: 1.2;
 }
 .rsg-seat-badge {
+  position: relative;
+  z-index: 1;
   font-size: 10px;
   max-width: 100%;
   overflow: hidden;
@@ -428,6 +538,7 @@ function clearSelection() {
 }
 .rsg-issue-dot {
   position: absolute;
+  z-index: 2;
   top: 2px;
   right: 2px;
   width: 7px;
@@ -435,5 +546,31 @@ function clearSelection() {
   border-radius: 50%;
   background: var(--st-danger);
   border: 1px solid #fff;
+}
+
+/* 🎬 คอนทราสต์สำหรับโทนมืด Stand Studio & Live Conductor (ADR-015) */
+:global(.stand-studio-dark) .rsg-pill {
+  background: rgba(248, 113, 113, 0.18);
+  color: #fecaca;
+  border: 1px solid rgba(248, 113, 113, 0.35);
+}
+:global(.stand-studio-dark) .rsg-pill--student {
+  background: rgba(96, 165, 250, 0.18);
+  color: #bfdbfe;
+  border: 1px solid rgba(96, 165, 250, 0.35);
+}
+:global(.stand-studio-dark) .rsg-seat--selected {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--st-accent) 45%, transparent);
+}
+:global(.stand-studio-dark) .rsg-seat-label {
+  background: rgba(9, 9, 11, 0.78);
+  color: #f4f4f5;
+}
+:global(.stand-studio-dark) .rsg-seat-badge {
+  background: rgba(9, 9, 11, 0.82);
+  color: #d4d4d8;
+}
+:global(.stand-studio-dark) .rsg-issue-dot {
+  border-color: var(--st-bg);
 }
 </style>

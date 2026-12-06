@@ -12,6 +12,12 @@ export const standRoutes: RouteRecordRaw[] = [
     meta: { requiresAuth: true, standViewer: true },
   },
   {
+    path: '/stand/:projectId/studio/:songId',
+    name: 'stand-studio',
+    component: () => import('@/views/stand/StandStudioView.vue'),
+    meta: { requiresAuth: true, stand: true },
+  },
+  {
     path: '/stand',
     component: () => import('@/layouts/stand/StandShell.vue'),
     meta: { requiresAuth: true, stand: true },

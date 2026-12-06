@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import LayoutBar from '@/components/stand/LayoutBar.vue'
 import LegacyCueSheetDrawer from '@/components/stand/LegacyCueSheetDrawer.vue'
 import StageButton from '@/components/stand/StageButton.vue'
@@ -38,6 +38,7 @@ interface EditableLyricRow {
 }
 
 const route = useRoute()
+const router = useRouter()
 const projectId = Number(route.params.projectId)
 const ws = useRehearsalWorkspace(projectId)
 
@@ -434,11 +435,39 @@ async function handleRestoreSong(item: SongTrashItem) {
   ws.statusMsg.value = `กู้คืน "${item.title}" เป็นฉบับร่างแล้ว (ต้องกดเผยแพร่ใหม่เพื่อให้เด็กเห็น)`
 }
 
-// ── Legacy Drawer Handlers ─────────────────────────────────────
+// ── Studio Navigation & Legacy Drawer Handlers ─────────────────
+function openInStudio(songId: number) {
+  stopMetronome()
+  const layoutId = ws.layoutId.value
+  void router.push({
+    name: 'stand-studio',
+    params: { projectId: String(projectId), songId: String(songId) },
+    query: layoutId > 0 ? { layout: String(layoutId) } : undefined,
+  })
+}
+
 function openLegacyDrawer(songId: number) {
   stopMetronome()
   drawerSongId.value = songId
   drawerOpen.value = true
+}
+
+async function applyLegacyQueryParam() {
+  const qLayout = Number(route.query.layout) || 0
+  const qLegacySong = Number(route.query.legacySong) || 0
+  if (qLayout > 0 && ws.layouts.value.some((l) => l.id === qLayout) && ws.layoutId.value !== qLayout) {
+    await ws.selectLayout(qLayout)
+  }
+  if (qLegacySong > 0) {
+    if (songsList.value.some((s) => s.id === qLegacySong)) {
+      await selectSong(qLegacySong)
+    }
+    openLegacyDrawer(qLegacySong)
+    const nextQuery = { ...route.query }
+    delete nextQuery.legacySong
+    delete nextQuery.layout
+    await router.replace({ name: 'stand-songs', params: route.params, query: nextQuery })
+  }
 }
 
 async function handleDrawerSaved(savedId: number) {
@@ -457,9 +486,22 @@ watch([formBpm, formMeter], ([bpm, meter]) => {
   }
 })
 
+watch(
+  () => route.query.legacySong,
+  (val) => {
+    if (Number(val) > 0 && ws.layout.value) {
+      void ws.runAction(applyLegacyQueryParam)
+    }
+  },
+)
+
 onMounted(() =>
   void ws.runAction(async () => {
     await ws.ensureLoaded()
+    if (Number(route.query.legacySong) > 0) {
+      await applyLegacyQueryParam()
+      return
+    }
     const first = songsList.value[0]
     if (first && !selectedSongId.value) {
       await selectSong(first.id)
@@ -518,11 +560,19 @@ onBeforeUnmount(() => {
               <i class="bi bi-trash" aria-hidden="true" /> ถังขยะ
             </StageButton>
             <StageButton
+              variant="outline"
               size="sm"
               :disabled="!ws.canEditRehearsal.value"
               @click="openLegacyDrawer(0)"
             >
               + สร้างเพลงใหม่ (Legacy)
+            </StageButton>
+            <StageButton
+              size="sm"
+              :disabled="!ws.canEditRehearsal.value"
+              @click="openInStudio(0)"
+            >
+              + สร้างเพลงใหม่ (Studio)
             </StageButton>
           </div>
         </div>
@@ -624,14 +674,12 @@ onBeforeUnmount(() => {
                 >
                   แก้คิว (Legacy)
                 </StageButton>
-                <button
-                  type="button"
-                  class="st-btn st-btn--outline st-btn--sm"
-                  disabled
-                  title="พร้อมใช้งานใน Phase 3"
+                <StageButton
+                  size="sm"
+                  @click="openInStudio(s.id)"
                 >
                   เปิดใน Studio
-                </button>
+                </StageButton>
                 <button
                   v-if="ws.canEditRehearsal.value"
                   type="button"
@@ -645,7 +693,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <p v-else class="sb-empty">
-            ยังไม่มีเพลงในผังนี้ กด "+ สร้างเพลงใหม่ (Legacy)" เพื่อเริ่มต้น
+            ยังไม่มีเพลงในผังนี้ กด "+ สร้างเพลงใหม่ (Studio)" หรือ "+ สร้างเพลงใหม่ (Legacy)" เพื่อเริ่มต้น
           </p>
         </StagePanel>
 
@@ -679,6 +727,13 @@ onBeforeUnmount(() => {
                     แก้คิว (Legacy)
                   </StageButton>
                   <StageButton
+                    variant="outline"
+                    size="sm"
+                    @click="openInStudio(activeDashSong.id)"
+                  >
+                    เปิดใน Studio
+                  </StageButton>
+                  <StageButton
                     size="sm"
                     :disabled="!ws.canEditRehearsal.value || ws.busy.value"
                     @click="ws.runAction(() => saveMeta(false))"
@@ -687,6 +742,20 @@ onBeforeUnmount(() => {
                   </StageButton>
                 </div>
               </template>
+
+              <div v-if="songDetail.timeline_upgrade_blocker" class="sb-confirm-bar" style="margin-bottom: 10px">
+                <span>
+                  <strong>เพลงนี้ยังแปลงเป็น Studio v1 ไม่ได้อัตโนมัติ:</strong>
+                  {{ songDetail.timeline_upgrade_blocker.message }}
+                </span>
+                <StageButton
+                  variant="outline"
+                  size="sm"
+                  @click="openLegacyDrawer(activeDashSong.id)"
+                >
+                  แก้คิว (Legacy)
+                </StageButton>
+              </div>
 
               <div class="sb-grid">
                 <label class="sb-field sb-w-sm">

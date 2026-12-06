@@ -55,6 +55,72 @@
   -webkit-font-smoothing: antialiased;
 }
 
+/* 🎬 Scope โทนมืดสำหรับหน้าเต็มจอ Stand Studio & Live Conductor (ADR-015, UI-SPEC §2.1) */
+.stand-root .stand-studio-dark {
+  --st-bg: #09090b;
+  --st-panel: #121214;
+  --st-panel-2: #0f0f11;
+  --st-hover: #18181b;
+  --st-line: #27272a;
+  --st-line-strong: #3f3f46;
+  --st-text: #f4f4f5;
+  --st-text-2: #a1a1aa;
+  --st-text-3: #71717a;
+  --st-white: #fafafa;
+  --st-accent: #548235;
+  --st-accent-ink: #f4f4f5;
+  --st-ok: #4ade80;
+  --st-warn: #fbbf24;
+  --st-danger: #f87171;
+  --st-info: #60a5fa;
+  --st-draft: #71717a;
+  --st-staff: #fbbf24;
+  --st-published: #4ade80;
+
+  min-height: 100dvh;
+  background: var(--st-bg);
+  color: var(--st-text);
+  color-scheme: dark;
+}
+
+.stand-root .stand-studio-dark,
+.stand-root .stand-studio-dark * {
+  scrollbar-width: thin;
+  scrollbar-color: #27272a transparent;
+}
+
+.stand-root .stand-studio-dark::-webkit-scrollbar,
+.stand-root .stand-studio-dark ::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.stand-root .stand-studio-dark::-webkit-scrollbar-track,
+.stand-root .stand-studio-dark ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.stand-root .stand-studio-dark::-webkit-scrollbar-thumb,
+.stand-root .stand-studio-dark ::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: #27272a;
+}
+
+.stand-root .stand-studio-dark::-webkit-scrollbar-thumb:hover,
+.stand-root .stand-studio-dark ::-webkit-scrollbar-thumb:hover {
+  background: #3f3f46;
+}
+
+.stand-root .stand-studio-dark .st-tab--active,
+.stand-root .stand-studio-dark .st-nav-link--active {
+  background: color-mix(in srgb, var(--st-accent) 22%, transparent);
+  color: var(--st-white);
+}
+
+.stand-root .stand-studio-dark .st-menu-pop {
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+
 .stand-root *,
 .stand-root *::before,
 .stand-root *::after {

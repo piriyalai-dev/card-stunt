@@ -1,4 +1,4 @@
-import { createApp, nextTick } from 'vue'
+import { createApp, defineComponent, h, nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -150,11 +150,18 @@ async function flushUi(): Promise<void> {
     await Promise.resolve()
     await nextTick()
   }
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  await nextTick()
 }
 
 let activeUnmount: (() => void) | null = null
 
-async function mountSongbook() {
+const DummyStudioView = defineComponent({
+  name: 'DummyStudioView',
+  render: () => h('div', { 'data-testid': 'dummy-studio-view' }, 'Studio'),
+})
+
+async function mountSongbookWithRouter(initialPath = '/stand/10/songs') {
   const pinia = createPinia()
   setActivePinia(pinia)
   const auth = useAuthStore()
@@ -170,9 +177,12 @@ async function mountSongbook() {
 
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/stand/:projectId/songs', name: 'stand-songs', component: SongbookView }],
+    routes: [
+      { path: '/stand/:projectId/songs', name: 'stand-songs', component: SongbookView },
+      { path: '/stand/:projectId/studio/:songId', name: 'stand-studio', component: DummyStudioView },
+    ],
   })
-  await router.push('/stand/10/songs')
+  await router.push(initialPath)
   await router.isReady()
 
   const host = document.createElement('div')
@@ -186,6 +196,11 @@ async function mountSongbook() {
     host.remove()
   }
   await flushUi()
+  return { host, router }
+}
+
+async function mountSongbook() {
+  const { host } = await mountSongbookWithRouter('/stand/10/songs')
   return host
 }
 
@@ -457,5 +472,23 @@ describe('SongbookView & LegacyCueSheetDrawer (Subphase 2E)', () => {
 
     expect(saveSongMock).toHaveBeenCalledTimes(1)
     expect(publishSongMock).toHaveBeenCalledWith(101, 12, 1)
+  })
+
+  it('enables เปิดใน Studio and navigates to /stand/10/studio/7?layout=101 (Subphase 3E)', async () => {
+    const { host, router } = await mountSongbookWithRouter('/stand/10/songs')
+    const studioBtn = findButton(host, 'เปิดใน Studio')
+    expect(studioBtn.disabled).toBe(false)
+
+    studioBtn.click()
+    await flushUi()
+
+    expect(router.currentRoute.value.fullPath).toBe('/stand/10/studio/7?layout=101')
+  })
+
+  it('auto-opens LegacyCueSheetDrawer when navigated with ?legacySong=7 (Subphase 3E)', async () => {
+    const { host, router } = await mountSongbookWithRouter('/stand/10/songs?legacySong=7&layout=101')
+
+    expect(host.querySelector('.rsg-root')).not.toBeNull()
+    expect(router.currentRoute.value.query.legacySong).toBeUndefined()
   })
 })
