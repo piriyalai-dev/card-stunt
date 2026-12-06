@@ -178,7 +178,12 @@ def test_python_compiler_150_seat_benchmark_parity_and_payload_budgets():
             f"Python 150-seat authoritative compile median {median_ms:.3f}ms exceeded < 15.0ms server budget"
         )
     else:
-        assert median_ms < 60.0, f"Unexpected catastrophic Python compile regression: {median_ms:.3f}ms"
+        import sys
+        cov_active = sys.gettrace() is not None or bool(os.environ.get("COV_CORE_SOURCE"))
+        ceiling_ms = 150.0 if cov_active else 60.0
+        assert median_ms < ceiling_ms, (
+            f"Unexpected catastrophic Python compile regression: {median_ms:.3f}ms (ceiling={ceiling_ms}ms)"
+        )
 
 
 def test_python_compiler_pre_materialization_fast_fail():
