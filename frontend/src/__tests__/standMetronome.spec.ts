@@ -281,4 +281,53 @@ describe('standMetronome — beatAccent, describeMeter, TapTempoTracker, Lookahe
     expect(await metro.unlockAudio()).toBe(false)
     metro.dispose()
   })
+
+  it('supports playbackRate (0.5x at 60 BPM and 1.15x at 240 BPM) without clamping effective BPM to 40..240', async () => {
+    vi.useFakeTimers()
+    const fakeSlow = createFakeAudioContext('running')
+    const slowTicks: MetronomeTick[] = []
+    const slowMetro = new LookaheadMetronome({
+      bpm: 60,
+      meter: '4/4',
+      playbackRate: 0.5, // effective 30 BPM -> 2.0s per beat
+      lookaheadMs: 25,
+      scheduleAheadSec: 0.05,
+      onTick: (tick) => slowTicks.push(tick),
+      createAudioContext: () => fakeSlow.ctx,
+    })
+
+    await slowMetro.start()
+    expect(slowMetro.currentPlaybackRate).toBe(0.5)
+    expect(slowTicks).toHaveLength(1)
+
+    // At 1.5s (which would already trigger a 40 BPM clamp) beat 1 must NOT fire yet
+    fakeSlow.advanceTime(1.5)
+    vi.advanceTimersByTime(25)
+    expect(slowTicks).toHaveLength(1)
+
+    // At 2.0s beat 1 fires at exact 2.0s spacing
+    fakeSlow.advanceTime(0.5)
+    vi.advanceTimersByTime(25)
+    expect(slowTicks).toHaveLength(2)
+    expect(slowTicks[1]!.scheduledTimeSec).toBeCloseTo(2.0, 5)
+
+    // Dynamically switch to 240 BPM @ 1.15x (effective 276 BPM -> ~0.21739s per beat)
+    slowMetro.setTempo(240)
+    slowMetro.setPlaybackRate(1.15)
+    expect(slowMetro.currentPlaybackRate).toBe(1.15)
+    // Next beat was already scheduled at 4.0s; advancing to 4.0s fires beat 2 and schedules beat 3 at 4.0 + 60/276
+    fakeSlow.advanceTime(2.25)
+    vi.advanceTimersByTime(25)
+    expect(slowTicks.length).toBeGreaterThanOrEqual(4)
+    expect(slowTicks[3]!.scheduledTimeSec - slowTicks[2]!.scheduledTimeSec).toBeCloseTo(
+      60 / (240 * 1.15),
+      5,
+    )
+
+    // Invalid playbackRate falls back safely to 1.0
+    slowMetro.setPlaybackRate(Number.NaN)
+    expect(slowMetro.currentPlaybackRate).toBe(1)
+
+    slowMetro.dispose()
+  })
 })

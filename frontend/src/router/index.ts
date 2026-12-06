@@ -289,7 +289,7 @@ router.beforeEach(async (to, from) => {
   }
 
   // 🏠 Smart Landing — student ไม่เข้าฝั่ง admin → ไป viewer (โพยตัวเอง) เสมอ
-  // (Phase 5: route ที่ meta.standViewer จะผ่านได้เมื่อ stand viewer พร้อม)
+  // route ที่ meta.standViewer === true (/stand/e/:slug) อนุญาตให้นักเรียนเข้าถึงได้ตรง
   const isViewerRoute = to.name === 'viewer' || to.meta.standViewer === true
   if (authStore.isAuthenticated && authStore.role === 'student' && !isViewerRoute) {
     return { name: 'viewer' }
@@ -339,7 +339,7 @@ let readySent = false
 router.afterEach((to) => {
   const auth = useAuthStore()
   if (!auth.isAuthenticated) return
-  if (to.name !== 'sso-callback' && to.name !== 'viewer') {
+  if (to.name !== 'sso-callback' && to.name !== 'viewer' && to.meta.standViewer !== true) {
     saveRoute(to.fullPath)
   }
   notifyRoute(to.fullPath)

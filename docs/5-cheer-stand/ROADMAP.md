@@ -88,44 +88,50 @@
 
 ---
 
-### Phase 4 — Advanced Studio Features (Overlay Tracks, Wave Generator, Patterns & Ripple/Rolling Trim) (`📋 Planned`)
-- **Dependencies:** Phase 3
+### Phase 4 — Advanced Studio Features (Overlay Tracks, Wave Generator, Patterns & Ripple/Rolling Trim) (`✅ Implemented` · Final approval and Git checkpoint pending)
+- **Dependencies:** Phase 3 · **Execution Plan:** [phase-4-advanced-studio.md](implementation/phase-4-advanced-studio.md)
 - **Scope:**
-  - เปิด `overlay_tracks` เต็มรูปแบบบน `StudioTimeline.vue` (แทร็กโซน, คลิปชั่วคราวคืนค่าอัตโนมัติรวม `"สองมือ"`, Split `retrigger=True` ตั้ง `is_continuation=True`, บล็อกการหั่นกลางคลิป Wave + ปุ่ม **Bake Wave** ลงแทร็กไม่ซ้อนทับ `<= 16`, แจ้งมือชนข้ามโซน, ปฏิเสธ unsafe Merge ตาม TIMELINE-SPEC §4.2)
-  - เพิ่ม `⚡ Wave Generator`, คลังแพทเทิร์น Copy-on-Apply (`saved_patterns` พร้อม OCC `patterns_version`), มาร์กเกอร์ท่อนเพลง (`sections`), และโหมด Ripple Edit / Rolling Trim / Sync-Lock พร้อม Unit/Golden Tests ครบทุกเคส
+  - `✅ Done (Subphases 4A–4B)`: ส่งออก pure compiler helpers (`resolveOverlayTargetSeats`, `expandWaveGroups`) ใน `lib/stand/timelineCompiler.ts`, เพิ่ม `fetchPatterns`/`savePatterns` ใน `services/stand/rehearsal.ts`, และสร้าง `lib/stand/studioAdvancedOps.ts` (overlay tracks/clips ≤16/128/512, `reconcileTrackContinuations`, `bakeWaveOverlayClip`, `sections` ≤32, `SavedPattern` Copy-on-Apply, Ripple Edit 3-case interval math + Sync-Lock, Rolling Trim)
+  - `✅ Done (Subphase 4C)`: ขยาย `composables/stand/useStudioEditor.ts` รองรับ 4-type mutually exclusive selection, single-Undo Wave/Bake Wave, `editMode` (`normal`/`ripple`/`rolling`), `savedPatterns` OCC `patterns_version` พร้อม safe `layout.updated_at` sync ตาม `ADR-019` Finding `#8` และ overlay-aware `jumpToIssue`
+  - `✅ Done (Subphases 4D–4F)`: สร้าง `StudioWaveModal.vue` (6 ทิศทาง + live preview จาก compiler helpers), เพิ่มแท็บ **`แพทเทิร์น`** ใน `StudioAssetBin.vue`, อัปเกรด `StudioTimeline.vue` (interactive `overlay_tracks` เต็มรูปแบบแทนที่ read-only, `Sections` lane, `ปกติ`/`Ripple`/`Rolling`, `🔒 Sync-Lock`, `🔇 Mute`, Rolling handles, `pointercancel` transaction cancel) และ `StudioInspector.vue` (OverlayClip/Wave/Bake Wave/Continuation, SectionMarker, `+ บันทึกแพทเทิร์น`), และเชื่อมครบใน `StandStudioView.vue` พร้อม Mocked + Real-Backend E2E
+- **Acceptance evidence** — ชุดตรวจ Phase 4 ผ่านบน working tree รวม Phase 4–5 หลังแก้ live polling. ข้อจำกัดที่ทราบคือ section marker ที่อยู่เลย ruler อาจเลือกกลับไม่ได้. ดู [Phase Completion and Handoff](implementation/phase-4-advanced-studio.md#10-phase-completion-and-handoff) และ [Independent Review Resolution](implementation/phase-4-advanced-studio.md#9-independent-review-resolution).
 - **Verification Commands:**
   ```bash
-  cd frontend && npm run type-check && npm run lint && npm run test:unit && npm run build
-  docker compose -f docker-compose.test.yml run --rm test_runner pytest tests/test_stand_timeline_compiler.py tests/test_stand_rehearsal.py
+  (cd frontend && npm run type-check && npm run lint && npm run test:unit && npm run build && npm run test:e2e)
+  docker compose -f docker-compose.test.yml run --rm test_runner pytest tests/test_stand_timeline_compiler.py tests/test_stand_rehearsal.py tests/test_stand_boundary.py
   ```
+- **Real-backend gate** ใช้ FastAPI `031` และฐานทดสอบตาม [Phase 4 execution plan §6](implementation/phase-4-advanced-studio.md#6-detailed-subphases-4a4g).
 
 ---
 
-### Phase 5 — Live Conductor, Student Review Live Upgrade & 3-Mode Printing (`📋 Planned`)
-- **Dependencies:** Phase 4
+### Phase 5 — Live Conductor, Student Review Live Upgrade & 3-Mode Printing (`Implemented · Local checks passed · Final approval and Git checkpoint pending`)
+- **Dependencies:** Phase 4 · **Execution Plan:** [phase-5-live-conductor-review-printing.md](implementation/phase-5-live-conductor-review-printing.md)
 - **Scope:**
-  - พัฒนา `LiveConductorView.vue` (`/stand/:projectId/live`, `.stand-studio-dark`, โหมด `Manual/Hold` + นับเข้า 1-2-3-4 และ `Local Auto-BPM`, heartbeat `30s` และ live tokens/takeover จาก API-SPEC §4.9. โหลด published snapshot ก่อนออกคำสั่งและโหลดใหม่เมื่อ release mismatch.)
-  - อัปเกรด `SeatReview.vue` + `router/index.ts` (layout-scoped polling `/review/{slug}/live?layout_id=`, แยกจาก Auto-BPM, latest-wins `p95 <= 2.5s`, reconnect sync แม้ `seq` ไม่เปลี่ยน, โหลด `/review/{slug}/{song}` ใหม่เมื่อ `release_id` เปลี่ยน, ทิ้ง state เมื่อ `my_seat_key` เปลี่ยน, stale `120s`, ความเร็ว `0.5x..1.15x`, กรองเฉพาะคิวที่เปลี่ยน)
-  - อัปเกรด `GalleryView.vue` รองรับการพิมพ์ A4 ครบ 3 มุมมองจาก `GET /layouts/{layout}/row-sheet?source=published|draft` (ค่าเริ่มต้น `published`; ป้าย draft ชัดเจนเมื่อ `draft`)
-- **Acceptance Gate:** Live Sync / Concurrent Conductor / Release Pinning / Multi-layout Student Polling / Sustained Poll Rate-Limit / 3-Mode Printing. ปิด Phase 5 ส่วนที่เหลือของ Finding #2 ด้วย browser test เปิด overview ค้างขณะตามคิวสด, revoke ฝั่ง server โดย live poll ยัง `200` และยืนยันว่าภาพเต็มถูกล้างภายในรอบ recheck ตาม ARCHITECTURE §6.
+  - `✅ Done (Subphases 5A–5C)`: เพิ่ม Phase 5 typed API contracts (`rehearsal.ts`), `playbackRate` (`0.5x..1.15x`) บน `LookaheadMetronome`, `lib/stand/liveHelpers.ts`, `standViewer` route-memory guard (`router/index.ts`, `routeMemory.ts`), `composables/stand/useLiveConductor.ts`, และ `LiveConductorView.vue` (`/stand/:projectId/live`, `.stand-studio-dark`, snapshot-first `GET .../release`, `Manual/Hold` + 1-2-3-4 count-in, `Local Auto-BPM` `>= 500ms` coalescing throttle, `30s` heartbeat, `2s` observer poll, `409` takeover/release-mismatch/seq-conflict handling) พร้อม `<RouterLink>` คุมซ้อมสดบน `StandView.vue`
+  - `Implemented (Subphase 5D)`: สร้าง `composables/stand/useStudentLiveSync.ts` และอัปเกรด `SeatReview.vue` (opt-in layout-scoped `2s` live polling `/review/{slug}/live?layout_id=` แยกจาก Auto-BPM, multi-layout selector, reconnect same-`seq` sync, `release_id` reload, `my_seat_key` seat swap discard, `is_stale` banner, **Finding #2 open-overview recheck** แยกจาก live poll `200`, ความเร็ว `0.5x..1.15x` + metronome + changed-only filter + `useWakeLock`)
+  - `✅ Done (Subphase 5E)`: อัปเกรด `GalleryView.vue` รองรับการพิมพ์ A4 ครบ 3 มุมมองจาก `GET /layouts/{layout}/row-sheet?source=published|draft` และ `seat-preview` (ค่าเริ่มต้น `published`; ป้าย `DRAFT — ยังไม่เผยแพร่` ชัดเจนเมื่อ `draft`; แก้ `@media print` `:global(.st-mobile-top)`)
+- **Acceptance evidence** — ผ่าน regression สำหรับการสลับผังระหว่างโหลด, การเพิกถอน overview ขณะ live poll คืน `200`, การเพิกถอนใบเพลงระหว่างรอคิว, คำสั่ง Start ข้ามผัง และการสลับแหล่งข้อมูลใบพิมพ์. Chromium ยืนยัน PDF A4 ทั้งสามมุมมองจาก Published และ Draft. [ผลตรวจรับล่าสุด](implementation/phase-6-regression-benchmark-signoff.md#112-verification)
 - **Verification Commands:**
   ```bash
   cd frontend && npm run type-check && npm run lint && npm run test:unit && npm run build && npm run test:e2e -- stand-review.spec.ts
-  docker compose -f docker-compose.test.yml run --rm test_runner pytest tests/test_stand_rehearsal.py
+  docker compose -f docker-compose.test.yml run --rm test_runner pytest tests/test_stand_rehearsal.py tests/test_stand_live.py tests/test_stand_concurrency.py tests/test_stand_boundary.py
   ```
 
 ---
 
-### Phase 6 — Cross-Module Regression, Performance Benchmark & Stand Studio Sign-Off (`📋 Planned`)
-- **Dependencies:** Phase 5
-- **Scope:**
-  - รัน Regression Suite ทั้งระบบ (รวมฝั่ง Pixel Stand เดิมทั้งหมด) ยืนยันว่าไม่มีผลกระทบข้ามโมดูล
-  - วัดเวลาคอมไพล์ 150 ที่นั่ง (`< 3ms`), เวลาสลับคิวบนผัง `150–500` ที่นั่ง (`< 16ms`; เกณฑ์ `> 1,000` ที่นั่งก่อนพิจารณา `<canvas>`), และ sustained live polling latency (`p95 <= 2.5s`)
-  - ตรวจรับตาม **`SPEC.md` §11.1 (Stand Studio Redesign Sign-Off Scenarios ข้อ 1–8)** และ Manual Acceptance Checklist ครบทั้ง 5 บทบาท (`Head`, `Designer`, `Drummer / Vocal Lead`, `Row Staff / Logistics`, `Student`) — ไม่รวมฟีเจอร์ Deferred ใน §4 ด้านล่าง
+### Phase 6 — Cross-Module Regression, Performance Benchmark & Stand Studio Sign-Off (Implemented · Sign-off open)
+- **Dependencies** — Phase 5, disposition of the open performance and visual acceptance items, final approval, and a reviewed Git checkpoint. The current working tree contains Phases 4–6 together. [Completion report](implementation/phase-6-regression-benchmark-signoff.md#11-completion-report-after-independent-review)
+- **Independent review** — Fixed Gallery source switching, inactive Student Live Follow cache invalidation, queued Conductor commands across layout switches, stale seat gradients, and compiler handling of explicit empty targets. All seven functional regression cases reproduced before the fixes and passed afterward.
+- **Regression evidence** — Backend **301 passed, 1 optional skip**. Vitest **465 passed**. Mocked Playwright **53 passed**, with six real-backend cases run separately. Type check, lint, Vite build, and local deploy/rollback guard passed. [Verification results](implementation/phase-6-regression-benchmark-signoff.md#112-verification)
+- **Performance acceptance** — The updated Chromium benchmark checks the rendering update and measures playhead frame cadence. The final 500-seat median was **20.00 ms** against `< 16 ms`. The strict 500-seat gate remains open under ADR-016. [Benchmark results](implementation/phase-6-regression-benchmark-signoff.md#112-verification)
+- **Visual acceptance** — All six Chromium A4 PDFs passed the source and page-size checks. At `360 px`, SeatReview had no horizontal overflow. Its `0.5×` button measured **28 px** tall against the **44 px** target. [Visual evidence](implementation/phase-6-regression-benchmark-signoff.md#112-verification)
+- **Real backend** — **6/6** browser tests passed on a disposable migration `031` database. Sustained live polling measured **2,259 ms p95** over 20 transitions with **zero** `429` responses. [Verification results](implementation/phase-6-regression-benchmark-signoff.md#112-verification)
 - **Verification Commands:**
   ```bash
-  docker compose -f docker-compose.test.yml run --rm test_runner pytest
-  cd frontend && npm run type-check && npm run lint && npm run test:unit && npm run build && npm run test:e2e
+  docker compose -f docker-compose.test.yml up -d test_db test_redis
+  docker compose -f docker-compose.test.yml run --rm -e STAND_ENFORCE_PERF_BUDGET=1 test_runner pytest -q -rs
+  bash scripts/test-stand-deploy-guard.sh
+  (cd frontend && npm run type-check && npm run lint && npm run test:unit && STAND_ENFORCE_PERF_BUDGET=1 npx vitest run src/__tests__/standBenchmark.spec.ts && npm run test:e2e && STAND_ENFORCE_PERF_BUDGET=1 npx playwright test e2e/stand-performance.spec.ts --workers=1)
   ```
 
 ---
@@ -138,8 +144,8 @@
 | Backend integration, upgrade & concurrency | `pytest` + `docker-compose.test.yml` | Seeded `030 → 031` upgrade + rerun, `STAND_STUDIO_V1_WRITES_ENABLED` mixed-version, synthetic Green 10×15 fixture, real DB concurrency (live/publish/takeover/zone), Role × Lifecycle matrix, `overview_enabled` allowlist, zero-seat `403`, NLE/legacy actual-byte ingress (`413`), live rate limits |
 | Boundary | `test_stand_boundary.py` + `eslint.config.ts` | AST alias/relative imports, case-insensitive SQL scanner + CTE/`FOR UPDATE`/`DO UPDATE`, `031` DDL, OpenAPI negative check, ESLint `lib/stand` & `composables/stand` + `SeatMapEditor.vue` block |
 | Frontend unit & parity | `vitest` (`npm run test:unit`) | Phase 1: `SeatReview` cache security (`v1` purge, `userId` scoping, `12h` TTL, `401/403/404` clear, online revalidation, delayed in-flight discard) · Phase 2+: `timelineCompiler.ts` parity ตาม TIMELINE-SPEC §8 + `metronome.ts` |
-| Frontend gates & E2E | `vue-tsc`, `oxlint`+`eslint`, `vite build`, Playwright + real-backend integration | Phase 1 030 wire/cache security gates → Phase 2 drawer → Phase 3 Studio and legacy fallback → Phase 5 Live/Print + full repo regression |
-| Performance | benchmark (Phase 6) | Compile `< 3ms` (150 seats), playhead `60fps` (`translate3d`), frame switch `< 16ms` (`150–500` seats), live polling `p95 <= 2.5s` |
+| Frontend gates & E2E | `vue-tsc`, `oxlint`+`eslint`, `vite build`, Playwright + real-backend integration | Phase 1 030 wire/cache security gates → Phase 2 drawer → Phase 3 Studio and legacy fallback → Phase 4 advanced authoring, publication and SeatReview → Phase 5 Live/Print → Phase 6 cross-module sign-off |
+| Performance | benchmark (Phase 6) | Interactive TypeScript compile median `< 3 ms` and authoritative Python median `< 15 ms` for 150 seats, playhead `60fps` (`translate3d`), frame-switch median `< 16 ms` for 150–500 seats, and live polling `p95 <= 2.5s` |
 
 ---
 

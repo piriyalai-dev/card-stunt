@@ -174,6 +174,7 @@ async function mountStandView() {
     history: createMemoryHistory(),
     routes: [
       { path: '/stand/:projectId/stand', name: 'stand-stand', component: StandView },
+      { path: '/stand/:projectId/live', name: 'stand-live', component: { template: '<div />' } },
       { path: '/stand/:projectId/songs', name: 'stand-songs', component: { template: '<div />' } },
       {
         path: '/stand/:projectId/analytics',
@@ -238,7 +239,10 @@ describe('StandView — 4 Readiness Cards & 3 Modes (Subphase 2D)', () => {
     expect(text).toContain('ปิดกั้น 1 ที่นั่ง')
     expect(text).toContain('แจกอุปกรณ์ประจำที่นั่ง')
     expect(text).toContain('คลังมี 1 ชนิดอุปกรณ์')
-    expect(text).toContain('คุมซ้อมสด (Phase 5)')
+    const liveLink = host.querySelector<HTMLAnchorElement>('a[href*="/stand/10/live"]')
+    expect(liveLink).not.toBeNull()
+    expect(liveLink?.textContent ?? '').toContain('คุมซ้อมสด')
+    expect(liveLink?.getAttribute('href')).toContain('layoutId=101')
     expect(fetchSongMock).toHaveBeenCalledWith(101, 1)
     expect(text).toContain('คิว 1 / 2')
   })

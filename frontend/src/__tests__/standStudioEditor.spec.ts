@@ -4,8 +4,11 @@ import type { StandLayout } from '@/types/stand'
 import type {
   Dashboard,
   fetchDashboard as FetchDashboardFn,
+  fetchPatterns as FetchPatternsFn,
   fetchSong as FetchSongFn,
+  PatternsResponse,
   publishSong as PublishSongFn,
+  savePatterns as SavePatternsFn,
   saveSong as SaveSongFn,
   SongResponse,
 } from '@/services/stand/rehearsal'
@@ -20,6 +23,8 @@ const mockGetLayout = vi.fn<(layoutId: number) => Promise<StandLayout>>()
 const mockFetchSong = vi.fn<typeof FetchSongFn>()
 const mockSaveSong = vi.fn<typeof SaveSongFn>()
 const mockPublishSong = vi.fn<typeof PublishSongFn>()
+const mockFetchPatterns = vi.fn<typeof FetchPatternsFn>()
+const mockSavePatterns = vi.fn<typeof SavePatternsFn>()
 
 vi.mock('@/services/stand/layouts', () => ({
   getLayout: (id: number) => mockGetLayout(id),
@@ -33,6 +38,8 @@ vi.mock('@/services/stand/rehearsal', async (importOriginal) => {
     fetchSong: (...args: Parameters<typeof FetchSongFn>) => mockFetchSong(...args),
     saveSong: (...args: Parameters<typeof SaveSongFn>) => mockSaveSong(...args),
     publishSong: (...args: Parameters<typeof PublishSongFn>) => mockPublishSong(...args),
+    fetchPatterns: (...args: Parameters<typeof FetchPatternsFn>) => mockFetchPatterns(...args),
+    savePatterns: (...args: Parameters<typeof SavePatternsFn>) => mockSavePatterns(...args),
   }
 })
 
@@ -238,6 +245,8 @@ describe('useStudioEditor (Phase 3C)', () => {
     mockFetchSong.mockReset()
     mockSaveSong.mockReset()
     mockPublishSong.mockReset()
+    mockFetchPatterns.mockReset()
+    mockSavePatterns.mockReset()
   })
 
   afterEach(() => {
@@ -695,5 +704,460 @@ describe('useStudioEditor (Phase 3C)', () => {
     editor.dispose()
     expect(editor.isPlaying.value).toBe(false)
     expect(fakeAudio.closed()).toBe(true)
+  })
+
+  it('creates a wave track+clip in 1 Undo step, bakes Wave cleanly, and undoes/redoes back to the single wave', async () => {
+    let seq = 0
+    mockFetchSong.mockResolvedValueOnce(makeSongResponse({ is_timeline_persisted: true }))
+    const editor = useStudioEditor({
+      projectId: () => 7,
+      userId: () => 42,
+      canEdit: () => true,
+      idFactory: () => `w-${++seq}`,
+    })
+    await editor.loadExistingSong(sampleLayout, sampleDashboard, 99)
+
+    // Create new track + wave clip in ONE Undo step
+    const created = editor.createWaveClipAction({
+      trackId: null,
+      newTrackName: 'เวฟเปิดโชว์',
+      clip: {
+        start_beat: 0,
+        duration_beats: 6,
+        label: 'เวฟซ้ายไปขวา',
+        target: { type: 'global', zone_id: null, seats: [] },
+        move: { action: 'ยก', hand: 'ขวา', item: 'เพลท', state: 'ขาว', visible: true },
+        wave: {
+          direction: 'left_to_right',
+          step_beats: 1,
+          hold_mode: 'until_clip_end',
+          hold_beats: null,
+        },
+      },
+    })
+    expect(created.ok).toBe(true)
+    expect(editor.undoCount.value).toBe(1)
+    expect(editor.doc.value.overlay_tracks).toHaveLength(1)
+    expect(editor.selectedOverlayClip.value?.wave?.direction).toBe('left_to_right')
+
+    const waveTrackId = editor.selectedOverlayTrackId.value
+    const waveClipId = editor.selectedOverlayClipId.value
+
+    // Attempting to split Wave clip directly is rejected without adding undo step
+    const splitBlocked = editor.splitOverlayClipAction(waveTrackId, waveClipId, 3)
+    expect(splitBlocked).toEqual({
+      ok: false,
+      reason: expect.stringContaining('Bake Wave'),
+    })
+    expect(editor.undoCount.value).toBe(1)
+
+    // Bake Wave -> 2 seats (0,0 & 0,1) with until_clip_end -> 2 non-overlapping tracks in 1 Undo step
+    const baked = editor.bakeWaveClipAction(waveTrackId, waveClipId)
+    expect(baked.ok).toBe(true)
+    expect(editor.undoCount.value).toBe(2)
+    expect(editor.doc.value.overlay_tracks).toHaveLength(2)
+    expect(editor.selectedOverlayClip.value?.wave).toBeNull()
+
+    // Undo restores single Wave clip; Undo again removes track+clip completely!
+    expect(editor.undo()).toBe(true)
+    expect(editor.doc.value.overlay_tracks).toHaveLength(1)
+    expect(editor.doc.value.overlay_tracks[0]!.clips[0]!.wave).not.toBeNull()
+
+    expect(editor.redo()).toBe(true)
+    expect(editor.doc.value.overlay_tracks).toHaveLength(2)
+
+    expect(editor.undo()).toBe(true)
+    expect(editor.undo()).toBe(true)
+    expect(editor.doc.value.overlay_tracks).toHaveLength(0)
+
+    editor.dispose()
+  })
+
+  it('splits non-wave overlays with is_continuation=true and manages sections with Undo/Redo', async () => {
+    let seq = 0
+    mockFetchSong.mockResolvedValueOnce(makeSongResponse({ is_timeline_persisted: true }))
+    const editor = useStudioEditor({
+      projectId: () => 7,
+      userId: () => 42,
+      canEdit: () => true,
+      idFactory: () => `ov-${++seq}`,
+    })
+    await editor.loadExistingSong(sampleLayout, sampleDashboard, 99)
+
+    const tr = editor.addOverlayTrackAction({ name: 'แทร็กโบก' })
+    expect(tr.ok).toBe(true)
+    const trackId = tr.ok ? tr.affectedId : ''
+
+    const clip = editor.addOverlayClipAction(trackId, {
+      start_beat: 0,
+      duration_beats: 6,
+      target: { type: 'seats', zone_id: null, seats: ['0,0'] },
+      move: { action: 'โบก', hand: 'ขวา', item: 'เพลท', state: 'ขาว', visible: true, retrigger: true },
+    })
+    expect(clip.ok).toBe(true)
+    const clipId = clip.ok ? clip.affectedId : ''
+
+    const split = editor.splitOverlayClipAction(trackId, clipId, 3)
+    expect(split.ok).toBe(true)
+    expect(editor.selectedOverlayClip.value?.is_continuation).toBe(true)
+    expect(editor.compiled.value?.has_errors).toBe(false)
+
+    // Add, update, and delete section marker (mutually exclusive selection)
+    const sec = editor.addSectionAction({ label: 'Intro', start_beat: 0, duration_beats: 4, color_key: 'amber' })
+    expect(sec.ok).toBe(true)
+    const secId = sec.ok ? sec.affectedId : ''
+    expect(editor.selectedSectionId.value).toBe(secId)
+    expect(editor.selectedOverlayClipId.value).toBe('')
+
+    expect(editor.updateSectionAction(secId, { label: 'Verse 1', color_key: 'blue' })).toBe(true)
+    expect(editor.selectedSection.value?.label).toBe('Verse 1')
+
+    expect(editor.deleteSectionAction(secId)).toBe(true)
+    expect(editor.doc.value.sections).toHaveLength(0)
+    expect(editor.selectedSectionId.value).toBe('')
+
+    expect(editor.undo()).toBe(true)
+    expect(editor.doc.value.sections).toHaveLength(1)
+
+    editor.dispose()
+  })
+
+  it('supports Ripple Edit mode (with Sync-Lock + Undo restoration) and Rolling Trim', async () => {
+    let seq = 0
+    mockFetchSong.mockResolvedValueOnce(makeSongResponse({ is_timeline_persisted: true }))
+    const editor = useStudioEditor({
+      projectId: () => 7,
+      userId: () => 42,
+      canEdit: () => true,
+      idFactory: () => `rip-${++seq}`,
+    })
+    await editor.loadExistingSong(sampleLayout, sampleDashboard, 99)
+
+    // Add synced track [0,4) + unlocked track [4,8)
+    const trSync = editor.addOverlayTrackAction({ name: 'ซิงก์', sync_locked: true })
+    const trFree = editor.addOverlayTrackAction({ name: 'อิสระ', sync_locked: false })
+    const syncId = trSync.ok ? trSync.affectedId : ''
+    const freeId = trFree.ok ? trFree.affectedId : ''
+    editor.addOverlayClipAction(syncId, {
+      start_beat: 0,
+      duration_beats: 4,
+      target: { type: 'seats', zone_id: null, seats: ['0,0'] },
+      move: { action: 'ยก', hand: 'ขวา', item: 'เพลท', state: 'ขาว', visible: true },
+    })
+    editor.addOverlayClipAction(freeId, {
+      start_beat: 4,
+      duration_beats: 4,
+      target: { type: 'seats', zone_id: null, seats: ['0,1'] },
+      move: { action: 'ยก', hand: 'ขวา', item: 'เพลท', state: 'ขาว', visible: true },
+    })
+
+    // Switch to Ripple mode and delete c1 [0,4) -> deletes synced [0,4), shifts synced lyric 4->0, keeps unlocked track at 4!
+    editor.setEditMode('ripple')
+    expect(editor.deleteClip('c1')).toBe(true)
+    expect(editor.doc.value.overlay_tracks[0]!.clips).toHaveLength(0)
+    expect(editor.doc.value.overlay_tracks[1]!.clips[0]!.start_beat).toBe(4)
+    expect(editor.doc.value.lyric_blocks[0]!.start_beat).toBe(0)
+
+    // Undo restores both c1 and the deleted synced overlay clip in 1 step!
+    expect(editor.undo()).toBe(true)
+    expect(editor.doc.value.main_clips).toHaveLength(2)
+    expect(editor.doc.value.overlay_tracks[0]!.clips).toHaveLength(1)
+    expect(editor.doc.value.lyric_blocks[0]!.start_beat).toBe(4)
+
+    // Rolling Trim shifts c1/c2 boundary keeping totalBeats = 8 and leaving other tracks untouched
+    editor.setEditMode('rolling')
+    expect(editor.rollingTrimClips('c1', 2)).toBe(true)
+    expect(editor.doc.value.main_clips[0]!.duration_beats).toBe(6)
+    expect(editor.doc.value.main_clips[1]!.duration_beats).toBe(2)
+    expect(editor.totalBeats.value).toBe(8)
+    expect(editor.doc.value.lyric_blocks[0]!.start_beat).toBe(4)
+
+    editor.dispose()
+  })
+
+  it('restores synced content when a Ripple trim returns to the original duration', async () => {
+    const timeline = makeTimelineDoc()
+    timeline.lyric_blocks[0]!.start_beat = 2
+    timeline.lyric_blocks[0]!.duration_beats = 2
+    mockFetchSong.mockResolvedValueOnce(makeSongResponse({ timeline }))
+    const editor = useStudioEditor({ projectId: () => 7, userId: () => 42, canEdit: () => true })
+    await editor.loadExistingSong(sampleLayout, sampleDashboard, 99)
+    editor.setEditMode('ripple')
+
+    editor.beginTransaction()
+    editor.trimClip('c1', 2)
+    expect(editor.doc.value.lyric_blocks).toEqual([])
+    editor.trimClip('c1', 4)
+    expect(editor.commitTransaction()).toBe(false)
+    expect(editor.doc.value).toEqual(timeline)
+    expect(editor.dirty.value).toBe(false)
+    expect(editor.undoCount.value).toBe(0)
+    editor.dispose()
+  })
+
+  it.each(['move', 'trim right', 'trim left'])('keeps the continuation after overlay %s returns to its starting position', async (operation) => {
+    mockFetchSong.mockResolvedValueOnce(makeSongResponse())
+    const editor = useStudioEditor({ projectId: () => 7, userId: () => 42, canEdit: () => true })
+    await editor.loadExistingSong(sampleLayout, sampleDashboard, 99)
+    const track = editor.addOverlayTrackAction()
+    if (!track.ok) throw new Error(track.reason)
+    const clip = editor.addOverlayClipAction(track.affectedId, {
+      start_beat: 0,
+      duration_beats: 8,
+      move: { action: 'ยก', hand: 'ขวา', retrigger: true },
+    })
+    if (!clip.ok) throw new Error(clip.reason)
+    const continuation = editor.splitOverlayClipAction(track.affectedId, clip.affectedId, 4)
+    if (!continuation.ok) throw new Error(continuation.reason)
+    const original = editor.doc.value
+    const secondClip = () => editor.doc.value.overlay_tracks[0]!.clips[1]!
+    const drag = (returning: boolean) => {
+      if (operation === 'move') editor.moveOverlayClipAction(track.affectedId, clip.affectedId, returning ? 0 : 1)
+      else if (operation === 'trim right') editor.trimOverlayClipAction(track.affectedId, clip.affectedId, returning ? 4 : 3)
+      else editor.trimOverlayClipLeftAction(track.affectedId, continuation.affectedId, returning ? 4 : 5)
+    }
+
+    editor.beginTransaction()
+    drag(false)
+    expect(secondClip().is_continuation).toBe(false)
+    drag(true)
+    expect(editor.commitTransaction()).toBe(false)
+    expect(editor.doc.value).toEqual(original)
+    expect(secondClip().is_continuation).toBe(true)
+    editor.dispose()
+  })
+
+  it('applies Rolling Trim relative to the original boundary after overshooting the limit', async () => {
+    mockFetchSong.mockResolvedValueOnce(makeSongResponse())
+    const editor = useStudioEditor({ projectId: () => 7, userId: () => 42, canEdit: () => true })
+    await editor.loadExistingSong(sampleLayout, sampleDashboard, 99)
+    const durations = () => editor.doc.value.main_clips.map((clip) => clip.duration_beats)
+    editor.setEditMode('rolling')
+
+    editor.beginTransaction()
+    editor.rollingTrimClips('c1', 6)
+    expect(durations()).toEqual([7, 1])
+    editor.rollingTrimClips('c1', 5)
+    expect(durations()).toEqual([7, 1])
+    editor.rollingTrimClips('c1', 2)
+    expect(durations()).toEqual([6, 2])
+    expect(editor.commitTransaction()).toBe(true)
+    expect(editor.undo()).toBe(true)
+    expect(durations()).toEqual([4, 4])
+    editor.dispose()
+  })
+
+  it('ripples a duplicate past locked lyrics and overlays in one undo step', async () => {
+    mockFetchSong.mockResolvedValueOnce(makeSongResponse())
+    const editor = useStudioEditor({ projectId: () => 7, userId: () => 42, canEdit: () => true })
+    await editor.loadExistingSong(sampleLayout, sampleDashboard, 99)
+    for (const sync_locked of [true, false]) {
+      const track = editor.addOverlayTrackAction({ sync_locked })
+      if (!track.ok) throw new Error(track.reason)
+      editor.addOverlayClipAction(track.affectedId, {
+        start_beat: 4, duration_beats: 2, move: { action: 'ยก', hand: 'ขวา' },
+      })
+    }
+    const original = editor.doc.value
+    editor.setEditMode('ripple')
+
+    const duplicate = editor.duplicateClip('c1')
+    if (!duplicate.ok) throw new Error(duplicate.reason)
+    expect(editor.doc.value.main_clips.map(({ id }) => id)).toEqual(['c1', duplicate.affectedId, 'c2'])
+    expect(editor.doc.value.lyric_blocks[0]!.start_beat).toBe(8)
+    expect(editor.doc.value.overlay_tracks.map(({ clips }) => clips[0]!.start_beat)).toEqual([8, 4])
+    expect(editor.undo()).toBe(true)
+    expect(editor.doc.value).toEqual(original)
+    editor.dispose()
+  })
+
+  it('requires a successful library read before replacing patterns, even with a current dashboard version', async () => {
+    mockFetchSong.mockResolvedValueOnce(makeSongResponse())
+    const editor = useStudioEditor({ projectId: () => 7, userId: () => 42, canEdit: () => true })
+    await editor.loadExistingSong(sampleLayout, { ...sampleDashboard, patterns_version: 3 }, 99)
+    const existing = {
+      id: 'existing', name: 'Existing', category: 'Intro', moves: {}, targets: { '0,0': '#ff0000' },
+      created_at: sampleLayout.created_at,
+    }
+
+    let failRead!: (error: Error) => void
+    mockFetchPatterns.mockReturnValueOnce(new Promise((_resolve, reject) => { failRead = reject }))
+    const pendingRead = editor.loadPatterns()
+    expect(await editor.savePatternFromClip('c1', 'New')).toBe(false)
+    expect(mockSavePatterns).not.toHaveBeenCalled()
+    failRead(new Error('Library unavailable'))
+    expect(await pendingRead).toBe(false)
+    expect(await editor.savePatternFromClip('c1', 'New')).toBe(false)
+    expect(mockSavePatterns).not.toHaveBeenCalled()
+
+    mockFetchPatterns.mockResolvedValueOnce({ patterns: [existing], patterns_version: 3 })
+    mockSavePatterns.mockImplementationOnce(async (_layoutId, version, patterns) => ({ patterns, patterns_version: version + 1 }))
+    mockGetLayout.mockResolvedValueOnce(sampleLayout)
+    expect(await editor.loadPatterns()).toBe(true)
+    expect(await editor.savePatternFromClip('c1', 'New')).toBe(true)
+    expect(mockSavePatterns).toHaveBeenCalledWith(21, 3, [existing, expect.objectContaining({ name: 'New' })])
+    editor.dispose()
+  })
+
+  it('keeps Publish blocked after a successful pattern PUT until the layout revision is refreshed', async () => {
+    mockFetchSong.mockResolvedValueOnce(makeSongResponse({ is_timeline_persisted: true }))
+    const editor = useStudioEditor({ projectId: () => 7, userId: () => 42, canEdit: () => true })
+    await editor.loadExistingSong(sampleLayout, sampleDashboard, 99)
+    mockFetchPatterns.mockResolvedValueOnce({ patterns: [], patterns_version: 1 })
+    await editor.loadPatterns()
+    expect(editor.canPublish.value).toBe(true)
+    mockSavePatterns.mockImplementationOnce(async (_layoutId, _version, patterns) => ({ patterns, patterns_version: 2 }))
+    const freshLayout = { ...sampleLayout, updated_at: '2026-01-01T13:00:00Z' }
+    let finishRefresh!: (value: StandLayout) => void
+    mockGetLayout.mockReturnValueOnce(new Promise((resolve) => { finishRefresh = resolve }))
+
+    const pendingSave = editor.savePatternFromClip('c1', 'New')
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(mockGetLayout).toHaveBeenCalledWith(sampleLayout.id)
+    expect(await editor.publishDraft()).toBe(false)
+    expect(mockPublishSong).not.toHaveBeenCalled()
+    finishRefresh(freshLayout)
+    expect(await pendingSave).toBe(true)
+    mockPublishSong.mockResolvedValueOnce({ published: true })
+    expect(await editor.publishDraft()).toBe(true)
+    expect(mockPublishSong).toHaveBeenCalledWith(21, 99, 4, expect.objectContaining({ layout_updated_at: freshLayout.updated_at }))
+
+    mockSavePatterns.mockImplementationOnce(async (_layoutId, _version, patterns) => ({ patterns, patterns_version: 3 }))
+    mockGetLayout.mockRejectedValueOnce(new Error('Layout unavailable'))
+    expect(await editor.savePatternFromClip('c1', 'Another')).toBe(true)
+    expect(editor.canPublish.value).toBe(false)
+    expect(editor.reviewedRevisions.value).toBeNull()
+    editor.dispose()
+  })
+
+  it('handles savedPatterns OCC, Copy-on-Apply, safe layout.updated_at sync vs geometry drift, and account switch invalidation', async () => {
+    const activeUserId = ref<number | null>(42)
+    let seq = 0
+    mockFetchSong.mockResolvedValueOnce(makeSongResponse({ is_timeline_persisted: true }))
+    const editor = useStudioEditor({
+      projectId: () => 7,
+      userId: () => activeUserId.value,
+      canEdit: () => true,
+      idFactory: () => `pat-${++seq}`,
+      now: () => Date.parse('2026-12-06T00:00:00Z'),
+    })
+    await editor.loadExistingSong(sampleLayout, sampleDashboard, 99)
+
+    // 1. Load patterns
+    mockFetchPatterns.mockResolvedValueOnce({ patterns: [], patterns_version: 1 })
+    expect(await editor.loadPatterns()).toBe(true)
+    expect(editor.patternsVersion.value).toBe(1)
+
+    // 2. Save pattern from c1 -> backend bumps layout.updated_at with identical geometry -> safe sync!
+    const refreshedTimestamp = '2026-12-06T01:00:00Z'
+    mockSavePatterns.mockImplementationOnce(async (_lid, _ver, pats) => ({
+      patterns: pats,
+      patterns_version: 2,
+    }))
+    mockGetLayout.mockResolvedValueOnce({ ...sampleLayout, updated_at: refreshedTimestamp })
+
+    expect(await editor.savePatternFromClip('c1', 'เปิดแดง', 'เริ่ม')).toBe(true)
+    expect(editor.patternsVersion.value).toBe(2)
+    expect(editor.savedPatterns.value).toHaveLength(1)
+    expect(editor.reviewedRevisions.value?.layoutUpdatedAt).toBe(refreshedTimestamp)
+    expect(editor.reviewedRevisions.value?.equipmentVersion).toBe(3)
+    expect(editor.canPublish.value).toBe(true)
+
+    // Publish succeeds with the synced layout_updated_at (no spurious 409!)
+    mockPublishSong.mockResolvedValueOnce({ published: true, release_id: 'rel-pat', warnings: [] })
+    expect(await editor.publishDraft()).toBe(true)
+    expect(mockPublishSong).toHaveBeenCalledWith(21, 99, 4, {
+      equipment_version: 3,
+      zones_version: 2,
+      layout_updated_at: refreshedTimestamp,
+    })
+
+    // 3. Copy-on-Apply pattern onto c2 + Undo
+    const pat = editor.savedPatterns.value[0]!
+    expect(editor.applyPatternToClip('c2', pat, 'replace').ok).toBe(true)
+    expect(editor.doc.value.main_clips[1]!.targets).toEqual({ '0,0': '#ff0000' })
+    expect(editor.undo()).toBe(true)
+    expect(editor.doc.value.main_clips[1]!.targets).toEqual({ '0,0': '#ffffff' })
+
+    // 4. 409 OCC conflict on rename -> reloads latest patterns automatically
+    mockSavePatterns.mockRejectedValueOnce(
+      new StandApiError('คลังแพทเทิร์นถูกแก้ไขจากอีกเครื่อง', 409, 'ERR-STAND-VERSION-CONFLICT'),
+    )
+    mockFetchPatterns.mockResolvedValueOnce({ patterns: [pat], patterns_version: 5 })
+    expect(await editor.renameSavedPattern(pat.id, 'ชื่อใหม่')).toBe(false)
+    expect(editor.patternsError.value).toContain('อีกเครื่อง')
+    await Promise.resolve()
+    expect(editor.patternsVersion.value).toBe(5)
+
+    // 5. Concurrent layout geometry change during deleteSavedPattern -> clears reviewedRevisions & flags drift (ADR-019 #8)!
+    mockSavePatterns.mockResolvedValueOnce({ patterns: [], patterns_version: 6 })
+    mockGetLayout.mockResolvedValueOnce({
+      ...sampleLayout,
+      blocked_seats: [{ row: 0, col: 1 }],
+      updated_at: '2026-12-06T02:00:00Z',
+    })
+    expect(await editor.deleteSavedPattern(pat.id)).toBe(true)
+    expect(editor.reviewedRevisions.value).toBeNull()
+    expect(editor.dependencyDriftNotice.value).toContain('ผังแสตนมีการเปลี่ยนแปลง')
+    expect(editor.canPublish.value).toBe(false)
+
+    // 6. Account switch mid-flight discards late pattern response and clears pattern state
+    let resolveLate!: (val: PatternsResponse) => void
+    mockFetchPatterns.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveLate = resolve
+      }),
+    )
+    const pendingLoad = editor.loadPatterns(21)
+    activeUserId.value = 99
+    resolveLate({ patterns: [pat], patterns_version: 9 })
+    expect(await pendingLoad).toBe(false)
+    expect(editor.savedPatterns.value).toEqual([])
+
+    editor.dispose()
+  })
+
+  it('jumpToIssue selects the conflicting OverlayClip on cross-zone HAND_CONFLICT', async () => {
+    let seq = 0
+    mockFetchSong.mockResolvedValueOnce(makeSongResponse({ is_timeline_persisted: true }))
+    const editor = useStudioEditor({
+      projectId: () => 7,
+      userId: () => 42,
+      canEdit: () => true,
+      idFactory: () => `hc-${++seq}`,
+    })
+    await editor.loadExistingSong(sampleLayout, sampleDashboard, 99)
+
+    const t1 = editor.addOverlayTrackAction({ name: 'แทร็ก 1' })
+    const t2 = editor.addOverlayTrackAction({ name: 'แทร็ก 2' })
+    const t1Id = t1.ok ? t1.affectedId : ''
+    const t2Id = t2.ok ? t2.affectedId : ''
+    const c1 = editor.addOverlayClipAction(t1Id, {
+      start_beat: 2,
+      duration_beats: 4,
+      target: { type: 'seats', zone_id: null, seats: ['0,0'] },
+      move: { action: 'ยก', hand: 'ขวา', item: 'เพลท', state: 'แดง', visible: true },
+    })
+    editor.addOverlayClipAction(t2Id, {
+      start_beat: 2,
+      duration_beats: 4,
+      target: { type: 'seats', zone_id: null, seats: ['0,0'] },
+      move: { action: 'ยก', hand: 'ขวา', item: 'เพลท', state: 'ขาว', visible: true },
+    })
+
+    const conflictIssue = editor.errorIssues.value.find((i) => i.code === 'HAND_CONFLICT')
+    expect(conflictIssue).toBeDefined()
+    expect(editor.canPublish.value).toBe(false)
+
+    editor.selectClip('c1', true)
+    expect(editor.selectedOverlayClipId.value).toBe('')
+
+    editor.jumpToIssue(conflictIssue!)
+    expect(editor.playheadBeat.value).toBe(2)
+    expect(editor.selectedSeats.value.has('0,0')).toBe(true)
+    expect(editor.selectedOverlayClipId.value).toBe(c1.ok ? c1.affectedId : '')
+
+    editor.dispose()
   })
 })

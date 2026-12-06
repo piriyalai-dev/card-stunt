@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { StandLayout } from '@/types/stand'
 import {
   colIndices,
@@ -92,6 +92,7 @@ const activeKeys = computed(() => {
   return out
 })
 const selectedSet = computed(() => new Set(props.modelValue))
+const hasOnion = computed(() => Object.keys(props.onionColors).length > 0)
 
 const DEFAULT_ZONE_OVERLAY_COLOR = '#60a5fa'
 const HEX_COLOR_RE = /^#[a-f0-9]{3,8}$/i
@@ -119,6 +120,199 @@ const seatZoneOverlay = computed(() => {
 const dragging = ref(false)
 const dragMode = ref<'add' | 'remove'>('add')
 
+const SWATCH_STYLE_CACHE = new Map<string, Record<string, string>>()
+
+function cachedSwatch(color: string | undefined, reverse: boolean): Record<string, string> {
+  if (!color) return {}
+  const cacheKey = `${reverse ? '1' : '0'}:${color}`
+  let hit = SWATCH_STYLE_CACHE.get(cacheKey)
+  if (!hit) {
+    hit = swatch(color, reverse)
+    if (SWATCH_STYLE_CACHE.size < 512) {
+      SWATCH_STYLE_CACHE.set(cacheKey, hit)
+    }
+  }
+  return hit
+}
+
+function seatTitle(
+  seatLabel: string,
+  zoneName: string,
+  color: string,
+  badge: string | undefined,
+): string {
+  let out = seatLabel
+  if (zoneName) out += ` · ${zoneName}`
+  if (color) out += ` · ${color}`
+  if (badge) out += ` · ${badge}`
+  return out
+}
+
+const gridEl = ref<HTMLElement | null>(null)
+const seatElByKey = new Map<string, HTMLButtonElement>()
+const seatLabelByKey = new Map<string, string>()
+const appliedColorByKey = new Map<string, string>()
+let appliedReverse = false
+
+const hasImageByKey = new Set<string>()
+let pendingTitleTimer: ReturnType<typeof setTimeout> | null = null
+
+function scheduleTitleSync(): void {
+  if (pendingTitleTimer !== null) return
+  pendingTitleTimer = setTimeout(() => {
+    pendingTitleTimer = null
+    syncSeatTitles()
+  }, 0)
+}
+
+function applyColorToButton(
+  key: string,
+  btn: HTMLButtonElement,
+  color: string,
+  reverse: boolean,
+  updateTitle: boolean,
+  showZone: boolean,
+  zoneNames: Map<string, string>,
+  badges: Record<string, string>,
+): void {
+  const st = btn.style
+  if (!color) {
+    st.backgroundColor = ''
+    if (hasImageByKey.delete(key)) st.backgroundImage = ''
+  } else {
+    const sw = cachedSwatch(color, reverse)
+    const bgImg = sw.backgroundImage ?? ''
+    if (bgImg) {
+      st.backgroundColor = ''
+      st.backgroundImage = bgImg
+      hasImageByKey.add(key)
+    } else {
+      if (hasImageByKey.delete(key)) st.backgroundImage = ''
+      st.backgroundColor = sw.backgroundColor ?? ''
+    }
+  }
+  if (updateTitle) {
+    const nextTitle = seatTitle(
+      seatLabelByKey.get(key) ?? '',
+      showZone ? (zoneNames.get(key) ?? '') : '',
+      color,
+      badges[key],
+    )
+    if (btn.title !== nextTitle) btn.title = nextTitle
+  }
+}
+
+function rebuildSeatElMap(): void {
+  seatElByKey.clear()
+  seatLabelByKey.clear()
+  appliedColorByKey.clear()
+  for (const cell of seatCells.value) {
+    seatLabelByKey.set(cell.key, cell.seatLabel)
+  }
+  const root = gridEl.value
+  if (!root) return
+  const buttons = root.querySelectorAll<HTMLButtonElement>('button.rsg-seat[data-seat-key]')
+  for (let i = 0; i < buttons.length; i += 1) {
+    const btn = buttons[i]!
+    const key = btn.dataset.seatKey
+    if (key) seatElByKey.set(key, btn)
+  }
+  for (const key of hasImageByKey) {
+    if (!seatElByKey.has(key)) hasImageByKey.delete(key)
+  }
+  syncSeatColors(true)
+}
+
+function syncSeatTitles(): void {
+  const nextColors = props.colors
+  const showZone = props.showZoneOverlay
+  const zoneNames = seatZoneOverlay.value.names
+  const badges = props.badges
+  for (const [key, btn] of seatElByKey) {
+    const nextTitle = seatTitle(
+      seatLabelByKey.get(key) ?? '',
+      showZone ? (zoneNames.get(key) ?? '') : '',
+      nextColors[key] ?? '',
+      badges[key],
+    )
+    if (btn.title !== nextTitle) btn.title = nextTitle
+  }
+}
+
+function syncSeatColors(forceAll = false): void {
+  const nextColors = props.colors
+  const rev = props.reverse
+  const showZone = props.showZoneOverlay
+  const zoneNames = seatZoneOverlay.value.names
+  const badges = props.badges
+  const revChanged = rev !== appliedReverse
+  const syncTitleNow = forceAll || seatElByKey.size <= 200
+  if (forceAll || revChanged) {
+    appliedReverse = rev
+    appliedColorByKey.clear()
+    for (const [key, btn] of seatElByKey) {
+      const c = nextColors[key] ?? ''
+      applyColorToButton(key, btn, c, rev, syncTitleNow, showZone, zoneNames, badges)
+      if (c) appliedColorByKey.set(key, c)
+    }
+    if (!syncTitleNow) scheduleTitleSync()
+    return
+  }
+
+  let mutated = false
+  // Clear or update previously colored seats
+  for (const [key, prev] of appliedColorByKey) {
+    const next = nextColors[key] ?? ''
+    if (next === prev) continue
+    mutated = true
+    const btn = seatElByKey.get(key)
+    if (btn) applyColorToButton(key, btn, next, rev, syncTitleNow, showZone, zoneNames, badges)
+    if (next) appliedColorByKey.set(key, next)
+    else appliedColorByKey.delete(key)
+  }
+
+  // Apply newly colored seats
+  for (const key in nextColors) {
+    const next = nextColors[key] ?? ''
+    if (!next) continue
+    if (appliedColorByKey.get(key) === next) continue
+    mutated = true
+    const btn = seatElByKey.get(key)
+    if (btn) applyColorToButton(key, btn, next, rev, syncTitleNow, showZone, zoneNames, badges)
+    appliedColorByKey.set(key, next)
+  }
+
+  if (mutated && !syncTitleNow) scheduleTitleSync()
+}
+
+onMounted(() => {
+  rebuildSeatElMap()
+})
+
+watch(
+  seatCells,
+  () => {
+    rebuildSeatElMap()
+  },
+  { flush: 'post' },
+)
+
+watch(
+  [() => props.colors, () => props.reverse],
+  () => {
+    syncSeatColors(false)
+  },
+  { flush: 'post' },
+)
+
+watch(
+  [() => props.showZoneOverlay, seatZoneOverlay, () => props.badges],
+  () => {
+    syncSeatTitles()
+  },
+  { flush: 'post' },
+)
+
 function stopDrag() {
   dragging.value = false
 }
@@ -127,6 +321,10 @@ if (typeof window !== 'undefined') {
   window.addEventListener('pointerup', stopDrag)
 }
 onBeforeUnmount(() => {
+  if (pendingTitleTimer !== null) {
+    clearTimeout(pendingTitleTimer)
+    pendingTitleTimer = null
+  }
   if (typeof window !== 'undefined') {
     window.removeEventListener('pointerup', stopDrag)
   }
@@ -282,6 +480,22 @@ function clearSelection() {
 
     <div class="rsg-scroll">
       <div
+        ref="gridEl"
+        v-memo="[
+          seatCells,
+          selectedSet,
+          blocked,
+          issueSeats,
+          badges,
+          focusSeat,
+          reverse,
+          mode,
+          allowBlockedSelect,
+          showZoneOverlay,
+          seatZoneOverlay,
+          hasOnion ? colors : null,
+          hasOnion ? onionColors : null,
+        ]"
         class="rsg-grid"
         :style="{ gridTemplateColumns: `2.4rem repeat(${layout.cols}, minmax(2.6rem, 1fr))` }"
       >
@@ -319,8 +533,7 @@ function clearSelection() {
             cell.gridCol,
             cell.gridRow,
             cell.seatLabel,
-            colors[cell.key] ?? '',
-            onionColors[cell.key] ?? '',
+            hasOnion ? (colors[cell.key] ? '' : (onionColors[cell.key] ?? '')) : '',
             selectedSet.has(cell.key),
             issueSeats.has(cell.key),
             badges[cell.key] ?? '',
@@ -334,6 +547,7 @@ function clearSelection() {
           ]"
           type="button"
           class="rsg-seat"
+          :data-seat-key="cell.key"
           :class="{
             'rsg-seat--blocked': blocked.has(cell.key),
             'rsg-seat--blocked-selectable': blocked.has(cell.key) && allowBlockedSelect,
@@ -344,27 +558,14 @@ function clearSelection() {
           }"
           :disabled="blocked.has(cell.key) && !allowBlockedSelect"
           :aria-pressed="selectedSet.has(cell.key)"
-          :style="[
-            swatch(colors[cell.key], reverse),
-            { gridColumn: cell.gridCol, gridRow: cell.gridRow },
-          ]"
-          :title="
-            [
-              cell.seatLabel,
-              showZoneOverlay ? seatZoneOverlay.names.get(cell.key) : '',
-              colors[cell.key],
-              badges[cell.key],
-            ]
-              .filter(Boolean)
-              .join(' · ')
-          "
+          :style="{ gridColumn: cell.gridCol, gridRow: cell.gridRow }"
           @pointerdown.prevent="onSeatPointerDown(cell.key)"
           @pointerenter="onSeatPointerEnter(cell.key)"
         >
           <span
-            v-if="onionColors[cell.key] && !colors[cell.key]"
+            v-if="hasOnion && onionColors[cell.key] && !colors[cell.key]"
             class="rsg-onion"
-            :style="swatch(onionColors[cell.key], reverse)"
+            :style="cachedSwatch(onionColors[cell.key], reverse)"
             aria-hidden="true"
           />
           <span
@@ -432,6 +633,7 @@ function clearSelection() {
   display: grid;
   gap: 3px;
   user-select: none;
+  contain: layout style;
 }
 .rsg-corner {
   min-height: 26px;
@@ -460,12 +662,12 @@ function clearSelection() {
   align-items: center;
   justify-content: center;
   gap: 1px;
-  min-height: 36px;
+  height: 38px;
   padding: 2px;
   border: 1px solid var(--st-line-strong);
   border-radius: 5px;
-  background: var(--st-panel);
-  transition: transform 80ms ease, box-shadow 80ms ease;
+  background-color: var(--st-panel);
+  contain: strict;
 }
 .rsg-seat:not(:disabled):hover {
   border-color: var(--st-text-2);
@@ -482,7 +684,7 @@ function clearSelection() {
 }
 .rsg-seat--focused {
   outline: 2px solid var(--st-accent);
-  outline-offset: 0;
+  outline-offset: -2px;
   z-index: 1;
 }
 .rsg-seat--dimmed {

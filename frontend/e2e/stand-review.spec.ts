@@ -724,6 +724,9 @@ test.describe('Phase 3 Stand Studio MVP (Mocked E2E)', () => {
     )
     await page.route('**/stand/projects/1/layouts', (r) => r.fulfill({ json: [studioLayout] }))
     await page.route('**/stand/layouts/2/rehearsal', (r) => r.fulfill({ json: baseDashboard }))
+    await page.route('**/stand/layouts/2/patterns', (r) =>
+      r.fulfill({ json: { patterns: [], patterns_version: 1 } }),
+    )
 
     let savedPayload: Record<string, unknown> | null = null
     let publishUrl = ''
@@ -835,6 +838,9 @@ test.describe('Phase 3 Stand Studio MVP (Mocked E2E)', () => {
     )
     await page.route('**/stand/projects/1/layouts', (r) => r.fulfill({ json: [studioLayout] }))
     await page.route('**/stand/layouts/2/rehearsal', (r) => r.fulfill({ json: baseDashboard }))
+    await page.route('**/stand/layouts/2/patterns', (r) =>
+      r.fulfill({ json: { patterns: [], patterns_version: 1 } }),
+    )
     await page.route('**/stand/layouts/2/songs/7', (r) =>
       r.fulfill({
         json: {
@@ -899,6 +905,9 @@ test.describe('Phase 3 Stand Studio MVP (Mocked E2E)', () => {
     )
     await page.route('**/stand/projects/1/layouts', (r) => r.fulfill({ json: [studioLayout] }))
     await page.route('**/stand/layouts/2/rehearsal', (r) => r.fulfill({ json: baseDashboard }))
+    await page.route('**/stand/layouts/2/patterns', (r) =>
+      r.fulfill({ json: { patterns: [], patterns_version: 1 } }),
+    )
     await page.route('**/stand/layouts/2/songs/8', (r) =>
       r.fulfill({
         json: {
@@ -934,5 +943,943 @@ test.describe('Phase 3 Stand Studio MVP (Mocked E2E)', () => {
     const drawer = page.getByRole('dialog', { name: 'ตัวแก้คิว Legacy' })
     await expect(drawer).toBeVisible()
     await expect(drawer.getByLabel('สัญญาณเริ่ม')).toHaveValue('คิวแรก Legacy')
+  })
+})
+
+test.describe('Phase 4 Advanced Studio Features (Mocked E2E)', () => {
+  test.use({ viewport: { width: 1280, height: 800 } })
+
+  const studioLayout = {
+    id: 2,
+    project_id: 1,
+    name: 'Main',
+    rows: 2,
+    cols: 3,
+    row_direction: 'bottom_to_top',
+    col_direction: 'left_to_right',
+    row_label_style: 'numeric',
+    col_label_style: 'alpha',
+    row_label_prefix: '',
+    col_label_prefix: '',
+    seat_aspect_ratio: 1,
+    blocked_seats: [],
+    updated_at: '2026-01-05T00:00:00Z',
+  }
+
+  const phase4Dashboard = {
+    version: 3,
+    equipment_version: 3,
+    zones_version: 2,
+    equipment: {
+      items: {
+        เพลท: { kind: 'หน้าเดียว', states: { แดง: '#ef4444', น้ำเงิน: '#3b82f6' } },
+      },
+      seats: {
+        '0,0': [{ item: 'เพลท', hand: 'ซ้าย' }, { item: 'เพลท', hand: 'ขวา' }],
+        '0,1': [{ item: 'เพลท', hand: 'ซ้าย' }, { item: 'เพลท', hand: 'ขวา' }],
+        '0,2': [{ item: 'เพลท', hand: 'ซ้าย' }, { item: 'เพลท', hand: 'ขวา' }],
+        '1,0': [{ item: 'เพลท', hand: 'ซ้าย' }, { item: 'เพลท', hand: 'ขวา' }],
+        '1,1': [{ item: 'เพลท', hand: 'ซ้าย' }, { item: 'เพลท', hand: 'ขวา' }],
+        '1,2': [{ item: 'เพลท', hand: 'ซ้าย' }, { item: 'เพลท', hand: 'ขวา' }],
+      },
+    },
+    songs: [
+      {
+        id: 7,
+        title: 'เพลงเฟส 4',
+        version: 2,
+        overview_enabled: false,
+        published: false,
+        has_unpublished_changes: false,
+        show_code: '04',
+        bpm: 120,
+        meter: '4/4',
+        count_in_beats: 0,
+        kind: 'grid_timeline',
+        order_index: 0,
+        is_timeline_persisted: true,
+      },
+    ],
+    roster: [],
+    zones: [
+      {
+        id: 1,
+        name: 'แถวหน้า',
+        color_hex: '#3b82f6',
+        cells: [
+          { row: 0, col: 0 },
+          { row: 0, col: 1 },
+          { row: 0, col: 2 },
+        ],
+      },
+    ],
+  }
+
+  const baseTimeline = {
+    schema_version: 1,
+    ticks_per_beat: 1,
+    lyric_sync_locked: true,
+    sections: [],
+    lyric_blocks: [],
+    main_clips: [
+      {
+        id: 'clip-1',
+        duration_beats: 16,
+        signal: 'นับ 1-16',
+        kind: 'นับ',
+        line: null,
+        highlight: '',
+        movement_confirmed: true,
+        moves: {
+          '0,0': [
+            {
+              hand: 'ซ้าย',
+              item: 'เพลท',
+              action: 'ยก',
+              state: 'แดง',
+              appearance: '#ef4444',
+              visible: true,
+              retrigger: false,
+            },
+          ],
+        },
+        targets: {},
+      },
+    ],
+    overlay_tracks: [],
+  }
+
+  test('Wave Generator → บล็อกการแบ่งคลิปเวฟ → Bake Wave → แบ่งคลิป retrigger เป็น continuation → บันทึก', async ({
+    page,
+  }) => {
+    await mockPublicApi(page)
+    await page.route('**/stand/projects/1', (r) =>
+      r.fulfill({
+        json: { id: 1, slug: 'studio-p4', name: 'แสตน P4', my_role: 'head', lifecycle: 'rehearsal' },
+      }),
+    )
+    await page.route('**/stand/projects/1/layouts', (r) => r.fulfill({ json: [studioLayout] }))
+    await page.route('**/stand/layouts/2/rehearsal', (r) => r.fulfill({ json: phase4Dashboard }))
+    await page.route('**/stand/layouts/2/patterns', (r) =>
+      r.fulfill({ json: { patterns: [], patterns_version: 1 } }),
+    )
+
+    let savedPayload: Record<string, unknown> | null = null
+    await page.route('**/stand/layouts/2/songs/7', (r) => {
+      if (r.request().method() === 'PUT') {
+        savedPayload = r.request().postDataJSON() as Record<string, unknown>
+        return r.fulfill({
+          json: {
+            id: 7,
+            version: 3,
+            issues: [],
+            frames: [{}],
+            is_timeline_persisted: true,
+            equipment_version: 3,
+            zones_version: 2,
+            layout_updated_at: '2026-01-05T00:00:00Z',
+            timeline: savedPayload.timeline,
+            sheet: savedPayload.sheet,
+          },
+        })
+      }
+      return r.fulfill({
+        json: {
+          id: 7,
+          version: 2,
+          issues: [],
+          frames: [{}],
+          show_code: '04',
+          kind: 'grid_timeline',
+          default_beats: 16,
+          count_in_beats: 0,
+          is_timeline_persisted: true,
+          timeline_upgrade_blocker: null,
+          equipment_version: 3,
+          zones_version: 2,
+          layout_updated_at: '2026-01-05T00:00:00Z',
+          timeline: baseTimeline,
+          sheet: { title: 'เพลงเฟส 4', bpm: 120, meter: '4/4', lyrics: ['เฮ้'], cues: [] },
+        },
+      })
+    })
+
+    await page.goto('/stand/1/studio/7?layout=2')
+    await expect(page.getByTestId('studio-program-monitor')).toBeVisible()
+
+    // 1. Open Wave Generator Modal & configure 3-column wave with retrigger=true
+    await page.getByTestId('timeline-open-wave-modal').click()
+    await expect(page.getByTestId('wave-generator-modal')).toBeVisible()
+    await page.getByTestId('wave-label-input').fill('เวฟเปิดสนาม')
+    await page.getByTestId('wave-duration-input').fill('8')
+    await page.getByTestId('wave-step-input').fill('2')
+    await page.getByTestId('wave-hand-select').selectOption('ขวา')
+    await page.getByTestId('wave-generator-modal').getByLabel('สั่งท่าซ้ำ (retrigger)').check()
+    await expect(page.getByTestId('wave-group-count')).toHaveText('3')
+    await page.getByTestId('wave-submit-btn').click()
+
+    await expect(page.getByTestId('wave-generator-modal')).toHaveCount(0)
+    await expect(page.getByTestId('inspector-overlay-form')).toBeVisible()
+
+    // 2. Attempting to split Wave clip directly is blocked with guidance to Bake Wave
+    await page.getByTestId('timeline-split-clip').click()
+    await expect(page.getByTestId('timeline-action-feedback')).toContainText('Bake Wave')
+
+    // 3. Click Bake Wave -> expands into 3 non-wave overlay clips
+    await page.getByTestId('inspector-bake-wave').click()
+    const bakedClips = page.locator('[data-testid^="timeline-overlay-clip-"]')
+    await expect(bakedClips).toHaveCount(3)
+
+    // 4. Split the first baked non-wave clip (retrigger=true) -> second half becomes is_continuation=true
+    await page.getByTestId('inspector-split-overlay').click()
+    await expect(bakedClips).toHaveCount(4)
+    await expect(page.getByTestId('inspector-overlay-continuation-badge')).toBeVisible()
+
+    // 5. Save and inspect PUT payload
+    await page.getByTestId('studio-save-btn').click()
+    await expect(page.getByTestId('studio-save-status')).toContainText('บันทึกแล้ว v3')
+    expect(savedPayload).not.toBeNull()
+    const tl = savedPayload!.timeline as {
+      overlay_tracks: Array<{
+        clips: Array<{ wave: unknown; is_continuation: boolean }>
+      }>
+    }
+    const allOverlayClips = tl.overlay_tracks.flatMap((t) => t.clips)
+    expect(allOverlayClips).toHaveLength(4)
+    expect(allOverlayClips.every((c) => c.wave === null)).toBe(true)
+    expect(allOverlayClips.some((c) => c.is_continuation)).toBe(true)
+  })
+
+  test('Cross-zone HAND_CONFLICT บล็อกการเผยแพร่ จนกว่าจะปิดเสียงแทร็กหรือสลับมือ', async ({
+    page,
+  }) => {
+    await mockPublicApi(page)
+    await page.route('**/stand/projects/1', (r) =>
+      r.fulfill({
+        json: { id: 1, slug: 'studio-p4', name: 'แสตน P4', my_role: 'head', lifecycle: 'rehearsal' },
+      }),
+    )
+    await page.route('**/stand/projects/1/layouts', (r) => r.fulfill({ json: [studioLayout] }))
+    await page.route('**/stand/layouts/2/rehearsal', (r) => r.fulfill({ json: phase4Dashboard }))
+    await page.route('**/stand/layouts/2/patterns', (r) =>
+      r.fulfill({ json: { patterns: [], patterns_version: 1 } }),
+    )
+
+    const conflictingTimeline = {
+      ...baseTimeline,
+      overlay_tracks: [
+        {
+          id: 'trk-a',
+          name: 'แทร็กแถวหน้า',
+          order_index: 1,
+          muted: false,
+          sync_locked: true,
+          default_target: { type: 'zone', zone_id: 1, seats: [] },
+          clips: [
+            {
+              id: 'oc-a',
+              start_beat: 0,
+              duration_beats: 4,
+              label: 'ยกขวา A',
+              target: { type: 'zone', zone_id: 1, seats: [] },
+              move: {
+                action: 'ยก',
+                hand: 'ขวา',
+                item: 'เพลท',
+                state: 'แดง',
+                appearance: '#ef4444',
+                visible: true,
+                retrigger: false,
+              },
+              wave: null,
+              is_continuation: false,
+            },
+          ],
+        },
+        {
+          id: 'trk-b',
+          name: 'แทร็กทั้งแสตน',
+          order_index: 0,
+          muted: false,
+          sync_locked: true,
+          default_target: { type: 'global', zone_id: null, seats: [] },
+          clips: [
+            {
+              id: 'oc-b',
+              start_beat: 0,
+              duration_beats: 4,
+              label: 'ยกขวา B',
+              target: { type: 'global', zone_id: null, seats: [] },
+              move: {
+                action: 'โบก',
+                hand: 'ขวา',
+                item: 'เพลท',
+                state: 'น้ำเงิน',
+                appearance: '#3b82f6',
+                visible: true,
+                retrigger: false,
+              },
+              wave: null,
+              is_continuation: false,
+            },
+          ],
+        },
+      ],
+    }
+
+    await page.route('**/stand/layouts/2/songs/7', (r) =>
+      r.fulfill({
+        json: {
+          id: 7,
+          version: 2,
+          issues: [],
+          frames: [{}],
+          show_code: '04',
+          kind: 'grid_timeline',
+          default_beats: 16,
+          count_in_beats: 0,
+          is_timeline_persisted: true,
+          timeline_upgrade_blocker: null,
+          equipment_version: 3,
+          zones_version: 2,
+          layout_updated_at: '2026-01-05T00:00:00Z',
+          timeline: conflictingTimeline,
+          sheet: { title: 'เพลงเฟส 4', bpm: 120, meter: '4/4', lyrics: [], cues: [] },
+        },
+      }),
+    )
+
+    let published = false
+    await page.route('**/stand/layouts/2/songs/7/publish**', (r) => {
+      published = true
+      return r.fulfill({ json: { published: true, release_id: 'rel-p4-1', warnings: [] } })
+    })
+
+    await page.goto('/stand/1/studio/7?layout=2')
+    await expect(page.getByTestId('inspector-issues-section')).toContainText('HAND_CONFLICT')
+    await expect(page.getByTestId('studio-publish-btn')).toBeDisabled()
+
+    // Mute track B -> conflict clears and Publish unlocks!
+    await page.getByTestId('timeline-overlay-mute-trk-b').click()
+    await expect(page.getByTestId('inspector-issues-section')).not.toContainText('HAND_CONFLICT')
+    await expect(page.getByTestId('studio-publish-btn')).toBeEnabled()
+
+    // Save + Publish after resolving
+    await page.route('**/stand/layouts/2/songs/7', (r) => {
+      if (r.request().method() === 'PUT') {
+        const body = r.request().postDataJSON() as Record<string, unknown>
+        return r.fulfill({
+          json: {
+            id: 7,
+            version: 3,
+            issues: [],
+            frames: [{}],
+            is_timeline_persisted: true,
+            equipment_version: 3,
+            zones_version: 2,
+            layout_updated_at: '2026-01-05T00:00:00Z',
+            timeline: body.timeline,
+            sheet: body.sheet,
+          },
+        })
+      }
+      return r.fallback()
+    })
+    await page.getByTestId('studio-publish-btn').click()
+    await expect(page.getByText('เผยแพร่แล้ว')).toBeVisible()
+    expect(published).toBe(true)
+  })
+
+  test('Saved Patterns (PUT /patterns OCC) → Copy-on-Apply → Section Marker + Ripple/Rolling Trim with Sync-Lock', async ({
+    page,
+  }) => {
+    await mockPublicApi(page)
+    await page.route('**/stand/projects/1', (r) =>
+      r.fulfill({
+        json: { id: 1, slug: 'studio-p4', name: 'แสตน P4', my_role: 'head', lifecycle: 'rehearsal' },
+      }),
+    )
+    await page.route('**/stand/projects/1/layouts', (r) => r.fulfill({ json: [studioLayout] }))
+    let currentLayoutUpdatedAt = studioLayout.updated_at
+    await page.route('**/stand/layouts/2', (r) =>
+      r.fulfill({ json: { ...studioLayout, updated_at: currentLayoutUpdatedAt } }),
+    )
+    await page.route('**/stand/layouts/2/rehearsal', (r) => r.fulfill({ json: phase4Dashboard }))
+
+    let patternPutVersion = 0
+    let savedPatternsList: Array<Record<string, unknown>> = []
+    await page.route('**/stand/layouts/2/patterns', (r) => {
+      if (r.request().method() === 'PUT') {
+        const body = r.request().postDataJSON() as {
+          version: number
+          patterns: Array<Record<string, unknown>>
+        }
+        patternPutVersion = body.version
+        savedPatternsList = body.patterns
+        currentLayoutUpdatedAt = '2026-01-05T00:10:00Z'
+        return r.fulfill({
+          json: { patterns: savedPatternsList, patterns_version: body.version + 1 },
+        })
+      }
+      return r.fulfill({ json: { patterns: savedPatternsList, patterns_version: 1 } })
+    })
+
+    const timelineWithOverlay = {
+      ...baseTimeline,
+      overlay_tracks: [
+        {
+          id: 'trk-sync',
+          name: 'แทร็กซิงค์',
+          order_index: 0,
+          muted: false,
+          sync_locked: true,
+          default_target: { type: 'global', zone_id: null, seats: [] },
+          clips: [
+            {
+              id: 'oc-sync',
+              start_beat: 16,
+              duration_beats: 4,
+              label: 'ตามคิวหลัก',
+              target: { type: 'global', zone_id: null, seats: [] },
+              move: {
+                action: 'ยก',
+                hand: 'ขวา',
+                item: 'เพลท',
+                state: 'น้ำเงิน',
+                appearance: '#3b82f6',
+                visible: true,
+                retrigger: false,
+              },
+              wave: null,
+              is_continuation: false,
+            },
+          ],
+        },
+      ],
+    }
+
+    let savedTimeline: Record<string, unknown> | null = null
+    let publishUrl = ''
+    await page.route('**/stand/layouts/2/songs/7', (r) => {
+      if (r.request().method() === 'PUT') {
+        const body = r.request().postDataJSON() as { timeline: Record<string, unknown>; sheet: unknown }
+        savedTimeline = body.timeline
+        return r.fulfill({
+          json: {
+            id: 7,
+            version: 3,
+            issues: [],
+            frames: [{}],
+            is_timeline_persisted: true,
+            equipment_version: 3,
+            zones_version: 2,
+            layout_updated_at: currentLayoutUpdatedAt,
+            timeline: body.timeline,
+            sheet: body.sheet,
+          },
+        })
+      }
+      return r.fulfill({
+        json: {
+          id: 7,
+          version: 2,
+          issues: [],
+          frames: [{}],
+          show_code: '04',
+          kind: 'grid_timeline',
+          default_beats: 16,
+          count_in_beats: 0,
+          is_timeline_persisted: true,
+          timeline_upgrade_blocker: null,
+          equipment_version: 3,
+          zones_version: 2,
+          layout_updated_at: '2026-01-05T00:00:00Z',
+          timeline: timelineWithOverlay,
+          sheet: { title: 'เพลงเฟส 4', bpm: 120, meter: '4/4', lyrics: [], cues: [] },
+        },
+      })
+    })
+    await page.route('**/stand/layouts/2/songs/7/publish**', (r) => {
+      publishUrl = r.request().url()
+      return r.fulfill({ json: { published: true, release_id: 'rel-p4-2', warnings: [] } })
+    })
+
+    await page.goto('/stand/1/studio/7?layout=2')
+    await expect(page.getByTestId('studio-program-monitor')).toBeVisible()
+
+    // 1. Save Pattern via Patterns tab (OCC version 1 -> 2 + layout updated_at sync)
+    await page.getByTestId('asset-tab-patterns').click()
+    await page.getByTestId('pattern-name-input').fill('ท่าเปิดสีแดง')
+    await page.getByTestId('pattern-category-input').fill('เปิดเพลง')
+    await page.getByTestId('pattern-save-btn').click()
+    await expect(page.getByTestId('patterns-count-badge')).toHaveText('1 / 64')
+    expect(patternPutVersion).toBe(1)
+
+    // 2. Add a second BaseStateClip and Copy-on-Apply the saved pattern
+    await page.getByTestId('timeline-add-clip').click()
+    await page.locator('[data-testid^="pattern-apply-replace-"]').first().click()
+
+    // 3. Add a Section Marker and rename it
+    await page.getByTestId('timeline-add-section').click()
+    await expect(page.getByTestId('inspector-section-form')).toBeVisible()
+    await page.getByTestId('inspector-section-label').fill('ท่อนเปิด')
+    await page.getByTestId('inspector-section-label').press('Enter')
+
+    // 4. Switch to Ripple Mode and extend clip-1 from 16 -> 20 beats -> sync-locked overlay shifts 16 -> 20!
+    await page.getByTestId('timeline-edit-mode-ripple').click()
+    await page.getByTestId('timeline-clip-clip-1').click()
+    await page.getByTestId('inspector-clip-duration').fill('20')
+    await page.getByTestId('inspector-clip-duration').press('Enter')
+
+    // 5. Switch to Rolling Mode and confirm boundary handle is rendered between clip-1 and clip-2
+    await page.getByTestId('timeline-edit-mode-rolling').click()
+    await expect(page.getByTestId('timeline-rolling-handle-clip-1')).toBeVisible()
+
+    // 6. Save & Publish -> verify rippled overlay start_beat === 20, section saved, and layout_updated_at synced!
+    await page.getByTestId('studio-save-btn').click()
+    await expect(page.getByTestId('studio-save-status')).toContainText('บันทึกแล้ว v3')
+    expect(savedTimeline).not.toBeNull()
+    const tl = savedTimeline as {
+      sections: Array<{ label: string }>
+      overlay_tracks: Array<{ clips: Array<{ start_beat: number }> }>
+      main_clips: Array<{ duration_beats: number; moves: Record<string, unknown> }>
+    }
+    expect(tl.sections).toHaveLength(1)
+    expect(tl.sections[0]!.label).toBe('ท่อนเปิด')
+    expect(tl.overlay_tracks[0]!.clips[0]!.start_beat).toBe(20)
+    expect(tl.main_clips[1]!.moves['0,0']).toBeTruthy()
+
+    await page.getByTestId('studio-publish-btn').click()
+    await expect(page.getByText('เผยแพร่แล้ว')).toBeVisible()
+    const parsedUrl = new URL(publishUrl)
+    expect(parsedUrl.searchParams.get('layout_updated_at')).toBe('2026-01-05T00:10:00Z')
+  })
+})
+
+test.describe('Phase 5 — Live Conductor, Student Review Live Upgrade, Finding #2 Overview Recheck & 3-Mode Printing', () => {
+  const REL_1 = '11111111-1111-4111-8111-111111111111'
+  const REL_2 = '22222222-2222-4222-8222-222222222222'
+  const layout = {
+    id: 2,
+    project_id: 1,
+    name: 'Main',
+    rows: 1,
+    cols: 2,
+    row_direction: 'bottom_to_top',
+    col_direction: 'left_to_right',
+    row_label_style: 'numeric',
+    col_label_style: 'alpha',
+    row_label_prefix: '',
+    col_label_prefix: '',
+    blocked_seats: [],
+  }
+
+  test('P5-M1: LiveConductorView (.stand-studio-dark), snapshot-first, count-in, takeover 409 & release mismatch reload', async ({
+    page,
+  }) => {
+    await mockPublicApi(page)
+    await page.route('**/stand/projects/1', (r) =>
+      r.fulfill({ json: { id: 1, slug: 'house-p5', name: 'งานเฟส 5', my_role: 'head', lifecycle: 'rehearsal' } }),
+    )
+    await page.route('**/stand/projects/1/layouts', (r) => r.fulfill({ json: [layout] }))
+    await page.route('**/stand/layouts/2/rehearsal', (r) =>
+      r.fulfill({
+        json: {
+          version: 1,
+          equipment_version: 1,
+          zones_version: 1,
+          patterns_version: 1,
+          equipment: { items: {}, seats: {} },
+          songs: [
+            {
+              id: 11,
+              title: 'เพลงเปิดโชว์',
+              version: 2,
+              overview_enabled: false,
+              published: true,
+              has_unpublished_changes: false,
+              show_code: '01',
+              release_id: REL_1,
+            },
+          ],
+          roster: [],
+          zones: [],
+        },
+      }),
+    )
+
+    let releaseCalls = 0
+    await page.route('**/stand/layouts/2/songs/11/release', (r) => {
+      releaseCalls += 1
+      const isSecond = releaseCalls > 1
+      return r.fulfill({
+        json: {
+          layout_id: 2,
+          song_id: 11,
+          release_id: isSecond ? REL_2 : REL_1,
+          published_version: isSecond ? 3 : 2,
+          layout_meta: layout,
+          count_in_beats: 4,
+          timing_mode: 'integer_beat_v1',
+          sheet: {
+            title: isSecond ? 'เพลงเปิดโชว์ v2' : 'เพลงเปิดโชว์',
+            bpm: 120,
+            meter: '4/4',
+            lyrics: ['พิริยาลัย'],
+            cues: [
+              { signal: 'เริ่มยกมือ', kind: 'คำร้อง', beats: 4, line: 1, highlight: 'พิริ', moves: {}, targets: {} },
+              { signal: 'พลิกเพลท', kind: 'กลอง', beats: 4, line: null, highlight: '', moves: {}, targets: {} },
+            ],
+          },
+          frames: [{ '0,0': '#00ff00' }, { '0,0': '#ffffff' }],
+        },
+      })
+    })
+    await page.route('**/stand/layouts/2/songs/11', (r) =>
+      r.fulfill({
+        json: {
+          id: 11,
+          version: 2,
+          issues: [],
+          frames: [{ '0,0': '#00ff00' }],
+          sheet: { title: 'เพลงเปิดโชว์', bpm: 120, meter: '4/4', lyrics: [], cues: [] },
+        },
+      }),
+    )
+
+    let liveState = {
+      layout_id: 2,
+      is_active: false,
+      is_stale: false,
+      song_id: null as number | null,
+      release_id: null as string | null,
+      frame_index: 0,
+      mode: 'manual',
+      seq: 0,
+      controller_id: null as number | null,
+      controller_name: null as string | null,
+      heartbeat_at: null as string | null,
+      updated_at: null as string | null,
+    }
+    let putCount = 0
+    let lastTakeoverFlag = false
+    await page.route('**/stand/layouts/2/live', async (r) => {
+      if (r.request().method() === 'GET') {
+        return r.fulfill({ json: liveState })
+      }
+      putCount += 1
+      const body = r.request().postDataJSON() as {
+        song_id: number | null
+        expected_release_id: string | null
+        frame_index: number
+        is_active: boolean
+        mode: string
+        expected_seq: number
+        takeover?: boolean
+      }
+      if (putCount === 1) {
+        liveState = {
+          ...liveState,
+          is_active: true,
+          song_id: 11,
+          release_id: REL_1,
+          frame_index: 0,
+          seq: 3,
+          controller_id: 999,
+          controller_name: 'พี่บี',
+        }
+        return r.fulfill({
+          status: 409,
+          json: {
+            detail: { code: 'ERR-STAND-LIVE-CONTROLLED-BY-OTHER', message: 'มีผู้กำกับอื่นคุมอยู่' },
+          },
+        })
+      }
+      if (putCount === 3) {
+        return r.fulfill({
+          status: 409,
+          json: {
+            detail: { code: 'ERR-STAND-LIVE-RELEASE-MISMATCH', message: 'release เปลี่ยนแล้ว' },
+          },
+        })
+      }
+      lastTakeoverFlag = Boolean(body.takeover)
+      liveState = {
+        ...liveState,
+        is_active: body.is_active,
+        song_id: body.song_id,
+        release_id: body.is_active ? body.expected_release_id : null,
+        frame_index: body.frame_index,
+        mode: body.mode,
+        seq: liveState.seq + 1,
+        controller_id: authUser.id,
+        controller_name: authUser.display_name,
+      }
+      return r.fulfill({ json: liveState })
+    })
+    await page.route('**/stand/layouts/2/live/heartbeat', (r) =>
+      r.fulfill({ json: { ok: true, seq: liveState.seq, heartbeat_at: '2026-12-06T09:00:30Z' } }),
+    )
+
+    // Navigate via StandView shortcut
+    await page.goto('/stand/1/stand')
+    await page.getByRole('link', { name: 'คุมซ้อมสด' }).click()
+    await expect(page).toHaveURL(/\/stand\/1\/live/)
+    await expect(page.locator('.stand-root .stand-studio-dark')).toBeVisible()
+    await expect(
+      page.getByRole('region', { name: 'คิวปัจจุบัน (NOW)' }).getByText('เริ่มยกมือ'),
+    ).toBeVisible()
+
+    // Count-in bar
+    await page.getByRole('button', { name: 'เคาะนับเข้า 1-2-3-4' }).click()
+    await expect(page.getByTestId('live-countin-bar')).toBeVisible()
+    await page.getByRole('button', { name: 'หยุดนับเข้า' }).click()
+
+    // Start live -> hits 409 CONTROLLED-BY-OTHER -> confirm takeover
+    await page.getByRole('button', { name: 'เริ่มคุมสด' }).click()
+    await expect(page.getByRole('dialog', { name: 'ยืนยันรับช่วงคุมซ้อมสด' })).toBeVisible()
+    await page.getByRole('button', { name: 'ยืนยันรับช่วงคุมต่อ' }).click()
+    await expect(page.getByTestId('live-status-pill')).toContainText('กำลังคุมสด')
+    expect(lastTakeoverFlag).toBe(true)
+
+    // Hold triggers 3rd PUT -> 409 RELEASE-MISMATCH -> reloads snapshot v2
+    await page.getByRole('button', { name: '⏸ ค้างท่านี้ (Hold)' }).click()
+    await expect(page.getByText('เพลงเปิดโชว์ v2')).toBeVisible()
+  })
+
+  test('P5-M2 & P5-M3 (Finding #2 Gate): SeatReview multi-layout live sync, open-overview revocation while live poll stays 200, release reload & practice controls', async ({
+    page,
+  }) => {
+    await page.clock.install({ time: new Date('2026-12-06T09:00:00Z') })
+    await mockPublicApi(page)
+    const student = { ...authUser, id: 601, role: 'student', is_admin: false, permissions: [] }
+    await page.route('**/auth/refresh', (r) =>
+      r.fulfill({ json: { access_token: 'tok-601', user: student } }),
+    )
+    await page.route('**/auth/me', (r) => r.fulfill({ json: student }))
+
+    const move = { hand: 'ขวา', item: 'เพลท', action: 'ยก', state: 'หน้า' }
+    let overviewAllowed = true
+    let currentRelease = REL_1
+    let currentFrame = 0
+    let currentSeq = 1
+    let livePollCount = 0
+
+    await page.route('**/stand/review/house-live/live**', (r) => {
+      livePollCount += 1
+      const url = new URL(r.request().url())
+      const lid = Number(url.searchParams.get('layout_id') || 10)
+      return r.fulfill({
+        json: {
+          layout_id: lid,
+          my_seat_key: lid === 10 ? '0,0' : '1,1',
+          is_active: true,
+          is_stale: false,
+          song_id: lid === 10 ? 1 : 2,
+          release_id: lid === 10 ? currentRelease : REL_2,
+          frame_index: currentFrame,
+          seq: currentSeq,
+        },
+      })
+    })
+    await page.route('**/stand/review/house-live', (r) =>
+      r.fulfill({
+        json: {
+          name: 'แสตนซ้อมสด',
+          seats: { 10: 'A1', 20: 'B2' },
+          seat_keys: { 10: '0,0', 20: '1,1' },
+          songs: [
+            { id: 1, title: currentRelease === REL_2 ? 'เพลงหนึ่ง v2' : 'เพลงหนึ่ง', layout_id: 10, overview_enabled: overviewAllowed, release_id: currentRelease },
+            { id: 2, title: 'เพลงสอง', layout_id: 20, overview_enabled: false, release_id: REL_2 },
+          ],
+        },
+      }),
+    )
+    await page.route('**/stand/review/house-live/1?overview=true', (r) => {
+      if (!overviewAllowed) {
+        return r.fulfill({
+          status: 403,
+          json: { detail: { code: 'ERR-STAND-FORBIDDEN', message: 'ยังไม่มีสิทธิ์ดู' } },
+        })
+      }
+      return r.fulfill({
+        json: {
+          release_id: currentRelease,
+          published_version: 1,
+          rows: 1,
+          cols: 2,
+          row_direction: 'bottom_to_top',
+          col_direction: 'left_to_right',
+          frames: [{ '0,0': '#00ff00' }, { '0,0': '#ffffff' }],
+          my_seat: '0,0',
+        },
+      })
+    })
+    await page.route('**/stand/review/house-live/1', (r) =>
+      r.fulfill({
+        json: {
+          title: currentRelease === REL_2 ? 'เพลงหนึ่ง v2' : 'เพลงหนึ่ง',
+          bpm: 120,
+          meter: '4/4',
+          lyrics: ['วรรคหนึ่ง'],
+          layout_id: 10,
+          my_seat_key: '0,0',
+          seat_label: 'A1',
+          release_id: currentRelease,
+          count_in_beats: 4,
+          timing_mode: 'integer_beat_v1',
+          cues: [
+            { kind: 'คำร้อง', line: 1, signal: 'ยกมือขึ้น', highlight: '', beats: 4, moves: [move], held: [move], until: 2 },
+            { kind: 'นับ', line: 1, signal: 'ค้างท่า', highlight: '', beats: 4, moves: [], held: [move], until: null },
+          ],
+        },
+      }),
+    )
+
+    await page.goto('/stand/e/house-live')
+    await expect(page.getByText('ที่นั่งของฉัน · A1 / B2')).toBeVisible()
+
+    // Enable live follow -> polls ?layout_id=10, disables Auto-BPM, loads song 1
+    await page.getByTestId('live-follow-toggle').click()
+    await expect(page.getByRole('heading', { name: 'เพลงหนึ่ง' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'เล่นตามจังหวะ' })).toBeDisabled()
+
+    // Open overview while following live cues
+    await page.getByRole('button', { name: 'ดูภาพทั้งแสตน' }).click()
+    await expect(page.getByTestId('student-overview-panel')).toBeVisible()
+
+    // Finding #2 Gate: server revokes overview_enabled while live poll keeps returning 200!
+    overviewAllowed = false
+    const pollsBefore = livePollCount
+    // Advance across multiple sequential 2s live polls (all 200), then cross the 60s overview recheck boundary
+    for (let tick = 0; tick < 4; tick += 1) {
+      const nextLivePoll = page.waitForResponse(
+        (res) => res.url().includes('/stand/review/house-live/live') && res.status() === 200,
+      )
+      await page.clock.fastForward(2_100)
+      await nextLivePoll
+    }
+    expect(livePollCount).toBeGreaterThanOrEqual(pollsBefore + 4)
+
+    const overviewRecheck = page.waitForResponse(
+      (res) => res.url().includes('/stand/review/house-live/1?overview=true') && res.status() === 403,
+    )
+    await page.clock.fastForward(54_000)
+    await overviewRecheck
+
+    await expect(page.getByTestId('student-overview-panel')).toHaveCount(0)
+    await expect(page.getByText('ภาพรวมทั้งแสตนถูกปิดสิทธิ์การเข้าถึงแล้ว')).toBeVisible()
+    // Live cues continue syncing
+    await expect(page.getByRole('heading', { name: 'เพลงหนึ่ง' })).toBeVisible()
+
+    // Release republish -> reloads song automatically and moves to frame 1
+    currentRelease = REL_2
+    currentFrame = 1
+    currentSeq = 2
+    await page.clock.fastForward(2_500)
+    await expect(page.getByRole('heading', { name: 'เพลงหนึ่ง v2' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'นับ · ค้างท่า' })).toBeVisible()
+
+    // Turn off live follow -> test practice speed & changed-only filter
+    await page.getByTestId('live-follow-toggle').click()
+    await expect(page.getByRole('button', { name: 'เล่นตามจังหวะ' })).toBeEnabled()
+    await page.getByRole('button', { name: '0.5x', exact: true }).click()
+    await page.getByLabel('กรองเฉพาะคิวที่เปลี่ยน').check()
+    await expect(page.locator('.sr-cue-li')).toHaveCount(1)
+  })
+
+  test('P5-M4: GalleryView 3-mode A4 printing (published default vs draft banner)', async ({ page }) => {
+    await mockPublicApi(page)
+    await page.route('**/stand/projects/1', (r) =>
+      r.fulfill({ json: { id: 1, slug: 'house-p5', name: 'งานเฟส 5', my_role: 'head', lifecycle: 'rehearsal' } }),
+    )
+    await page.route('**/stand/projects/1/layouts', (r) => r.fulfill({ json: [layout] }))
+    await page.route('**/stand/layouts/2/rehearsal', (r) =>
+      r.fulfill({
+        json: {
+          version: 1,
+          equipment_version: 1,
+          zones_version: 1,
+          patterns_version: 1,
+          equipment: { items: {}, seats: {} },
+          songs: [
+            { id: 11, title: 'เพลงเปิด', version: 2, overview_enabled: false, published: true, show_code: '01', release_id: REL_1 },
+          ],
+          roster: [],
+          zones: [],
+        },
+      }),
+    )
+    await page.route('**/stand/layouts/2/songs/11/release', (r) =>
+      r.fulfill({
+        json: {
+          layout_id: 2,
+          song_id: 11,
+          release_id: REL_1,
+          published_version: 2,
+          layout_meta: layout,
+          count_in_beats: 4,
+          timing_mode: 'integer_beat_v1',
+          sheet: { title: 'เพลงเปิด', bpm: 120, meter: '4/4', lyrics: ['พิริยาลัย'], cues: [{ signal: 'ยก', kind: 'คำร้อง', beats: 4, line: 1, highlight: 'พิริ', moves: {}, targets: {} }] },
+          frames: [{ '0,0': '#00ff00' }],
+        },
+      }),
+    )
+    await page.route('**/stand/layouts/2/row-sheet**', (r) => {
+      const src = new URL(r.request().url()).searchParams.get('source') || 'published'
+      return r.fulfill({
+        json: {
+          layout_meta: layout,
+          source: src,
+          generated_at: '2026-12-06T09:00:00Z',
+          rows: [
+            {
+              row_index: 0,
+              row_label: '1',
+              seats: [
+                {
+                  seat_key: '0,0',
+                  seat_label: 'A1',
+                  member: { id: 1, fullname: 'สมชาย ใจดี', nickname: 'ชาย', student_code: '67001' },
+                  equipment: [{ item: 'เพลท', hand: 'ขวา', kind: 'สองหน้า', states: { หน้า: '#00ff00' } }],
+                },
+              ],
+            },
+          ],
+          songs: [
+            {
+              song_id: 11,
+              show_code: '01',
+              title: src === 'draft' ? 'เพลงเปิด (ร่าง)' : 'เพลงเปิด',
+              bpm: 120,
+              meter: '4/4',
+              count_in_beats: 4,
+              release_id: src === 'published' ? REL_1 : null,
+              is_published: src === 'published',
+              layout_meta: layout,
+              cues: [
+                { index: 0, start_ms: 0, duration_ms: 2000, beats: 4, kind: 'กลอง', signal: 'ตึง ตึง 4', line: null, highlight: '', row_summary: { '0': ['#00ff00'] } },
+              ],
+            },
+          ],
+        },
+      })
+    })
+
+    await page.goto('/stand/1/gallery')
+    // Mode 2: Row sheet (published default, no draft banner)
+    await page.getByRole('button', { name: 'ใบเช็กแถวพี่สตาฟ' }).click()
+    await expect(page.getByText('สมชาย ใจดี')).toBeVisible()
+    await expect(page.getByTestId('gallery-draft-banner')).toHaveCount(0)
+
+    // Mode 3: Conductor sheet
+    await page.getByRole('button', { name: 'ใบคิวพี่กลองและต้นเสียงทั้งโชว์' }).click()
+    await expect(page.getByText('ตึง ตึง 4')).toBeVisible()
+    await expect(page.getByText('นับเข้า 4 บีต')).toBeVisible()
+
+    // Switch to draft -> prominent DRAFT banner appears
+    await page.getByTestId('gallery-source-draft').click()
+    await expect(page.getByTestId('gallery-draft-banner')).toContainText('DRAFT — ยังไม่เผยแพร่')
+    await expect(page.locator('.gv-printable').getByText('เพลงเปิด (ร่าง)')).toBeVisible()
   })
 })

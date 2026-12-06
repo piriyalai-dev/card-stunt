@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
-import type { StudioEditorMode } from '@/composables/stand/useStudioEditor'
+import type { StudioEditMode, StudioEditorMode } from '@/composables/stand/useStudioEditor'
+import { MAX_SECTION_BEATS, sortOverlayTracksByPrecedence } from '@/lib/stand/studioAdvancedOps'
 import {
   canMergeBaseClips,
   MAX_CLIP_BEATS,
@@ -8,13 +9,19 @@ import {
   type BaseClipRange,
 } from '@/lib/stand/studioOps'
 import {
+  MAX_OVERLAY_TRACKS,
+  MAX_SECTIONS,
   beatsPerBar,
   beatToMs,
   type BaseStateClip,
   type CompiledTimeline,
+  type OverlayClip,
+  type OverlayTrack,
   type SignalKind,
+  type SongSectionMarker,
   type TimelineSourceDoc,
 } from '@/lib/stand/timelineCompiler'
+import type { DashboardZone } from '@/services/stand/rehearsal'
 
 const SIGNAL_KINDS: readonly SignalKind[] = ['นับ', 'คำร้อง', 'กลอง', 'กลองเปลี่ยนเพลง']
 const MIN_PX_PER_BEAT = 16
@@ -33,11 +40,21 @@ const props = withDefaults(
     playheadBeat: number
     selectedClipId: string
     selectedLyricBlockId: string
+    selectedOverlayTrackId?: string
+    selectedOverlayClipId?: string
+    selectedSectionId?: string
     editorMode: StudioEditorMode
+    editMode?: StudioEditMode
+    zones?: readonly DashboardZone[]
     readOnly?: boolean
     resizable?: boolean
   }>(),
   {
+    selectedOverlayTrackId: '',
+    selectedOverlayClipId: '',
+    selectedSectionId: '',
+    editMode: 'normal',
+    zones: () => [],
     readOnly: false,
     resizable: true,
   },
@@ -45,8 +62,11 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: 'update:editorMode', mode: StudioEditorMode): void
+  (e: 'update:editMode', mode: StudioEditMode): void
   (e: 'select-clip', clipId: string, seekToStart?: boolean): void
   (e: 'select-lyric-block', blockId: string, seekToStart?: boolean): void
+  (e: 'select-overlay-clip', trackId: string, clipId: string, seekToStart?: boolean): void
+  (e: 'select-section', sectionId: string, seekToStart?: boolean): void
   (e: 'seek-beat', beat: number): void
   (e: 'add-clip'): void
   (e: 'duplicate-clip', clipId: string): void
@@ -56,6 +76,7 @@ const emit = defineEmits<{
   (e: 'delete-clip', clipId: string): void
   (e: 'reorder-clip', clipId: string, targetIndex: number): void
   (e: 'trim-clip', clipId: string, nextDurationBeats: number): void
+  (e: 'rolling-trim', leftClipId: string, deltaBeats: number): void
   (
     e: 'update-clip-meta',
     clipId: string,
@@ -64,6 +85,23 @@ const emit = defineEmits<{
   (e: 'add-lyric-block', startBeat: number): void
   (e: 'move-lyric', blockId: string, nextStartBeat: number): void
   (e: 'trim-lyric', blockId: string, nextDurationBeats: number): void
+  (e: 'toggle-lyric-sync-lock'): void
+  (e: 'open-wave-modal'): void
+  (e: 'add-overlay-track'): void
+  (e: 'reorder-overlay-track', trackId: string, targetIndex: number): void
+  (e: 'toggle-overlay-mute', trackId: string): void
+  (e: 'toggle-overlay-sync-lock', trackId: string): void
+  (e: 'delete-overlay-track', trackId: string): void
+  (e: 'add-overlay-clip', trackId: string, startBeat: number): void
+  (e: 'move-overlay-clip', trackId: string, clipId: string, nextStartBeat: number): void
+  (e: 'trim-overlay-clip', trackId: string, clipId: string, nextDurationBeats: number): void
+  (e: 'trim-overlay-clip-left', trackId: string, clipId: string, nextStartBeat: number): void
+  (e: 'split-overlay-clip', trackId: string, clipId: string, splitBeat: number): void
+  (e: 'delete-overlay-clip', trackId: string, clipId: string): void
+  (e: 'add-section', startBeat: number): void
+  (e: 'move-section', sectionId: string, nextStartBeat: number): void
+  (e: 'trim-section', sectionId: string, nextDurationBeats: number): void
+  (e: 'delete-section', sectionId: string): void
   (e: 'begin-transaction'): void
   (e: 'commit-transaction'): void
   (e: 'cancel-transaction'): void
@@ -138,6 +176,73 @@ const nextRangeAfterSelected = computed<BaseClipRange | null>(() => {
   if (!cur) return null
   return props.clipRanges[cur.index + 1] ?? null
 })
+
+// Overlay tracks displayed highest-precedence on top (descending order_index)
+const overlayTracksAsc = computed<OverlayTrack[]>(() =>
+  sortOverlayTracksByPrecedence(props.doc.overlay_tracks),
+)
+const overlayTracksDisplay = computed<Array<{ track: OverlayTrack; ascIndex: number }>>(() =>
+  overlayTracksAsc.value
+    .map((track, ascIndex) => ({ track, ascIndex }))
+    .reverse(),
+)
+
+const selectedOverlayEntry = computed<{ track: OverlayTrack; clip: OverlayClip } | null>(() => {
+  if (!props.selectedOverlayTrackId || !props.selectedOverlayClipId) return null
+  const track = props.doc.overlay_tracks.find((t) => t.id === props.selectedOverlayTrackId)
+  if (!track) return null
+  const clip = track.clips.find((c) => c.id === props.selectedOverlayClipId)
+  if (!clip) return null
+  return { track, clip }
+})
+
+const zoneNameById = computed<Map<number, string>>(() => {
+  const map = new Map<number, string>()
+  for (const z of props.zones) {
+    map.set(z.id, z.name)
+  }
+  return map
+})
+
+const issueCountByTrackId = computed<Map<string, { errors: number; warnings: number }>>(() => {
+  const map = new Map<string, { errors: number; warnings: number }>()
+  for (const issue of props.compiled?.issues ?? []) {
+    for (const tid of issue.track_ids) {
+      const entry = map.get(tid) ?? { errors: 0, warnings: 0 }
+      if (issue.severity === 'error') entry.errors += 1
+      else entry.warnings += 1
+      map.set(tid, entry)
+    }
+  }
+  return map
+})
+
+function overlayClipSeverity(trackId: string, clip: OverlayClip): 'error' | 'warning' | null {
+  const clipEnd = clip.start_beat + clip.duration_beats
+  let sev: 'error' | 'warning' | null = null
+  for (const issue of props.compiled?.issues ?? []) {
+    if (!issue.track_ids.includes(trackId)) continue
+    if (issue.code === 'TRACK_MUTED') continue
+    const matchesBeat =
+      issue.beat === null ||
+      (issue.beat >= clip.start_beat && issue.beat < clipEnd) ||
+      issue.beat === clip.start_beat ||
+      (issue.code === 'CLIP_TRUNCATED' && clipEnd > props.totalBeats)
+    if (!matchesBeat) continue
+    if (issue.severity === 'error') return 'error'
+    sev = 'warning'
+  }
+  return sev
+}
+
+function formatOverlayTarget(clip: OverlayClip): string {
+  if (clip.target.type === 'global') return 'ทั้งผัง'
+  if (clip.target.type === 'zone') {
+    const name = clip.target.zone_id !== null ? zoneNameById.value.get(clip.target.zone_id) : ''
+    return name || `โซน #${clip.target.zone_id ?? '?'}`
+  }
+  return `${clip.target.seats.length} ที่นั่ง`
+}
 
 const issueCountByClipId = computed<Map<string, { errors: number; warnings: number }>>(() => {
   const map = new Map<string, { errors: number; warnings: number }>()
@@ -230,14 +335,69 @@ function handleMergeNext(): void {
   emit('merge-next-clip', cur.clip.id)
 }
 
+function handleSplitActive(): void {
+  if (props.readOnly) return
+  if (selectedOverlayEntry.value) {
+    const { track, clip } = selectedOverlayEntry.value
+    if (clip.wave !== null) {
+      actionFeedback.value = {
+        tone: 'error',
+        text: 'ไม่สามารถแบ่งครึ่งคลิปเวฟโดยตรงได้ กรุณาปรับขอบคลิป หรือกด "แตกเวฟเป็นคลิปแยก (Bake Wave)" ในแผงคุณสมบัติ',
+      }
+      return
+    }
+    if (clip.duration_beats < 2) {
+      actionFeedback.value = {
+        tone: 'error',
+        text: 'ไม่สามารถแบ่งครึ่งคลิปเสริมความยาว 1 บีตได้',
+      }
+      return
+    }
+    const endBeat = clip.start_beat + clip.duration_beats
+    const floored = Math.floor(props.playheadBeat)
+    const splitBeat =
+      floored > clip.start_beat && floored < endBeat
+        ? floored
+        : clip.start_beat + Math.floor(clip.duration_beats / 2)
+    actionFeedback.value = null
+    emit('split-overlay-clip', track.id, clip.id, splitBeat)
+    return
+  }
+  handleSplitRange(selectedRange.value)
+}
+
+function handleAddSectionAtPlayhead(): void {
+  if (props.readOnly) return
+  actionFeedback.value = null
+  emit('add-section', Math.max(0, Math.floor(props.playheadBeat)))
+}
+
+function handleAddOverlayClipOnTrack(trackId: string): void {
+  if (props.readOnly) return
+  actionFeedback.value = null
+  emit('add-overlay-clip', trackId, Math.max(0, Math.floor(props.playheadBeat)))
+}
+
 function handleAddLyricAtPlayhead(): void {
   if (props.readOnly) return
   actionFeedback.value = null
   emit('add-lyric-block', Math.max(0, Math.floor(props.playheadBeat)))
 }
 
+const moveSeatCountByClipId = computed<Map<string, number>>(() => {
+  const map = new Map<string, number>()
+  for (const clip of props.doc.main_clips) {
+    let count = 0
+    for (const k in clip.moves) {
+      if ((clip.moves[k]?.length ?? 0) > 0) count += 1
+    }
+    map.set(clip.id, count)
+  }
+  return map
+})
+
 function countMoveSeats(clip: BaseStateClip): number {
-  return Object.keys(clip.moves).filter((k) => (clip.moves[k]?.length ?? 0) > 0).length
+  return moveSeatCountByClipId.value.get(clip.id) ?? 0
 }
 
 // ── Quick Step Table Inline Handlers ─────────────────────────────────────────
@@ -270,6 +430,12 @@ type DragState =
       lastEmitted: number
     }
   | {
+      kind: 'rolling-trim'
+      id: string
+      startClientX: number
+      lastDelta: number
+    }
+  | {
       kind: 'move-lyric'
       id: string
       startClientX: number
@@ -278,6 +444,45 @@ type DragState =
     }
   | {
       kind: 'trim-lyric'
+      id: string
+      startClientX: number
+      origValue: number
+      lastEmitted: number
+    }
+  | {
+      kind: 'move-overlay'
+      trackId: string
+      id: string
+      startClientX: number
+      origValue: number
+      lastEmitted: number
+    }
+  | {
+      kind: 'trim-overlay'
+      trackId: string
+      id: string
+      startClientX: number
+      origValue: number
+      lastEmitted: number
+    }
+  | {
+      kind: 'trim-overlay-left'
+      trackId: string
+      id: string
+      startClientX: number
+      origValue: number
+      endBeat: number
+      lastEmitted: number
+    }
+  | {
+      kind: 'move-section'
+      id: string
+      startClientX: number
+      origValue: number
+      lastEmitted: number
+    }
+  | {
+      kind: 'trim-section'
       id: string
       startClientX: number
       origValue: number
@@ -293,11 +498,25 @@ type DragState =
 
 let activeDrag: DragState | null = null
 
+function isTransactionalDrag(kind: DragState['kind']): boolean {
+  return (
+    kind === 'trim-clip' ||
+    kind === 'rolling-trim' ||
+    kind === 'move-lyric' ||
+    kind === 'trim-lyric' ||
+    kind === 'move-overlay' ||
+    kind === 'trim-overlay' ||
+    kind === 'trim-overlay-left' ||
+    kind === 'move-section' ||
+    kind === 'trim-section'
+  )
+}
+
 function detachDragListeners(): void {
   if (typeof window === 'undefined') return
   window.removeEventListener('pointermove', onWindowPointerMove)
   window.removeEventListener('pointerup', onWindowPointerUp)
-  window.removeEventListener('pointercancel', onWindowPointerUp)
+  window.removeEventListener('pointercancel', onWindowPointerCancel)
   window.removeEventListener('keydown', onWindowKeyDown, true)
 }
 
@@ -305,7 +524,7 @@ function attachDragListeners(): void {
   if (typeof window === 'undefined') return
   window.addEventListener('pointermove', onWindowPointerMove)
   window.addEventListener('pointerup', onWindowPointerUp)
-  window.addEventListener('pointercancel', onWindowPointerUp)
+  window.addEventListener('pointercancel', onWindowPointerCancel)
   window.addEventListener('keydown', onWindowKeyDown, true)
 }
 
@@ -375,6 +594,108 @@ function startLyricTrim(blockId: string, durationBeats: number, ev: MouseEvent):
   attachDragListeners()
 }
 
+function startRollingTrim(leftClipId: string, ev: MouseEvent): void {
+  if (props.readOnly || ev.button !== 0) return
+  ev.stopPropagation()
+  ev.preventDefault()
+  actionFeedback.value = null
+  emit('begin-transaction')
+  activeDrag = {
+    kind: 'rolling-trim',
+    id: leftClipId,
+    startClientX: ev.clientX,
+    lastDelta: 0,
+  }
+  attachDragListeners()
+}
+
+function startOverlayMove(trackId: string, clip: OverlayClip, ev: MouseEvent): void {
+  if (props.readOnly || ev.button !== 0) return
+  ev.stopPropagation()
+  actionFeedback.value = null
+  emit('select-overlay-clip', trackId, clip.id, false)
+  emit('begin-transaction')
+  activeDrag = {
+    kind: 'move-overlay',
+    trackId,
+    id: clip.id,
+    startClientX: ev.clientX,
+    origValue: clip.start_beat,
+    lastEmitted: clip.start_beat,
+  }
+  attachDragListeners()
+}
+
+function startOverlayTrim(trackId: string, clip: OverlayClip, ev: MouseEvent): void {
+  if (props.readOnly || ev.button !== 0) return
+  ev.stopPropagation()
+  ev.preventDefault()
+  actionFeedback.value = null
+  emit('select-overlay-clip', trackId, clip.id, false)
+  emit('begin-transaction')
+  activeDrag = {
+    kind: 'trim-overlay',
+    trackId,
+    id: clip.id,
+    startClientX: ev.clientX,
+    origValue: clip.duration_beats,
+    lastEmitted: clip.duration_beats,
+  }
+  attachDragListeners()
+}
+
+function startOverlayTrimLeft(trackId: string, clip: OverlayClip, ev: MouseEvent): void {
+  if (props.readOnly || ev.button !== 0) return
+  ev.stopPropagation()
+  ev.preventDefault()
+  actionFeedback.value = null
+  emit('select-overlay-clip', trackId, clip.id, false)
+  emit('begin-transaction')
+  activeDrag = {
+    kind: 'trim-overlay-left',
+    trackId,
+    id: clip.id,
+    startClientX: ev.clientX,
+    origValue: clip.start_beat,
+    endBeat: clip.start_beat + clip.duration_beats,
+    lastEmitted: clip.start_beat,
+  }
+  attachDragListeners()
+}
+
+function startSectionMove(sec: SongSectionMarker, ev: MouseEvent): void {
+  if (props.readOnly || ev.button !== 0) return
+  ev.stopPropagation()
+  actionFeedback.value = null
+  emit('select-section', sec.id, false)
+  emit('begin-transaction')
+  activeDrag = {
+    kind: 'move-section',
+    id: sec.id,
+    startClientX: ev.clientX,
+    origValue: sec.start_beat,
+    lastEmitted: sec.start_beat,
+  }
+  attachDragListeners()
+}
+
+function startSectionTrim(sec: SongSectionMarker, ev: MouseEvent): void {
+  if (props.readOnly || ev.button !== 0) return
+  ev.stopPropagation()
+  ev.preventDefault()
+  actionFeedback.value = null
+  emit('select-section', sec.id, false)
+  emit('begin-transaction')
+  activeDrag = {
+    kind: 'trim-section',
+    id: sec.id,
+    startClientX: ev.clientX,
+    origValue: sec.duration_beats,
+    lastEmitted: sec.duration_beats,
+  }
+  attachDragListeners()
+}
+
 function startPanelResize(ev: MouseEvent): void {
   if (!props.resizable || ev.button !== 0) return
   ev.preventDefault()
@@ -402,6 +723,11 @@ function onWindowPointerMove(ev: MouseEvent): void {
       activeDrag.lastEmitted = next
       emit('trim-clip', activeDrag.id, next)
     }
+  } else if (activeDrag.kind === 'rolling-trim') {
+    if (deltaBeats !== activeDrag.lastDelta) {
+      activeDrag.lastDelta = deltaBeats
+      emit('rolling-trim', activeDrag.id, deltaBeats)
+    }
   } else if (activeDrag.kind === 'move-lyric') {
     const next = Math.max(0, activeDrag.origValue + deltaBeats)
     if (next !== activeDrag.lastEmitted) {
@@ -414,6 +740,38 @@ function onWindowPointerMove(ev: MouseEvent): void {
       activeDrag.lastEmitted = next
       emit('trim-lyric', activeDrag.id, next)
     }
+  } else if (activeDrag.kind === 'move-overlay') {
+    const next = Math.max(0, activeDrag.origValue + deltaBeats)
+    if (next !== activeDrag.lastEmitted) {
+      activeDrag.lastEmitted = next
+      emit('move-overlay-clip', activeDrag.trackId, activeDrag.id, next)
+    }
+  } else if (activeDrag.kind === 'trim-overlay') {
+    const next = clampBeats(activeDrag.origValue + deltaBeats)
+    if (next !== activeDrag.lastEmitted) {
+      activeDrag.lastEmitted = next
+      emit('trim-overlay-clip', activeDrag.trackId, activeDrag.id, next)
+    }
+  } else if (activeDrag.kind === 'trim-overlay-left') {
+    const minStart = Math.max(0, activeDrag.endBeat - MAX_CLIP_BEATS)
+    const maxStart = activeDrag.endBeat - MIN_CLIP_BEATS
+    const next = Math.max(minStart, Math.min(maxStart, activeDrag.origValue + deltaBeats))
+    if (next !== activeDrag.lastEmitted) {
+      activeDrag.lastEmitted = next
+      emit('trim-overlay-clip-left', activeDrag.trackId, activeDrag.id, next)
+    }
+  } else if (activeDrag.kind === 'move-section') {
+    const next = Math.max(0, activeDrag.origValue + deltaBeats)
+    if (next !== activeDrag.lastEmitted) {
+      activeDrag.lastEmitted = next
+      emit('move-section', activeDrag.id, next)
+    }
+  } else if (activeDrag.kind === 'trim-section') {
+    const next = Math.max(1, Math.min(MAX_SECTION_BEATS, activeDrag.origValue + deltaBeats))
+    if (next !== activeDrag.lastEmitted) {
+      activeDrag.lastEmitted = next
+      emit('trim-section', activeDrag.id, next)
+    }
   }
 }
 
@@ -422,15 +780,25 @@ function onWindowPointerUp(): void {
   const kind = activeDrag.kind
   activeDrag = null
   detachDragListeners()
-  if (kind === 'trim-clip' || kind === 'move-lyric' || kind === 'trim-lyric') {
+  if (isTransactionalDrag(kind)) {
     emit('commit-transaction')
+  }
+}
+
+function onWindowPointerCancel(): void {
+  if (!activeDrag) return
+  const kind = activeDrag.kind
+  activeDrag = null
+  detachDragListeners()
+  if (isTransactionalDrag(kind)) {
+    emit('cancel-transaction')
   }
 }
 
 function onWindowKeyDown(ev: KeyboardEvent): void {
   if (!activeDrag || ev.key !== 'Escape') return
   const kind = activeDrag.kind
-  if (kind === 'trim-clip' || kind === 'move-lyric' || kind === 'trim-lyric') {
+  if (isTransactionalDrag(kind)) {
     ev.preventDefault()
     ev.stopPropagation()
     activeDrag = null
@@ -444,7 +812,7 @@ onBeforeUnmount(() => {
     const kind = activeDrag.kind
     activeDrag = null
     detachDragListeners()
-    if (kind === 'trim-clip' || kind === 'move-lyric' || kind === 'trim-lyric') {
+    if (isTransactionalDrag(kind)) {
       emit('cancel-transaction')
     }
   }
@@ -489,6 +857,41 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
+      <div v-if="editorMode === 'timeline'" class="stl-mode-switch" role="group" aria-label="โหมดตัดต่อไทม์ไลน์">
+        <button
+          type="button"
+          class="stl-mode-btn"
+          :class="{ 'stl-mode-btn--active': editMode === 'normal' }"
+          :aria-pressed="editMode === 'normal'"
+          data-testid="timeline-edit-mode-normal"
+          @click="emit('update:editMode', 'normal')"
+        >
+          ปกติ
+        </button>
+        <button
+          type="button"
+          class="stl-mode-btn"
+          :class="{ 'stl-mode-btn--active': editMode === 'ripple' }"
+          :aria-pressed="editMode === 'ripple'"
+          title="Ripple Edit: ยืด/หด/แทรก/ลบคิวหลักแล้วเลื่อนแทร็กที่ล็อกซิงก์ตาม"
+          data-testid="timeline-edit-mode-ripple"
+          @click="emit('update:editMode', 'ripple')"
+        >
+          Ripple
+        </button>
+        <button
+          type="button"
+          class="stl-mode-btn"
+          :class="{ 'stl-mode-btn--active': editMode === 'rolling' }"
+          :aria-pressed="editMode === 'rolling'"
+          title="Rolling Trim: ลากรอยต่อระหว่าง 2 คิวติดกันโดยคงความยาวเพลงเดิม"
+          data-testid="timeline-edit-mode-rolling"
+          @click="emit('update:editMode', 'rolling')"
+        >
+          Rolling
+        </button>
+      </div>
+
       <div class="stl-actions">
         <button
           type="button"
@@ -511,9 +914,9 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="st-btn st-btn--ghost st-btn--sm"
-          :disabled="readOnly || !selectedRange"
+          :disabled="readOnly || (!selectedRange && !selectedOverlayEntry)"
           data-testid="timeline-split-clip"
-          @click="handleSplitRange(selectedRange)"
+          @click="handleSplitActive"
         >
           ✂ แบ่งครึ่งที่หัวอ่าน
         </button>
@@ -542,7 +945,34 @@ onBeforeUnmount(() => {
           data-testid="timeline-add-lyric"
           @click="handleAddLyricAtPlayhead"
         >
-          + เพิ่มบล็อกคำร้อง
+          + คำร้อง
+        </button>
+        <button
+          type="button"
+          class="st-btn st-btn--outline st-btn--sm"
+          :disabled="readOnly"
+          data-testid="timeline-open-wave-modal"
+          @click="actionFeedback = null; emit('open-wave-modal')"
+        >
+          ⚡ สร้างท่าเวฟ
+        </button>
+        <button
+          type="button"
+          class="st-btn st-btn--ghost st-btn--sm"
+          :disabled="readOnly || doc.overlay_tracks.length >= MAX_OVERLAY_TRACKS"
+          data-testid="timeline-add-overlay-track"
+          @click="actionFeedback = null; emit('add-overlay-track')"
+        >
+          + แทร็กเสริม
+        </button>
+        <button
+          type="button"
+          class="st-btn st-btn--ghost st-btn--sm"
+          :disabled="readOnly || doc.sections.length >= MAX_SECTIONS"
+          data-testid="timeline-add-section"
+          @click="handleAddSectionAtPlayhead"
+        >
+          + ท่อนเพลง
         </button>
       </div>
 
@@ -642,10 +1072,75 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
+          <!-- แถว 1.5: Sections Lane (SongSectionMarker — visual/structural only) -->
+          <div class="stl-track-row stl-track-row--sections" data-testid="timeline-sections-row">
+            <div class="stl-track-head">
+              <div class="stl-track-head-top">
+                <span class="stl-track-name">ท่อนเพลง (Sections)</span>
+                <button
+                  v-if="!readOnly"
+                  type="button"
+                  class="stl-head-icon-btn"
+                  :disabled="doc.sections.length >= MAX_SECTIONS"
+                  title="เพิ่มมาร์กเกอร์ท่อนเพลงที่หัวอ่าน"
+                  @click="handleAddSectionAtPlayhead"
+                >
+                  +
+                </button>
+              </div>
+              <span class="stl-track-sub st-mono">{{ doc.sections.length }}/{{ MAX_SECTIONS }}</span>
+            </div>
+            <div class="stl-track-lane stl-sections-lane" :style="{ width: `${laneWidthPx}px` }">
+              <div
+                v-for="sec in doc.sections"
+                :key="sec.id"
+                class="stl-section-chip"
+                :class="[
+                  `stl-sec--${sec.color_key}`,
+                  { 'stl-section-chip--active': sec.id === selectedSectionId },
+                ]"
+                :style="{
+                  left: `${beatToX(sec.start_beat)}px`,
+                  width: `${Math.max(sec.duration_beats * pxPerBeat, 32)}px`,
+                }"
+                :data-testid="`timeline-section-${sec.id}`"
+                @pointerdown="startSectionMove(sec, $event)"
+                @click.stop="emit('select-section', sec.id, true)"
+              >
+                <span class="stl-section-label">{{ sec.label }}</span>
+                <span class="stl-section-dur st-mono">{{ sec.duration_beats }}♩</span>
+                <div
+                  v-if="!readOnly"
+                  class="stl-resize-handle"
+                  title="ลากเพื่อปรับความยาวมาร์กเกอร์ท่อนเพลง"
+                  :data-testid="`timeline-section-trim-${sec.id}`"
+                  @pointerdown="startSectionTrim(sec, $event)"
+                />
+              </div>
+              <div
+                class="stl-playhead"
+                :style="{ transform: `translate3d(${playheadX}px, 0, 0)` }"
+              />
+            </div>
+          </div>
+
           <!-- แถว 2: Lyrics Track -->
           <div class="stl-track-row">
             <div class="stl-track-head">
-              <span class="stl-track-name">คำร้อง (Lyrics)</span>
+              <div class="stl-track-head-top">
+                <span class="stl-track-name">คำร้อง (Lyrics)</span>
+                <button
+                  type="button"
+                  class="stl-head-icon-btn"
+                  :class="{ 'stl-head-icon-btn--on': doc.lyric_sync_locked }"
+                  :disabled="readOnly"
+                  :title="doc.lyric_sync_locked ? 'Sync-Lock เปิด: เลื่อนตาม Ripple Edit' : 'Sync-Lock ปิด: ไม่เลื่อนตาม Ripple Edit'"
+                  data-testid="timeline-lyric-synclock"
+                  @click="emit('toggle-lyric-sync-lock')"
+                >
+                  {{ doc.lyric_sync_locked ? '🔒' : '🔓' }}
+                </button>
+              </div>
               <span class="stl-track-sub st-mono">{{ doc.lyric_blocks.length }} บล็อก</span>
             </div>
             <div class="stl-track-lane stl-lyrics-lane" :style="{ width: `${laneWidthPx}px` }">
@@ -683,7 +1178,12 @@ onBeforeUnmount(() => {
           <!-- แถว 3: Main Track (BaseStateClip gapless) -->
           <div class="stl-track-row stl-track-row--main">
             <div class="stl-track-head">
-              <span class="stl-track-name">คิวหลัก (Main)</span>
+              <div class="stl-track-head-top">
+                <span class="stl-track-name">คิวหลัก (Main)</span>
+                <span v-if="editMode !== 'normal'" class="stl-mode-pill st-mono">
+                  {{ editMode === 'ripple' ? 'RIPPLE' : 'ROLL' }}
+                </span>
+              </div>
               <span class="stl-track-sub st-mono">{{ clipRanges.length }} คิว</span>
             </div>
             <div class="stl-track-lane stl-main-lane" :style="{ width: `${laneWidthPx}px` }">
@@ -692,7 +1192,11 @@ onBeforeUnmount(() => {
                 :key="r.clip.id"
                 class="stl-main-clip"
                 :class="{
-                  'stl-main-clip--active': r.clip.id === selectedClipId && !selectedLyricBlockId,
+                  'stl-main-clip--active':
+                    r.clip.id === selectedClipId &&
+                    !selectedLyricBlockId &&
+                    !selectedOverlayClipId &&
+                    !selectedSectionId,
                   'stl-main-clip--error': (issueCountByClipId.get(r.clip.id)?.errors ?? 0) > 0,
                   'stl-main-clip--warn':
                     (issueCountByClipId.get(r.clip.id)?.errors ?? 0) === 0 &&
@@ -752,7 +1256,14 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
                 <div
-                  v-if="!readOnly"
+                  v-if="!readOnly && editMode === 'rolling' && r.index < clipRanges.length - 1"
+                  class="stl-rolling-handle"
+                  title="Rolling Trim: ลากขอบร่วมเพื่อปรับซ้าย+Δ / ขวา-Δ (Esc ยกเลิก)"
+                  :data-testid="`timeline-rolling-handle-${r.clip.id}`"
+                  @pointerdown="startRollingTrim(r.clip.id, $event)"
+                />
+                <div
+                  v-else-if="!readOnly"
                   class="stl-resize-handle stl-clip-trim-handle"
                   title="ลากขอบขวาเพื่อยืด/หดความยาวคิว (Esc ยกเลิก)"
                   :data-testid="`timeline-clip-trim-${r.clip.id}`"
@@ -779,20 +1290,136 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <!-- แถว 4 (Read-Only): แจ้งเมื่อมี overlay_tracks อยู่เดิม -->
+          <!-- แถว 4+: Interactive Overlay Tracks (Phase 4) -->
           <div
-            v-if="doc.overlay_tracks.length > 0"
+            v-for="{ track, ascIndex } in overlayTracksDisplay"
+            :key="track.id"
             class="stl-track-row stl-track-row--overlay"
-            data-testid="timeline-overlay-readonly"
+            :class="{ 'stl-track-row--muted': track.muted }"
+            :data-testid="`timeline-overlay-track-${track.id}`"
           >
             <div class="stl-track-head">
-              <span class="stl-track-name">แทร็กท่าเสริม</span>
-              <span class="stl-track-sub st-mono">{{ doc.overlay_tracks.length }} แทร็ก</span>
+              <div class="stl-track-head-top">
+                <span class="stl-track-name" :title="track.name">{{ track.name }}</span>
+                <span
+                  v-if="(issueCountByTrackId.get(track.id)?.errors ?? 0) > 0"
+                  class="stl-issue-dot stl-issue-dot--err"
+                  :title="`ข้อผิดพลาด ${issueCountByTrackId.get(track.id)?.errors} จุด`"
+                />
+                <span
+                  v-else-if="(issueCountByTrackId.get(track.id)?.warnings ?? 0) > 0"
+                  class="stl-issue-dot stl-issue-dot--warn"
+                  :title="`คำเตือน ${issueCountByTrackId.get(track.id)?.warnings} จุด`"
+                />
+              </div>
+              <div class="stl-track-controls">
+                <button
+                  type="button"
+                  class="stl-head-icon-btn"
+                  :class="{ 'stl-head-icon-btn--on': track.sync_locked }"
+                  :disabled="readOnly"
+                  :title="track.sync_locked ? 'Sync-Lock เปิด' : 'Sync-Lock ปิด'"
+                  :data-testid="`timeline-overlay-synclock-${track.id}`"
+                  @click="emit('toggle-overlay-sync-lock', track.id)"
+                >
+                  {{ track.sync_locked ? '🔒' : '🔓' }}
+                </button>
+                <button
+                  type="button"
+                  class="stl-head-icon-btn"
+                  :class="{ 'stl-head-icon-btn--warn': track.muted }"
+                  :disabled="readOnly"
+                  :title="track.muted ? 'เปิดเสียงแทร็ก' : 'ปิดเสียงแทร็ก (Mute)'"
+                  :data-testid="`timeline-overlay-mute-${track.id}`"
+                  @click="emit('toggle-overlay-mute', track.id)"
+                >
+                  {{ track.muted ? '🔇' : '🔊' }}
+                </button>
+                <button
+                  type="button"
+                  class="stl-head-icon-btn"
+                  :disabled="readOnly || ascIndex === overlayTracksAsc.length - 1"
+                  title="เพิ่มลำดับความสำคัญ (ขึ้นบน)"
+                  :data-testid="`timeline-overlay-up-${track.id}`"
+                  @click="emit('reorder-overlay-track', track.id, ascIndex + 1)"
+                >
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  class="stl-head-icon-btn"
+                  :disabled="readOnly || ascIndex === 0"
+                  title="ลดลำดับความสำคัญ (ลงล่าง)"
+                  :data-testid="`timeline-overlay-down-${track.id}`"
+                  @click="emit('reorder-overlay-track', track.id, ascIndex - 1)"
+                >
+                  ↓
+                </button>
+                <button
+                  v-if="!readOnly"
+                  type="button"
+                  class="stl-head-icon-btn"
+                  title="เพิ่มคลิปเสริมบนแทร็กนี้ที่หัวอ่าน"
+                  :data-testid="`timeline-overlay-add-clip-${track.id}`"
+                  @click="handleAddOverlayClipOnTrack(track.id)"
+                >
+                  +
+                </button>
+                <button
+                  v-if="!readOnly"
+                  type="button"
+                  class="stl-head-icon-btn stl-head-icon-btn--danger"
+                  title="ลบแทร็กเสริม"
+                  :data-testid="`timeline-overlay-delete-${track.id}`"
+                  @click="emit('delete-overlay-track', track.id)"
+                >
+                  ×
+                </button>
+              </div>
             </div>
-            <div class="stl-track-lane stl-overlay-lane" :style="{ width: `${laneWidthPx}px` }">
-              <span class="stl-overlay-note">
-                แทร็กท่าเสริมที่มีอยู่: {{ doc.overlay_tracks.length }} แทร็ก — คงค่าอัตโนมัติเมื่อบันทึก · แก้ไขได้ใน Phase 4
-              </span>
+            <div class="stl-track-lane stl-overlay-lane-grid" :style="{ width: `${laneWidthPx}px` }">
+              <div
+                v-for="clip in track.clips"
+                :key="clip.id"
+                class="stl-overlay-clip"
+                :class="{
+                  'stl-overlay-clip--active':
+                    track.id === selectedOverlayTrackId && clip.id === selectedOverlayClipId,
+                  'stl-overlay-clip--wave': clip.wave !== null,
+                  'stl-overlay-clip--cont': clip.is_continuation,
+                  'stl-overlay-clip--err': overlayClipSeverity(track.id, clip) === 'error',
+                  'stl-overlay-clip--warn': overlayClipSeverity(track.id, clip) === 'warning',
+                }"
+                :style="{
+                  left: `${beatToX(clip.start_beat)}px`,
+                  width: `${Math.max(clip.duration_beats * pxPerBeat, 32)}px`,
+                }"
+                :data-testid="`timeline-overlay-clip-${clip.id}`"
+                @pointerdown="startOverlayMove(track.id, clip, $event)"
+                @click.stop="emit('select-overlay-clip', track.id, clip.id, true)"
+              >
+                <div
+                  v-if="!readOnly"
+                  class="stl-resize-handle-left"
+                  title="ลากขอบซ้ายเพื่อปรับบีตเริ่ม (Esc ยกเลิก)"
+                  :data-testid="`timeline-overlay-trim-left-${clip.id}`"
+                  @pointerdown="startOverlayTrimLeft(track.id, clip, $event)"
+                />
+                <span v-if="clip.wave" class="stl-ov-badge" title="คลิปเวฟ">⚡</span>
+                <span v-else-if="clip.is_continuation" class="stl-ov-badge" title="คลิปต่อเนื่อง (is_continuation)">↳</span>
+                <span class="stl-ov-label">
+                  {{ clip.label || `${clip.move.action} (${clip.move.hand})` }}
+                </span>
+                <span class="stl-ov-target">{{ formatOverlayTarget(clip) }}</span>
+                <span class="stl-ov-dur st-mono">{{ clip.duration_beats }}♩</span>
+                <div
+                  v-if="!readOnly"
+                  class="stl-resize-handle"
+                  title="ลากขอบขวาเพื่อยืด/หดความยาวคลิปเสริม (Esc ยกเลิก)"
+                  :data-testid="`timeline-overlay-trim-${clip.id}`"
+                  @pointerdown="startOverlayTrim(track.id, clip, $event)"
+                />
+              </div>
               <div
                 class="stl-playhead"
                 :style="{ transform: `translate3d(${playheadX}px, 0, 0)` }"
@@ -1330,16 +1957,232 @@ onBeforeUnmount(() => {
   background: color-mix(in srgb, var(--st-accent) 55%, transparent);
 }
 
-.stl-overlay-lane {
-  display: flex;
-  align-items: center;
-  padding: 0 12px;
+.stl-resize-handle-left {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 7px;
+  cursor: col-resize;
+  background: transparent;
 }
 
-.stl-overlay-note {
-  font-size: 12px;
+.stl-resize-handle-left:hover {
+  background: color-mix(in srgb, var(--st-info) 55%, transparent);
+}
+
+.stl-rolling-handle {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  bottom: 0;
+  width: 10px;
+  cursor: ew-resize;
+  z-index: 4;
+  background: color-mix(in srgb, var(--st-warn) 45%, transparent);
+  border-left: 1px solid var(--st-warn);
+  border-right: 1px solid var(--st-warn);
+}
+
+.stl-track-head-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.stl-mode-pill {
+  font-size: 9px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--st-warn) 22%, transparent);
+  color: var(--st-warn);
+  font-weight: 600;
+}
+
+.stl-track-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-top: 2px;
+}
+
+.stl-head-icon-btn {
+  border: 1px solid var(--st-line);
+  border-radius: 3px;
+  background: var(--st-bg);
+  color: var(--st-text-2);
+  padding: 1px 4px;
+  font-size: 10px;
+  line-height: 1.3;
+}
+
+.stl-head-icon-btn:hover:not(:disabled) {
+  border-color: var(--st-line-strong);
+  color: var(--st-text);
+}
+
+.stl-head-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.stl-head-icon-btn--on {
+  border-color: var(--st-accent);
+  color: var(--st-white);
+}
+
+.stl-head-icon-btn--warn {
+  border-color: var(--st-warn);
+  color: var(--st-warn);
+}
+
+.stl-head-icon-btn--danger {
+  color: var(--st-danger);
+}
+
+.stl-track-row--sections {
+  min-height: 30px;
+}
+
+.stl-sections-lane {
+  min-height: 30px;
+  background: var(--st-panel-2);
+}
+
+.stl-section-chip {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 0 6px;
+  border-radius: var(--st-r-tag);
+  border: 1px solid var(--st-line-strong);
+  font-size: 11px;
+  color: var(--st-white);
+  cursor: grab;
+  overflow: hidden;
+}
+
+.stl-section-chip--active {
+  outline: 1px solid var(--st-white);
+  z-index: 3;
+}
+
+.stl-sec--slate {
+  background: color-mix(in srgb, var(--st-text-3) 26%, var(--st-panel));
+  border-color: var(--st-text-3);
+}
+
+.stl-sec--red {
+  background: color-mix(in srgb, var(--st-danger) 24%, var(--st-panel));
+  border-color: var(--st-danger);
+}
+
+.stl-sec--amber {
+  background: color-mix(in srgb, var(--st-warn) 24%, var(--st-panel));
+  border-color: var(--st-warn);
+}
+
+.stl-sec--blue {
+  background: color-mix(in srgb, var(--st-info) 24%, var(--st-panel));
+  border-color: var(--st-info);
+}
+
+.stl-sec--purple {
+  background: color-mix(in srgb, var(--st-accent) 26%, var(--st-panel));
+  border-color: var(--st-accent);
+}
+
+.stl-section-label {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stl-section-dur {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--st-text-2);
+  flex-shrink: 0;
+}
+
+.stl-track-row--muted {
+  opacity: 0.55;
+}
+
+.stl-overlay-lane-grid {
+  min-height: 44px;
+  background: var(--st-bg);
+}
+
+.stl-overlay-clip {
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 10px 0 9px;
+  border: 1px solid var(--st-info);
+  border-radius: var(--st-r-ctl);
+  background: color-mix(in srgb, var(--st-info) 18%, var(--st-panel));
+  color: var(--st-text);
+  font-size: 11px;
+  cursor: grab;
+  overflow: hidden;
+}
+
+.stl-overlay-clip--wave {
+  border-color: var(--st-warn);
+  background: color-mix(in srgb, var(--st-warn) 18%, var(--st-panel));
+}
+
+.stl-overlay-clip--cont {
+  border-style: dashed;
+}
+
+.stl-overlay-clip--active {
+  outline: 2px solid var(--st-white);
+  z-index: 3;
+}
+
+.stl-overlay-clip--err {
+  border-color: var(--st-danger);
+  background: color-mix(in srgb, var(--st-danger) 20%, var(--st-panel));
+}
+
+.stl-overlay-clip--warn {
+  border-color: var(--st-warn);
+}
+
+.stl-ov-badge {
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.stl-ov-label {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stl-ov-target {
+  font-size: 10px;
   color: var(--st-text-2);
   white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.stl-ov-dur {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--st-text-2);
+  flex-shrink: 0;
 }
 
 .stl-empty-lane {

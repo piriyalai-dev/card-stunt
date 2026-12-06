@@ -15,6 +15,9 @@ describe('routeMemory', () => {
   it('safeRestorableRoute ยอมรับเฉพาะ /admin/* และ /stand/* ที่ปลอดภัย', () => {
     expect(safeRestorableRoute('/admin/events/1/live')).toBe('/admin/events/1/live')
     expect(safeRestorableRoute('/stand/12/songs')).toBe('/stand/12/songs')
+    expect(safeRestorableRoute('/stand/12/live')).toBe('/stand/12/live')
+    expect(safeRestorableRoute('/stand/e/green')).toBeNull()
+    expect(safeRestorableRoute('/stand/e/green?song=1')).toBeNull()
     expect(safeRestorableRoute('/e/sport69')).toBeNull()
     expect(safeRestorableRoute('/')).toBeNull()
     expect(safeRestorableRoute('//evil.example/admin/home')).toBeNull()
@@ -27,6 +30,9 @@ describe('routeMemory', () => {
     expect(getSavedRoute()).toBe('/admin/events/5/roster')
 
     saveRoute('/e/public-slug')
+    expect(getSavedRoute()).toBe('/admin/events/5/roster')
+
+    saveRoute('/stand/e/green')
     expect(getSavedRoute()).toBe('/admin/events/5/roster')
 
     clearSavedRoute()

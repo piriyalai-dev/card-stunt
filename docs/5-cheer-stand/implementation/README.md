@@ -11,9 +11,9 @@
 - [`phase-01-backend.md`](phase-01-backend.md)
 - [`phase-2-frontend-parity-management-ui.md`](phase-2-frontend-parity-management-ui.md)
 - [`phase-3-studio-mvp.md`](phase-3-studio-mvp.md)
-- `phase-4-advanced-studio.md`
-- `phase-5-live-conductor-review-printing.md`
-- `phase-6-regression-benchmark-signoff.md`
+- [`phase-4-advanced-studio.md`](phase-4-advanced-studio.md) — ดำเนินการแล้ว รออนุมัติและ Git checkpoint. ดู [รายงานปิดเฟส](phase-4-advanced-studio.md#10-phase-completion-and-handoff).
+- [`phase-5-live-conductor-review-printing.md`](phase-5-live-conductor-review-printing.md) — ชุดตรวจ local ผ่านแล้ว รออนุมัติและ Git checkpoint. ดู [รายงานตรวจรับ](phase-5-live-conductor-review-printing.md#10-phase-completion-and-handoff).
+- [`phase-6-regression-benchmark-signoff.md`](phase-6-regression-benchmark-signoff.md) — ดำเนินการแล้วและแก้ข้อบกพร่องจาก independent review. เกณฑ์เรนเดอร์ 500 ที่นั่งและ visual acceptance ยังเปิดอยู่ รอ targeted re-review, final approval และ Git checkpoint. ดู [รายงานปิดงาน](phase-6-regression-benchmark-signoff.md#11-completion-report-after-independent-review).
 
 ---
 

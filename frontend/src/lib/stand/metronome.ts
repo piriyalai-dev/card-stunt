@@ -26,6 +26,7 @@ export interface MetronomeOptions {
   bpm: number
   meter?: string
   countInBeats?: number
+  playbackRate?: number
   lookaheadMs?: number
   scheduleAheadSec?: number
   onTick?: (tick: MetronomeTick) => void
@@ -66,6 +67,13 @@ export const TAP_TEMPO_MAX_BPM = 240
 export const TAP_TEMPO_RESET_GAP_MS = 2_500
 export const TAP_TEMPO_MAX_INTERVALS = 8
 export const TAP_TEMPO_MIN_TAPS = 3
+export const METRONOME_MIN_PLAYBACK_RATE = 0.25
+export const METRONOME_MAX_PLAYBACK_RATE = 2.0
+
+function clampPlaybackRate(rate: number | undefined): number {
+  if (typeof rate !== 'number' || !Number.isFinite(rate) || rate <= 0) return 1
+  return Math.max(METRONOME_MIN_PLAYBACK_RATE, Math.min(METRONOME_MAX_PLAYBACK_RATE, rate))
+}
 
 /** เน้นจังหวะของห้องเพลง: 6/8 เน้นบีต 1 (index 0) และบีต 4 (index 3); อื่นๆ เน้นบีต 1 (index 0). */
 export function beatAccent(barBeatIndex: number, meter: string): BeatAccent {
@@ -176,6 +184,7 @@ export class LookaheadMetronome {
   private bpm: number
   private meter: string
   private countInBeats: number
+  private playbackRate: number
   private readonly lookaheadMs: number
   private readonly scheduleAheadSec: number
   private readonly onTick?: (tick: MetronomeTick) => void
@@ -194,6 +203,7 @@ export class LookaheadMetronome {
     this.bpm = Math.max(TAP_TEMPO_MIN_BPM, Math.min(TAP_TEMPO_MAX_BPM, Math.round(options.bpm)))
     this.meter = options.meter ?? '4/4'
     this.countInBeats = Math.max(0, Math.trunc(options.countInBeats ?? 0))
+    this.playbackRate = clampPlaybackRate(options.playbackRate)
     this.lookaheadMs = options.lookaheadMs ?? 25
     this.scheduleAheadSec = options.scheduleAheadSec ?? 0.1
     this.onTick = options.onTick
@@ -207,6 +217,10 @@ export class LookaheadMetronome {
 
   get currentAudioState(): MetronomeAudioState {
     return this.audioState
+  }
+
+  get currentPlaybackRate(): number {
+    return this.playbackRate
   }
 
   private setAudioState(next: MetronomeAudioState): void {
@@ -297,6 +311,10 @@ export class LookaheadMetronome {
     }
   }
 
+  setPlaybackRate(rate: number): void {
+    this.playbackRate = clampPlaybackRate(rate)
+  }
+
   dispose(): void {
     this.stop()
     if (this.ctx) {
@@ -324,7 +342,7 @@ export class LookaheadMetronome {
     if (!this.running) return
     const nowSec = this.ctx?.currentTime ?? performance.now() / 1000
     const horizonSec = this.ctx ? nowSec + this.scheduleAheadSec : nowSec
-    const secPerBeat = 60 / this.bpm
+    const secPerBeat = 60 / (this.bpm * this.playbackRate)
     const bpb = beatsPerBar(this.meter)
 
     while (this.nextNoteTimeSec <= horizonSec) {

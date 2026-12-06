@@ -11,7 +11,15 @@ import type {
   CompilerMoveInput,
   Hand,
   LyricTimelineBlock,
+  OverlayClip,
+  OverlayTrack,
+  SectionColorKey,
   SignalKind,
+  SongSectionMarker,
+  TargetSelector,
+  WaveDirection,
+  WaveHoldMode,
+  WaveSpec,
 } from '@/lib/stand/timelineCompiler'
 import { describe, label, swatch, type Dashboard } from '@/services/stand/rehearsal'
 import type { StandLayout } from '@/types/stand'
@@ -19,6 +27,21 @@ import type { StandLayout } from '@/types/stand'
 const HANDS: readonly Hand[] = ['ซ้าย', 'ขวา', 'สองมือ']
 const SIGNAL_KINDS: readonly SignalKind[] = ['นับ', 'คำร้อง', 'กลอง', 'กลองเปลี่ยนเพลง']
 const QUICK_ACTIONS: readonly string[] = ['ยก', 'พลิก', 'ลง', 'เก็บ']
+const WAVE_DIRECTIONS: readonly { value: WaveDirection; label: string }[] = [
+  { value: 'left_to_right', label: 'ซ้าย → ขวา' },
+  { value: 'right_to_left', label: 'ขวา → ซ้าย' },
+  { value: 'bottom_to_top', label: 'ล่าง → บน' },
+  { value: 'top_to_bottom', label: 'บน → ล่าง' },
+  { value: 'center_out', label: 'กลางออกข้าง' },
+  { value: 'edges_in', label: 'ข้างเข้ากลาง' },
+]
+const SECTION_COLORS: readonly { value: SectionColorKey; label: string }[] = [
+  { value: 'slate', label: 'เทา (Slate)' },
+  { value: 'red', label: 'แดง (Red)' },
+  { value: 'amber', label: 'เหลือง (Amber)' },
+  { value: 'blue', label: 'น้ำเงิน (Blue)' },
+  { value: 'purple', label: 'ม่วง/สีคณะ (Purple)' },
+]
 
 const props = withDefaults(
   defineProps<{
@@ -28,6 +51,10 @@ const props = withDefaults(
     selectedClip: BaseStateClip | null
     selectedClipIndex?: number
     selectedLyricBlock: LyricTimelineBlock | null
+    selectedOverlayTrack?: OverlayTrack | null
+    selectedOverlayClip?: OverlayClip | null
+    selectedSection?: SongSectionMarker | null
+    overlayTracks?: readonly OverlayTrack[]
     selectedSeats: readonly string[] | Set<string>
     compiled: CompiledTimeline | null
     compileFatalError?: string
@@ -39,6 +66,10 @@ const props = withDefaults(
   }>(),
   {
     selectedClipIndex: -1,
+    selectedOverlayTrack: null,
+    selectedOverlayClip: null,
+    selectedSection: null,
+    overlayTracks: () => [],
     compileFatalError: '',
     readOnly: false,
     activePreset: null,
@@ -74,6 +105,37 @@ const emit = defineEmits<{
   ): void
   (e: 'delete-lyric', blockId: string): void
   (e: 'clear-lyric-selection'): void
+  (
+    e: 'update-overlay-track',
+    trackId: string,
+    patch: Partial<Pick<OverlayTrack, 'name' | 'muted' | 'sync_locked'>>,
+  ): void
+  (
+    e: 'update-overlay-clip',
+    trackId: string,
+    clipId: string,
+    patch: Partial<{
+      start_beat: number
+      duration_beats: number
+      label: string
+      target: TargetSelector
+      move: CompilerMoveInput
+      wave: WaveSpec | null
+      is_continuation: boolean
+    }>,
+  ): void
+  (e: 'split-overlay-clip', trackId: string, clipId: string): void
+  (e: 'bake-wave-clip', trackId: string, clipId: string): void
+  (e: 'delete-overlay-clip', trackId: string, clipId: string): void
+  (e: 'clear-overlay-selection'): void
+  (
+    e: 'update-section',
+    sectionId: string,
+    patch: Partial<Omit<SongSectionMarker, 'id'>>,
+  ): void
+  (e: 'delete-section', sectionId: string): void
+  (e: 'clear-section-selection'): void
+  (e: 'save-clip-as-pattern', clipId: string): void
   (e: 'clear-selected-seats'): void
   (e: 'jump-to-issue', issue: CompiledIssue): void
   (e: 'collapse'): void
@@ -282,6 +344,128 @@ function handleDeleteLyric(): void {
   if (!props.selectedLyricBlock || props.readOnly) return
   emit('delete-lyric', props.selectedLyricBlock.id)
 }
+
+// ── Overlay Track / Clip & Wave Handlers (Phase 4) ───────────────────────────
+const zonesList = computed(() => props.dashboard?.zones ?? [])
+
+const trackNameById = computed<Map<string, string>>(() => {
+  const map = new Map<string, string>()
+  for (const t of props.overlayTracks) {
+    map.set(t.id, t.name)
+  }
+  return map
+})
+
+function formatIssueTracks(trackIds: readonly string[]): string {
+  if (trackIds.length === 0) return ''
+  return trackIds.map((id) => trackNameById.value.get(id) ?? id).join(' ↔ ')
+}
+
+const overlayMoveStates = computed(() => {
+  const itemName = props.selectedOverlayClip?.move.item ?? ''
+  const statesObj = props.dashboard?.equipment?.items?.[itemName]?.states ?? {}
+  return Object.entries(statesObj).map(([face, color]) => ({ face, color }))
+})
+
+function patchOverlayClip(
+  patch: Partial<{
+    start_beat: number
+    duration_beats: number
+    label: string
+    target: TargetSelector
+    move: CompilerMoveInput
+    wave: WaveSpec | null
+    is_continuation: boolean
+  }>,
+): void {
+  if (!props.selectedOverlayTrack || !props.selectedOverlayClip || props.readOnly) return
+  emit('update-overlay-clip', props.selectedOverlayTrack.id, props.selectedOverlayClip.id, patch)
+}
+
+function patchOverlayMove(movePatch: Partial<CompilerMoveInput>): void {
+  if (!props.selectedOverlayClip) return
+  const cur = props.selectedOverlayClip.move
+  const nextItem = movePatch.item !== undefined ? movePatch.item : cur.item
+  let nextState = movePatch.state !== undefined ? movePatch.state : cur.state
+  if (nextItem) {
+    const validFaces = Object.keys(props.dashboard?.equipment?.items?.[nextItem]?.states ?? {})
+    if (!validFaces.includes(nextState)) {
+      nextState = validFaces[0] ?? ''
+    }
+  } else {
+    nextState = ''
+  }
+  patchOverlayClip({
+    move: {
+      ...cur,
+      ...movePatch,
+      item: nextItem,
+      state: nextState,
+    },
+  })
+}
+
+function onOverlayTargetTypeChange(ev: Event): void {
+  const nextType = (ev.target as HTMLSelectElement).value as TargetSelector['type']
+  if (nextType === 'global') {
+    patchOverlayClip({ target: { type: 'global', zone_id: null, seats: [] } })
+  } else if (nextType === 'zone') {
+    const firstZone = zonesList.value[0]
+    if (!firstZone) return
+    patchOverlayClip({ target: { type: 'zone', zone_id: firstZone.id, seats: [] } })
+  } else if (seatList.value.length > 0) {
+    patchOverlayClip({ target: { type: 'seats', zone_id: null, seats: [...seatList.value] } })
+  }
+}
+
+function onOverlayZoneChange(ev: Event): void {
+  const zid = Number.parseInt((ev.target as HTMLSelectElement).value, 10)
+  if (!Number.isFinite(zid)) return
+  patchOverlayClip({ target: { type: 'zone', zone_id: zid, seats: [] } })
+}
+
+function applySelectedSeatsToOverlay(): void {
+  if (seatList.value.length === 0) return
+  patchOverlayClip({ target: { type: 'seats', zone_id: null, seats: [...seatList.value] } })
+}
+
+function toggleOverlayWave(ev: Event): void {
+  const checked = (ev.target as HTMLInputElement).checked
+  if (checked) {
+    patchOverlayClip({
+      wave: {
+        direction: 'left_to_right',
+        step_beats: 1,
+        hold_mode: 'until_clip_end',
+        hold_beats: null,
+      },
+    })
+  } else {
+    patchOverlayClip({ wave: null })
+  }
+}
+
+function patchOverlayWave(wavePatch: Partial<WaveSpec>): void {
+  const cur = props.selectedOverlayClip?.wave
+  if (!cur) return
+  const nextMode: WaveHoldMode = wavePatch.hold_mode ?? cur.hold_mode
+  const next: WaveSpec = {
+    direction: wavePatch.direction ?? cur.direction,
+    step_beats: wavePatch.step_beats ?? cur.step_beats,
+    hold_mode: nextMode,
+    hold_beats:
+      nextMode === 'fixed_beats'
+        ? Math.max(1, Math.min(64, wavePatch.hold_beats ?? cur.hold_beats ?? 2))
+        : null,
+  }
+  patchOverlayClip({ wave: next })
+}
+
+// ── Section Marker Handlers (Phase 4) ────────────────────────────────────────
+function patchSection(patch: Partial<Omit<SongSectionMarker, 'id'>>): void {
+  if (!props.selectedSection || props.readOnly) return
+  emit('update-section', props.selectedSection.id, patch)
+}
 </script>
 
 <template>
@@ -289,7 +473,15 @@ function handleDeleteLyric(): void {
     <header class="sin-head">
       <div class="sin-head-title">
         <span class="sin-title">
-          {{ selectedLyricBlock ? 'คุณสมบัติบล็อกคำร้อง' : 'คุณสมบัติคิว & ตรวจสอบ' }}
+          {{
+            selectedOverlayClip
+              ? 'คุณสมบัติคลิปท่าเสริม'
+              : selectedSection
+                ? 'คุณสมบัติท่อนเพลง'
+                : selectedLyricBlock
+                  ? 'คุณสมบัติบล็อกคำร้อง'
+                  : 'คุณสมบัติคิว & ตรวจสอบ'
+          }}
         </span>
         <span v-if="readOnly" class="sin-ro-badge">อ่านอย่างเดียว</span>
       </div>
@@ -306,9 +498,515 @@ function handleDeleteLyric(): void {
     </header>
 
     <div class="sin-body">
+      <!-- ══ โหมด 0: แก้ไขคลิปท่าเสริม & เวฟ (OverlayClip) ══ -->
+      <section
+        v-if="selectedOverlayClip && selectedOverlayTrack"
+        class="sin-section"
+        data-testid="inspector-overlay-form"
+      >
+        <div class="sin-sec-head">
+          <h3 class="sin-sec-title">
+            คลิปท่าเสริม · <span class="sin-muted">{{ selectedOverlayTrack.name }}</span>
+          </h3>
+          <button
+            type="button"
+            class="st-btn st-btn--ghost st-btn--sm"
+            @click="emit('clear-overlay-selection')"
+          >
+            กลับไปดูคิวหลัก
+          </button>
+        </div>
+
+        <div class="sin-track-bar">
+          <input
+            type="text"
+            maxlength="120"
+            class="st-field"
+            :value="selectedOverlayTrack.name"
+            :disabled="readOnly"
+            aria-label="ชื่อแทร็กท่าเสริม"
+            data-testid="inspector-overlay-track-name"
+            @change="
+              emit('update-overlay-track', selectedOverlayTrack.id, {
+                name: ($event.target as HTMLInputElement).value,
+              })
+            "
+          />
+          <div class="sin-check-row">
+            <label class="sin-check">
+              <input
+                type="checkbox"
+                :checked="selectedOverlayTrack.sync_locked"
+                :disabled="readOnly"
+                @change="
+                  emit('update-overlay-track', selectedOverlayTrack.id, {
+                    sync_locked: ($event.target as HTMLInputElement).checked,
+                  })
+                "
+              />
+              <span>🔒 Sync-Lock</span>
+            </label>
+            <label class="sin-check">
+              <input
+                type="checkbox"
+                :checked="selectedOverlayTrack.muted"
+                :disabled="readOnly"
+                @change="
+                  emit('update-overlay-track', selectedOverlayTrack.id, {
+                    muted: ($event.target as HTMLInputElement).checked,
+                  })
+                "
+              />
+              <span>🔇 ปิดเสียงแทร็ก</span>
+            </label>
+          </div>
+        </div>
+
+        <div
+          v-if="selectedOverlayClip.is_continuation"
+          class="sin-cont-banner"
+          data-testid="inspector-overlay-continuation-badge"
+        >
+          <span>↳ คลิปต่อเนื่อง (is_continuation) — ไม่สั่งท่าซ้ำที่รอยต่อ</span>
+          <button
+            type="button"
+            class="st-btn st-btn--ghost st-btn--sm"
+            :disabled="readOnly"
+            data-testid="inspector-clear-continuation"
+            @click="patchOverlayClip({ is_continuation: false })"
+          >
+            ยกเลิกต่อเนื่อง
+          </button>
+        </div>
+
+        <div>
+          <label class="st-label" for="sin-ov-label">ป้ายชื่อคลิปเสริม</label>
+          <input
+            id="sin-ov-label"
+            type="text"
+            class="st-field"
+            :value="selectedOverlayClip.label"
+            :disabled="readOnly"
+            data-testid="inspector-overlay-label"
+            @input="patchOverlayClip({ label: ($event.target as HTMLInputElement).value })"
+          />
+        </div>
+
+        <div class="sin-grid-2">
+          <div>
+            <label class="st-label" for="sin-ov-start">เริ่มที่บีต</label>
+            <input
+              id="sin-ov-start"
+              type="number"
+              min="0"
+              class="st-field st-mono"
+              :value="selectedOverlayClip.start_beat"
+              :disabled="readOnly"
+              data-testid="inspector-overlay-start"
+              @change="
+                patchOverlayClip({
+                  start_beat: Math.max(0, Number.parseInt(($event.target as HTMLInputElement).value, 10) || 0),
+                })
+              "
+            />
+          </div>
+          <div>
+            <label class="st-label" for="sin-ov-dur">ความยาว (บีต)</label>
+            <input
+              id="sin-ov-dur"
+              type="number"
+              min="1"
+              max="512"
+              class="st-field st-mono"
+              :value="selectedOverlayClip.duration_beats"
+              :disabled="readOnly"
+              data-testid="inspector-overlay-duration"
+              @change="
+                patchOverlayClip({
+                  duration_beats: Math.max(
+                    1,
+                    Math.min(512, Number.parseInt(($event.target as HTMLInputElement).value, 10) || 1),
+                  ),
+                })
+              "
+            />
+          </div>
+        </div>
+
+        <!-- เป้าหมาย -->
+        <div class="sin-subblock">
+          <label class="st-label" for="sin-ov-target-type">เป้าหมาย (TargetSelector)</label>
+          <select
+            id="sin-ov-target-type"
+            class="st-field"
+            :value="selectedOverlayClip.target.type"
+            :disabled="readOnly"
+            data-testid="inspector-overlay-target-type"
+            @change="onOverlayTargetTypeChange"
+          >
+            <option value="global">ทั้งผัง (global)</option>
+            <option value="zone" :disabled="zonesList.length === 0">โซน (zone)</option>
+            <option value="seats" :disabled="seatList.length === 0 && selectedOverlayClip.target.type !== 'seats'">
+              เฉพาะที่นั่ง (seats)
+            </option>
+          </select>
+
+          <select
+            v-if="selectedOverlayClip.target.type === 'zone'"
+            class="st-field"
+            :value="selectedOverlayClip.target.zone_id ?? ''"
+            :disabled="readOnly"
+            data-testid="inspector-overlay-zone"
+            @change="onOverlayZoneChange"
+          >
+            <option v-for="z in zonesList" :key="z.id" :value="z.id">
+              {{ z.name }} ({{ z.cells.length }} ที่นั่ง)
+            </option>
+          </select>
+
+          <div v-else-if="selectedOverlayClip.target.type === 'seats'" class="sin-btn-row">
+            <span class="sin-muted st-mono">
+              {{ selectedOverlayClip.target.seats.length }} ที่นั่ง
+            </span>
+            <StageButton
+              size="sm"
+              variant="outline"
+              :disabled="readOnly || seatList.length === 0"
+              @click="applySelectedSeatsToOverlay"
+            >
+              ใช้ที่นั่งที่เลือกบนผัง ({{ seatList.length }})
+            </StageButton>
+          </div>
+        </div>
+
+        <!-- คำสั่งท่าเสริม -->
+        <div class="sin-subblock">
+          <div class="sin-grid-2">
+            <div>
+              <label class="st-label" for="sin-ov-hand">มือ</label>
+              <select
+                id="sin-ov-hand"
+                class="st-field"
+                :value="selectedOverlayClip.move.hand"
+                :disabled="readOnly"
+                data-testid="inspector-overlay-hand"
+                @change="patchOverlayMove({ hand: ($event.target as HTMLSelectElement).value as Hand })"
+              >
+                <option v-for="h in HANDS" :key="h" :value="h">{{ h }}</option>
+              </select>
+            </div>
+            <div>
+              <label class="st-label" for="sin-ov-action">คำสั่งท่า</label>
+              <input
+                id="sin-ov-action"
+                type="text"
+                class="st-field"
+                :value="selectedOverlayClip.move.action"
+                :disabled="readOnly"
+                data-testid="inspector-overlay-action"
+                @change="patchOverlayMove({ action: ($event.target as HTMLInputElement).value })"
+              />
+            </div>
+          </div>
+
+          <div class="sin-grid-2">
+            <div>
+              <label class="st-label" for="sin-ov-item">อุปกรณ์</label>
+              <select
+                id="sin-ov-item"
+                class="st-field"
+                :value="selectedOverlayClip.move.item"
+                :disabled="readOnly"
+                @change="patchOverlayMove({ item: ($event.target as HTMLSelectElement).value })"
+              >
+                <option value="">ท่าเปล่า</option>
+                <option v-for="name in itemNames" :key="name" :value="name">{{ name }}</option>
+              </select>
+            </div>
+            <div v-if="selectedOverlayClip.move.item">
+              <label class="st-label" for="sin-ov-state">หน้า / สี</label>
+              <select
+                id="sin-ov-state"
+                class="st-field"
+                :value="selectedOverlayClip.move.state"
+                :disabled="readOnly"
+                @change="patchOverlayMove({ state: ($event.target as HTMLSelectElement).value })"
+              >
+                <option v-for="st in overlayMoveStates" :key="st.face" :value="st.face">
+                  {{ st.face }} ({{ st.color }})
+                </option>
+              </select>
+            </div>
+          </div>
+
+          <div class="sin-check-row">
+            <label class="sin-check">
+              <input
+                type="checkbox"
+                :checked="selectedOverlayClip.move.visible"
+                :disabled="readOnly"
+                @change="patchOverlayMove({ visible: ($event.target as HTMLInputElement).checked })"
+              />
+              <span>แสดงสี / ถือค้าง</span>
+            </label>
+            <label class="sin-check">
+              <input
+                type="checkbox"
+                :checked="selectedOverlayClip.move.retrigger"
+                :disabled="readOnly"
+                @change="patchOverlayMove({ retrigger: ($event.target as HTMLInputElement).checked })"
+              />
+              <span>สั่งท่าซ้ำ (retrigger)</span>
+            </label>
+          </div>
+        </div>
+
+        <hr class="st-divider" />
+
+        <!-- ตั้งค่าเวฟ & Bake Wave -->
+        <div class="sin-subblock">
+          <label class="sin-check">
+            <input
+              type="checkbox"
+              :checked="selectedOverlayClip.wave !== null"
+              :disabled="readOnly"
+              data-testid="inspector-overlay-wave-toggle"
+              @change="toggleOverlayWave"
+            />
+            <span>⚡ โหมดท่าเวฟ (WaveSpec)</span>
+          </label>
+
+          <template v-if="selectedOverlayClip.wave">
+            <div class="sin-grid-2">
+              <div>
+                <label class="st-label" for="sin-ov-wdir">ทิศทางเวฟ</label>
+                <select
+                  id="sin-ov-wdir"
+                  class="st-field"
+                  :value="selectedOverlayClip.wave.direction"
+                  :disabled="readOnly"
+                  data-testid="inspector-wave-direction"
+                  @change="
+                    patchOverlayWave({
+                      direction: ($event.target as HTMLSelectElement).value as WaveDirection,
+                    })
+                  "
+                >
+                  <option v-for="d in WAVE_DIRECTIONS" :key="d.value" :value="d.value">
+                    {{ d.label }}
+                  </option>
+                </select>
+              </div>
+              <div>
+                <label class="st-label" for="sin-ov-wstep">step_beats (1–16)</label>
+                <input
+                  id="sin-ov-wstep"
+                  type="number"
+                  min="1"
+                  max="16"
+                  class="st-field st-mono"
+                  :value="selectedOverlayClip.wave.step_beats"
+                  :disabled="readOnly"
+                  @change="
+                    patchOverlayWave({
+                      step_beats: Math.max(
+                        1,
+                        Math.min(16, Number.parseInt(($event.target as HTMLInputElement).value, 10) || 1),
+                      ),
+                    })
+                  "
+                />
+              </div>
+            </div>
+
+            <div class="sin-grid-2">
+              <div>
+                <label class="st-label" for="sin-ov-wholdmode">โหมดค้างท่า</label>
+                <select
+                  id="sin-ov-wholdmode"
+                  class="st-field"
+                  :value="selectedOverlayClip.wave.hold_mode"
+                  :disabled="readOnly"
+                  @change="
+                    patchOverlayWave({
+                      hold_mode: ($event.target as HTMLSelectElement).value as WaveHoldMode,
+                    })
+                  "
+                >
+                  <option value="until_clip_end">ค้างจนจบคลิป</option>
+                  <option value="fixed_beats">ค้างตามบีต</option>
+                </select>
+              </div>
+              <div v-if="selectedOverlayClip.wave.hold_mode === 'fixed_beats'">
+                <label class="st-label" for="sin-ov-whold">hold_beats (1–64)</label>
+                <input
+                  id="sin-ov-whold"
+                  type="number"
+                  min="1"
+                  max="64"
+                  class="st-field st-mono"
+                  :value="selectedOverlayClip.wave.hold_beats ?? 2"
+                  :disabled="readOnly"
+                  @change="
+                    patchOverlayWave({
+                      hold_beats: Math.max(
+                        1,
+                        Math.min(64, Number.parseInt(($event.target as HTMLInputElement).value, 10) || 1),
+                      ),
+                    })
+                  "
+                />
+              </div>
+            </div>
+
+            <StageButton
+              size="sm"
+              :disabled="readOnly"
+              data-testid="inspector-bake-wave"
+              @click="emit('bake-wave-clip', selectedOverlayTrack.id, selectedOverlayClip.id)"
+            >
+              ⚡ แตกเวฟเป็นคลิปแยก (Bake Wave)
+            </StageButton>
+          </template>
+        </div>
+
+        <div class="sin-btn-row">
+          <StageButton
+            size="sm"
+            variant="outline"
+            :disabled="
+              readOnly || selectedOverlayClip.wave !== null || selectedOverlayClip.duration_beats < 2
+            "
+            :title="
+              selectedOverlayClip.wave !== null
+                ? 'ห้ามแบ่งครึ่งคลิปเวฟโดยตรง กรุณาใช้ Bake Wave'
+                : 'แบ่งครึ่งคลิปเสริม (ครึ่งหลังตั้ง is_continuation=true)'
+            "
+            data-testid="inspector-split-overlay"
+            @click="emit('split-overlay-clip', selectedOverlayTrack.id, selectedOverlayClip.id)"
+          >
+            ✂ แบ่งครึ่งคลิปนี้
+          </StageButton>
+          <button
+            type="button"
+            class="st-btn st-btn--outline st-btn--sm sin-btn-danger"
+            :disabled="readOnly"
+            data-testid="inspector-delete-overlay"
+            @click="emit('delete-overlay-clip', selectedOverlayTrack.id, selectedOverlayClip.id)"
+          >
+            ลบคลิปเสริม
+          </button>
+        </div>
+      </section>
+
+      <!-- ══ โหมด 0.5: แก้ไขมาร์กเกอร์ท่อนเพลง (SongSectionMarker) ══ -->
+      <section
+        v-else-if="selectedSection"
+        class="sin-section"
+        data-testid="inspector-section-form"
+      >
+        <div class="sin-sec-head">
+          <h3 class="sin-sec-title">มาร์กเกอร์ท่อนเพลง</h3>
+          <button
+            type="button"
+            class="st-btn st-btn--ghost st-btn--sm"
+            @click="emit('clear-section-selection')"
+          >
+            กลับไปดูคิวหลัก
+          </button>
+        </div>
+
+        <div>
+          <label class="st-label" for="sin-sec-label">ชื่อท่อนเพลง</label>
+          <input
+            id="sin-sec-label"
+            type="text"
+            maxlength="80"
+            class="st-field"
+            :value="selectedSection.label"
+            :disabled="readOnly"
+            data-testid="inspector-section-label"
+            @input="patchSection({ label: ($event.target as HTMLInputElement).value })"
+          />
+        </div>
+
+        <div class="sin-grid-2">
+          <div>
+            <label class="st-label" for="sin-sec-start">เริ่มที่บีต</label>
+            <input
+              id="sin-sec-start"
+              type="number"
+              min="0"
+              class="st-field st-mono"
+              :value="selectedSection.start_beat"
+              :disabled="readOnly"
+              data-testid="inspector-section-start"
+              @change="
+                patchSection({
+                  start_beat: Math.max(0, Number.parseInt(($event.target as HTMLInputElement).value, 10) || 0),
+                })
+              "
+            />
+          </div>
+          <div>
+            <label class="st-label" for="sin-sec-dur">ความยาว (1–1024 บีต)</label>
+            <input
+              id="sin-sec-dur"
+              type="number"
+              min="1"
+              max="1024"
+              class="st-field st-mono"
+              :value="selectedSection.duration_beats"
+              :disabled="readOnly"
+              data-testid="inspector-section-duration"
+              @change="
+                patchSection({
+                  duration_beats: Math.max(
+                    1,
+                    Math.min(1024, Number.parseInt(($event.target as HTMLInputElement).value, 10) || 1),
+                  ),
+                })
+              "
+            />
+          </div>
+        </div>
+
+        <div>
+          <label class="st-label" for="sin-sec-color">สีแถบท่อนเพลง</label>
+          <select
+            id="sin-sec-color"
+            class="st-field"
+            :value="selectedSection.color_key"
+            :disabled="readOnly"
+            data-testid="inspector-section-color"
+            @change="
+              patchSection({
+                color_key: ($event.target as HTMLSelectElement).value as SectionColorKey,
+              })
+            "
+          >
+            <option v-for="c in SECTION_COLORS" :key="c.value" :value="c.value">
+              {{ c.label }}
+            </option>
+          </select>
+        </div>
+
+        <div class="sin-danger-row">
+          <button
+            type="button"
+            class="st-btn st-btn--outline st-btn--sm sin-btn-danger"
+            :disabled="readOnly"
+            data-testid="inspector-delete-section"
+            @click="emit('delete-section', selectedSection.id)"
+          >
+            ลบมาร์กเกอร์ท่อนเพลง
+          </button>
+        </div>
+      </section>
+
       <!-- ══ โหมด 1: แก้ไขบล็อกคำร้อง (LyricTimelineBlock) ══ -->
       <section
-        v-if="selectedLyricBlock"
+        v-else-if="selectedLyricBlock"
         class="sin-section"
         data-testid="inspector-lyric-form"
       >
@@ -438,6 +1136,15 @@ function handleDeleteLyric(): void {
               #{{ selectedClipIndex + 1 }}
             </span>
           </h3>
+          <button
+            type="button"
+            class="st-btn st-btn--ghost st-btn--sm"
+            :disabled="readOnly"
+            data-testid="inspector-save-pattern"
+            @click="emit('save-clip-as-pattern', selectedClip.id)"
+          >
+            + บันทึกแพทเทิร์น
+          </button>
         </div>
 
         <div>
@@ -802,6 +1509,7 @@ function handleDeleteLyric(): void {
               <span>{{ issue.code }}</span>
               <span v-if="issue.beat !== null">บีต {{ issue.beat }}</span>
               <span v-if="issue.seat">{{ formatSeatLabel(issue.seat) }}</span>
+              <span v-if="issue.track_ids.length > 0">{{ formatIssueTracks(issue.track_ids) }}</span>
             </div>
             <div class="sin-issue-msg">{{ issue.message }}</div>
           </button>
@@ -823,6 +1531,7 @@ function handleDeleteLyric(): void {
               <span>{{ issue.code }}</span>
               <span v-if="issue.beat !== null">บีต {{ issue.beat }}</span>
               <span v-if="issue.seat">{{ formatSeatLabel(issue.seat) }}</span>
+              <span v-if="issue.track_ids.length > 0">{{ formatIssueTracks(issue.track_ids) }}</span>
             </div>
             <div class="sin-issue-msg">{{ issue.message }}</div>
           </button>
@@ -1194,5 +1903,28 @@ function handleDeleteLyric(): void {
   font-size: 12px;
   color: var(--st-text-3);
   line-height: 1.45;
+}
+
+.sin-track-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid var(--st-line);
+  border-radius: var(--st-r-ctl);
+  background: var(--st-panel-2);
+  padding: 8px;
+}
+
+.sin-cont-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  border: 1px solid var(--st-info);
+  border-radius: var(--st-r-ctl);
+  background: color-mix(in srgb, var(--st-info) 12%, transparent);
+  padding: 6px 8px;
+  font-size: 11px;
+  color: var(--st-text);
 }
 </style>

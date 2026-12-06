@@ -1,8 +1,10 @@
-import { computed, getCurrentInstance, onBeforeUnmount, ref, watch, type ComputedRef, type Ref } from 'vue'
+import { computed, getCurrentInstance, markRaw, onBeforeUnmount, ref, shallowRef, watch, type ComputedRef, type Ref } from 'vue'
 import type { StandLayout } from '@/types/stand'
 import {
+  MAX_SAVED_PATTERNS,
   beatToMs,
   compileTimeline,
+  resolveOverlayTargetSeats,
   TimelineCompilerError,
   type BaseStateClip,
   type CompiledCue,
@@ -13,9 +15,14 @@ import {
   type Hand,
   type ItemKind,
   type LyricTimelineBlock,
+  type OverlayClip,
+  type OverlayTrack,
   type SignalKind,
+  type SongSectionMarker,
+  type TargetSelector,
   type TimelineSourceDoc,
   type TimelineUpgradeBlocker,
+  type WaveSpec,
   type ZoneCellInput,
 } from '@/lib/stand/timelineCompiler'
 import {
@@ -51,15 +58,48 @@ import {
   type StudioOpResult,
   type TargetMatchResult,
 } from '@/lib/stand/studioOps'
+import {
+  addOverlayClip,
+  addOverlayTrack,
+  addSectionMarker,
+  applyPatternToBaseClip,
+  applyRippleToSyncedTracks,
+  bakeWaveOverlayClip,
+  createPatternFromBaseClip,
+  deleteOverlayClip,
+  deleteOverlayTrack,
+  deleteSectionMarker,
+  moveOverlayClip,
+  moveSectionMarker,
+  reorderOverlayTrack,
+  rippleAddBaseClip,
+  rippleDeleteBaseClip,
+  rippleTrimBaseClip,
+  rollingTrimBaseClips,
+  setLyricSyncLocked,
+  splitOverlayClipAtBeat,
+  trimOverlayClip,
+  trimOverlayClipLeft,
+  trimSectionMarker,
+  updateOverlayClip,
+  updateOverlayTrack,
+  updateSectionMarker,
+  type AddOverlayClipInput,
+  type BakeWaveResult,
+  type OverlayClipMutationResult,
+} from '@/lib/stand/studioAdvancedOps'
 import { StandApiError } from '@/services/stand/api'
 import { getLayout } from '@/services/stand/layouts'
 import {
   fetchDashboard,
+  fetchPatterns,
   fetchSong,
   publishSong,
+  savePatterns,
   saveSong,
   type Dashboard,
   type Kit,
+  type SavedPattern,
   type SongResponse,
 } from '@/services/stand/rehearsal'
 import {
@@ -76,6 +116,13 @@ export const DEFAULT_AUTOSAVE_DEBOUNCE_MS = 1_500
 export type StudioSaveStatus = 'saved' | 'dirty' | 'saving' | 'conflict'
 export type StudioColorLayer = 'resolved' | 'target'
 export type StudioEditorMode = 'timeline' | 'quick-table'
+export type StudioEditMode = 'normal' | 'ripple' | 'rolling'
+
+export interface CreateWaveClipPayload {
+  trackId: string | null
+  newTrackName?: string
+  clip: AddOverlayClipInput
+}
 
 export interface ReviewedRevisions {
   equipmentVersion: number
@@ -162,6 +209,27 @@ function clampCountIn(value: number): number {
   return Math.max(0, Math.min(64, n))
 }
 
+function canonicalBlockedSeats(layout: StandLayout): string {
+  return [...(layout.blocked_seats ?? [])]
+    .map((b) => `${Math.trunc(b.row)},${Math.trunc(b.col)}`)
+    .sort()
+    .join('|')
+}
+
+function isSameLayoutGeometry(a: StandLayout, b: StandLayout): boolean {
+  return (
+    a.rows === b.rows &&
+    a.cols === b.cols &&
+    a.row_direction === b.row_direction &&
+    a.col_direction === b.col_direction &&
+    a.row_label_style === b.row_label_style &&
+    a.col_label_style === b.col_label_style &&
+    a.row_label_prefix === b.row_label_prefix &&
+    a.col_label_prefix === b.col_label_prefix &&
+    canonicalBlockedSeats(a) === canonicalBlockedSeats(b)
+  )
+}
+
 export interface UseStudioEditorReturn {
   // Context & Layer 1 (documentState)
   layout: Ref<StandLayout | null>
@@ -211,12 +279,25 @@ export interface UseStudioEditorReturn {
   metronomeAudioState: Ref<MetronomeAudioState>
   selectedClipId: Ref<string>
   selectedLyricBlockId: Ref<string>
+  selectedOverlayTrackId: Ref<string>
+  selectedOverlayClipId: Ref<string>
+  selectedSectionId: Ref<string>
+  selectedOverlayTrack: ComputedRef<OverlayTrack | null>
+  selectedOverlayClip: ComputedRef<OverlayClip | null>
+  selectedSection: ComputedRef<SongSectionMarker | null>
   selectedSeats: Ref<Set<string>>
   colorLayer: Ref<StudioColorLayer>
   reverse: Ref<boolean>
   onionSkin: Ref<boolean>
   showZoneOverlay: Ref<boolean>
   editorMode: Ref<StudioEditorMode>
+  editMode: Ref<StudioEditMode>
+  savedPatterns: Ref<SavedPattern[]>
+  patternsVersion: Ref<number>
+  patternsLoading: Ref<boolean>
+  patternsSaving: Ref<boolean>
+  patternsError: Ref<string>
+  canMutatePatterns: ComputedRef<boolean>
   saveStatus: Ref<StudioSaveStatus>
   dirty: Ref<boolean>
   errorMsg: Ref<string>
@@ -295,10 +376,76 @@ export interface UseStudioEditorReturn {
   moveLyric: (blockId: string, nextStartBeat: number) => boolean
   trimLyric: (blockId: string, nextDurationBeats: number) => boolean
   deleteLyric: (blockId: string) => boolean
+  setEditMode: (mode: StudioEditMode) => void
+  rollingTrimClips: (leftClipId: string, deltaBeats: number) => boolean
+  toggleLyricSyncLock: () => boolean
+
+  // Overlay Tracks, Overlay Clips, Wave & Bake Wave (Phase 4)
+  addOverlayTrackAction: (
+    opts?: Partial<{
+      name: string
+      default_target: TargetSelector
+      muted: boolean
+      sync_locked: boolean
+    }>,
+  ) => StudioOpResult
+  updateOverlayTrackAction: (
+    trackId: string,
+    patch: Partial<Pick<OverlayTrack, 'name' | 'default_target' | 'muted' | 'sync_locked'>>,
+  ) => StudioOpResult
+  reorderOverlayTrackAction: (trackId: string, targetIndex: number) => boolean
+  deleteOverlayTrackAction: (trackId: string) => boolean
+  toggleOverlayTrackMute: (trackId: string) => boolean
+  toggleOverlayTrackSyncLock: (trackId: string) => boolean
+  addOverlayClipAction: (trackId: string, input: AddOverlayClipInput) => OverlayClipMutationResult
+  updateOverlayClipAction: (
+    trackId: string,
+    clipId: string,
+    patch: Partial<{
+      start_beat: number
+      duration_beats: number
+      label: string
+      target: TargetSelector
+      move: CompilerMoveInput
+      wave: WaveSpec | null
+      is_continuation: boolean
+    }>,
+  ) => OverlayClipMutationResult
+  moveOverlayClipAction: (trackId: string, clipId: string, nextStartBeat: number) => boolean
+  trimOverlayClipAction: (trackId: string, clipId: string, nextDurationBeats: number) => boolean
+  trimOverlayClipLeftAction: (trackId: string, clipId: string, nextStartBeat: number) => boolean
+  deleteOverlayClipAction: (trackId: string, clipId: string) => boolean
+  splitOverlayClipAction: (trackId: string, clipId: string, splitBeat: number) => StudioOpResult
+  bakeWaveClipAction: (trackId: string, clipId: string) => BakeWaveResult
+  createWaveClipAction: (payload: CreateWaveClipPayload) => StudioOpResult
+
+  // Section Markers (Phase 4)
+  addSectionAction: (input?: Partial<Omit<SongSectionMarker, 'id'>>) => StudioOpResult
+  updateSectionAction: (
+    sectionId: string,
+    patch: Partial<Omit<SongSectionMarker, 'id'>>,
+  ) => boolean
+  moveSectionAction: (sectionId: string, nextStartBeat: number) => boolean
+  trimSectionAction: (sectionId: string, nextDurationBeats: number) => boolean
+  deleteSectionAction: (sectionId: string) => boolean
+
+  // Saved Patterns Copy-on-Apply + OCC (Phase 4)
+  loadPatterns: (targetLayoutId?: number) => Promise<boolean>
+  savePatternFromClip: (clipId: string, name: string, category?: string) => Promise<boolean>
+  renameSavedPattern: (patternId: string, name: string, category?: string) => Promise<boolean>
+  deleteSavedPattern: (patternId: string) => Promise<boolean>
+  applyPatternToClip: (
+    clipId: string,
+    pattern: SavedPattern,
+    mode?: 'replace' | 'merge',
+  ) => StudioOpResult
 
   // Selection & Playback
   selectClip: (clipId: string, seekToStart?: boolean) => void
   selectLyricBlock: (blockId: string, seekToStart?: boolean) => void
+  selectOverlayClip: (trackId: string, clipId: string, seekToStart?: boolean) => void
+  selectSection: (sectionId: string, seekToStart?: boolean) => void
+  clearSecondarySelections: () => void
   setSelectedSeats: (seats: Iterable<string>) => void
   clearSelectedSeats: () => void
   jumpToIssue: (issue: CompiledIssue) => void
@@ -334,7 +481,7 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
 
   // ── Layer 1: Document State ────────────────────────────────────────────────
   const layout = ref<StandLayout | null>(null)
-  const dashboard = ref<Dashboard | null>(null)
+  const dashboard = shallowRef<Dashboard | null>(null)
   const songId = ref(0)
   const songVersion = ref(0)
   const creationKey = ref(idFactory())
@@ -348,7 +495,7 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
   const countInBeats = ref(0)
   const defaultBeats = ref(8)
   const lyrics = ref<string[]>([])
-  const doc = ref<TimelineSourceDoc>(createInitialStudioDoc(8, idFactory))
+  const doc = shallowRef<TimelineSourceDoc>(createInitialStudioDoc(8, idFactory))
   const reviewedRevisions = ref<ReviewedRevisions | null>(null)
   const hasPublishedRelease = ref(false)
   const hasUnpublishedChanges = ref(false)
@@ -381,12 +528,34 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
   const metronomeAudioState = ref<MetronomeAudioState>('unsupported')
   const selectedClipId = ref(doc.value.main_clips[0]?.id ?? '')
   const selectedLyricBlockId = ref('')
+  const selectedOverlayTrackId = ref('')
+  const selectedOverlayClipId = ref('')
+  const selectedSectionId = ref('')
+  const selectedOverlayTrack = computed<OverlayTrack | null>(
+    () => doc.value.overlay_tracks.find((t) => t.id === selectedOverlayTrackId.value) ?? null,
+  )
+  const selectedOverlayClip = computed<OverlayClip | null>(
+    () => selectedOverlayTrack.value?.clips.find((c) => c.id === selectedOverlayClipId.value) ?? null,
+  )
+  const selectedSection = computed<SongSectionMarker | null>(
+    () => doc.value.sections.find((s) => s.id === selectedSectionId.value) ?? null,
+  )
   const selectedSeats = ref<Set<string>>(new Set())
   const colorLayer = ref<StudioColorLayer>('resolved')
   const reverse = ref(false)
   const onionSkin = ref(false)
   const showZoneOverlay = ref(false)
   const editorMode = ref<StudioEditorMode>('timeline')
+  const editMode = ref<StudioEditMode>('normal')
+  const savedPatterns = ref<SavedPattern[]>([])
+  const patternsVersion = ref(1)
+  const patternsReady = ref(false)
+  const patternsLoading = ref(false)
+  const patternsSaving = ref(false)
+  const patternsError = ref('')
+  const canMutatePatterns = computed(
+    () => !readOnly.value && patternsReady.value && !patternsLoading.value && !patternsSaving.value,
+  )
   const saveStatus = ref<StudioSaveStatus>('saved')
   const dirty = ref(false)
   const errorMsg = ref('')
@@ -420,7 +589,7 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
         zones_by_id: compilerZones.value,
         kit: compilerKit.value,
       })
-      return { compiled: result, fatalError: '' }
+      return { compiled: markRaw(result), fatalError: '' }
     } catch (err) {
       if (err instanceof TimelineCompilerError) {
         return { compiled: null, fatalError: err.message }
@@ -454,36 +623,40 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
     findBaseClipAtBeat(doc.value.main_clips, Math.floor(playheadBeat.value)),
   )
 
+  const EMPTY_COLORS: Record<string, string> = Object.freeze({})
+  const EMPTY_SEAT_SET: Set<string> = new Set()
+
   const currentFrameColors = computed<Record<string, string>>(() => {
     const idx = activeSliceIndex.value
     if (colorLayer.value === 'target') {
       if (activeCue.value) return activeCue.value.targets
       const selected = doc.value.main_clips.find((c) => c.id === selectedClipId.value)
-      return selected?.targets ?? {}
+      return selected?.targets ?? EMPTY_COLORS
     }
-    if (idx < 0 || !compiled.value) return {}
-    return compiled.value.frames[idx] ?? {}
+    if (idx < 0 || !compiled.value) return EMPTY_COLORS
+    return compiled.value.frames[idx] ?? EMPTY_COLORS
   })
 
   const previousFrameColors = computed<Record<string, string>>(() => {
-    if (!onionSkin.value) return {}
+    if (!onionSkin.value) return EMPTY_COLORS
     const idx = activeSliceIndex.value
-    if (idx <= 0 || !compiled.value) return {}
+    if (idx <= 0 || !compiled.value) return EMPTY_COLORS
     if (colorLayer.value === 'target') {
-      return compiled.value.cues[idx - 1]?.targets ?? {}
+      return compiled.value.cues[idx - 1]?.targets ?? EMPTY_COLORS
     }
-    return compiled.value.frames[idx - 1] ?? {}
+    return compiled.value.frames[idx - 1] ?? EMPTY_COLORS
   })
 
   const activeIssueSeats = computed<Set<string>>(() => {
-    const seats = new Set<string>()
     const c = compiled.value
-    if (!c) return seats
+    if (!c || c.issues.length === 0) return EMPTY_SEAT_SET
     const idx = activeSliceIndex.value
     const cue = activeCue.value
+    let seats: Set<string> | null = null
     for (const issue of c.issues) {
       if (!issue.seat) continue
       if (issue.slice_index !== null && issue.slice_index === idx) {
+        if (!seats) seats = new Set<string>()
         seats.add(issue.seat)
       } else if (
         cue &&
@@ -491,10 +664,11 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
         issue.beat >= cue.start_beat &&
         issue.beat < cue.start_beat + cue.duration_beats
       ) {
+        if (!seats) seats = new Set<string>()
         seats.add(issue.seat)
       }
     }
-    return seats
+    return seats ?? EMPTY_SEAT_SET
   })
 
   const errorIssues = computed(() =>
@@ -507,6 +681,7 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
   const canPublish = computed(
     () =>
       !readOnly.value &&
+      !patternsSaving.value &&
       !inTransaction.value &&
       saveStatus.value !== 'conflict' &&
       (songId.value === 0 || reviewedRevisions.value !== null) &&
@@ -521,9 +696,12 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
   const redoStack = ref<string[]>([])
   const inTransaction = ref(false)
   let transactionBeforeSnapshot: string | null = null
+  let transactionStartDoc: TimelineSourceDoc | null = null
   let transactionBeforeDirty = false
   let autosaveTimer: ReturnType<typeof setTimeout> | null = null
   let loadSeq = 0
+  let patternsLoadSeq = 0
+  let patternsSaveSeq = 0
 
   const canUndo = computed(() => undoStack.value.length > 0 && !readOnly.value)
   const canRedo = computed(() => redoStack.value.length > 0 && !readOnly.value)
@@ -566,6 +744,20 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
     ) {
       selectedLyricBlockId.value = ''
     }
+    if (selectedOverlayTrackId.value || selectedOverlayClipId.value) {
+      const tr = doc.value.overlay_tracks.find((t) => t.id === selectedOverlayTrackId.value)
+      const hasClip = tr?.clips.some((c) => c.id === selectedOverlayClipId.value) ?? false
+      if (!tr || !hasClip) {
+        selectedOverlayTrackId.value = ''
+        selectedOverlayClipId.value = ''
+      }
+    }
+    if (
+      selectedSectionId.value &&
+      !doc.value.sections.some((s) => s.id === selectedSectionId.value)
+    ) {
+      selectedSectionId.value = ''
+    }
   }
 
   function cancelAutosaveTimer(): void {
@@ -598,7 +790,7 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
         meter: meter.value,
         countInBeats: countInBeats.value,
         lyrics: [...lyrics.value],
-        timeline: cloneDoc(doc.value),
+        timeline: cloneDoc(transactionStartDoc ?? doc.value),
       },
       nowFn(),
       storageOpt,
@@ -649,6 +841,7 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
   function beginTransaction(): void {
     if (readOnly.value || inTransaction.value) return
     transactionBeforeSnapshot = captureSnapshotJson()
+    transactionStartDoc = doc.value
     transactionBeforeDirty = dirty.value
     inTransaction.value = true
   }
@@ -658,6 +851,7 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
     const before = transactionBeforeSnapshot
     inTransaction.value = false
     transactionBeforeSnapshot = null
+    transactionStartDoc = null
     if (!before) return false
     const after = captureSnapshotJson()
     if (after === before) return false
@@ -672,6 +866,7 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
     const prevDirty = transactionBeforeDirty
     inTransaction.value = false
     transactionBeforeSnapshot = null
+    transactionStartDoc = null
     if (before) {
       restoreSnapshotJson(before)
     }
@@ -755,17 +950,17 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
   ): string | null {
     let createdId: string | null = null
     const applied = applyMutation(() => {
-      const res = addBaseClip(
-        doc.value,
-        { duration_beats: defaultBeats.value, ...opts },
-        idFactory,
-      )
+      const mergedOpts = { duration_beats: defaultBeats.value, ...opts }
+      const res =
+        editMode.value === 'ripple'
+          ? rippleAddBaseClip(doc.value, mergedOpts, idFactory)
+          : addBaseClip(doc.value, mergedOpts, idFactory)
       doc.value = res.doc
       createdId = res.clipId
     })
     if (applied && createdId) {
       selectedClipId.value = createdId
-      selectedLyricBlockId.value = ''
+      clearSecondarySelections()
       return createdId
     }
     return null
@@ -780,15 +975,34 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
       >
     >,
   ): boolean {
-    return applyMutation(() => {
-      doc.value = updateBaseClipMeta(doc.value, clipId, patch)
+    const applied = applyMutation(() => {
+      if (editMode.value === 'ripple' && patch.duration_beats !== undefined) {
+        const { duration_beats, ...rest } = patch
+        let nextDoc = rippleTrimBaseClip(doc.value, clipId, duration_beats)
+        if (Object.keys(rest).length > 0) {
+          nextDoc = updateBaseClipMeta(nextDoc, clipId, rest)
+        }
+        doc.value = nextDoc
+      } else {
+        doc.value = updateBaseClipMeta(doc.value, clipId, patch)
+      }
     })
+    if (applied && editMode.value === 'ripple' && patch.duration_beats !== undefined) {
+      reconcileSelection()
+    }
+    return applied
   }
 
   function trimClip(clipId: string, nextDurationBeats: number): boolean {
-    return applyMutation(() => {
-      doc.value = trimBaseClip(doc.value, clipId, nextDurationBeats)
+    const applied = applyMutation(() => {
+      const source = transactionStartDoc ?? doc.value
+      doc.value =
+        editMode.value === 'ripple'
+          ? rippleTrimBaseClip(source, clipId, nextDurationBeats)
+          : trimBaseClip(source, clipId, nextDurationBeats)
     })
+    if (applied) reconcileSelection()
+    return applied
   }
 
   function reorderClip(clipId: string, targetIndex: number): boolean {
@@ -799,7 +1013,10 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
 
   function deleteClip(clipId: string): boolean {
     const applied = applyMutation(() => {
-      doc.value = deleteBaseClip(doc.value, clipId)
+      doc.value =
+        editMode.value === 'ripple'
+          ? rippleDeleteBaseClip(doc.value, clipId)
+          : deleteBaseClip(doc.value, clipId)
     })
     if (applied) reconcileSelection()
     return applied
@@ -818,7 +1035,7 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
       doc.value = res.doc
     })
     selectedClipId.value = res.affectedId
-    selectedLyricBlockId.value = ''
+    clearSecondarySelections()
     return res
   }
 
@@ -831,11 +1048,17 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
       errorMsg.value = res.reason
       return res
     }
+    if (editMode.value === 'ripple') {
+      const source = computeBaseClipRanges(doc.value.main_clips).find(({ clip }) => clip.id === clipId)
+      if (source) {
+        res.doc = applyRippleToSyncedTracks(res.doc, source.endBeat, source.endBeat, source.clip.duration_beats)
+      }
+    }
     applyMutation(() => {
       doc.value = res.doc
     })
     selectedClipId.value = res.affectedId
-    selectedLyricBlockId.value = ''
+    clearSecondarySelections()
     return res
   }
 
@@ -860,7 +1083,7 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
       doc.value = res.doc
     })
     selectedClipId.value = res.affectedId
-    selectedLyricBlockId.value = ''
+    clearSecondarySelections()
     return res
   }
 
@@ -936,7 +1159,7 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
       createdId = res.blockId
     })
     if (applied && createdId) {
-      selectedLyricBlockId.value = createdId
+      selectLyricBlock(createdId, false)
       return createdId
     }
     return null
@@ -974,6 +1197,513 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
     })
     if (applied) reconcileSelection()
     return applied
+  }
+
+  function setEditMode(mode: StudioEditMode): void {
+    editMode.value = mode
+  }
+
+  function rollingTrimClips(leftClipId: string, deltaBeats: number): boolean {
+    return applyMutation(() => {
+      doc.value = rollingTrimBaseClips(transactionStartDoc ?? doc.value, leftClipId, deltaBeats)
+    })
+  }
+
+  function toggleLyricSyncLock(): boolean {
+    return applyMutation(() => {
+      doc.value = setLyricSyncLocked(doc.value, !doc.value.lyric_sync_locked)
+    })
+  }
+
+  // ── Phase 4: Overlay Tracks, Overlay Clips, Wave & Bake Wave ───────────────
+  function addOverlayTrackAction(
+    opts: Partial<{
+      name: string
+      default_target: TargetSelector
+      muted: boolean
+      sync_locked: boolean
+    }> = {},
+  ): StudioOpResult {
+    if (readOnly.value) {
+      return { ok: false, reason: 'โหมดอ่านอย่างเดียว ไม่สามารถแก้ไขได้' }
+    }
+    const res = addOverlayTrack(doc.value, opts, idFactory)
+    if (!res.ok) {
+      errorMsg.value = res.reason
+      return res
+    }
+    applyMutation(() => {
+      doc.value = res.doc
+    })
+    return res
+  }
+
+  function updateOverlayTrackAction(
+    trackId: string,
+    patch: Partial<Pick<OverlayTrack, 'name' | 'default_target' | 'muted' | 'sync_locked'>>,
+  ): StudioOpResult {
+    if (readOnly.value) {
+      return { ok: false, reason: 'โหมดอ่านอย่างเดียว ไม่สามารถแก้ไขได้' }
+    }
+    const res = updateOverlayTrack(doc.value, trackId, patch)
+    if (!res.ok) {
+      errorMsg.value = res.reason
+      return res
+    }
+    applyMutation(() => {
+      doc.value = res.doc
+    })
+    return res
+  }
+
+  function reorderOverlayTrackAction(trackId: string, targetIndex: number): boolean {
+    return applyMutation(() => {
+      doc.value = reorderOverlayTrack(doc.value, trackId, targetIndex)
+    })
+  }
+
+  function deleteOverlayTrackAction(trackId: string): boolean {
+    const applied = applyMutation(() => {
+      doc.value = deleteOverlayTrack(doc.value, trackId)
+    })
+    if (applied) reconcileSelection()
+    return applied
+  }
+
+  function toggleOverlayTrackMute(trackId: string): boolean {
+    const track = doc.value.overlay_tracks.find((t) => t.id === trackId)
+    if (!track) return false
+    return updateOverlayTrackAction(trackId, { muted: !track.muted }).ok
+  }
+
+  function toggleOverlayTrackSyncLock(trackId: string): boolean {
+    const track = doc.value.overlay_tracks.find((t) => t.id === trackId)
+    if (!track) return false
+    return updateOverlayTrackAction(trackId, { sync_locked: !track.sync_locked }).ok
+  }
+
+  function addOverlayClipAction(
+    trackId: string,
+    input: AddOverlayClipInput,
+  ): OverlayClipMutationResult {
+    if (readOnly.value) {
+      return { ok: false, reason: 'โหมดอ่านอย่างเดียว ไม่สามารถแก้ไขได้' }
+    }
+    const res = addOverlayClip(doc.value, trackId, input, idFactory)
+    if (!res.ok) {
+      errorMsg.value = res.reason
+      return res
+    }
+    applyMutation(() => {
+      doc.value = res.doc
+    })
+    selectOverlayClip(trackId, res.affectedId, false)
+    return res
+  }
+
+  function updateOverlayClipAction(
+    trackId: string,
+    clipId: string,
+    patch: Partial<{
+      start_beat: number
+      duration_beats: number
+      label: string
+      target: TargetSelector
+      move: CompilerMoveInput
+      wave: WaveSpec | null
+      is_continuation: boolean
+    }>,
+  ): OverlayClipMutationResult {
+    if (readOnly.value) {
+      return { ok: false, reason: 'โหมดอ่านอย่างเดียว ไม่สามารถแก้ไขได้' }
+    }
+    const res = updateOverlayClip(doc.value, trackId, clipId, patch)
+    if (!res.ok) {
+      errorMsg.value = res.reason
+      return res
+    }
+    applyMutation(() => {
+      doc.value = res.doc
+    })
+    return res
+  }
+
+  function moveOverlayClipAction(trackId: string, clipId: string, nextStartBeat: number): boolean {
+    return applyMutation(() => {
+      doc.value = moveOverlayClip(transactionStartDoc ?? doc.value, trackId, clipId, nextStartBeat)
+    })
+  }
+
+  function trimOverlayClipAction(
+    trackId: string,
+    clipId: string,
+    nextDurationBeats: number,
+  ): boolean {
+    return applyMutation(() => {
+      doc.value = trimOverlayClip(transactionStartDoc ?? doc.value, trackId, clipId, nextDurationBeats)
+    })
+  }
+
+  function trimOverlayClipLeftAction(
+    trackId: string,
+    clipId: string,
+    nextStartBeat: number,
+  ): boolean {
+    return applyMutation(() => {
+      doc.value = trimOverlayClipLeft(transactionStartDoc ?? doc.value, trackId, clipId, nextStartBeat)
+    })
+  }
+
+  function deleteOverlayClipAction(trackId: string, clipId: string): boolean {
+    const applied = applyMutation(() => {
+      doc.value = deleteOverlayClip(doc.value, trackId, clipId)
+    })
+    if (applied) reconcileSelection()
+    return applied
+  }
+
+  function splitOverlayClipAction(
+    trackId: string,
+    clipId: string,
+    splitBeat: number,
+  ): StudioOpResult {
+    if (readOnly.value) {
+      return { ok: false, reason: 'โหมดอ่านอย่างเดียว ไม่สามารถแก้ไขได้' }
+    }
+    const res = splitOverlayClipAtBeat(doc.value, trackId, clipId, splitBeat, idFactory)
+    if (!res.ok) {
+      errorMsg.value = res.reason
+      return res
+    }
+    applyMutation(() => {
+      doc.value = res.doc
+    })
+    selectOverlayClip(trackId, res.affectedId, false)
+    return res
+  }
+
+  function bakeWaveClipAction(trackId: string, clipId: string): BakeWaveResult {
+    if (readOnly.value) {
+      return { ok: false, reason: 'โหมดอ่านอย่างเดียว ไม่สามารถแก้ไขได้' }
+    }
+    const activeLayout = layout.value
+    if (!activeLayout) {
+      return { ok: false, reason: 'ยังไม่ได้โหลดผังที่นั่ง' }
+    }
+    const res = bakeWaveOverlayClip(
+      doc.value,
+      trackId,
+      clipId,
+      {
+        layout: {
+          rows: activeLayout.rows,
+          cols: activeLayout.cols,
+          row_direction: activeLayout.row_direction,
+          col_direction: activeLayout.col_direction,
+          blocked_seats: activeLayout.blocked_seats ?? [],
+        },
+        zonesById: compilerZones.value,
+      },
+      idFactory,
+    )
+    if (!res.ok) {
+      errorMsg.value = res.reason
+      return res
+    }
+    applyMutation(() => {
+      doc.value = res.doc
+    })
+    if (res.affectedTrackIds[0] && res.createdClipIds[0]) {
+      selectOverlayClip(res.affectedTrackIds[0], res.createdClipIds[0], false)
+    } else {
+      reconcileSelection()
+    }
+    statusMsg.value = `แตกเวฟเป็น ${res.createdClipIds.length} คลิป ลง ${res.affectedTrackIds.length} แทร็กแล้ว`
+    return res
+  }
+
+  function createWaveClipAction(payload: CreateWaveClipPayload): StudioOpResult {
+    if (readOnly.value) {
+      return { ok: false, reason: 'โหมดอ่านอย่างเดียว ไม่สามารถแก้ไขได้' }
+    }
+    let workingDoc = doc.value
+    let targetTrackId = payload.trackId
+
+    if (!targetTrackId) {
+      const trackRes = addOverlayTrack(
+        workingDoc,
+        {
+          name: payload.newTrackName?.trim() || undefined,
+          default_target: payload.clip.target,
+        },
+        idFactory,
+      )
+      if (!trackRes.ok) {
+        errorMsg.value = trackRes.reason
+        return trackRes
+      }
+      workingDoc = trackRes.doc
+      targetTrackId = trackRes.affectedId
+    }
+
+    const clipRes = addOverlayClip(workingDoc, targetTrackId, payload.clip, idFactory)
+    if (!clipRes.ok) {
+      errorMsg.value = clipRes.reason
+      return clipRes
+    }
+
+    // Single Undo step even when creating a new track + wave clip together
+    applyMutation(() => {
+      doc.value = clipRes.doc
+    })
+    selectOverlayClip(targetTrackId, clipRes.affectedId, true)
+    return { ok: true, doc: clipRes.doc, affectedId: clipRes.affectedId }
+  }
+
+  // ── Phase 4: Section Markers ───────────────────────────────────────────────
+  function addSectionAction(input: Partial<Omit<SongSectionMarker, 'id'>> = {}): StudioOpResult {
+    if (readOnly.value) {
+      return { ok: false, reason: 'โหมดอ่านอย่างเดียว ไม่สามารถแก้ไขได้' }
+    }
+    const startBeat =
+      input.start_beat !== undefined ? input.start_beat : Math.max(0, Math.floor(playheadBeat.value))
+    const res = addSectionMarker(doc.value, { ...input, start_beat: startBeat }, idFactory)
+    if (!res.ok) {
+      errorMsg.value = res.reason
+      return res
+    }
+    applyMutation(() => {
+      doc.value = res.doc
+    })
+    selectSection(res.affectedId, false)
+    return res
+  }
+
+  function updateSectionAction(
+    sectionId: string,
+    patch: Partial<Omit<SongSectionMarker, 'id'>>,
+  ): boolean {
+    return applyMutation(() => {
+      doc.value = updateSectionMarker(doc.value, sectionId, patch)
+    })
+  }
+
+  function moveSectionAction(sectionId: string, nextStartBeat: number): boolean {
+    return applyMutation(() => {
+      doc.value = moveSectionMarker(doc.value, sectionId, nextStartBeat)
+    })
+  }
+
+  function trimSectionAction(sectionId: string, nextDurationBeats: number): boolean {
+    return applyMutation(() => {
+      doc.value = trimSectionMarker(doc.value, sectionId, nextDurationBeats)
+    })
+  }
+
+  function deleteSectionAction(sectionId: string): boolean {
+    const applied = applyMutation(() => {
+      doc.value = deleteSectionMarker(doc.value, sectionId)
+    })
+    if (applied) reconcileSelection()
+    return applied
+  }
+
+  // ── Phase 4: Saved Patterns Copy-on-Apply & OCC ────────────────────────────
+  function currentActiveSeatSet(): Set<string> | undefined {
+    const activeLayout = layout.value
+    if (!activeLayout) return undefined
+    return new Set(
+      resolveOverlayTargetSeats(
+        { type: 'global', zone_id: null, seats: [] },
+        {
+          rows: activeLayout.rows,
+          cols: activeLayout.cols,
+          row_direction: activeLayout.row_direction,
+          col_direction: activeLayout.col_direction,
+          blocked_seats: activeLayout.blocked_seats ?? [],
+        },
+      ),
+    )
+  }
+
+  async function loadPatterns(
+    targetLayoutId?: number,
+    opts?: { preserveError?: boolean },
+  ): Promise<boolean> {
+    const lid = targetLayoutId ?? layout.value?.id ?? 0
+    if (lid <= 0 || lid !== layout.value?.id || (patternsSaving.value && !opts?.preserveError)) return false
+    const seq = loadSeq
+    const pSeq = ++patternsLoadSeq
+    const uid = ownerUserId
+    patternsReady.value = false
+    patternsLoading.value = true
+    if (!opts?.preserveError) {
+      patternsError.value = ''
+    }
+    try {
+      const res = await fetchPatterns(lid)
+      if (seq !== loadSeq || pSeq !== patternsLoadSeq || uid !== options.userId()) return false
+      savedPatterns.value = res.patterns
+      patternsVersion.value = res.patterns_version
+      patternsReady.value = true
+      return true
+    } catch (err) {
+      if (seq !== loadSeq || pSeq !== patternsLoadSeq || uid !== options.userId()) return false
+      if (!opts?.preserveError) {
+        patternsError.value =
+          err instanceof Error ? err.message : 'ไม่สามารถโหลดคลังแพทเทิร์นของผังนี้ได้'
+      }
+      return false
+    } finally {
+      if (seq === loadSeq && pSeq === patternsLoadSeq) {
+        patternsLoading.value = false
+      }
+    }
+  }
+
+  async function persistPatterns(nextPatterns: SavedPattern[]): Promise<boolean> {
+    const activeLayout = layout.value
+    if (!canMutatePatterns.value || !activeLayout) return false
+    if (nextPatterns.length > MAX_SAVED_PATTERNS) {
+      patternsError.value = `คลังแพทเทิร์นเกินเพดาน ${MAX_SAVED_PATTERNS} รายการต่อผัง`
+      return false
+    }
+
+    const seq = loadSeq
+    const sSeq = ++patternsSaveSeq
+    const uid = ownerUserId
+    patternsSaving.value = true
+    patternsError.value = ''
+
+    try {
+      const res = await savePatterns(activeLayout.id, patternsVersion.value, nextPatterns)
+      if (seq !== loadSeq || sSeq !== patternsSaveSeq || uid !== options.userId()) return false
+      savedPatterns.value = res.patterns
+      patternsVersion.value = res.patterns_version
+
+      // Backend save_patterns updates stand.layouts.updated_at; sync reviewedRevisions.layoutUpdatedAt
+      // ONLY if layout geometry/direction/labels/blocked_seats are unchanged (ADR-019 Finding #8).
+      try {
+        const freshLayout = await getLayout(activeLayout.id)
+        if (seq !== loadSeq || sSeq !== patternsSaveSeq || uid !== options.userId()) return false
+        if (layout.value && isSameLayoutGeometry(layout.value, freshLayout)) {
+          layout.value = freshLayout
+          if (reviewedRevisions.value !== null) {
+            reviewedRevisions.value = {
+              ...reviewedRevisions.value,
+              layoutUpdatedAt: freshLayout.updated_at,
+            }
+          }
+        } else {
+          reviewedRevisions.value = null
+          dependencyDriftNotice.value =
+            'ผังแสตนมีการเปลี่ยนแปลงจากเครื่องอื่นระหว่างบันทึกแพทเทิร์น กรุณาโหลดพรีวิวล่าสุดก่อนเผยแพร่'
+        }
+      } catch {
+        if (seq !== loadSeq || sSeq !== patternsSaveSeq || uid !== options.userId()) return false
+        reviewedRevisions.value = null
+        dependencyDriftNotice.value = 'ไม่สามารถตรวจข้อมูลผังหลังบันทึกแพทเทิร์น กรุณาโหลดพรีวิวล่าสุดก่อนเผยแพร่'
+      }
+
+      return true
+    } catch (err) {
+      if (seq !== loadSeq || sSeq !== patternsSaveSeq || uid !== options.userId()) return false
+      if (err instanceof StandApiError && err.status === 409 && err.code === 'ERR-STAND-VERSION-CONFLICT') {
+        patternsError.value =
+          err.message || 'คลังแพทเทิร์นถูกแก้ไขจากที่อื่น กรุณาตรวจสอบรายการล่าสุดแล้วลองใหม่'
+        await loadPatterns(activeLayout.id, { preserveError: true })
+      } else {
+        patternsError.value =
+          err instanceof Error ? err.message : 'ไม่สามารถบันทึกคลังแพทเทิร์นได้'
+      }
+      return false
+    } finally {
+      if (seq === loadSeq && sSeq === patternsSaveSeq) {
+        patternsSaving.value = false
+      }
+    }
+  }
+
+  async function savePatternFromClip(
+    clipId: string,
+    name: string,
+    category = '',
+  ): Promise<boolean> {
+    if (!canMutatePatterns.value) return false
+    if (savedPatterns.value.length >= MAX_SAVED_PATTERNS) {
+      patternsError.value = `คลังแพทเทิร์นครบเพดาน ${MAX_SAVED_PATTERNS} รายการต่อผังแล้ว`
+      return false
+    }
+    const created = createPatternFromBaseClip(
+      doc.value,
+      clipId,
+      {
+        name,
+        category,
+        kit: compilerKit.value,
+        validSeats: currentActiveSeatSet(),
+      },
+      idFactory,
+      new Date(nowFn()).toISOString(),
+    )
+    if (!created.ok) {
+      patternsError.value = created.reason
+      return false
+    }
+    return persistPatterns([...savedPatterns.value, created.pattern])
+  }
+
+  async function renameSavedPattern(
+    patternId: string,
+    name: string,
+    category?: string,
+  ): Promise<boolean> {
+    if (!canMutatePatterns.value) return false
+    const trimmed = name.trim().slice(0, 120)
+    if (!trimmed) {
+      patternsError.value = 'กรุณากรอกชื่อแพทเทิร์น'
+      return false
+    }
+    const idx = savedPatterns.value.findIndex((p) => p.id === patternId)
+    if (idx < 0) return false
+    const next = savedPatterns.value.map((p, i) =>
+      i === idx
+        ? {
+            ...p,
+            name: trimmed,
+            category: category !== undefined ? category.trim().slice(0, 80) : p.category,
+          }
+        : p,
+    )
+    return persistPatterns(next)
+  }
+
+  async function deleteSavedPattern(patternId: string): Promise<boolean> {
+    if (!savedPatterns.value.some((p) => p.id === patternId)) return false
+    return persistPatterns(savedPatterns.value.filter((p) => p.id !== patternId))
+  }
+
+  function applyPatternToClip(
+    clipId: string,
+    pattern: SavedPattern,
+    mode: 'replace' | 'merge' = 'replace',
+  ): StudioOpResult {
+    if (readOnly.value) {
+      return { ok: false, reason: 'โหมดอ่านอย่างเดียว ไม่สามารถแก้ไขได้' }
+    }
+    const res = applyPatternToBaseClip(doc.value, clipId, pattern, {
+      mode,
+      validSeats: currentActiveSeatSet(),
+    })
+    if (!res.ok) {
+      errorMsg.value = res.reason
+      return res
+    }
+    applyMutation(() => {
+      doc.value = res.doc
+    })
+    statusMsg.value = `วางแพทเทิร์น "${pattern.name}" ลงคิวแล้ว`
+    return res
   }
 
   // ── Selection & 60fps Playback + Metronome ─────────────────────────────────
@@ -1070,7 +1800,7 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
       const baseClip = findBaseClipAtBeat(doc.value.main_clips, targetBeat)
       if (baseClip) {
         selectedClipId.value = baseClip.clip.id
-        selectedLyricBlockId.value = ''
+        clearSecondarySelections()
       }
       return
     }
@@ -1082,7 +1812,7 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
     const target = ranges[nextIdx]!
     seekBeat(target.startBeat)
     selectedClipId.value = target.clip.id
-    selectedLyricBlockId.value = ''
+    clearSecondarySelections()
   }
 
   function setMetronomeEnabled(enabled: boolean): void {
@@ -1115,9 +1845,16 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
     }
   })
 
+  function clearSecondarySelections(): void {
+    selectedLyricBlockId.value = ''
+    selectedOverlayTrackId.value = ''
+    selectedOverlayClipId.value = ''
+    selectedSectionId.value = ''
+  }
+
   function selectClip(clipId: string, seekToStart = false): void {
     selectedClipId.value = clipId
-    selectedLyricBlockId.value = ''
+    clearSecondarySelections()
     if (seekToStart) {
       const range = clipRanges.value.find((r) => r.clip.id === clipId)
       if (range) seekBeat(range.startBeat)
@@ -1126,9 +1863,35 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
 
   function selectLyricBlock(blockId: string, seekToStart = false): void {
     selectedLyricBlockId.value = blockId
+    selectedOverlayTrackId.value = ''
+    selectedOverlayClipId.value = ''
+    selectedSectionId.value = ''
     if (seekToStart) {
       const block = doc.value.lyric_blocks.find((b) => b.id === blockId)
       if (block) seekBeat(block.start_beat)
+    }
+  }
+
+  function selectOverlayClip(trackId: string, clipId: string, seekToStart = false): void {
+    selectedOverlayTrackId.value = trackId
+    selectedOverlayClipId.value = clipId
+    selectedLyricBlockId.value = ''
+    selectedSectionId.value = ''
+    if (seekToStart) {
+      const track = doc.value.overlay_tracks.find((t) => t.id === trackId)
+      const clip = track?.clips.find((c) => c.id === clipId)
+      if (clip) seekBeat(clip.start_beat)
+    }
+  }
+
+  function selectSection(sectionId: string, seekToStart = false): void {
+    selectedSectionId.value = sectionId
+    selectedLyricBlockId.value = ''
+    selectedOverlayTrackId.value = ''
+    selectedOverlayClipId.value = ''
+    if (seekToStart) {
+      const sec = doc.value.sections.find((s) => s.id === sectionId)
+      if (sec) seekBeat(sec.start_beat)
     }
   }
 
@@ -1141,20 +1904,40 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
   }
 
   function jumpToIssue(issue: CompiledIssue): void {
-    if (issue.beat !== null) {
-      seekBeat(issue.beat)
-      const found = findBaseClipAtBeat(doc.value.main_clips, issue.beat)
-      if (found) {
-        selectedClipId.value = found.clip.id
-        selectedLyricBlockId.value = ''
+    let targetBeat: number | null = issue.beat
+    if (targetBeat === null && issue.slice_index !== null && compiled.value?.cues[issue.slice_index]) {
+      targetBeat = compiled.value.cues[issue.slice_index]!.start_beat
+    }
+    if (targetBeat !== null) {
+      seekBeat(targetBeat)
+    }
+
+    let selectedOverlay = false
+    if (issue.track_ids.length > 0) {
+      for (const tid of issue.track_ids) {
+        const track = doc.value.overlay_tracks.find((t) => t.id === tid)
+        if (!track || track.clips.length === 0) continue
+        const matchingClip =
+          targetBeat !== null
+            ? track.clips.find(
+                (c) => targetBeat! >= c.start_beat && targetBeat! < c.start_beat + c.duration_beats,
+              ) ??
+              track.clips.find((c) => c.start_beat === targetBeat) ??
+              track.clips[0]
+            : track.clips[0]
+        if (matchingClip) {
+          selectOverlayClip(track.id, matchingClip.id, false)
+          selectedOverlay = true
+          break
+        }
       }
-    } else if (issue.slice_index !== null && compiled.value?.cues[issue.slice_index]) {
-      const cue = compiled.value.cues[issue.slice_index]!
-      seekBeat(cue.start_beat)
-      const found = findBaseClipAtBeat(doc.value.main_clips, cue.start_beat)
+    }
+
+    if (!selectedOverlay && targetBeat !== null) {
+      const found = findBaseClipAtBeat(doc.value.main_clips, targetBeat)
       if (found) {
         selectedClipId.value = found.clip.id
-        selectedLyricBlockId.value = ''
+        clearSecondarySelections()
       }
     }
     if (issue.seat) {
@@ -1312,12 +2095,13 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
       selectedClipId.value = doc.value.main_clips[0]?.id ?? ''
     }
 
-    selectedLyricBlockId.value = ''
+    clearSecondarySelections()
     selectedSeats.value = new Set()
     undoStack.value = []
     redoStack.value = []
     inTransaction.value = false
     transactionBeforeSnapshot = null
+    transactionStartDoc = null
     dirty.value = false
     saveStatus.value = 'saved'
     playheadBeat.value = 0
@@ -1330,6 +2114,8 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
   ): Promise<void> {
     flushAutosave()
     const seq = ++loadSeq
+    patternsLoadSeq += 1
+    patternsSaveSeq += 1
     ownerUserId = options.userId()
     ready.value = false
     pause()
@@ -1339,6 +2125,12 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
     publishWarnings.value = []
     dependencyDriftNotice.value = ''
     recoveryState.value = null
+    savedPatterns.value = []
+    patternsVersion.value = 1
+    patternsReady.value = false
+    patternsLoading.value = false
+    patternsSaving.value = false
+    patternsError.value = ''
     try {
       const r = await fetchSong(targetLayout.id, targetSongId)
       if (seq !== loadSeq) return
@@ -1364,6 +2156,8 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
 
   function initNewSong(targetLayout: StandLayout, targetDashboard: Dashboard): void {
     loadSeq += 1
+    patternsLoadSeq += 1
+    patternsSaveSeq += 1
     ownerUserId = options.userId()
     pause()
     cancelAutosaveTimer()
@@ -1373,6 +2167,12 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
     publishWarnings.value = []
     dependencyDriftNotice.value = ''
     recoveryState.value = null
+    savedPatterns.value = []
+    patternsVersion.value = 1
+    patternsReady.value = false
+    patternsLoading.value = false
+    patternsSaving.value = false
+    patternsError.value = ''
 
     layout.value = targetLayout
     dashboard.value = targetDashboard
@@ -1395,12 +2195,13 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
     hasUnpublishedChanges.value = false
 
     selectedClipId.value = doc.value.main_clips[0]?.id ?? ''
-    selectedLyricBlockId.value = ''
+    clearSecondarySelections()
     selectedSeats.value = new Set()
     undoStack.value = []
     redoStack.value = []
     inTransaction.value = false
     transactionBeforeSnapshot = null
+    transactionStartDoc = null
     dirty.value = false
     saveStatus.value = 'saved'
     playheadBeat.value = 0
@@ -1591,6 +2392,8 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
 
   const stopWatchingUser = watch(options.userId, () => {
     loadSeq += 1
+    patternsLoadSeq += 1
+    patternsSaveSeq += 1
     ownerUserId = null
     ready.value = false
     loading.value = false
@@ -1611,10 +2414,18 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
     loadedWithoutTimeline.value = false
     hasPublishedRelease.value = false
     hasUnpublishedChanges.value = false
+    clearSecondarySelections()
+    savedPatterns.value = []
+    patternsVersion.value = 1
+    patternsReady.value = false
+    patternsLoading.value = false
+    patternsSaving.value = false
+    patternsError.value = ''
     undoStack.value = []
     redoStack.value = []
     inTransaction.value = false
     transactionBeforeSnapshot = null
+    transactionStartDoc = null
     dirty.value = false
     saveStatus.value = 'saved'
     errorMsg.value = ''
@@ -1626,6 +2437,8 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
   function dispose(): void {
     stopWatchingUser()
     loadSeq += 1
+    patternsLoadSeq += 1
+    patternsSaveSeq += 1
     ready.value = false
     pause()
     cancelAutosaveTimer()
@@ -1687,12 +2500,25 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
     metronomeAudioState,
     selectedClipId,
     selectedLyricBlockId,
+    selectedOverlayTrackId,
+    selectedOverlayClipId,
+    selectedSectionId,
+    selectedOverlayTrack,
+    selectedOverlayClip,
+    selectedSection,
     selectedSeats,
     colorLayer,
     reverse,
     onionSkin,
     showZoneOverlay,
     editorMode,
+    editMode,
+    savedPatterns,
+    patternsVersion,
+    patternsLoading,
+    patternsSaving,
+    patternsError,
+    canMutatePatterns,
     saveStatus,
     dirty,
     errorMsg,
@@ -1739,10 +2565,47 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
     moveLyric,
     trimLyric,
     deleteLyric,
+    setEditMode,
+    rollingTrimClips,
+    toggleLyricSyncLock,
+
+    // Phase 4: Overlay Tracks, Clips, Wave & Bake Wave
+    addOverlayTrackAction,
+    updateOverlayTrackAction,
+    reorderOverlayTrackAction,
+    deleteOverlayTrackAction,
+    toggleOverlayTrackMute,
+    toggleOverlayTrackSyncLock,
+    addOverlayClipAction,
+    updateOverlayClipAction,
+    moveOverlayClipAction,
+    trimOverlayClipAction,
+    trimOverlayClipLeftAction,
+    deleteOverlayClipAction,
+    splitOverlayClipAction,
+    bakeWaveClipAction,
+    createWaveClipAction,
+
+    // Phase 4: Section Markers
+    addSectionAction,
+    updateSectionAction,
+    moveSectionAction,
+    trimSectionAction,
+    deleteSectionAction,
+
+    // Phase 4: Saved Patterns Copy-on-Apply & OCC
+    loadPatterns,
+    savePatternFromClip,
+    renameSavedPattern,
+    deleteSavedPattern,
+    applyPatternToClip,
 
     // Selection & Playback
     selectClip,
     selectLyricBlock,
+    selectOverlayClip,
+    selectSection,
+    clearSecondarySelections,
     setSelectedSeats,
     clearSelectedSeats,
     jumpToIssue,

@@ -1,15 +1,29 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import standApi from '@/services/stand/api'
+import {
+  fetchPatterns,
+  savePatterns,
+  type PatternsResponse,
+  type SavedPattern,
+} from '@/services/stand/rehearsal'
 
 import {
+  MAX_CLIPS_PER_TRACK,
   MAX_ISSUES_RETURNED,
+  MAX_OVERLAY_TRACKS,
+  MAX_SAVED_PATTERNS,
+  MAX_SECTIONS,
+  MAX_TOTAL_OVERLAY_CLIPS,
   TimelineCompilerError,
   beatToMs,
   compileTimeline,
+  expandWaveGroups,
   hydrateLegacySheetToTimeline,
   projectCompiledToSheet,
+  resolveOverlayTargetSeats,
   validateTargetSelector,
   validateWaveSpec,
   type CompiledCue,
@@ -92,6 +106,20 @@ function replayFramesFromCues(cues: readonly CompiledCue[]): Record<string, stri
 }
 
 describe('TypeScript Timeline Compiler — Dual-Runtime Golden Parity (18/18)', () => {
+  it('reports a mismatch for an explicit empty target on an unpainted seat', () => {
+    const compiled = compileTimeline({
+      main_clips: [{ id: 'blank', duration_beats: 4, signal: 'Hold', targets: { '0,0': '' } }],
+    }, {
+      bpm: 120,
+      meter: '4/4',
+      layout: { rows: 1, cols: 1, row_direction: 'bottom_to_top', col_direction: 'left_to_right', blocked_seats: [] },
+    })
+
+    expect(compiled.frames).toEqual([{}])
+    expect(compiled.has_errors).toBe(true)
+    expect(compiled.issues).toEqual([expect.objectContaining({ code: 'TARGET_MISMATCH', seat: '0,0' })])
+  })
+
   it('loads all 18 shared golden fixtures from backend/tests/fixtures/stand_timeline_golden.json', () => {
     expect(GOLDEN_CASES.length).toBe(18)
   })
@@ -380,5 +408,263 @@ describe('TypeScript Timeline Compiler — Dual-Runtime Golden Parity (18/18)', 
     expect(sheet.cues).toHaveLength(1)
     expect(sheet.cues[0]!.beats).toBe(4)
     expect(sheet.cues[0]!.signal).toBe('เริ่ม')
+  })
+
+  it('exports canonical Phase 4 limits matching TIMELINE-SPEC §7.2', () => {
+    expect(MAX_OVERLAY_TRACKS).toBe(16)
+    expect(MAX_CLIPS_PER_TRACK).toBe(128)
+    expect(MAX_TOTAL_OVERLAY_CLIPS).toBe(512)
+    expect(MAX_SECTIONS).toBe(32)
+    expect(MAX_SAVED_PATTERNS).toBe(64)
+  })
+
+  it('resolves overlay target seats for global, zone, and seats while filtering blocked/out-of-bounds seats', () => {
+    const layout: CompilerLayout = {
+      rows: 2,
+      cols: 3,
+      blocked_seats: [{ row: 0, col: 1 }],
+    }
+    const zonesById: Record<number, ZoneCellInput[]> = {
+      10: [
+        { row: 1, col: 2 },
+        { row: 0, col: 1 }, // blocked -> excluded
+        { row: 0, col: 0 },
+        { row: 0, col: 0 }, // duplicate -> deduplicated
+        { row: 5, col: 0 }, // out-of-bounds -> excluded
+      ],
+    }
+
+    expect(resolveOverlayTargetSeats({ type: 'global', zone_id: null, seats: [] }, layout, zonesById)).toEqual([
+      '0,0',
+      '0,2',
+      '1,0',
+      '1,1',
+      '1,2',
+    ])
+
+    expect(resolveOverlayTargetSeats({ type: 'zone', zone_id: 10, seats: [] }, layout, zonesById)).toEqual([
+      '0,0',
+      '1,2',
+    ])
+
+    expect(resolveOverlayTargetSeats({ type: 'zone', zone_id: 999, seats: [] }, layout, zonesById)).toEqual([])
+
+    expect(
+      resolveOverlayTargetSeats(
+        { type: 'seats', zone_id: null, seats: ['1,2', '0,1', '0,0', '9,9', '0,0'] },
+        layout,
+      ),
+    ).toEqual(['0,0', '1,2'])
+  })
+
+  it('expands wave groups across all 6 directions, hold modes, reversed layouts, and sparse dense grouping', () => {
+    const standardLayout: CompilerLayout = {
+      rows: 2,
+      cols: 6,
+      row_direction: 'bottom_to_top',
+      col_direction: 'left_to_right',
+      blocked_seats: [],
+    }
+    const reversedLayout: CompilerLayout = {
+      rows: 2,
+      cols: 6,
+      row_direction: 'top_to_bottom',
+      col_direction: 'right_to_left',
+      blocked_seats: [],
+    }
+
+    // Empty targets -> []
+    expect(
+      expandWaveGroups({ start_beat: 0, duration_beats: 8, wave: null }, [], standardLayout),
+    ).toEqual([])
+    expect(
+      expandWaveGroups(
+        {
+          start_beat: 0,
+          duration_beats: 8,
+          wave: { direction: 'left_to_right', step_beats: 1, hold_mode: 'until_clip_end', hold_beats: null },
+        },
+        [],
+        standardLayout,
+      ),
+    ).toEqual([])
+
+    // Non-wave returns single full interval
+    expect(
+      expandWaveGroups({ start_beat: 2, duration_beats: 6, wave: null }, ['0,0', '0,2'], standardLayout),
+    ).toEqual([[2, 8, ['0,0', '0,2']]])
+
+    // Sparse seats (cols 0, 2, 5) with left_to_right & right_to_left use dense grouping g = 0,1,2
+    const sparseSeats = ['0,0', '0,2', '0,5']
+    expect(
+      expandWaveGroups(
+        {
+          start_beat: 4,
+          duration_beats: 6,
+          wave: { direction: 'left_to_right', step_beats: 2, hold_mode: 'until_clip_end', hold_beats: null },
+        },
+        sparseSeats,
+        standardLayout,
+      ),
+    ).toEqual([
+      [4, 10, ['0,0']],
+      [6, 10, ['0,2']],
+      [8, 10, ['0,5']],
+    ])
+
+    expect(
+      expandWaveGroups(
+        {
+          start_beat: 0,
+          duration_beats: 5,
+          wave: { direction: 'right_to_left', step_beats: 1, hold_mode: 'fixed_beats', hold_beats: 3 },
+        },
+        sparseSeats,
+        standardLayout,
+      ),
+    ).toEqual([
+      [0, 3, ['0,5']],
+      [1, 4, ['0,2']],
+      [2, 5, ['0,0']],
+    ])
+
+    // Reversed col_direction flips visual left_to_right
+    expect(
+      expandWaveGroups(
+        {
+          start_beat: 0,
+          duration_beats: 6,
+          wave: { direction: 'left_to_right', step_beats: 1, hold_mode: 'until_clip_end', hold_beats: null },
+        },
+        sparseSeats,
+        reversedLayout,
+      ),
+    ).toEqual([
+      [0, 6, ['0,5']],
+      [1, 6, ['0,2']],
+      [2, 6, ['0,0']],
+    ])
+
+    // Vertical directions respect row_direction
+    const rowSeats = ['0,0', '1,0']
+    expect(
+      expandWaveGroups(
+        {
+          start_beat: 0,
+          duration_beats: 4,
+          wave: { direction: 'bottom_to_top', step_beats: 1, hold_mode: 'until_clip_end', hold_beats: null },
+        },
+        rowSeats,
+        standardLayout,
+      ),
+    ).toEqual([
+      [0, 4, ['0,0']],
+      [1, 4, ['1,0']],
+    ])
+    expect(
+      expandWaveGroups(
+        {
+          start_beat: 0,
+          duration_beats: 4,
+          wave: { direction: 'top_to_bottom', step_beats: 1, hold_mode: 'until_clip_end', hold_beats: null },
+        },
+        rowSeats,
+        standardLayout,
+      ),
+    ).toEqual([
+      [0, 4, ['1,0']],
+      [1, 4, ['0,0']],
+    ])
+    // Reversed row_direction (top_to_bottom) flips vy
+    expect(
+      expandWaveGroups(
+        {
+          start_beat: 0,
+          duration_beats: 4,
+          wave: { direction: 'bottom_to_top', step_beats: 1, hold_mode: 'until_clip_end', hold_beats: null },
+        },
+        rowSeats,
+        reversedLayout,
+      ),
+    ).toEqual([
+      [0, 4, ['1,0']],
+      [1, 4, ['0,0']],
+    ])
+
+    // center_out & edges_in on sparse bounding box (vx = 0, 2, 4 -> mid2 = 4; |2*vx - 4| = 4, 0, 4)
+    const symSeats = ['0,0', '0,2', '0,4']
+    expect(
+      expandWaveGroups(
+        {
+          start_beat: 0,
+          duration_beats: 4,
+          wave: { direction: 'center_out', step_beats: 1, hold_mode: 'fixed_beats', hold_beats: 2 },
+        },
+        symSeats,
+        standardLayout,
+      ),
+    ).toEqual([
+      [0, 2, ['0,2']],
+      [1, 3, ['0,0', '0,4']],
+    ])
+    expect(
+      expandWaveGroups(
+        {
+          start_beat: 0,
+          duration_beats: 4,
+          wave: { direction: 'edges_in', step_beats: 1, hold_mode: 'fixed_beats', hold_beats: 2 },
+        },
+        symSeats,
+        standardLayout,
+      ),
+    ).toEqual([
+      [0, 2, ['0,0', '0,4']],
+      [1, 3, ['0,2']],
+    ])
+  })
+
+  it('calls GET and PUT /layouts/{layout}/patterns with versioned SavedPattern payloads', async () => {
+    const samplePattern: SavedPattern = {
+      id: 'pat-1',
+      name: 'ธงแดงแถวหน้า',
+      category: 'เปิดโชว์',
+      moves: {
+        '0,0': [
+          {
+            hand: 'ขวา',
+            action: 'ยก',
+            item: 'ป้าย',
+            state: 'แดง',
+            appearance: '#ef4444',
+            visible: true,
+            retrigger: false,
+          },
+        ],
+      },
+      targets: { '0,0': '#ef4444' },
+      created_at: '2026-12-06T00:00:00Z',
+    }
+    const response: PatternsResponse = {
+      patterns: [samplePattern],
+      patterns_version: 2,
+    }
+
+    const getSpy = vi.spyOn(standApi, 'get').mockResolvedValueOnce(response)
+    const putSpy = vi.spyOn(standApi, 'put').mockResolvedValueOnce(response)
+    try {
+      const fetched = await fetchPatterns(42)
+      expect(getSpy).toHaveBeenCalledWith('/layouts/42/patterns')
+      expect(fetched).toEqual(response)
+
+      const saved = await savePatterns(42, 1, [samplePattern])
+      expect(putSpy).toHaveBeenCalledWith('/layouts/42/patterns', {
+        version: 1,
+        patterns: [samplePattern],
+      })
+      expect(saved).toEqual(response)
+    } finally {
+      getSpy.mockRestore()
+      putSpy.mockRestore()
+    }
   })
 })

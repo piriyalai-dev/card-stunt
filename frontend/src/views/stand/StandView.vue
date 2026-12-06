@@ -479,15 +479,17 @@ onBeforeUnmount(() => {
             <LifecycleBadge v-if="ws.project.value" :lifecycle="ws.project.value.lifecycle" />
           </div>
           <div class="sv-card-meta">
-            <button
+            <RouterLink
               v-if="ws.canRunLive.value"
-              type="button"
+              :to="{
+                name: 'stand-live',
+                params: { projectId },
+                query: ws.layoutId.value ? { layoutId: String(ws.layoutId.value) } : undefined,
+              }"
               class="st-btn st-btn--outline st-btn--sm"
-              disabled
-              title="หน้าคุมซ้อมสดพร้อมใช้งานใน Phase 5"
             >
-              <i class="bi bi-broadcast" aria-hidden="true" /> คุมซ้อมสด (Phase 5)
-            </button>
+              <i class="bi bi-broadcast" aria-hidden="true" /> คุมซ้อมสด
+            </RouterLink>
             <span v-else>ดูภาพรวมตามสิทธิ์ปัจจุบัน</span>
           </div>
         </div>

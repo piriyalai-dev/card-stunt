@@ -12,6 +12,9 @@ import type {
   CompiledTimeline,
   CompilerMoveInput,
   LyricTimelineBlock,
+  OverlayClip,
+  OverlayTrack,
+  SongSectionMarker,
   TimelineSourceDoc,
 } from '@/lib/stand/timelineCompiler'
 import type { Dashboard } from '@/services/stand/rehearsal'
@@ -400,20 +403,71 @@ describe('StudioTimeline', () => {
     expect(events).toEqual(['begin', 'commit', 'begin', 'cancel'])
   })
 
-  it('displays read-only overlay summary indicator when overlay_tracks exist', () => {
+  it('renders interactive overlay_tracks lanes, blocks splitting Wave clips, cancels drag on pointercancel, and supports Rolling Trim & Sections', async () => {
+    const waveClip: OverlayClip = {
+      id: 'ov-wave',
+      start_beat: 0,
+      duration_beats: 6,
+      label: 'เวฟแถวบน',
+      target: { type: 'global', zone_id: null, seats: [] },
+      move: {
+        action: 'ยก',
+        hand: 'ขวา',
+        item: 'ป้ายแดงขาว',
+        state: 'แดง',
+        appearance: '#ef4444',
+        visible: true,
+        retrigger: false,
+      },
+      wave: {
+        direction: 'left_to_right',
+        step_beats: 1,
+        hold_mode: 'until_clip_end',
+        hold_beats: null,
+      },
+      is_continuation: false,
+    }
+    const contClip: OverlayClip = {
+      ...waveClip,
+      id: 'ov-cont',
+      start_beat: 8,
+      duration_beats: 4,
+      label: 'ต่อเนื่อง',
+      wave: null,
+      is_continuation: true,
+    }
+    const track: OverlayTrack = {
+      id: 'ov-1',
+      name: 'แทร็กเวฟ',
+      order_index: 0,
+      default_target: { type: 'global', zone_id: null, seats: [] },
+      muted: false,
+      sync_locked: true,
+      clips: [waveClip, contClip],
+    }
+    const section: SongSectionMarker = {
+      id: 'sec-1',
+      label: 'Intro',
+      start_beat: 0,
+      duration_beats: 8,
+      color_key: 'amber',
+    }
     const doc = makeDoc({
-      overlay_tracks: [
-        {
-          id: 'ov-1',
-          name: 'เวฟแถวบน',
-          order_index: 0,
-          default_target: { type: 'global', zone_id: null, seats: [] },
-          muted: false,
-          sync_locked: true,
-          clips: [],
-        },
-      ],
+      overlay_tracks: [track],
+      sections: [section],
     })
+
+    const state = reactive({
+      editMode: 'normal' as 'normal' | 'ripple' | 'rolling',
+      selectedOverlayTrackId: 'ov-1',
+      selectedOverlayClipId: 'ov-wave',
+    })
+    const events: string[] = []
+    const rollingCalls: Array<[string, number]> = []
+    let splitOverlayCalls = 0
+    let muteToggles = 0
+    let lyricSyncToggles = 0
+
     const host = mountComponent(() =>
       h(StudioTimeline, {
         doc,
@@ -424,16 +478,79 @@ describe('StudioTimeline', () => {
         countInBeats: 0,
         totalBeats: 16,
         totalMs: 8000,
-        playheadBeat: 0,
+        playheadBeat: 3,
         selectedClipId: 'clip-1',
         selectedLyricBlockId: '',
+        selectedOverlayTrackId: state.selectedOverlayTrackId,
+        selectedOverlayClipId: state.selectedOverlayClipId,
         editorMode: 'timeline',
+        editMode: state.editMode,
+        onToggleOverlayMute: () => {
+          muteToggles += 1
+        },
+        onToggleLyricSyncLock: () => {
+          lyricSyncToggles += 1
+        },
+        onSplitOverlayClip: () => {
+          splitOverlayCalls += 1
+        },
+        onRollingTrim: (leftId: string, delta: number) => {
+          rollingCalls.push([leftId, delta])
+        },
+        onBeginTransaction: () => {
+          events.push('begin')
+        },
+        onCommitTransaction: () => {
+          events.push('commit')
+        },
+        onCancelTransaction: () => {
+          events.push('cancel')
+        },
       }),
     )
 
-    expect(getEl(host, '[data-testid="timeline-overlay-readonly"]').textContent).toContain(
-      'แทร็กท่าเสริมที่มีอยู่: 1 แทร็ก',
+    // Interactive overlay track & badges rendered (old read-only placeholder gone)
+    expect(host.querySelector('[data-testid="timeline-overlay-readonly"]')).toBeNull()
+    expect(getEl(host, '[data-testid="timeline-overlay-track-ov-1"]').textContent).toContain('แทร็กเวฟ')
+    expect(getEl(host, '[data-testid="timeline-overlay-clip-ov-wave"]').textContent).toContain('⚡')
+    expect(getEl(host, '[data-testid="timeline-overlay-clip-ov-cont"]').textContent).toContain('↳')
+    expect(getEl(host, '[data-testid="timeline-section-sec-1"]').textContent).toContain('Intro')
+
+    // Mute & lyric Sync-Lock toggles emit cleanly
+    getEl<HTMLButtonElement>(host, '[data-testid="timeline-overlay-mute-ov-1"]').click()
+    getEl<HTMLButtonElement>(host, '[data-testid="timeline-lyric-synclock"]').click()
+    expect(muteToggles).toBe(1)
+    expect(lyricSyncToggles).toBe(1)
+
+    // Splitting a Wave clip shows Thai rejection feedback and does NOT emit split-overlay-clip
+    getEl<HTMLButtonElement>(host, '[data-testid="timeline-split-clip"]').click()
+    await nextTick()
+    expect(splitOverlayCalls).toBe(0)
+    expect(getEl(host, '[data-testid="timeline-action-feedback"]').textContent).toContain('Bake Wave')
+
+    // pointercancel during overlay clip drag cancels transaction cleanly
+    const ovClipEl = getEl<HTMLDivElement>(host, '[data-testid="timeline-overlay-clip-ov-cont"]')
+    ovClipEl.dispatchEvent(
+      new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 100 }),
     )
+    window.dispatchEvent(new MouseEvent('pointermove', { clientX: 156 }))
+    window.dispatchEvent(new Event('pointercancel'))
+    await nextTick()
+    expect(events).toEqual(['begin', 'cancel'])
+
+    // Rolling Trim mode renders boundary handle and emits rolling-trim on drag
+    state.editMode = 'rolling'
+    await nextTick()
+    const rollHandle = getEl<HTMLDivElement>(host, '[data-testid="timeline-rolling-handle-clip-1"]')
+    rollHandle.dispatchEvent(
+      new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 100 }),
+    )
+    window.dispatchEvent(new MouseEvent('pointermove', { clientX: 240 }))
+    window.dispatchEvent(new MouseEvent('pointermove', { clientX: 156 }))
+    window.dispatchEvent(new MouseEvent('pointerup'))
+    await nextTick()
+    expect(rollingCalls).toEqual([['clip-1', 5], ['clip-1', 2]])
+    expect(events).toEqual(['begin', 'cancel', 'begin', 'commit'])
   })
 })
 
@@ -559,6 +676,119 @@ describe('StudioInspector', () => {
     getEl<HTMLButtonElement>(host, '[data-testid="inspector-issue-error-0"]').click()
     await nextTick()
     expect(jumped).toEqual([errIssue])
+  })
+
+  it('edits OverlayClip (Bake Wave, continuation clear, wave split disabled) and SongSectionMarker in StudioInspector', async () => {
+    const track: OverlayTrack = {
+      id: 't1',
+      name: 'แทร็กเวฟหลัก',
+      order_index: 0,
+      default_target: { type: 'global', zone_id: null, seats: [] },
+      muted: false,
+      sync_locked: true,
+      clips: [],
+    }
+    const waveClip: OverlayClip = {
+      id: 'o1',
+      start_beat: 0,
+      duration_beats: 8,
+      label: 'เวฟ 1',
+      target: { type: 'global', zone_id: null, seats: [] },
+      move: {
+        action: 'ยก',
+        hand: 'ขวา',
+        item: 'ป้ายแดงขาว',
+        state: 'แดง',
+        appearance: '#ef4444',
+        visible: true,
+        retrigger: false,
+      },
+      wave: {
+        direction: 'left_to_right',
+        step_beats: 1,
+        hold_mode: 'until_clip_end',
+        hold_beats: null,
+      },
+      is_continuation: true,
+    }
+    const section: SongSectionMarker = {
+      id: 'sec-1',
+      label: 'Intro',
+      start_beat: 0,
+      duration_beats: 8,
+      color_key: 'amber',
+    }
+    const state = reactive({
+      selectedOverlayTrack: track as OverlayTrack | null,
+      selectedOverlayClip: waveClip as OverlayClip | null,
+      selectedSection: null as SongSectionMarker | null,
+    })
+    const baked: Array<[string, string]> = []
+    const overlayUpdates: Array<[string, string, Record<string, unknown>]> = []
+    const sectionUpdates: Array<[string, Record<string, unknown>]> = []
+
+    const host = mountComponent(() =>
+      h(StudioInspector, {
+        layout: makeLayout(),
+        dashboard: makeDashboard(),
+        lyrics: [],
+        selectedClip: makeClip(),
+        selectedClipIndex: 0,
+        selectedLyricBlock: null,
+        selectedOverlayTrack: state.selectedOverlayTrack,
+        selectedOverlayClip: state.selectedOverlayClip,
+        selectedSection: state.selectedSection,
+        overlayTracks: [track],
+        selectedSeats: ['0,0'],
+        compiled: makeCompiled({
+          issues: [
+            {
+              severity: 'error',
+              code: 'HAND_CONFLICT',
+              slice_index: 0,
+              beat: 0,
+              seat: '0,0',
+              track_ids: ['t1'],
+              message: 'มือชนกัน',
+            },
+          ],
+          has_errors: true,
+        }),
+        onBakeWaveClip: (tid: string, cid: string) => {
+          baked.push([tid, cid])
+        },
+        onUpdateOverlayClip: (tid: string, cid: string, patch: Record<string, unknown>) => {
+          overlayUpdates.push([tid, cid, patch])
+        },
+        onUpdateSection: (sid: string, patch: Record<string, unknown>) => {
+          sectionUpdates.push([sid, patch])
+        },
+      }),
+    )
+
+    // Overlay form active, split disabled on Wave clip, Bake Wave emits cleanly
+    expect(host.querySelector('[data-testid="inspector-overlay-form"]')).not.toBeNull()
+    expect(getEl<HTMLButtonElement>(host, '[data-testid="inspector-split-overlay"]').disabled).toBe(true)
+    getEl<HTMLButtonElement>(host, '[data-testid="inspector-bake-wave"]').click()
+    expect(baked).toEqual([['t1', 'o1']])
+
+    // Clearing continuation emits is_continuation: false
+    getEl<HTMLButtonElement>(host, '[data-testid="inspector-clear-continuation"]').click()
+    expect(overlayUpdates).toEqual([['t1', 'o1', { is_continuation: false }]])
+
+    // Issue displays human-readable track name
+    expect(getEl(host, '[data-testid="inspector-issue-error-0"]').textContent).toContain('แทร็กเวฟหลัก')
+
+    // Switch to Section Marker form
+    state.selectedOverlayTrack = null
+    state.selectedOverlayClip = null
+    state.selectedSection = section
+    await nextTick()
+    expect(host.querySelector('[data-testid="inspector-section-form"]')).not.toBeNull()
+    const secLabel = getEl<HTMLInputElement>(host, '[data-testid="inspector-section-label"]')
+    secLabel.value = 'Hook'
+    secLabel.dispatchEvent(new Event('input', { bubbles: true }))
+    expect(sectionUpdates).toEqual([['sec-1', { label: 'Hook' }]])
   })
 })
 

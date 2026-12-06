@@ -100,7 +100,7 @@ backend/
 ```
 frontend/src/
   router/
-    stand.ts                       # ✅ Implemented (Phase 3E: +stand-studio) · 📋 Phase 5 (+live)
+    stand.ts                       # ✅ Implemented (Phase 3E–5C: stand-studio, stand-live)
   views/
     AppEntry.vue                   # ✅ Implemented — ทางเข้า `/`
     launcher/AppLauncher.vue       # ✅ Implemented — app picker Pixel/Stand
@@ -111,31 +111,36 @@ frontend/src/
       timelineCompiler.ts          # ✅ Implemented (Phase 2) — TypeScript Preview Compiler (18/18 parity กับ Python)
       metronome.ts                 # ✅ Implemented (Phase 2) — Web Audio Lookahead Clock + Tap Tempo
       studioOps.ts                 # ✅ Implemented (Phase 3B) — Pure immutable NLE ops (Split/Duplicate/Merge/Trim/Lyric/Move/Target)
+      studioAdvancedOps.ts         # ✅ Implemented (Phase 4B) — Pure Phase 4 NLE ops (Overlays/Continuation/Bake Wave/Sections/Patterns/Ripple/Rolling)
+      liveHelpers.ts               # ✅ Implemented (Phase 5A) — Release layout, cue timing and playback speeds
   composables/stand/
     useRehearsalWorkspace.ts       # ✅ Implemented (Phase 2) — Role × Lifecycle permissions + project-scoped workspace
-    useStudioEditor.ts             # ✅ Implemented (Phase 3C) — 3-layer Studio state, 60fps playback, 50-step Undo/Redo, Autosave & OCC
+    useStudioEditor.ts             # ✅ Implemented (Phase 3C–4C) — 3-layer Studio state, 60fps playback, Undo/Redo, Overlays/Waves/Sections/Patterns OCC & Ripple/Rolling
+    useLiveConductor.ts            # ✅ Implemented (Phase 5B) — Release-pinned live control and heartbeat
+    useStudentLiveSync.ts          # ✅ Implemented (Phase 5D) — Layout-scoped student polling and overview recheck
   layouts/stand/
     StandShell.vue                 # ✅ Implemented (Phase 2–3: shell 5 แท็บ + live LifecycleBadge sync + :key="route.path")
   views/stand/
     ProjectHome.vue                # ✅ Implemented — รายการงานของฉัน
     StandView.vue                  # ✅ Implemented (Phase 2) — 4 การ์ดพร้อมโชว์ + 3 โหมดผัง
     SongbookView.vue               # ✅ Implemented (Phase 2–3: ลำดับเพลง/BPM/6/8/เมโทรนอม/เนื้อร้อง/ถังขยะ + ทางเข้า Studio และ ?legacySong=)
-    GalleryView.vue                # ✅ Implemented · 📋 Phase 5 (ตรวจคิว & ใบพิมพ์ A4 3 มุมมอง)
+    GalleryView.vue                # ✅ Implemented (Phase 5E: ตรวจคิว & ใบพิมพ์ A4 3 มุมมอง)
     AnalyticsView.vue              # ✅ Implemented (Phase 2) — คลังอุปกรณ์ + Buffer % + จัดของรายแถว
     BadgesView.vue                 # ✅ Implemented (Phase 2) — จัดคน/ประวัติการสลับ/QR ปลอด PII
     SettingsView.vue               # ✅ Implemented (Phase 2) — ปุ่ม lifecycle ตาม LIFECYCLE_ALLOWED + Green collision
-    SeatReview.vue                 # ✅ Implemented (Phase 1 Cache Security Patch) · 📋 Phase 5 (Live polling)
-    StandStudioView.vue            # ✅ Implemented (Phase 3E) — Full-screen Premiere Pro NLE (.stand-studio-dark) · 📋 Phase 4 (+overlays/waves/patterns)
-    LiveConductorView.vue          # 📋 Phase 5 — Full-screen Live Conductor (.stand-studio-dark)
+    SeatReview.vue                 # ✅ Implemented (Phase 1 cache security, Phase 5D live polling and practice)
+    StandStudioView.vue            # ✅ Implemented (Phase 3E–4F) — Full-screen Premiere Pro NLE (.stand-studio-dark, overlays/waves/patterns/sections/ripple/rolling)
+    LiveConductorView.vue          # ✅ Implemented (Phase 5C) — Full-screen Live Conductor (.stand-studio-dark)
   components/stand/
     StageButton.vue StagePanel.vue StageTabs.vue StageMenu.vue  # ✅ Implemented
     LifecycleBadge.vue StandProjectCard.vue LayoutBar.vue       # ✅ Implemented
     RehearsalSeatGrid.vue          # ✅ Implemented (Phase 3A: v-memo, onionColors, showZoneOverlay, dark contrast)
     LegacyCueSheetDrawer.vue       # ✅ Implemented (Phase 2–3) — permanent legacy fallback สำหรับเพลงที่ยังไม่แปลง/เกินเพดาน (ADR-019 #6/#16)
     studio/
-      StudioAssetBin.vue           # ✅ Implemented (Phase 3D) — แผงซ้าย (พับได้: อุปกรณ์/สี, โซน & ท่า, เนื้อร้อง)
-      StudioInspector.vue          # ✅ Implemented (Phase 3D) — แผงขวา (พับได้: คลิป/คำร้อง/ท่า/สีเป้าหมาย/Issues)
-      StudioTimeline.vue           # ✅ Implemented (Phase 3D) · 📋 Phase 4 (+overlays/waves) — Multi-track Timeline + Quick Step Table
+      StudioAssetBin.vue           # ✅ Implemented (Phase 3D–4D) — แผงซ้าย (พับได้: อุปกรณ์/สี, แพทเทิร์น Copy-on-Apply OCC, โซน & ท่า, เนื้อร้อง)
+      StudioInspector.vue          # ✅ Implemented (Phase 3D–4E) — แผงขวา (พับได้: คลิปหลัก/คำร้อง/คลิปเสริม+Wave+Bake Wave/ท่อนเพลง/Issues)
+      StudioTimeline.vue           # ✅ Implemented (Phase 3D–4E) — Multi-track Timeline (Sections/Lyrics/Main/Interactive Overlays + Ripple/Rolling/Sync-Lock) + Quick Step Table
+      StudioWaveModal.vue          # ✅ Implemented (Phase 4D) — ⚡ Wave Generator Modal (6 ทิศทาง + live compiler preview)
   services/stand/
     api.ts projects.ts layouts.ts props.ts actions.ts rehearsal.ts reviewCache.ts  # ✅ Implemented (Phase 1–2)
     studioDraftCache.ts            # ✅ Implemented (Phase 3B) — User-scoped Studio crash-recovery cache (stand:studio:draft:v1:*)
@@ -220,9 +225,9 @@ SeatReview (polling GET /api/v1/stand/review/{slug}/live?layout_id={id} ทุ�
   - บังคับ **Hard TTL 12 ชั่วโมง** ทั้งตอนอ่านและระหว่าง render/playback (`Date.now() > expiresAt` → ล้าง storage + state + หยุดเล่นทันที)
   - อัปเดต `frontend/src/stores/auth.ts` ให้ล้างคีย์ `stand:review:*` และ `stand:studio:draft:*` ทั้งหมดทันทีเมื่อ `logout()` และเมื่อสลับบัญชีผู้ใช้ (`user.id != stand:active-user-id`)
   - ใช้แคชฝั่งน้องเฉพาะกรณี Network Error (`status === undefined`) หรือ `5xx` เท่านั้น; หากได้ `401`/`403`/`404` ล้างแคชของโปรเจกต์นั้น + state (`home`/`sheet`/`overview`) + หยุด playback ทันที
-  - **Online Revalidation สำหรับแท็บที่เปิดค้าง:** ตรวจสิทธิ์ใหม่เมื่อ `visibilitychange`, `online`, เปลี่ยนเพลง, และทุก `60s` ขณะออนไลน์ซ้อมเอง (Phase 5 ใช้ live poll `2s` สำหรับ project/seat authorization ขณะตามคิวสด)
+  - **Online Revalidation สำหรับแท็บที่เปิดค้าง:** ตรวจสิทธิ์ใหม่เมื่อ `visibilitychange`, `online`, เปลี่ยนเพลง, และทุก `60s` ขณะซ้อมเองหรือรอคิวสด. เมื่อ live เปลี่ยนเป็น inactive ให้ตรวจใบเพลงที่เปิดอยู่ทันที เพราะ live poll `200` ยืนยันสิทธิ์ของผังและที่นั่งเท่านั้น. หากเพลงถูกถอดจากฉบับเผยแพร่ให้ล้างใบเพลง ภาพรวม และแคช โดยยังติดตามผังเดิมต่อ.
 
-  - **Phase 5 gate — open overview recheck (Finding #2):** ขณะตามคิวสดและเปิด overview ให้ revalidate ผ่าน `GET /review/{slug}/{song}?overview=true` เมื่อ reconnect/กลับมาเห็นแท็บ, เปลี่ยน song/seat/release, และอย่างน้อยทุก `60s` ขณะออนไลน์. Live poll `200` ไม่ต่ออายุสิทธิ์ overview. ทิ้ง overview เดิมทันทีเมื่อ scope เปลี่ยน, ทิ้ง response เก่าที่ไม่ตรง scope/identity และใช้กฎ clear state/cache เมื่อได้รับ `401/403/404`. ทดสอบเปิด overview ค้าง, ปิด `overview_enabled` ฝั่ง server, live poll ยัง `200` และภาพเต็มหายหลัง recheck.
+  - **Phase 5 gate — open overview recheck (`✅ Implemented Phase 5`, Finding #2):** ขณะตามคิวสดและเปิด overview ให้ revalidate ผ่าน `GET /review/{slug}/{song}?overview=true` เมื่อ reconnect/กลับมาเห็นแท็บ, เปลี่ยน song/seat/release, และอย่างน้อยทุก `60s` ขณะออนไลน์ (`useStudentLiveSync.ts`). Live poll `200` ไม่ต่ออายุสิทธิ์ overview. ทิ้ง overview เดิมทันทีเมื่อ scope เปลี่ยน, ทิ้ง response เก่าที่ไม่ตรง scope/identity และใช้กฎ clear state/cache เมื่อได้รับ `401/403/404`. ผ่านการทดสอบทั้ง Vitest (`standSeatReviewLive.spec.ts`), Mocked Playwright (`stand-review.spec.ts`) และ Real-Backend Playwright (`stand-real-backend.spec.ts`).
 
 ---
 
