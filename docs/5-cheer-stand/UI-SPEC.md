@@ -23,31 +23,41 @@
 
 ### 2.1 สี (Hybrid Theme: `.stand-root` Light + `.stand-studio-dark` Dark)
 
-**1) ฐานโทนสว่าง (`.stand-root` — `✅ Implemented` ใน `frontend/src/styles/stand.css`, ADR-013):**
+**1) ฐานโทนสว่าง (`.stand-root` — `✅ Implemented` ใน `frontend/src/styles/stand.css`, ADR-013 + PIRIvoice Clean Workspace):**
 ```css
 .stand-root {
-  --st-bg: #f7f7f8;
+  --st-bg: #f5f6f8;
   --st-panel: #ffffff;
-  --st-panel-2: #f7f7f8;
-  --st-hover: #f4f4f5;
-  --st-line: #e7e7ea;
-  --st-line-strong: #d4d4d8;
-  --st-text: #1f2328;
-  --st-text-2: #5f6368;
-  --st-text-3: #6b6f76;
+  --st-panel-2: #f0f2f5;
+  --st-hover: #f0f2f5;
+  --st-line: #dce0e6;
+  --st-line-strong: #a4acb7;
+  --st-text: #20242c;
+  --st-text-2: #626b78;
+  --st-text-3: #626b78;
   --st-white: #ffffff;
-  --st-accent: #b91c1c;
+  --st-brand: #a92132;
+  --st-brand-hover: #891a29;
+  --st-brand-soft: #fcebed;
+  --st-brand-text: #a92132;
+  --st-brand-ink: #ffffff;
+  --st-accent: #a92132;
   --st-accent-ink: #ffffff;
-  --st-ok: #15803d;
-  --st-warn: #b45309;
-  --st-danger: #dc2626;
-  --st-info: #1d4ed8;
-  --st-draft: #6b6f76;
-  --st-staff: #b45309;
-  --st-published: #15803d;
-  --st-r-panel: 8px;
-  --st-r-ctl: 6px;
-  --st-r-tag: 4px;
+  --st-selection: #2563eb;
+  --st-selection-soft: #eaf2ff;
+  --st-ok: #237a50;
+  --st-ok-soft: #e8f5ed;
+  --st-warn: #a66313;
+  --st-warn-soft: #fff4df;
+  --st-danger: #b42332;
+  --st-danger-soft: #fdecee;
+  --st-info: #2563eb;
+  --st-draft: #626b78;
+  --st-staff: #a66313;
+  --st-published: #237a50;
+  --st-r-panel: 10px;
+  --st-r-ctl: 8px;
+  --st-r-tag: 6px;
   --st-space: 4px;
   --st-ease: cubic-bezier(.2,.7,.3,1);
   --st-fast: 120ms;
@@ -55,28 +65,38 @@
 }
 ```
 
-**2) Scope โทนมืดสำหรับ Studio & Live Conductor (`.stand-root .stand-studio-dark` — `✅ Implemented (Phase 3A)` ใน `frontend/src/styles/stand.css`, ADR-015):**
+**2) Scope โทนมืดสำหรับ Studio & Live Conductor (`.stand-root .stand-studio-dark` — `✅ Implemented (Phase 3A)` ใน `frontend/src/styles/stand.css`, ADR-015 + Clean Workspace Charcoal):**
 ```css
 .stand-root .stand-studio-dark {
-  --st-bg: #09090b;
-  --st-panel: #121214;
-  --st-panel-2: #0f0f11;      /* พื้นรองใน panel / timeline track */
-  --st-hover: #18181b;
-  --st-line: #27272a;
-  --st-line-strong: #3f3f46;
-  --st-text: #f4f4f5;
-  --st-text-2: #a1a1aa;
-  --st-text-3: #71717a;
-  --st-white: #fafafa;
-  --st-accent: #548235;       /* override ด้วย projects.color_hex */
-  --st-accent-ink: #f4f4f5;
-  --st-ok: #4ade80;
-  --st-warn: #fbbf24;
-  --st-danger: #f87171;
-  --st-info: #60a5fa;
-  --st-draft: #71717a;
-  --st-staff: #fbbf24;
-  --st-published: #4ade80;
+  --st-bg: #1b1e25;
+  --st-panel: #272b34;
+  --st-panel-2: #191c22;      /* พื้นรองใน panel / timeline track */
+  --st-hover: #303641;
+  --st-line: #424956;
+  --st-line-strong: #76808f;
+  --st-text: #f0f2f5;
+  --st-text-2: #aeb6c5;
+  --st-text-3: #aeb6c5;
+  --st-white: #f0f2f5;
+  --st-brand: #a92132;
+  --st-brand-hover: #b8283b;
+  --st-brand-soft: #422b36;
+  --st-brand-text: #d13b4e;
+  --st-brand-ink: #ffffff;
+  --st-accent: #a92132;       /* project accent override ใช้เฉพาะ badge/dot ไม่ทับ brand/selection/status */
+  --st-accent-ink: #ffffff;
+  --st-selection: #77a9ff;
+  --st-selection-soft: #233753;
+  --st-ok: #9be3bd;
+  --st-ok-soft: #253c33;
+  --st-warn: #ffd08a;
+  --st-warn-soft: #45351f;
+  --st-danger: #ff9da9;
+  --st-danger-soft: #472a33;
+  --st-info: #77a9ff;
+  --st-draft: #aeb6c5;
+  --st-staff: #ffd08a;
+  --st-published: #9be3bd;
 }
 ```
 

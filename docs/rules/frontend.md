@@ -13,9 +13,9 @@ Composition API `<script setup lang="ts">` · **ห้าม `any`**
 
 ## Design token
 
-สีมาจาก `tailwind.config.js` (`brand` `canvas` `surface` `line` `ink-*` `ok-*` `warn` `danger`) — ห้าม hardcode hex
-- สีแบรนด์ `#B91C1C` (แดง cardinal)
-- ไม่ `uppercase` / ไม่ `letter-spacing` กับข้อความไทย
+สีมาจาก `tailwind.config.js` (`brand` `canvas` `surface` `line` `ink-*` `ok-*` `warn` `danger` `selection`) — ห้าม hardcode hex
+- สีแบรนด์ `#A92132` (แดง PIRIvoice) · สีเลือก/โฟกัส `#2563EB`
+- ฟอนต์ UI หลัก `Noto Sans Thai` และเลข/รหัส `JetBrains Mono` (`tabular-nums`) — ไม่ `uppercase` / ไม่ `letter-spacing` กับข้อความไทย
 - ปุ่ม/การ์ด/แท็บ ต้องมาจาก `components/ui/` — เพิ่ม variant ที่ component กลาง ดีกว่าเขียน utility ใหม่
 - `<style>` = ค่าเริ่มต้นไม่ใช้ (ใช้ได้เมื่อ Tailwind แสดงไม่ได้ เช่น keyframes — ใส่ `scoped` เสมอ)
 
