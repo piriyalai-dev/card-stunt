@@ -161,8 +161,17 @@ export function useRehearsalWorkspace(projectId: number) {
     await refreshDashboard()
   }
 
-  async function ensureLoaded(force = false) {
+  async function ensureLoaded(force = false, preferredLayoutId = 0) {
     if (!force && workspace.loaded) {
+      if (
+        preferredLayoutId > 0 &&
+        layouts.value.some((l) => l.id === preferredLayoutId) &&
+        layoutId.value !== preferredLayoutId
+      ) {
+        layoutId.value = preferredLayoutId
+        await refreshDashboard()
+        return
+      }
       if (layoutId.value && !dashboard.value) {
         await refreshDashboard()
       }
@@ -173,7 +182,9 @@ export function useRehearsalWorkspace(projectId: number) {
     workspace.loaded = true
     const first = layouts.value[0]
     if (first) {
-      if (!layouts.value.some((l) => l.id === layoutId.value)) {
+      if (preferredLayoutId > 0 && layouts.value.some((l) => l.id === preferredLayoutId)) {
+        layoutId.value = preferredLayoutId
+      } else if (!layouts.value.some((l) => l.id === layoutId.value)) {
         layoutId.value = first.id
       }
       await refreshDashboard()

@@ -5,8 +5,7 @@ import type { RouteLocationRaw } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { NAV_GROUPS } from '@/constants/nav'
 import { roleLabel } from '@/constants/roles'
-import { PIRIVOICE_WEB_ORIGIN } from '@/constants/pirivoice'
-import { sendToParent } from '@/services/hostBridge'
+import { exitToHost } from '@/services/hostBridge'
 import { setAppChoice } from '@/lib/appChoice'
 import AppDropdown from '@/components/ui/AppDropdown.vue'
 import type { DropdownItem } from '@/components/ui/types'
@@ -39,10 +38,9 @@ function switchToStand() {
   void router.push({ name: 'stand-home' })
 }
 
-// 🔗 "← กลับ PIRIvoice" — ถ้าอยู่ใน iframe ส่ง postMessage ให้ parent จัดการ (ไม่ navigate ตัว iframe)
+// 🔗 "← กลับสู่ PIRIvoice" — ถ้าอยู่ใน iframe ส่ง postMessage ให้ parent จัดการ (ไม่ navigate ตัว iframe)
 function goBackToPirivoice() {
-  if (sendToParent({ type: 'PIXEL_EXIT' })) return
-  window.location.href = `${PIRIVOICE_WEB_ORIGIN}/app/home`
+  exitToHost()
 }
 
 // เมนู ⋮ บนมือถือ — รวมหน้าระบบที่ไม่มี sidebar บนมือถือ (surface menu)
@@ -53,7 +51,7 @@ const menuItems = computed<DropdownItem[]>(() => {
   return [
     ...system,
     { label: 'สลับไประบบแสตนเชียร์', icon: 'bi-music-note-beamed', onClick: switchToStand },
-    { label: 'กลับ PIRIvoice', icon: 'bi-arrow-left', onClick: goBackToPirivoice },
+    { label: 'กลับสู่ PIRIvoice', icon: 'bi-arrow-left', onClick: goBackToPirivoice },
     { label: 'ออกจากระบบ', icon: 'bi-box-arrow-right', danger: true, onClick: handleLogout },
   ]
 })
@@ -62,10 +60,13 @@ const menuItems = computed<DropdownItem[]>(() => {
 <template>
   <div class="flex h-[100dvh] overflow-hidden overscroll-none bg-canvas font-sans text-ink-1">
     <!-- sidebar (desktop) -->
-    <aside class="hidden w-64 shrink-0 flex-col border-r border-line bg-surface lg:flex">
-      <div class="flex h-14 items-center gap-2.5 border-b border-line px-5">
-        <div class="grid h-8 w-8 place-items-center rounded-lg bg-brand font-display font-extrabold text-white">P</div>
-        <span class="font-display font-bold">Pixel Stand</span>
+    <aside class="hidden w-56 shrink-0 flex-col border-r border-line bg-surface lg:flex">
+      <div class="flex h-14 items-center gap-2.5 border-b border-line px-4">
+        <div class="grid h-8 w-8 place-items-center rounded-control bg-brand font-display font-extrabold text-white">P</div>
+        <div class="min-w-0 leading-tight">
+          <div class="font-display text-sm font-bold text-ink-1">PIRIvoice</div>
+          <div class="text-[11px] text-ink-2">ระบบแปรอักษรแผ่นป้าย</div>
+        </div>
       </div>
 
       <nav class="flex-1 overflow-y-auto px-3 py-4">
@@ -104,7 +105,7 @@ const menuItems = computed<DropdownItem[]>(() => {
             @click="goBackToPirivoice"
           >
             <i class="bi bi-arrow-left text-base" aria-hidden="true" />
-            <span>กลับ PIRIvoice</span>
+            <span>กลับสู่ PIRIvoice</span>
           </button>
           <button
             type="button"

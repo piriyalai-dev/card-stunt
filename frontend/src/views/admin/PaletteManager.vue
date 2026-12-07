@@ -5,15 +5,20 @@ import AppCard from '@/components/ui/AppCard.vue'
 import AppDropdown from '@/components/ui/AppDropdown.vue'
 import AppEmptyState from '@/components/ui/AppEmptyState.vue'
 import AppModal from '@/components/ui/AppModal.vue'
+import PixelPaletteGuidance from '@/components/PixelPaletteGuidance.vue'
 import { useEventContext } from '@/composables/eventContext'
 import { autoTextColor, normalizeHex } from '@/lib/color'
 import { errorMessage } from '@/lib/format'
 import * as palettesService from '@/services/palettes'
+import { updateEvent } from '@/services/events'
+import { useAuthStore } from '@/stores/auth'
 import type { DropdownItem } from '@/components/ui/types'
 import type { ColorCreate, ColorOut, PaletteOut } from '@/types/domain'
 
 const ctx = useEventContext()
 const event = ctx?.event
+const auth = useAuthStore()
+const canBindPalettes = computed(() => auth.hasPermission('MANAGE_EVENTS'))
 
 /** ชุดสีมาตรฐาน 12 สี — ใช้ได้ทั้งสร้างใหม่และเติมเข้าชุดเดิม */
 const PRESET: Array<{ code: string; name_th: string; hex: string }> = [
@@ -34,11 +39,38 @@ const PRESET: Array<{ code: string; name_th: string; hex: string }> = [
 const palettes = ref<PaletteOut[]>([])
 const selectedId = ref<number | null>(null)
 const loading = ref(true)
+const loadFailed = ref(false)
 const saving = ref(false)
 const error = ref('')
 const message = ref('')
 
 const selected = computed(() => palettes.value.find((p) => p.id === selectedId.value) ?? null)
+const sides = ['A', 'B'] as const
+const bindingField = { A: 'palette_a_id', B: 'palette_b_id' } as const
+const missingSides = computed(() => sides.filter((side) => !event?.value?.[bindingField[side]]))
+const bindingSaving = ref(false)
+
+async function bindSide(side: 'A' | 'B', change: Event) {
+  const currentEvent = event?.value
+  const select = change.target as HTMLSelectElement
+  if (!currentEvent || !canBindPalettes.value || bindingSaving.value) return
+  const field = bindingField[side]
+  const paletteId = Number(select.value)
+  if (!palettes.value.some((palette) => palette.id === paletteId)) return
+  if (paletteId === currentEvent[field]) return
+  bindingSaving.value = true
+  clearMessages()
+  try {
+    await updateEvent(currentEvent.id, { [field]: paletteId })
+    await ctx?.reload()
+    message.value = `บันทึกชุดสีด้าน ${side} แล้ว`
+  } catch (e) {
+    select.value = String(currentEvent[field] ?? '')
+    error.value = errorMessage(e)
+  } finally {
+    bindingSaving.value = false
+  }
+}
 
 // ── Palette Create & Edit Modals ───────────────────────────────────
 const showCreate = ref(false)
@@ -55,6 +87,7 @@ function clearMessages() {
 async function load() {
   if (!event?.value) return
   loading.value = true
+  loadFailed.value = false
   clearMessages()
   try {
     palettes.value = await palettesService.listPalettes(event.value.id)
@@ -67,6 +100,7 @@ async function load() {
     }
     syncPaletteForm()
   } catch (e) {
+    loadFailed.value = true
     error.value = errorMessage(e)
   } finally {
     loading.value = false
@@ -451,6 +485,20 @@ const paletteMenu = computed<DropdownItem[]>(() => {
     <div v-if="loading" class="h-40 rounded-card border border-line bg-surface skeleton-shimmer" />
 
     <template v-else>
+      <AppCard v-if="event && !loadFailed" :padded="true">
+        <h2 class="mb-2 font-display text-title-m font-bold">ชุดสีด้าน A และ B</h2>
+        <div class="grid gap-2 sm:grid-cols-2">
+          <div v-for="side in sides" :key="side" class="rounded-control border border-line p-3">
+            <label :for="`palette-side-${side}`" class="block font-semibold">ด้าน {{ side }}</label>
+            <select v-if="canBindPalettes" :id="`palette-side-${side}`" :value="event[bindingField[side]] ?? ''" class="field mt-1" :disabled="bindingSaving" @change="bindSide(side, $event)">
+              <option value="" disabled>ยังไม่ได้กำหนดชุดสี</option>
+              <option v-for="palette in palettes" :key="palette.id" :value="palette.id">{{ palette.name }}</option>
+            </select>
+            <p v-else class="text-sm text-ink-2">{{ palettes.find((palette) => palette.id === event?.[bindingField[side]])?.name ?? 'ยังไม่ได้กำหนดชุดสี' }}</p>
+          </div>
+        </div>
+      </AppCard>
+      <PixelPaletteGuidance v-if="event && !loadFailed" :event-name="event.name" :sides="missingSides" />
       <!-- แถบเลือกชุดสี + ปุ่มสร้าง/แก้ไข/JSON รวมในจุดเดียว (ไม่มีการ์ดชื่อชุดสีแยกซ้ำซ้อน) -->
       <div class="flex flex-wrap items-center gap-2">
         <button

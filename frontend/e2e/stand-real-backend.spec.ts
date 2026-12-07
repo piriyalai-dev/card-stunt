@@ -9,6 +9,56 @@ import type { SongResponse } from '../src/services/stand/rehearsal'
  */
 const REAL_API = process.env.STAND_REAL_BACKEND_URL
 
+if (REAL_API && process.env.VITE_STAND_CLEAN_WORKSPACE === 'true') {
+  test('Clean Workspace round-trips a v1 draft across both modes and explicitly publishes it', async ({ page, request }) => {
+    await page.setViewportSize({ width: 1280, height: 900 })
+    const api = `${REAL_API}/api/v1`
+    const login = await page.request.post(`${api}/auth/test-session`, {
+      data: { user_id: Number(process.env.STAND_E2E_HEAD_USER_ID) },
+    })
+    expect(login.ok()).toBe(true)
+    const headers = { Authorization: `Bearer ${(await login.json()).access_token}` }
+    const projectResult = await request.post(`${api}/stand/projects`, {
+      headers, data: { name: 'Clean Workspace round trip', slug: `clean-workspace-${Date.now()}` },
+    })
+    expect(projectResult.status()).toBe(201)
+    const project = await projectResult.json()
+    const layoutResult = await request.post(`${api}/stand/projects/${project.id}/layouts`, {
+      headers, data: { name: 'Main Stand', rows: 2, cols: 3 },
+    })
+    expect(layoutResult.status()).toBe(201)
+    const layout = await layoutResult.json()
+
+    await page.goto(`/stand/${project.id}/studio/0?layout=${layout.id}`)
+    await expect(page.getByTestId('studio-workspace-default')).toHaveAttribute('aria-pressed', 'true')
+    await page.getByTestId('studio-title-input').fill('ร่างทดสอบสองโหมด')
+    await page.getByTestId('default-cue-add').click()
+    await page.getByTestId('inspector-clip-signal').fill('สัญญาณจากโหมดทั่วไป')
+    await page.getByTestId('studio-workspace-advanced').click()
+    await page.getByTestId('timeline-add-section').click()
+    await page.getByTestId('studio-workspace-default').click()
+    await page.getByTestId('studio-save-btn').click()
+    await expect(page).toHaveURL(new RegExp(`/studio/[1-9][0-9]*\\?layout=${layout.id}`))
+    const songId = Number(new URL(page.url()).pathname.split('/').pop())
+    const savedUrl = `${api}/stand/layouts/${layout.id}/songs/${songId}`
+    const saved = (await (await request.get(savedUrl, { headers })).json()) as SongResponse
+    expect(saved.is_timeline_persisted).toBe(true)
+    expect(saved.timeline?.main_clips.map((clip) => clip.signal)).toContain('สัญญาณจากโหมดทั่วไป')
+    expect(saved.timeline?.sections).toHaveLength(1)
+
+    await page.reload()
+    await page.getByTestId('studio-workspace-advanced').click()
+    await expect(page.getByTestId('timeline-sections-row')).toBeVisible()
+    await page.getByTestId('studio-publish-btn').click()
+    await expect(page.getByRole('dialog', { name: 'ตรวจและเผยแพร่เพลง' })).toBeVisible()
+    const published = page.waitForResponse((response) => response.url().includes(`/songs/${songId}/publish?`))
+    await page.getByTestId('studio-confirm-publish').click()
+    const response = await published
+    expect(response.ok()).toBe(true)
+    expect((await response.json()).release_id).toEqual(expect.any(String))
+  })
+}
+
 const sleepMs = (ms: number): Promise<void> =>
   new Promise((resolve) => {
     setTimeout(resolve, ms)

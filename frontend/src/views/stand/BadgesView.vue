@@ -121,7 +121,13 @@ const filteredRoster = computed(() => {
   })
 })
 
-const badgePreviewList = computed(() => {
+const printableSelectionActive = computed(() => {
+  if (!ws.layout.value || selected.value.length === 0) return false
+  const picked = new Set(selected.value)
+  return filteredRoster.value.some((r) => picked.has(`${r.row_index},${r.col_index}`))
+})
+
+const printableBadges = computed(() => {
   if (!ws.layout.value) return []
   const list = filteredRoster.value
   if (selected.value.length > 0) {
@@ -129,8 +135,18 @@ const badgePreviewList = computed(() => {
     const matched = list.filter((r) => picked.has(`${r.row_index},${r.col_index}`))
     if (matched.length > 0) return matched
   }
-  return list.slice(0, 12)
+  return list
 })
+
+const badgePreviewList = computed(() => {
+  if (printableSelectionActive.value) return printableBadges.value
+  return printableBadges.value.slice(0, 12)
+})
+
+function hasDistinctNickname(nickname: string | null | undefined, fullname: string): boolean {
+  const nick = (nickname ?? '').trim()
+  return Boolean(nick && nick !== fullname.trim())
+}
 
 function formatTimestamp(iso: string): string {
   try {
@@ -228,6 +244,7 @@ function printBadges() {
         :busy="ws.busy.value"
         :status-msg="ws.statusMsg.value"
         :error-msg="ws.errorMsg.value"
+        :can-create-layout="ws.canManageDesign.value"
         @select-layout="(id) => ws.runAction(() => ws.selectLayout(id))"
         @create-layout="(p) => ws.runAction(() => ws.addLayout(p).then(() => {}))"
       />
@@ -402,13 +419,18 @@ function printBadges() {
             <StageButton variant="outline" size="sm" @click="copyReviewUrl">
               คัดลอกลิงก์
             </StageButton>
-            <StageButton size="sm" @click="printBadges">
-              <i class="bi bi-printer" aria-hidden="true" /> พิมพ์ป้าย A4
+            <StageButton size="sm" :disabled="!printableBadges.length" @click="printBadges">
+              <i class="bi bi-printer" aria-hidden="true" />
+              {{
+                printableSelectionActive
+                  ? `พิมพ์ที่เลือก (${printableBadges.length} ใบ)`
+                  : `พิมพ์ป้าย A4 (${printableBadges.length} ใบ)`
+              }}
             </StageButton>
           </div>
         </template>
 
-        <div class="bv-qr-bar">
+        <div class="bv-qr-bar bv-no-print">
           <img
             v-if="qrDataUrl"
             :src="qrDataUrl"
@@ -422,7 +444,19 @@ function printBadges() {
           </div>
         </div>
 
-        <div v-if="badgePreviewList.length" class="bv-badge-grid">
+        <div v-if="printableBadges.length" class="bv-print-scope bv-no-print">
+          <span v-if="printableSelectionActive">
+            ขอบเขตการพิมพ์: <strong>เฉพาะที่นั่งที่เลือก {{ printableBadges.length }} ใบ</strong>
+          </span>
+          <span v-else>
+            ขอบเขตการพิมพ์: <strong>ทั้งหมดที่แสดง {{ printableBadges.length }} ใบ</strong>
+            <template v-if="printableBadges.length > badgePreviewList.length">
+              (ตัวอย่างบนจอแสดง {{ badgePreviewList.length }} ใบแรก · กดพิมพ์จะได้ครบทุกหน้า A4)
+            </template>
+          </span>
+        </div>
+
+        <div v-if="badgePreviewList.length" class="bv-badge-grid bv-screen-only">
           <div
             v-for="r in badgePreviewList"
             :key="`badge-${r.row_index},${r.col_index}`"
@@ -432,7 +466,27 @@ function printBadges() {
               {{ label(ws.layout.value, `${r.row_index},${r.col_index}`) }}
             </div>
             <div class="bv-badge-name">{{ r.nickname || r.fullname }}</div>
-            <div v-if="r.nickname" class="bv-badge-full">{{ r.fullname }}</div>
+            <div v-if="hasDistinctNickname(r.nickname, r.fullname)" class="bv-badge-full">
+              {{ r.fullname }}
+            </div>
+            <div class="bv-badge-layout">{{ ws.layout.value.name }}</div>
+            <img v-if="qrDataUrl" :src="qrDataUrl" alt="QR ทบทวน" class="bv-badge-qr" />
+          </div>
+        </div>
+
+        <div v-if="printableBadges.length" class="bv-badge-grid bv-print-only" aria-hidden="true">
+          <div
+            v-for="r in printableBadges"
+            :key="`print-badge-${r.row_index},${r.col_index}`"
+            class="bv-badge-card"
+          >
+            <div class="bv-badge-seat">
+              {{ label(ws.layout.value, `${r.row_index},${r.col_index}`) }}
+            </div>
+            <div class="bv-badge-name">{{ r.nickname || r.fullname }}</div>
+            <div v-if="hasDistinctNickname(r.nickname, r.fullname)" class="bv-badge-full">
+              {{ r.fullname }}
+            </div>
             <div class="bv-badge-layout">{{ ws.layout.value.name }}</div>
             <img v-if="qrDataUrl" :src="qrDataUrl" alt="QR ทบทวน" class="bv-badge-qr" />
           </div>
@@ -587,6 +641,17 @@ function printBadges() {
   color: var(--st-accent);
   word-break: break-all;
 }
+.bv-print-scope {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: var(--st-r-ctl);
+  background: var(--st-panel-2);
+  font-size: 12px;
+  color: var(--st-text-2);
+}
+.bv-print-only {
+  display: none;
+}
 .bv-badge-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
@@ -636,11 +701,15 @@ function printBadges() {
 }
 @media print {
   .bv-no-print,
+  .bv-screen-only,
   :global(.st-sidebar),
   :global(.st-header),
   :global(.st-mobile-top),
   :global(.st-bottom-nav) {
     display: none !important;
+  }
+  .bv-print-only {
+    display: grid !important;
   }
   .bv-printable {
     border: 0 !important;

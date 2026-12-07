@@ -341,4 +341,82 @@ describe('Phase 2F Management Views — Analytics, Badges, Settings', () => {
     expect(host.textContent ?? '').toContain('พบเพลงที่อยู่ในถังขยะชนกับชุดนำเข้า')
     expect(host.textContent ?? '').toContain('[05] เพลงในถังขยะ')
   })
+
+  it('AnalyticsView computes exact integer reserve for 100 items + 14% = 114 and protects held prop edits', async () => {
+    const seats100: Record<string, Array<{ item: string; hand: 'ซ้าย' }>> = {}
+    for (let i = 0; i < 100; i += 1) {
+      seats100[`0,${i}`] = [{ item: 'เพลท', hand: 'ซ้าย' }]
+    }
+    fetchDashboardMock.mockResolvedValue({
+      ...baseDashboard,
+      equipment: {
+        ...baseDashboard.equipment,
+        seats: seats100,
+      },
+    })
+
+    const host = await mountView(AnalyticsView, '/stand/10/analytics')
+    const bufNum = host.querySelector<HTMLInputElement>('input[aria-label="เปอร์เซ็นต์เผื่อสำรอง"]')!
+    bufNum.value = '14'
+    bufNum.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushUi()
+    expect(host.textContent ?? '').toContain('114 ชิ้น')
+    expect(host.textContent ?? '').toContain('ใช้งานจริง 100 ชิ้น · เผื่อสำรอง +14 ชิ้น')
+
+    // Editing in-use prop cannot change name while held by seats
+    host.querySelector<HTMLButtonElement>('button[aria-label="แก้ไขอุปกรณ์ เพลท"]')!.click()
+    await flushUi()
+    const nameInput = host.querySelector<HTMLInputElement>('input[placeholder*="เพลทเขียว-ขาว"]')!
+    nameInput.value = 'เพลทใหม่'
+    nameInput.dispatchEvent(new Event('input', { bubbles: true }))
+    findButton(host, 'บันทึกการแก้ไข').click()
+    await flushUi()
+    expect(host.textContent ?? '').toContain('ยังมีที่นั่งถือ "เพลท" อยู่')
+    expect(saveEquipmentMock).not.toHaveBeenCalled()
+
+    // Editing only color updates in-place without duplicating
+    nameInput.value = 'เพลท'
+    nameInput.dispatchEvent(new Event('input', { bubbles: true }))
+    findButton(host, 'บันทึกการแก้ไข').click()
+    await flushUi()
+    expect(saveEquipmentMock).toHaveBeenCalledTimes(1)
+    const savedKit = saveEquipmentMock.mock.calls[0]![2] as Dashboard['equipment']
+    expect(Object.keys(savedKit.items)).toEqual(['เพลท', 'พู่'])
+  })
+
+  it('hides layout creation from staff role in LayoutBar and SettingsView', async () => {
+    getProjectMock.mockResolvedValue(makeProject('rehearsal', 'staff'))
+    listLayoutsMock.mockResolvedValue([])
+    const host = await mountView(SettingsView, '/stand/10/settings', { isAdmin: false })
+    expect(host.textContent ?? '').not.toContain('สร้างผังแสตนแรก')
+    expect(host.textContent ?? '').not.toContain('เพิ่มผังแสตนย่อยใหม่')
+  })
+
+  it('BadgesView prints all >12 eligible badges while capping screen preview at 12 and hides duplicate nickname', async () => {
+    const roster15 = Array.from({ length: 15 }, (_, idx) => ({
+      id: idx + 1,
+      fullname: `นักเรียน ${idx + 1}`,
+      nickname: idx === 0 ? `นักเรียน ${idx + 1}` : `เล่น${idx + 1}`,
+      student_code: `670${String(idx + 1).padStart(2, '0')}`,
+      row_index: Math.floor(idx / 10),
+      col_index: idx % 10,
+    }))
+    listLayoutsMock.mockResolvedValue([{ ...baseLayout, rows: 2, cols: 10 }])
+    fetchDashboardMock.mockResolvedValue({ ...baseDashboard, roster: roster15 })
+
+    const host = await mountView(BadgesView, '/stand/10/badges')
+    expect(host.querySelectorAll('.bv-screen-only .bv-badge-card')).toHaveLength(12)
+    expect(host.querySelectorAll('.bv-print-only .bv-badge-card')).toHaveLength(15)
+    expect(host.textContent ?? '').toContain('พิมพ์ป้าย A4 (15 ใบ)')
+
+    // First student has nickname === fullname -> .bv-badge-full must not render duplicate name
+    const firstPrintCard = host.querySelector('.bv-print-only .bv-badge-card')!
+    expect(firstPrintCard.querySelector('.bv-badge-name')?.textContent).toBe('นักเรียน 1')
+    expect(firstPrintCard.querySelector('.bv-badge-full')).toBeNull()
+
+    // Second student has distinct nickname -> renders both nickname and fullname
+    const secondPrintCard = host.querySelectorAll('.bv-print-only .bv-badge-card')[1]!
+    expect(secondPrintCard.querySelector('.bv-badge-name')?.textContent).toBe('เล่น2')
+    expect(secondPrintCard.querySelector('.bv-badge-full')?.textContent).toBe('นักเรียน 2')
+  })
 })

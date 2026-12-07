@@ -312,8 +312,12 @@ onUnmounted(stopPolling)
         <div class="min-w-0 flex-1">
           <h3 class="font-display text-title-m font-bold">เอกสารโพย & ภาพกริด</h3>
           <p class="mt-0.5 text-caption text-ink-2">
-            PDF โพยรายที่นั่ง (1 ที่นั่งต่อ A4 · เฉพาะฉากหลักที่เผยแพร่แล้ว) · แผ่นโค้ด (ตาราง 4×4 + QR) · CSV ตารางรวม · ZIP ภาพกริดทุกฉาก
+            เลือกแสตนหรือส่งออกทั้งกิจกรรม
           </p>
+          <ul class="mt-2 space-y-1 text-caption text-ink-2">
+            <li><strong>ใบป้ายประจำที่นั่ง PDF</strong> · 1 ที่นั่งต่อ A4 แนะนำไม่เกิน 6 ฉากหลักที่เผยแพร่แล้วเพื่อให้อ่านง่าย จำนวนที่นั่งต่อไฟล์ขึ้นกับเพดาน PDF ของระบบ</li>
+            <li><strong>แผ่นรวมโค้ด 4×4 + QR</strong> · 16 ฉากหลักต่อหน้า ระบบขึ้นหน้าใหม่เมื่อมีฉากเพิ่ม</li>
+          </ul>
         </div>
         <label class="w-full sm:w-56">
           <span class="mb-1 block text-caption font-semibold text-ink-2">ขอบเขต</span>

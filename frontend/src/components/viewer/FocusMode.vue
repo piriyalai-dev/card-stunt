@@ -2,7 +2,7 @@
 /**
  * 🔦 Focus / Show mode — กล่องสีใหญ่ + รหัสยักษ์ สำหรับถือใช้งานกลางแสตน
  *
- * - ตามคิวสด (SSE) เสมอ — ผู้คุมคือแหล่งความจริง เมื่อ advance ผู้ชมตามทันที
+ * - ตามคิวสดเมื่อผู้ใช้เปิดติดตามและได้รับสถานะจากผู้คุม
  * - Screen Wake Lock เปิดอัตโนมัติ; ถ้าเบราว์เซอร์ไม่รองรับจะซ่อนสวิตช์
  * - ปัดซ้าย/ขวา หรือลูกศรคีย์บอร์ด = เปลี่ยนฉาก (โดนคิวสดดึงกลับเมื่อผู้คุม advance)
  */
@@ -18,9 +18,10 @@ const props = defineProps<{
   startIndex: number
   liveStuntId: number | null
   liveActive: boolean
+  followLive?: boolean
 }>()
 
-const emit = defineEmits<{ (e: 'close'): void }>()
+const emit = defineEmits<{ close: []; 'update:index': [index: number]; 'toggle-follow': [] }>()
 
 const colors = computed(() => colorIndex(props.seat.palettes))
 
@@ -31,6 +32,8 @@ function clampIndex(value: number): number {
 }
 
 const index = ref(clampIndex(props.startIndex))
+watch(() => props.startIndex, (value) => { index.value = clampIndex(value) })
+watch(index, (value) => emit('update:index', value))
 const current = computed(() => props.seat.stunts[index.value] ?? null)
 const cue = computed(() =>
   current.value ? cueView(current.value, colors.value, index.value) : null,
@@ -67,8 +70,7 @@ function onSelectChange(event: Event): void {
   jump(Number((event.target as HTMLSelectElement).value))
 }
 
-// ── ตามคิวสด (บังคับ) ─────────────────────────────────────────────
-// ผู้คุมคือแหล่งความจริง — advance แล้วดึง index ตามทันทีเสมอ ไม่มี opt-out
+// ── ตามคิวสดเมื่อได้รับสถานะใหม่ ─────────────────────────────────────
 watch(
   () => props.liveStuntId,
   (stuntId) => {
@@ -160,6 +162,14 @@ onUnmounted(() => {
         <i class="bi bi-broadcast" aria-hidden="true" />
         คิวสด
       </span>
+
+      <button
+        v-if="followLive !== undefined"
+        type="button"
+        class="min-h-11 rounded-control border border-line px-2 text-caption font-semibold"
+        :aria-pressed="followLive"
+        @click="emit('toggle-follow')"
+      >ติดตามคิวสด</button>
 
       <button
         v-if="wake.supported"

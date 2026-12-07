@@ -6,21 +6,23 @@
 
 :root {
   /* ฟอนต์หลัก (body) Noto Sans Thai — fallback sans-serif เสมอ กันหลุดไป serif */
-  font-family: 'Noto Sans Thai', Tahoma, Arial, system-ui, -apple-system, sans-serif;
-  /* Accent กลางของระบบ (Cardinal Red) — แทนที่ #dc2626 เดิม */
-  --pixel-accent: #b91c1c;
-  --pixel-accent-strong: #991b1b;
+  font-family: 'Noto Sans Thai', 'Leelawadee UI', Tahoma, Arial, system-ui, -apple-system, sans-serif;
+  /* Accent กลางของระบบ (PIRIvoice Crimson) */
+  --pixel-accent: #a92132;
+  --pixel-accent-strong: #891a29;
+  --pixel-selection: #2563eb;
+  --pixel-white-cell-line: #c2c9d2;
   line-height: 1.5;
   font-weight: 400;
 }
 
-/* พาดหัว/หัวข้อใหญ่ใช้ Anuphan (จับคู่กับ Landing) — ร่างกายยังเป็น Noto Sans Thai */
+/* หัวข้อใช้ Noto Sans Thai ให้เป็นชุดเดียวกันทั้ง PIRIvoice Clean Workspace */
 h1,
 h2,
 h3,
 h4,
 h5 {
-  font-family: 'Anuphan', 'Noto Sans Thai', Tahoma, Arial, system-ui, -apple-system, sans-serif;
+  font-family: 'Noto Sans Thai', 'Leelawadee UI', Tahoma, Arial, system-ui, -apple-system, sans-serif;
 }
 
 html,
@@ -59,15 +61,15 @@ select {
       ได้สี placeholder คนละค่ากัน (R5.3 · R5.5) */
 input::placeholder,
 textarea::placeholder {
-  color: #6b6f76; /* ink-3 */
+  color: #626b78; /* ink-3 */
 }
 
-/* ✨ Focus ring Cardinal Red */
+/* ✨ Focus ring Selection Blue */
 input:focus,
 textarea:focus,
 select:focus {
-  border-color: #b91c1c;
-  box-shadow: 0 0 0 3px rgba(185, 28, 28, 0.16);
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16);
   outline: none;
 }
 
@@ -197,7 +199,7 @@ select:focus {
    ============================================================ */
 :where(a, button, [role='button'], input, select, textarea, summary,
        [tabindex]:not([tabindex='-1'])):focus-visible {
-  outline: 2px solid #b91c1c !important;
+  outline: 2px solid #2563eb !important;
   outline-offset: 2px;
 }
 

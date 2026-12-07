@@ -15,6 +15,7 @@ import { standRoutes } from '@/router/stand'
 import DashboardLayout from '@/layouts/DashboardLayout.vue'
 import EventWorkspaceLayout from '@/layouts/EventWorkspaceLayout.vue'
 import StudioFullscreenLayout from '@/layouts/StudioFullscreenLayout.vue'
+import { getStunt } from '@/services/stunts'
 
 function getHomeRoute(): { name: string } {
   // ให้ /app-entry เป็นผู้ตัดสิน (จำ choice / ครั้งแรก → launcher)
@@ -46,8 +47,7 @@ const router = createRouter({
         {
           path: 'stunts/upload/:eventId',
           name: 'stunt-upload',
-          component: () => import('@/views/admin/StuntUploadWizard.vue'),
-          meta: { requiresAuth: true, requiresPermission: 'MANAGE_STUNTS' },
+          redirect: (to) => ({ name: 'event-stunt-upload', params: to.params, query: to.query, hash: to.hash }),
         },
         {
           // 🔀 Legacy redirect → Event Workspace (ที่นั่ง & รายชื่อ · แท็บจัดที่นั่ง)
@@ -81,8 +81,7 @@ const router = createRouter({
           // 📝 ลงชื่อที่นั่ง — หน้าเต็ม (แทน popup)
           path: 'staff-seats/assign/:eventId/:standId/:rowIndex/:colIndex',
           name: 'staff-seat-assign',
-          component: () => import('@/views/staff/SeatAssignPage.vue'),
-          meta: { requiresAuth: true, requiresPermission: 'MANAGE_ROSTERS' },
+          redirect: (to) => ({ name: 'event-roster-assign', params: to.params, query: to.query, hash: to.hash }),
         },
         {
           path: 'users',
@@ -136,10 +135,28 @@ const router = createRouter({
           meta: { requiresAuth: true, requiresPermission: 'MANAGE_STUNTS' },
         },
         {
+          path: 'stunts/upload',
+          name: 'event-stunt-upload',
+          component: () => import('@/views/admin/StuntUploadWizard.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'MANAGE_STUNTS' },
+        },
+        {
+          path: 'stunts/:stuntId/convert',
+          name: 'event-stunt-convert',
+          component: () => import('@/views/admin/ImageConverter.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'MANAGE_STUNTS' },
+        },
+        {
           path: 'roster',
           name: 'event-roster',
           component: () => import('@/views/admin/EventRosterHub.vue'),
           meta: { requiresAuth: true, requiresPermission: 'VIEW_ROSTERS' },
+        },
+        {
+          path: 'roster/assign/:standId/:rowIndex/:colIndex',
+          name: 'event-roster-assign',
+          component: () => import('@/views/staff/SeatAssignPage.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'MANAGE_ROSTERS' },
         },
         {
           path: 'live',
@@ -198,6 +215,19 @@ const router = createRouter({
           name: 'stunt-convert',
           component: () => import('@/views/admin/ImageConverter.vue'),
           meta: { requiresAuth: true, requiresPermission: 'MANAGE_STUNTS' },
+          async beforeEnter(to) {
+            const stuntId = Number(to.params.stuntId)
+            if (!Number.isSafeInteger(stuntId) || stuntId <= 0) return true
+            try {
+              const scene = await getStunt(stuntId, true)
+              return {
+                name: 'event-stunt-convert', params: { eventId: scene.event_id, stuntId },
+                query: to.query, hash: to.hash, replace: true,
+              }
+            } catch {
+              return true
+            }
+          },
         },
       ],
     },

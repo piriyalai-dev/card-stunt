@@ -4,25 +4,27 @@ import type { StandLayout } from '@/types/stand'
 import StageButton from '@/components/stand/StageButton.vue'
 import StagePanel from '@/components/stand/StagePanel.vue'
 
-defineProps<{
-  layouts: StandLayout[]
-  layoutId: number
-  busy: boolean
-  statusMsg: string
-  errorMsg: string
-}>()
+withDefaults(
+  defineProps<{
+    layouts: StandLayout[]
+    layoutId: number
+    busy: boolean
+    statusMsg: string
+    errorMsg: string
+    canCreateLayout?: boolean
+  }>(),
+  { canCreateLayout: true },
+)
 
 const emit = defineEmits<{
   (e: 'select-layout', id: number): void
   (e: 'create-layout', payload: { name: string; rows: number; cols: number }): void
 }>()
 
-const showCreate = ref(false)
 const form = ref({ name: 'แสตนหลัก', rows: 10, cols: 15 })
 
 function submitCreate() {
   emit('create-layout', { ...form.value })
-  showCreate.value = false
 }
 </script>
 
@@ -50,7 +52,11 @@ function submitCreate() {
       <slot name="actions" />
     </div>
 
-    <StagePanel v-else title="สร้างผังแสตนแรก" meta="ตั้งจำนวนแถวและหลักก่อนเริ่มกำหนดอุปกรณ์และใบเพลง">
+    <StagePanel
+      v-else-if="canCreateLayout"
+      title="สร้างผังแสตนแรก"
+      meta="ตั้งจำนวนแถวและหลักก่อนเริ่มกำหนดอุปกรณ์และใบเพลง"
+    >
       <div class="lb-form">
         <label class="lb-field">
           <span>ชื่อผัง</span>
@@ -67,6 +73,8 @@ function submitCreate() {
         <StageButton :disabled="busy" @click="submitCreate">สร้างผัง</StageButton>
       </div>
     </StagePanel>
+
+    <StagePanel v-else title="ยังไม่มีผังแสตนในงานนี้" meta="ติดต่อหัวหน้างานหรือนักออกแบบเพื่อสร้างผังแสตน" />
   </div>
 </template>
 

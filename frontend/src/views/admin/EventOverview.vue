@@ -74,6 +74,11 @@ const stats = computed(() => {
 })
 
 const contentCount = computed(() => stats.value.stunts)
+const sideReadiness = computed(() => (['A', 'B'] as const).map((side) => {
+  const id = side === 'A' ? event?.value?.palette_a_id : event?.value?.palette_b_id
+  const palette = palettes.value.find((entry) => entry.id === id)
+  return { side, label: palette?.colors.length ? palette.name : id ? 'ยังไม่มีสีที่ใช้ได้' : 'ยังไม่ได้กำหนดชุดสี' }
+}))
 
 // ── ขั้นตอนเตรียมงาน (stepper) ────────────────────────────────────
 const steps = computed(() => {
@@ -225,6 +230,7 @@ function go(name: string) {
             {{ formatNumber(stats.colorSets) }}
             <span class="text-caption font-normal text-ink-3">({{ stats.colors }} สี)</span>
           </div>
+          <p v-for="entry in sideReadiness" :key="entry.side" class="text-caption text-ink-2">ด้าน {{ entry.side }} · {{ entry.label }}</p>
         </div>
         <div class="px-4 py-3">
           <div class="text-caption text-ink-2">ที่นั่ง</div>

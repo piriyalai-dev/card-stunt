@@ -143,11 +143,13 @@ export async function loadMySeat(slug: string, signal?: AbortSignal): Promise<Lo
   const key = cacheKeys.mySeat(slug)
   try {
     const data = await fetchMySeat(slug, signal)
+    if (signal?.aborted) throw signal.reason
     const entry = writeCache(key, data)
     return { data, offline: false, saved_at: entry.saved_at }
   } catch (error) {
-    // 403 NOT_IN_ROSTER → ลบ cache ของงานนั้นทิ้งทันที (ถูกถอดชื่อแล้ว — ห้ามโชว์โพยเก่า)
-    if (error instanceof PublicApiError && error.status === 403) {
+    if (signal?.aborted) throw error
+    // เมื่อ API ไม่อนุญาตหรือหาโพยไม่พบ ให้ล้างแคชของกิจกรรมทันที
+    if (error instanceof PublicApiError && (error.status === 403 || error.status === 404)) {
       removeCache(key)
       throw error
     }
@@ -262,6 +264,7 @@ export function subscribeLive(slug: string, handlers: LiveHandlers): () => void 
 
   function scheduleRetry(): void {
     if (stopped) return
+    handlers.onError?.()
     const base = Math.min(BACKOFF_MIN * 2 ** retry, BACKOFF_MAX)
     const jitter = Math.random() * 3000
     const delay = Math.max(BACKOFF_MIN, Math.min(BACKOFF_MAX, base + jitter))

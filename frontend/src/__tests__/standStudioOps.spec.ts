@@ -25,6 +25,7 @@ import {
   updateBaseClipMeta,
   updateLyricBlock,
 } from '@/lib/stand/studioOps'
+import { preflightDefaultTiming } from '@/lib/stand/studioTimingPreflight'
 import {
   compileTimeline,
   type CompilerEquipment,
@@ -93,6 +94,27 @@ function makeMemoryStorage(): Storage {
 }
 
 describe('studioOps (Phase 3B Pure NLE Operations)', () => {
+  it('preflights authored timing changes without mutating anchored or locked tracks', () => {
+    const first = createInitialStudioDoc(4, () => 'first')
+    const doc = addBaseClip(first, { duration_beats: 4 }, () => 'second').doc
+    doc.lyric_blocks = [{ id: 'lyric', kind: 'คำร้อง', line_no: null, text: 'พิริยาลัย', highlight: '', start_beat: 1, duration_beats: 3 }]
+    doc.sections = [{ id: 'section', label: 'ท่อนสอง', start_beat: 4, duration_beats: 4, color_key: 'blue' }]
+    const original = structuredClone(doc)
+    const plan = preflightDefaultTiming(doc, { kind: 'trim', clipId: 'first', duration: 2 }, sampleKit, () => 'new')
+    expect(plan.requiresReview).toBe(true)
+    expect(plan.options.map((option) => option.choice)).toEqual(['normal', 'ripple', 'rolling'])
+    expect(plan.options[0]!.effects).toContain('ท่อนเพลง ท่อนสอง · ยังเริ่มที่จังหวะ 5 แต่ตรงกับท่าเชียร์ต่างจากเดิม · เลยจบเพลง 2 จังหวะ')
+    expect(plan.options[1]!.doc.lyric_blocks[0]?.duration_beats).toBe(1)
+    expect(plan.options[2]!.doc.main_clips.map((clip) => clip.duration_beats)).toEqual([2, 6])
+    expect(plan.options[2]!.doc.lyric_blocks).toEqual(doc.lyric_blocks)
+    expect(doc).toEqual(original)
+
+    const reorder = preflightDefaultTiming(doc, { kind: 'reorder', clipId: 'first', index: 1 }, sampleKit, () => 'new')
+    expect(reorder.requiresReview).toBe(true)
+    expect(reorder.options.map((option) => option.choice)).toEqual(['normal'])
+    expect(reorder.options[0]!.total).toBe(8)
+    expect(reorder.options[0]!.doc.main_clips.map((clip) => clip.id)).toEqual(['second', 'first'])
+  })
   it('splits a BaseStateClip without repeating moves and preserves exact total_ms invariance', () => {
     let doc = createInitialStudioDoc(3, () => 'clip-1')
     doc = applyMoveToBaseClip(doc, 'clip-1', ['0,0'], {

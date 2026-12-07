@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import LayoutBar from '@/components/stand/LayoutBar.vue'
 import LifecycleBadge from '@/components/stand/LifecycleBadge.vue'
 import RehearsalSeatGrid from '@/components/stand/RehearsalSeatGrid.vue'
@@ -28,10 +28,16 @@ import {
 type StandMode = 'preview' | 'equipment' | 'zones'
 
 const route = useRoute()
+const router = useRouter()
 const projectId = Number(route.params.projectId)
 const ws = useRehearsalWorkspace(projectId)
 
-const mode = ref<StandMode>('preview')
+function parseModeQuery(raw: unknown): StandMode {
+  if (raw === 'equipment' || raw === 'zones' || raw === 'preview') return raw
+  return 'preview'
+}
+
+const mode = ref<StandMode>(parseModeQuery(route.query.mode))
 const modeTabs: StageTabItem[] = [
   { key: 'preview', label: 'เล่นพรีวิวโชว์', icon: 'bi-play-circle' },
   { key: 'equipment', label: 'ระบายแจกอุปกรณ์', icon: 'bi-backpack2' },
@@ -369,10 +375,21 @@ const inspectedDetails = computed(() => {
 })
 
 // ── Lifecycle & reactive watchers ──────────────────────────────
+watch(
+  () => route.query.mode,
+  (raw) => {
+    const next = parseModeQuery(raw)
+    if (mode.value !== next) mode.value = next
+  },
+)
+
 watch(mode, (nextMode) => {
   stopPlayback()
   selected.value = []
   if (nextMode !== 'preview') seatSearch.value = ''
+  if (parseModeQuery(route.query.mode) !== nextMode) {
+    void router.replace({ query: { ...route.query, mode: nextMode } })
+  }
 })
 
 watch(
@@ -408,7 +425,10 @@ watch(metronomeEnabled, (enabled) => {
   }
 })
 
-onMounted(() => void ws.runAction(() => ws.ensureLoaded()))
+onMounted(() => {
+  const preferredLayout = Number(route.query.layout) || 0
+  void ws.runAction(() => ws.ensureLoaded(false, preferredLayout))
+})
 
 onBeforeUnmount(() => {
   stopPlayback()
@@ -427,6 +447,7 @@ onBeforeUnmount(() => {
       :busy="ws.busy.value"
       :status-msg="ws.statusMsg.value"
       :error-msg="ws.errorMsg.value"
+      :can-create-layout="ws.canManageDesign.value"
       @select-layout="
         (id) => {
           stopPlayback()
@@ -449,6 +470,12 @@ onBeforeUnmount(() => {
               {{ songStats.unpublishedChanges }} เพลงมีร่างใหม่
             </span>
             <span v-else>เผยแพร่ครบตามร่างล่าสุด</span>
+            <RouterLink
+              :to="{ name: 'stand-songs', params: { projectId } }"
+              class="st-btn st-btn--ghost st-btn--sm"
+            >
+              เพลงและท่าเชียร์ →
+            </RouterLink>
           </div>
         </div>
 
@@ -459,6 +486,12 @@ onBeforeUnmount(() => {
           </div>
           <div class="sv-card-meta">
             {{ rosterStats.pct }}% ของที่นั่งใช้งาน · ปิดกั้น {{ blockedSeatCount }} ที่นั่ง
+            <RouterLink
+              :to="{ name: 'stand-badges', params: { projectId } }"
+              class="st-btn st-btn--ghost st-btn--sm"
+            >
+              รายชื่อนักเรียน →
+            </RouterLink>
           </div>
         </div>
 
@@ -468,7 +501,15 @@ onBeforeUnmount(() => {
             {{ equipmentStats.equippedSeats }}
             <span class="sv-card-sub">/ {{ activeSeatCount }} ที่นั่ง</span>
           </div>
-          <div class="sv-card-meta">คลังมี {{ equipmentStats.itemTypes }} ชนิดอุปกรณ์</div>
+          <div class="sv-card-meta">
+            คลังมี {{ equipmentStats.itemTypes }} ชนิดอุปกรณ์
+            <RouterLink
+              :to="{ name: 'stand-analytics', params: { projectId } }"
+              class="st-btn st-btn--ghost st-btn--sm"
+            >
+              จัดการอุปกรณ์ →
+            </RouterLink>
+          </div>
         </div>
 
         <div class="sv-card">

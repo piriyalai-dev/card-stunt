@@ -22,6 +22,11 @@ export interface MetronomeTick {
   scheduledTimeSec: number
 }
 
+export interface MetronomeStartOptions {
+  countInBeats?: number
+  startBeat?: number
+}
+
 export interface MetronomeOptions {
   bpm: number
   meter?: string
@@ -270,9 +275,13 @@ export class LookaheadMetronome {
     return unlocked
   }
 
-  async start(countInBeats?: number): Promise<MetronomeAudioState> {
-    if (countInBeats !== undefined) {
-      this.countInBeats = Math.max(0, Math.trunc(countInBeats))
+  async start(countInBeatsOrOptions?: number | MetronomeStartOptions): Promise<MetronomeAudioState> {
+    const opts =
+      typeof countInBeatsOrOptions === 'number' || countInBeatsOrOptions === undefined
+        ? { countInBeats: countInBeatsOrOptions }
+        : countInBeatsOrOptions
+    if (opts.countInBeats !== undefined) {
+      this.countInBeats = Math.max(0, Math.trunc(opts.countInBeats))
     }
     this.stop()
     const runId = this.runId
@@ -283,9 +292,19 @@ export class LookaheadMetronome {
     }
     if (runId !== this.runId) return this.audioState
 
+    const nowSec = ctx?.currentTime ?? performance.now() / 1000
+    const startBeat = opts.startBeat
     this.running = true
-    this.nextBeatIndex = -this.countInBeats
-    this.nextNoteTimeSec = ctx?.currentTime ?? performance.now() / 1000
+    if (startBeat !== undefined && Number.isFinite(startBeat)) {
+      const secPerBeat = 60 / (this.bpm * this.playbackRate)
+      const firstBeatIndex = Math.ceil(startBeat - 1e-6) || 0
+      const delayBeats = Math.max(0, firstBeatIndex - startBeat)
+      this.nextBeatIndex = firstBeatIndex
+      this.nextNoteTimeSec = nowSec + delayBeats * secPerBeat
+    } else {
+      this.nextBeatIndex = -this.countInBeats
+      this.nextNoteTimeSec = nowSec
+    }
 
     this.timerId = setInterval(() => {
       this.schedulerTick()

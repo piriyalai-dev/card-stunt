@@ -8,7 +8,7 @@
 import { applyAdjustments, quantizeImage, type QuantColor, type QuantizeOptions } from '../lib/quantize'
 import { GridEditor, despeckle, type Grid } from '../lib/grid'
 
-interface QuantizeRequest {
+export interface QuantizeRequest {
   /** id ที่ผู้เรียกตั้งมา เพื่อให้ตอบกลับตรงใบ (worker ตัวเดียวรับได้หลายคำขอ) */
   id: number
   data: Uint8ClampedArray
@@ -19,8 +19,7 @@ interface QuantizeRequest {
   options: QuantizeOptions
   despeckleOn: boolean
 }
-
-interface QuantizeResult {
+export interface QuantizeResult {
   id: number
   grid?: Grid
   error?: string
@@ -46,5 +45,3 @@ self.onmessage = (event: MessageEvent<QuantizeRequest>) => {
     ;(self as unknown as Worker).postMessage(result)
   }
 }
-
-export {}

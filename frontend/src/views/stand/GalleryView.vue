@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import LayoutBar from '@/components/stand/LayoutBar.vue'
 import RehearsalSeatGrid from '@/components/stand/RehearsalSeatGrid.vue'
 import StageButton from '@/components/stand/StageButton.vue'
@@ -38,9 +38,13 @@ const printMode = ref<PrintMode>('seat')
 const source = ref<SheetSource>('published')
 
 const modeTabs: StageTabItem[] = [
-  { key: 'seat', label: 'รายที่นั่งมุมน้อง', icon: 'bi-person-square' },
-  { key: 'row', label: 'ใบเช็กแถวพี่สตาฟ', icon: 'bi-list-check' },
-  { key: 'conductor', label: 'ใบคิวพี่กลองและต้นเสียงทั้งโชว์', icon: 'bi-music-note-beamed' },
+  { key: 'seat', label: 'สำหรับนักเรียน · รายที่นั่งมุมน้อง', icon: 'bi-person-square' },
+  { key: 'row', label: 'สำหรับพี่สตาฟ · ใบเช็กแถวพี่สตาฟ', icon: 'bi-list-check' },
+  {
+    key: 'conductor',
+    label: 'สำหรับผู้คุมจังหวะ · ใบคิวพี่กลองและต้นเสียงทั้งโชว์',
+    icon: 'bi-music-note-beamed',
+  },
 ]
 
 // ── Mode 1: Seat Preview ───────────────────────────────────────
@@ -74,6 +78,15 @@ let seatPreviewGen = 0
 let rowSheetGen = 0
 
 const previewSeat = computed(() => selected.value[0] || '')
+const selectedSongMeta = computed(
+  () => ws.dashboard.value?.songs.find((s) => s.id === songId.value) ?? null,
+)
+const isLegacyPublishedWithoutReleaseId = computed(
+  () =>
+    source.value === 'published' &&
+    songUnpublished.value &&
+    Boolean(selectedSongMeta.value?.published && !selectedSongMeta.value?.release_id),
+)
 const displayGridLayout = computed<StandLayout | null>(
   () => snapshotMetaLayout.value ?? ws.layout.value,
 )
@@ -300,10 +313,12 @@ watch([printMode, previewSeat, sheet], () => {
 
 watch(source, () => {
   rowSheetLoadedKey.value = ''
+  rowSheet.value = null
+  rowSheetError.value = ''
+  clearSeatModeData()
   if (printMode.value === 'seat') {
     void loadSongForSeatMode(songId.value)
   } else {
-    clearSeatModeData()
     void loadRowSheet(true)
   }
 })
@@ -326,13 +341,16 @@ watch(printMode, (mode) => {
         :busy="ws.busy.value"
         :status-msg="ws.statusMsg.value"
         :error-msg="ws.errorMsg.value"
+        :can-create-layout="ws.canManageDesign.value"
         @select-layout="
           (id) =>
             ws.runAction(async () => {
+              clearSeatModeData()
               await ws.selectLayout(id)
               selected = []
               preview = null
               rowSheet = null
+              rowSheetError = ''
               rowSheetLoadedKey = ''
               filterRowIndex = 'all'
               filterSongId = 0
@@ -409,6 +427,24 @@ watch(printMode, (mode) => {
 
           <p v-if="songLoading" class="gv-muted">กำลังโหลดผังและคิวเพลง…</p>
           <div v-else-if="songError" class="st-error">{{ songError }}</div>
+          <div v-else-if="isLegacyPublishedWithoutReleaseId" class="gv-empty-box">
+            <p>
+              เพลงนี้เผยแพร่ไว้ก่อนระบบ Release ID (pre-031) จึงยังไม่มีใบเพลงรายที่นั่งแบบเผยแพร่แยกตามรุ่น
+              — คุณยังพิมพ์ฉบับเผยแพร่ใน <strong>ใบเช็กแถวพี่สตาฟ</strong> หรือ
+              <strong>ใบคิวพี่กลองและต้นเสียงทั้งโชว์</strong> ได้ หรือดูฉบับร่าง (Draft)
+            </p>
+            <div class="st-row" style="justify-content: center; flex-wrap: wrap">
+              <StageButton variant="outline" size="sm" @click="printMode = 'row'">
+                ดูใบเช็กแถวพี่สตาฟ (เผยแพร่)
+              </StageButton>
+              <StageButton variant="outline" size="sm" @click="printMode = 'conductor'">
+                ดูใบคิวพี่กลองทั้งโชว์ (เผยแพร่)
+              </StageButton>
+              <StageButton variant="ghost" size="sm" @click="switchSource('draft')">
+                สลับดูฉบับร่าง (Draft)
+              </StageButton>
+            </div>
+          </div>
           <div v-else-if="songUnpublished" class="gv-empty-box">
             <p>
               เพลงนี้ยังไม่ถูกเผยแพร่ — เลือกเพลงที่เผยแพร่แล้ว หรือสลับไปโหมด
@@ -577,9 +613,29 @@ watch(printMode, (mode) => {
         <div v-if="rowSheetLoading" class="st-panel gv-muted">กำลังโหลดข้อมูลใบเช็กแถว…</div>
         <div v-else-if="rowSheetError" class="st-panel gv-error-box">
           <div class="st-error">{{ rowSheetError }}</div>
-          <StageButton variant="outline" size="sm" @click="void loadRowSheet(true)">
-            ลองใหม่
-          </StageButton>
+          <p v-if="source === 'draft'" class="gv-sub">
+            หากมีเพลงฉบับร่างที่คิวยังไม่สมบูรณ์ กรุณาตรวจและบันทึกแก้ไขในหน้าเพลงและท่าเชียร์ก่อนพิมพ์ฉบับร่าง
+          </p>
+          <div class="st-row" style="flex-wrap: wrap">
+            <StageButton variant="outline" size="sm" @click="void loadRowSheet(true)">
+              ลองใหม่
+            </StageButton>
+            <RouterLink
+              v-if="source === 'draft'"
+              :to="{ path: `/stand/${projectId}/songs` }"
+              class="st-btn st-btn--outline st-btn--sm"
+            >
+              ไปแก้ไขเพลงฉบับร่าง
+            </RouterLink>
+            <StageButton
+              v-if="source === 'draft'"
+              variant="ghost"
+              size="sm"
+              @click="switchSource('published')"
+            >
+              ดูฉบับเผยแพร่ (Published)
+            </StageButton>
+          </div>
         </div>
         <div v-else-if="rowSheet && !filteredRows.length" class="st-panel gv-empty-box">
           ไม่มีแถวที่นั่งในผังนี้
@@ -598,8 +654,9 @@ watch(printMode, (mode) => {
             <div>
               <h2 class="gv-title">ใบเช็กแถวพี่สตาฟ · {{ ws.layout.value.name }}</h2>
               <p class="gv-sub">
-                แหล่งข้อมูล: {{ source === 'published' ? 'ฉบับเผยแพร่ (Published)' : 'ฉบับร่าง (Draft)' }}
-                · สร้างเมื่อ {{ formatGeneratedAt(rowSheet.generated_at) }}
+                แหล่งข้อมูลคิวสี: {{ source === 'published' ? 'ฉบับเผยแพร่ (Published)' : 'ฉบับร่าง (Draft)' }}
+                · รายชื่อและอุปกรณ์ประจำมืออ่านจากข้อมูลล่าสุดในผัง · สร้างเมื่อ
+                {{ formatGeneratedAt(rowSheet.generated_at) }}
               </p>
             </div>
           </div>

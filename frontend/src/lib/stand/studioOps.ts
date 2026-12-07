@@ -344,17 +344,38 @@ export function updateBaseClipMeta(
 ): TimelineSourceDoc {
   const idx = doc.main_clips.findIndex((c) => c.id === clipId)
   if (idx < 0) return doc
-  const clips = doc.main_clips.map(cloneBaseClip)
-  const target = clips[idx]!
-  if (patch.duration_beats !== undefined) {
-    target.duration_beats = clampDurationBeats(patch.duration_beats)
+  const orig = doc.main_clips[idx]!
+  const nextDuration =
+    patch.duration_beats !== undefined
+      ? clampDurationBeats(patch.duration_beats)
+      : orig.duration_beats
+  const nextSignal = patch.signal !== undefined ? patch.signal : orig.signal
+  const nextKind = patch.kind !== undefined ? patch.kind : orig.kind
+  const nextLine = patch.line !== undefined ? patch.line : orig.line
+  const nextHighlight = patch.highlight !== undefined ? patch.highlight : orig.highlight
+  const nextConfirmed =
+    patch.movement_confirmed !== undefined ? patch.movement_confirmed : orig.movement_confirmed
+
+  if (
+    nextDuration === orig.duration_beats &&
+    nextSignal === orig.signal &&
+    nextKind === orig.kind &&
+    nextLine === orig.line &&
+    nextHighlight === orig.highlight &&
+    nextConfirmed === orig.movement_confirmed
+  ) {
+    return doc
   }
-  if (patch.signal !== undefined) target.signal = patch.signal
-  if (patch.kind !== undefined) target.kind = patch.kind
-  if (patch.line !== undefined) target.line = patch.line
-  if (patch.highlight !== undefined) target.highlight = patch.highlight
-  if (patch.movement_confirmed !== undefined) {
-    target.movement_confirmed = patch.movement_confirmed
+
+  const clips = doc.main_clips.slice()
+  clips[idx] = {
+    ...orig,
+    duration_beats: nextDuration,
+    signal: nextSignal,
+    kind: nextKind,
+    line: nextLine,
+    highlight: nextHighlight,
+    movement_confirmed: nextConfirmed,
   }
   return withMainClips(doc, clips)
 }

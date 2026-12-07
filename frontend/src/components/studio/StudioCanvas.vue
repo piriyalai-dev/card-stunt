@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { BRAND } from '@/constants/brand'
+import { isWhitePlateColor } from '@/lib/color'
 import type { CanvasCellEvent } from '@/components/studio/types'
 import type { Grid, Region } from '@/lib/grid'
 import { seatLabels, type Geometry, type LabelStyleSpec } from '@/lib/geometry'
@@ -58,6 +59,9 @@ const props = defineProps<{
   previewHex: string | null
   selection: Region | null
 }>()
+
+const whiteColors = computed(() => new Set([...props.lookup.entries()].filter(([, hex]) => isWhitePlateColor(hex)).map(([id]) => id)))
+let whiteCellLine = ''
 
 const emit = defineEmits<{
   'cell-down': [event: CanvasCellEvent]
@@ -331,6 +335,26 @@ function drawOverlay(): void {
     ctx.restore()
   }
   if (props.distanceMode) return
+
+  if (whiteColors.value.size && whiteCellLine) {
+    const size = t.cellSize
+    const line = Math.min(1, size / 4)
+    const firstCol = Math.max(0, Math.floor(-gx / size))
+    const lastCol = Math.min(props.width, Math.ceil((cssW.value - gx) / size))
+    const firstRow = Math.max(0, Math.floor(-gy / size))
+    const lastRow = Math.min(props.height, Math.ceil((cssH.value - gy) / size))
+    ctx.strokeStyle = whiteCellLine
+    ctx.lineWidth = line
+    ctx.beginPath()
+    for (let y = firstRow; y < lastRow; y += 1) {
+      for (let x = firstCol; x < lastCol; x += 1) {
+        if (whiteColors.value.has(props.grid[y * props.width + x]!)) {
+          ctx.rect(gx + x * size + line / 2, gy + y * size + line / 2, size - line, size - line)
+        }
+      }
+    }
+    ctx.stroke()
+  }
 
   const levels = gridOverlayLevels(t.cellSize, props.geometry.subCols * t.cellSize)
 
@@ -896,6 +920,7 @@ watch(
 )
 
 onMounted(() => {
+  whiteCellLine = getComputedStyle(document.documentElement).getPropertyValue('--pixel-white-cell-line').trim()
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
   window.addEventListener('blur', onWindowBlur)

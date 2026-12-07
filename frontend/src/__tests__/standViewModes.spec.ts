@@ -156,7 +156,7 @@ async function flushUi(): Promise<void> {
 
 let activeUnmount: (() => void) | null = null
 
-async function mountStandView() {
+async function mountStandView(initialPath = '/stand/10/stand') {
   const pinia = createPinia()
   setActivePinia(pinia)
   const auth = useAuthStore()
@@ -176,6 +176,7 @@ async function mountStandView() {
       { path: '/stand/:projectId/stand', name: 'stand-stand', component: StandView },
       { path: '/stand/:projectId/live', name: 'stand-live', component: { template: '<div />' } },
       { path: '/stand/:projectId/songs', name: 'stand-songs', component: { template: '<div />' } },
+      { path: '/stand/:projectId/badges', name: 'stand-badges', component: { template: '<div />' } },
       {
         path: '/stand/:projectId/analytics',
         name: 'stand-analytics',
@@ -183,7 +184,7 @@ async function mountStandView() {
       },
     ],
   })
-  await router.push('/stand/10/stand')
+  await router.push(initialPath)
   await router.isReady()
 
   const host = document.createElement('div')
@@ -299,5 +300,13 @@ describe('StandView — 4 Readiness Cards & 3 Modes (Subphase 2D)', () => {
     delBtn.click()
     await flushUi()
     expect(host.textContent ?? '').toContain('ERR-STAND-ZONE-IN-USE')
+  })
+
+  it('opens requested mode from route query (?mode=zones / ?mode=equipment) and links readiness cards', async () => {
+    const zonesHost = await mountStandView('/stand/10/stand?mode=zones')
+    expect(zonesHost.textContent ?? '').toContain('โหมดตั้งโซน & ที่นั่งปิดกั้น')
+    expect(zonesHost.querySelector('a[href*="/stand/10/songs"]')).not.toBeNull()
+    expect(zonesHost.querySelector('a[href*="/stand/10/badges"]')).not.toBeNull()
+    expect(zonesHost.querySelector('a[href*="/stand/10/analytics"]')).not.toBeNull()
   })
 })

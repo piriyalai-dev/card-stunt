@@ -2,12 +2,12 @@
 /**
  * 📝 ลงชื่อที่นั่ง — หน้าเต็ม (แทน popup เดิม)
  *
- * route: /admin/staff-seats/assign/:eventId/:standId/:rowIndex/:colIndex
+ * route: /admin/events/:eventId/roster/assign/:standId/:rowIndex/:colIndex
  * - ค้นชื่อจาก PIRIvoice → เลือก → ยืนยันลงชื่อ
  * - ชนที่นั่งเดิม (409 STUDENT_ALREADY_ASSIGNED) → แสดงกล่องย้าย/สลับในหน้านี้เลย
  * - สำเร็จ → กลับหน้าจัดการที่นั่งพร้อม query (event/stand/row) เพื่อให้กลับไปแถวเดิม
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { listEvents } from '@/services/events'
 import { listStands } from '@/services/stands'
@@ -42,6 +42,8 @@ const seat = ref<ColSeat | null>(null)
 const loading = ref(true)
 const saving = ref(false)
 const error = ref('')
+let active = true
+onBeforeUnmount(() => { active = false })
 
 const selectedUser = ref<PirivoiceUserSearchItem | null>(null)
 const conflict = ref<ConflictSeat | null>(null)
@@ -77,9 +79,10 @@ async function load(): Promise<void> {
       listStands(eventId.value),
       fetchColSeats(eventId.value, standId.value, colIndex.value),
     ])
+    if (!active) return
     event.value = events.find((e) => e.id === eventId.value) ?? null
     stand.value = stands.find((s) => s.id === standId.value) ?? null
-    seat.value = seats.find((s) => s.row_index === rowIndex.value) ?? null
+    seat.value = event.value && stand.value ? seats.find((s) => s.row_index === rowIndex.value) ?? null : null
     if (!seat.value) error.value = 'ไม่พบตำแหน่งที่นั่งนี้ — อาจถูกลบหรือแสตนถูกปรับขนาด'
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'โหลดข้อมูลไม่สำเร็จ'
@@ -108,7 +111,7 @@ async function submit(conflictMode?: 'move' | 'swap'): Promise<void> {
       pirivoice_user_id: selectedUser.value.pirivoice_user_id,
       ...(conflictMode ? { conflict_mode: conflictMode } : {}),
     })
-    await router.push({
+    if (active) await router.push({
       ...backTarget.value,
       query: { ...backTarget.value.query, assigned: '1' },
     })
@@ -134,7 +137,7 @@ async function removeOccupant(): Promise<void> {
   error.value = ''
   try {
     await unassignSeat(eventId.value, standId.value, rowIndex.value, colIndex.value)
-    await router.push(backTarget.value)
+    if (active) await router.push(backTarget.value)
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'ถอดชื่อไม่สำเร็จ'
   } finally {

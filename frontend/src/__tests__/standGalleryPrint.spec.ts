@@ -428,4 +428,40 @@ describe('GalleryView Phase 5 — 3-Mode Inspection & A4 Printing', () => {
     await flushUi()
     expect(host.textContent ?? '').toContain('แถว 2')
   })
+
+  it('explains pre-031 published song without release_id and offers row/conductor options (BUG-ST-09)', async () => {
+    fetchDashboardMock.mockResolvedValue({
+      ...baseDashboard,
+      songs: [
+        {
+          id: 1,
+          title: 'เพลงเก่า pre-031',
+          version: 2,
+          overview_enabled: false,
+          published: true,
+          show_code: '01',
+          release_id: null,
+        },
+      ],
+    })
+    fetchPublishedReleaseMock.mockRejectedValue(new StandApiError('missing release_id', 404))
+    const host = await mountGallery()
+
+    expect(host.textContent ?? '').toContain('เผยแพร่ไว้ก่อนระบบ Release ID (pre-031)')
+    expect(host.textContent ?? '').toContain('ดูใบเช็กแถวพี่สตาฟ (เผยแพร่)')
+
+    // Draft row compilation failure surfaces guidance and resets on switch back to published
+    findButton(host, 'ดูใบเช็กแถวพี่สตาฟ (เผยแพร่)').click()
+    await flushUi()
+    fetchRowSheetMock.mockRejectedValueOnce(new Error('คิวเพลงร่าง B ไม่สมบูรณ์'))
+    host.querySelector<HTMLButtonElement>('[data-testid="gallery-source-draft"]')!.click()
+    await flushUi()
+    expect(host.textContent ?? '').toContain('คิวเพลงร่าง B ไม่สมบูรณ์')
+    expect(host.textContent ?? '').toContain('ไปแก้ไขเพลงฉบับร่าง')
+
+    findButton(host, 'ดูฉบับเผยแพร่ (Published)').click()
+    await flushUi()
+    expect(host.textContent ?? '').toContain('แถว 2')
+    expect(host.querySelector('[data-testid="gallery-draft-banner"]')).toBeNull()
+  })
 })

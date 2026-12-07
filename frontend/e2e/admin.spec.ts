@@ -1,6 +1,45 @@
 import { expect, test } from '@playwright/test'
 import { authUser, eventAdmin, mockAdminApi } from './fixtures'
 
+test('audit search debounces text and discards an older response', async ({ page }) => {
+  await mockAdminApi(page)
+  let resolveOld: () => void = () => undefined
+  const waitForRelease = new Promise<void>((resolve) => { resolveOld = resolve })
+  const queries: string[] = []
+  await page.route('**/api/v1/audit-logs?**', async (route) => {
+    const query = new URL(route.request().url()).searchParams.get('q')
+    if (query) queries.push(query)
+    if (query === 'ก่อน') await waitForRelease
+    const items = query ? [{
+      id: query === 'ก่อน' ? 11 : 12,
+      action: query,
+      status: 'success',
+      service_name: 'audit-fixture',
+      actor_identifier: 'test-operator',
+      created_at: '2026-11-27T10:00:00Z',
+    }] : []
+    await route.fulfill({ json: { items, has_more: false, next_cursor: null } })
+  })
+  await page.goto('/admin/audit')
+  const search = page.getByRole('searchbox')
+  await search.evaluate((element) => {
+    const input = element as HTMLInputElement
+    for (const term of ['ก', 'ก่อ', 'ก่อน']) {
+      input.value = term
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+  })
+  await expect.poll(() => queries).toEqual(['ก่อน'])
+  await search.fill('ล่าสุด')
+  await expect(page.getByText('ล่าสุด', { exact: true })).toBeVisible()
+  const oldResponse = page.waitForResponse((response) => new URL(response.url()).searchParams.get('q') === 'ก่อน')
+  resolveOld()
+  await oldResponse
+  await expect(page.getByText('ล่าสุด', { exact: true })).toBeVisible()
+  await expect(page.getByText('ก่อน', { exact: true })).toHaveCount(0)
+  expect(queries).toEqual(['ก่อน', 'ล่าสุด'])
+})
+
 // ไม่ต้อง seed localStorage แล้ว — access token อยู่ใน memory · หน้าแรก bootstrap เรียก
 // `POST /auth/refresh` (ถูก mock ใน fixtures.ts) เพื่อขอ token + user
 
@@ -62,7 +101,7 @@ test('งานทั้งหมด: การ์ดแสดงวันที
   const draft = { ...eventAdmin, id: 2, slug: 'upcoming', name: 'งานที่กำลังเตรียม', published_version: 0 }
   await page.route('**/api/v1/events', (route) => route.fulfill({ json: [eventAdmin, draft] }))
   await page.goto('/admin')
-  await page.getByRole('button', { name: /Pixel Stand แปรอักษร/ }).click()
+  await page.getByRole('button', { name: /ระบบแปรอักษรแผ่นป้าย \(Pixel Stand\)/ }).click()
 
   await expect(page.getByPlaceholder('ค้นหาชื่องาน…')).toBeVisible()
   const published = page.getByRole('button', { name: new RegExp(eventAdmin.name) })

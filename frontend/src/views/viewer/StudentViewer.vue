@@ -20,7 +20,7 @@ import { roleLabel } from '@/constants/roles'
 import { errorMessage } from '@/lib/format'
 import { sendToParent } from '@/services/hostBridge'
 import { setLastSlug, cacheKeys } from '@/services/publicCache'
-import { checkVersion, loadMySeat, subscribeLive, fetchMyEvents } from '@/services/publicApi'
+import { checkVersion, loadMySeat, subscribeLive, fetchMyEvents, PublicApiError } from '@/services/publicApi'
 import { useAuthStore } from '@/stores/auth'
 import type { MyEvent, PublicSeat, ViewerMeta } from '@/types/public'
 
@@ -46,6 +46,7 @@ const liveActive = ref(false)
 const liveConnected = ref(false)
 const notice = ref('')
 const followLive = ref(true)
+const followingLive = computed(() => followLive.value && liveActive.value && liveStuntId.value !== null)
 
 // 🏠 Smart Landing — เมื่อไม่มี slug (next=/ จาก PIRIvoice) ให้เลือกงานจาก my-events
 const myEvents = ref<MyEvent[] | null>(null)
@@ -54,6 +55,9 @@ let closeLive: (() => void) | null = null
 let versionTimer: number | null = null
 let noticeTimer: number | null = null
 let onlineHandler: (() => void) | null = null
+let liveGeneration = 0
+let contextGeneration = 0
+let seatLoad: AbortController | null = null
 
 const hasEvent = computed(() => !!slug.value)
 const accountName = computed(() => authStore.user?.username || '—')
@@ -118,15 +122,30 @@ async function loadContent(): Promise<void> {
 }
 
 async function loadSeat(): Promise<void> {
+  seatLoad?.abort()
+  const controller = new AbortController()
+  seatLoad = controller
+  const currentSlug = slug.value
   seatError.value = ''
   try {
-    const result = await loadMySeat(slug.value)
+    const result = await loadMySeat(currentSlug, controller.signal)
+    if (controller.signal.aborted || currentSlug !== slug.value) return
+    const selected = seat.value?.stunts[focusIndex.value]?.id
     seat.value = result.data
-    offline.value = offline.value || result.offline
+    offline.value = result.offline
     savedAt.value = result.saved_at
-    view.value = 'list'
-    scrollEl.value?.scrollTo({ top: 0 })
+    if (view.value === 'focus') {
+      const nextIndex = result.data.stunts.findIndex((scene) => scene.id === selected)
+      if (nextIndex < 0) closeFocus()
+      else focusIndex.value = nextIndex
+    }
   } catch (e) {
+    if (controller.signal.aborted || currentSlug !== slug.value) return
+    if (e instanceof PublicApiError && (e.status === 403 || e.status === 404)) {
+      seat.value = null
+      stopLive()
+      closeFocus()
+    }
     seatError.value = errorMessage(e)
   }
 }
@@ -141,25 +160,33 @@ function closeFocus(): void {
 }
 
 function stopLive(): void {
+  liveGeneration += 1
   closeLive?.()
   closeLive = null
   liveConnected.value = false
+  liveActive.value = false
+  liveStuntId.value = null
 }
 
 function startLive(): void {
   stopLive()
-  if (!slug.value || !followLive.value) return
+  if (!slug.value || !followLive.value || !seat.value) return
+  const generation = liveGeneration
   closeLive = subscribeLive(slug.value, {
     onState(state) {
+      if (generation !== liveGeneration || !followLive.value) return
       liveConnected.value = true
       liveStuntId.value = state.current_stunt_id
       liveActive.value = state.is_active
     },
     onOpen() {
-      liveConnected.value = true
+      if (generation === liveGeneration) liveConnected.value = true
     },
     onError() {
+      if (generation !== liveGeneration) return
       liveConnected.value = false
+      liveActive.value = false
+      liveStuntId.value = null
     },
   })
 }
@@ -175,25 +202,23 @@ function toggleFollowLive(): void {
   }
 }
 
-// ผู้คุม advance แล้วต้องตามทันที แม้ผู้ชมอยู่หน้าโพย (list) — ดึงเข้าโฟกัสที่ฉากล่าสุด
 watch(
-  () => liveStuntId.value,
-  (stuntId) => {
-    if (!liveActive.value || stuntId === null || !seat.value) return
-    if (view.value === 'focus') return
-    const found = seat.value.stunts.findIndex((s) => s.id === stuntId)
-    if (found >= 0) {
-      focusIndex.value = found
-      view.value = 'focus'
-    }
+  [followingLive, liveStuntId, seat],
+  ([following, stuntId, currentSeat]) => {
+    if (!following || stuntId === null || !currentSeat) return
+    const found = currentSeat.stunts.findIndex((s) => s.id === stuntId)
+    if (found >= 0) openFocus(found)
   },
 )
 
 async function refreshData(reason?: string): Promise<void> {
   if (!slug.value) return
+  const generation = contextGeneration
   try {
     const previousVersion = seat.value?.published_version ?? 0
     await loadContent()
+    if (generation !== contextGeneration) return
+    if (!closeLive && followLive.value && seat.value && !seatError.value) startLive()
     const newVersion = seat.value?.published_version ?? 0
     if (reason) showNotice(reason)
     else if (newVersion > previousVersion && previousVersion > 0) {
@@ -205,6 +230,7 @@ async function refreshData(reason?: string): Promise<void> {
 }
 
 async function init(): Promise<void> {
+  const generation = contextGeneration
   // 🏠 ไม่มี slug → แสดง "ทุกงานที่มีชื่อของเรา" ให้กดเข้าไปดูเอง (ไม่ถามรหัสงาน)
   if (!slug.value) {
     await loadLanding()
@@ -215,22 +241,24 @@ async function init(): Promise<void> {
   error.value = ''
   try {
     await loadContent()
-    startLive()
+    if (generation === contextGeneration) startLive()
   } catch (e) {
-    error.value = errorMessage(e)
+    if (generation === contextGeneration) error.value = errorMessage(e)
   } finally {
-    loading.value = false
+    if (generation === contextGeneration) loading.value = false
   }
 }
 
 async function loadLanding(): Promise<void> {
+  const generation = contextGeneration
   loading.value = true
   try {
-    myEvents.value = await fetchMyEvents()
+    const events = await fetchMyEvents()
+    if (generation === contextGeneration) myEvents.value = events
   } catch {
-    myEvents.value = []
+    if (generation === contextGeneration) myEvents.value = []
   } finally {
-    loading.value = false
+    if (generation === contextGeneration) loading.value = false
   }
 }
 
@@ -248,8 +276,9 @@ function exitToPirivoice(): void {
 async function tickVersion(): Promise<void> {
   if (!slug.value || !seat.value) return
   const current = seat.value.published_version
+  const generation = contextGeneration
   const version = await checkVersion(slug.value)
-  if (version !== null && version > current) {
+  if (generation === contextGeneration && version !== null && version > current) {
     await refreshData()
   }
 }
@@ -264,7 +293,13 @@ watch(
 )
 
 watch(slug, () => {
+  contextGeneration += 1
+  stopLive()
+  seatLoad?.abort()
   seat.value = null
+  offline.value = false
+  savedAt.value = null
+  focusIndex.value = 0
   seatError.value = ''
   myEvents.value = null
   view.value = 'list'
@@ -284,6 +319,8 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  contextGeneration += 1
+  seatLoad?.abort()
   stopLive()
   if (versionTimer) window.clearInterval(versionTimer)
   if (noticeTimer) window.clearTimeout(noticeTimer)
@@ -442,7 +479,10 @@ onUnmounted(() => {
         :seat="seat"
         :start-index="focusIndex"
         :live-stunt-id="liveStuntId"
-        :live-active="liveActive"
+        :live-active="followingLive"
+        :follow-live="followLive"
+        @update:index="focusIndex = $event"
+        @toggle-follow="toggleFollowLive"
         @close="closeFocus"
       />
     </template>

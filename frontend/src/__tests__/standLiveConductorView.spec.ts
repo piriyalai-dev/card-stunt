@@ -309,4 +309,56 @@ describe('LiveConductorView (Subphase 5C)', () => {
     expect(host.textContent ?? '').toContain('สิทธิ์อ่านอย่างเดียว')
     expect(findButton(host, 'เริ่มคุมสด').disabled).toBe(true)
   })
+
+  it('refreshes project student-access warnings across lockdown, window boundaries, and failed refreshes without lifecycle mutation buttons', async () => {
+    vi.useFakeTimers()
+    try {
+      const baseNow = new Date('2026-12-07T10:00:00Z')
+      vi.setSystemTime(baseNow)
+
+      // Start in rehearsal with window opening in 10 seconds -> shows future-window warning
+      getProjectMock.mockResolvedValue({
+        ...baseProject,
+        lifecycle: 'rehearsal',
+        viewer_access_start: new Date(baseNow.getTime() + 10_000).toISOString(),
+        viewer_access_end: new Date(baseNow.getTime() + 60_000).toISOString(),
+      })
+
+      const host = await mountLiveView()
+      expect(host.querySelector('[data-testid="live-student-access-banner"]')?.textContent ?? '').toContain(
+        'ยังไม่ถึงเวลาเปิดให้นักเรียนดูคิวบนมือถือ',
+      )
+      // Conductor must not expose any lifecycle mutation affordance
+      expect(host.textContent ?? '').not.toContain('เปิดช่วงทบทวน')
+      expect(host.textContent ?? '').not.toContain('ปิดช่วงทบทวน')
+
+      // Advance past window start -> boundary re-evaluation clears the warning
+      await vi.advanceTimersByTimeAsync(11_000)
+      await flushUi()
+      expect(host.querySelector('[data-testid="live-student-access-banner"]')).toBeNull()
+
+      // Head changes lifecycle to lockdown in another session -> 30s timer picks it up
+      getProjectMock.mockResolvedValue({
+        ...baseProject,
+        lifecycle: 'lockdown',
+        viewer_access_start: null,
+        viewer_access_end: null,
+      })
+      await vi.advanceTimersByTimeAsync(30_000)
+      await flushUi()
+      expect(host.querySelector('[data-testid="live-student-access-banner"]')?.textContent ?? '').toContain(
+        'นักเรียนถูกปิดกั้นการดูคิวบนมือถือชั่วคราว',
+      )
+
+      // Failed project refresh on reconnect surfaces unknown/verify warning
+      getProjectMock.mockRejectedValueOnce(new Error('network down'))
+      window.dispatchEvent(new Event('online'))
+      await flushUi()
+      expect(host.querySelector('[data-testid="live-student-access-banner"]')?.textContent ?? '').toContain(
+        'ไม่สามารถตรวจสอบสถานะสิทธิ์เข้าถึงของนักเรียนล่าสุดได้',
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

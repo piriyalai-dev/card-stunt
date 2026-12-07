@@ -75,6 +75,85 @@ const hasOrphanRemaps = computed(() => removedLyricLines.value.some((line) => or
 // Publish warnings (non-blocking e.g. BAR_ALIGNMENT_WARNING)
 const publishWarnings = ref<CompiledIssue[]>([])
 
+const isFormDirty = computed(() => {
+  const detail = songDetail.value
+  if (!detail || detail.songId !== selectedSongId.value) return false
+  return (
+    formShowCode.value !== (detail.show_code ?? '') ||
+    formTitle.value !== detail.sheet.title ||
+    formKind.value !== (detail.kind ?? 'grid_timeline') ||
+    formSubtitle.value !== (detail.subtitle ?? '') ||
+    formNotes.value !== (detail.notes ?? '') ||
+    formBpm.value !== detail.sheet.bpm ||
+    formMeter.value !== detail.sheet.meter ||
+    formDefaultBeats.value !== (detail.default_beats ?? 16) ||
+    formCountInBeats.value !== (detail.count_in_beats ?? 0) ||
+    lyricsChanged()
+  )
+})
+
+const pendingNavConfirm = ref<{
+  message: string
+  proceed: () => void | Promise<void>
+} | null>(null)
+let bypassRouteGuardOnce = false
+
+function guardDirtyNavigation(message: string, proceed: () => void | Promise<void>) {
+  if (!isFormDirty.value) {
+    void proceed()
+    return
+  }
+  pendingNavConfirm.value = { message, proceed }
+}
+
+async function confirmDiscardAndProceed() {
+  const pending = pendingNavConfirm.value
+  pendingNavConfirm.value = null
+  if (!pending) return
+  bypassRouteGuardOnce = true
+  try {
+    await pending.proceed()
+  } finally {
+    bypassRouteGuardOnce = false
+  }
+}
+
+async function confirmSaveAndProceed() {
+  const pending = pendingNavConfirm.value
+  if (!pending) return
+  await ws.runAction(() => saveMeta())
+  if (isFormDirty.value) return
+  pendingNavConfirm.value = null
+  bypassRouteGuardOnce = true
+  try {
+    await pending.proceed()
+  } finally {
+    bypassRouteGuardOnce = false
+  }
+}
+
+function cancelDirtyNavigation() {
+  pendingNavConfirm.value = null
+}
+
+const removeRouteGuard = router.beforeEach((to, from) => {
+  if (bypassRouteGuardOnce || !isFormDirty.value) return true
+  if (to.path === from.path) return true
+  pendingNavConfirm.value = {
+    message: 'มีการแก้ไขข้อมูลเพลงหรือเนื้อร้องที่ยังไม่บันทึก ต้องการออกจากหน้านี้หรือไม่?',
+    proceed: async () => {
+      await router.push(to.fullPath)
+    },
+  }
+  return false
+})
+
+function onBeforeUnload(event: BeforeUnloadEvent) {
+  if (isFormDirty.value) {
+    event.preventDefault()
+  }
+}
+
 // Delete confirmation
 const pendingDeleteSong = ref<DashboardSong | null>(null)
 
@@ -437,19 +516,29 @@ async function handleRestoreSong(item: SongTrashItem) {
 
 // ── Studio Navigation & Legacy Drawer Handlers ─────────────────
 function openInStudio(songId: number) {
-  stopMetronome()
-  const layoutId = ws.layoutId.value
-  void router.push({
-    name: 'stand-studio',
-    params: { projectId: String(projectId), songId: String(songId) },
-    query: layoutId > 0 ? { layout: String(layoutId) } : undefined,
-  })
+  guardDirtyNavigation(
+    'มีการแก้ไขข้อมูลเพลงที่ยังไม่บันทึก ต้องการเปิด Studio โดยไม่บันทึกข้อมูลเพลงในหน้านี้หรือไม่?',
+    () => {
+      stopMetronome()
+      const layoutId = ws.layoutId.value
+      void router.push({
+        name: 'stand-studio',
+        params: { projectId: String(projectId), songId: String(songId) },
+        query: layoutId > 0 ? { layout: String(layoutId) } : undefined,
+      })
+    },
+  )
 }
 
 function openLegacyDrawer(songId: number) {
-  stopMetronome()
-  drawerSongId.value = songId
-  drawerOpen.value = true
+  guardDirtyNavigation(
+    'มีการแก้ไขข้อมูลเพลงที่ยังไม่บันทึก ต้องการเปิดหน้าแก้ไขคิวเดิมโดยไม่บันทึกข้อมูลเพลงหรือไม่?',
+    () => {
+      stopMetronome()
+      drawerSongId.value = songId
+      drawerOpen.value = true
+    },
+  )
 }
 
 async function applyLegacyQueryParam() {
@@ -495,9 +584,11 @@ watch(
   },
 )
 
-onMounted(() =>
+onMounted(() => {
+  window.addEventListener('beforeunload', onBeforeUnload)
+  const preferredLayout = Number(route.query.layout) || 0
   void ws.runAction(async () => {
-    await ws.ensureLoaded()
+    await ws.ensureLoaded(false, preferredLayout)
     if (Number(route.query.legacySong) > 0) {
       await applyLegacyQueryParam()
       return
@@ -506,10 +597,12 @@ onMounted(() =>
     if (first && !selectedSongId.value) {
       await selectSong(first.id)
     }
-  }),
-)
+  })
+})
 
 onBeforeUnmount(() => {
+  removeRouteGuard()
+  window.removeEventListener('beforeunload', onBeforeUnload)
   songRequest += 1
   stopMetronome()
   if (metronome) {
@@ -527,20 +620,30 @@ onBeforeUnmount(() => {
       :busy="ws.busy.value"
       :status-msg="ws.statusMsg.value"
       :error-msg="ws.errorMsg.value"
+      :can-create-layout="ws.canManageDesign.value"
       @select-layout="
         (id) =>
-          ws.runAction(async () => {
-            await selectSong(0)
-            await ws.selectLayout(id)
-            const first = ws.dashboard.value?.songs[0]
-            if (first) await selectSong(first.id)
-          })
+          guardDirtyNavigation(
+            'มีการแก้ไขข้อมูลเพลงที่ยังไม่บันทึก ต้องการสลับผังโดยไม่บันทึกหรือไม่?',
+            () =>
+              ws.runAction(async () => {
+                await selectSong(0)
+                await ws.selectLayout(id)
+                const first = ws.dashboard.value?.songs[0]
+                if (first) await selectSong(first.id)
+              }),
+          )
       "
       @create-layout="
-        (p) => ws.runAction(async () => {
-          await selectSong(0)
-          await ws.addLayout(p)
-        })
+        (p) =>
+          guardDirtyNavigation(
+            'มีการแก้ไขข้อมูลเพลงที่ยังไม่บันทึก ต้องการสร้างผังใหม่โดยไม่บันทึกหรือไม่?',
+            () =>
+              ws.runAction(async () => {
+                await selectSong(0)
+                await ws.addLayout(p)
+              }),
+          )
       "
     />
 
@@ -578,6 +681,22 @@ onBeforeUnmount(() => {
         </div>
       </StagePanel>
 
+      <!-- Unsaved Song Guard Banner -->
+      <div v-if="pendingNavConfirm" class="sb-confirm-bar" role="alertdialog" aria-label="ยืนยันการละทิ้งการแก้ไขเพลง">
+        <span>{{ pendingNavConfirm.message }}</span>
+        <div class="sb-btn-group">
+          <StageButton variant="outline" size="sm" @click="cancelDirtyNavigation">
+            อยู่หน้านี้ต่อ
+          </StageButton>
+          <StageButton variant="outline" size="sm" :disabled="ws.busy.value" @click="confirmDiscardAndProceed">
+            ละทิ้งการแก้ไข
+          </StageButton>
+          <StageButton size="sm" :disabled="ws.busy.value" @click="confirmSaveAndProceed">
+            บันทึกก่อน
+          </StageButton>
+        </div>
+      </div>
+
       <!-- Delete Confirmation Banner -->
       <div v-if="pendingDeleteSong" class="sb-confirm-bar">
         <span>
@@ -610,7 +729,12 @@ onBeforeUnmount(() => {
               @dragstart="draggingSongId = s.id"
               @dragover.prevent
               @drop.prevent="ws.runAction(() => handleDropSong(s.id))"
-              @click="selectSong(s.id)"
+              @click="
+                guardDirtyNavigation(
+                  'มีการแก้ไขข้อมูลเพลงที่ยังไม่บันทึก ต้องการสลับไปเพลงอื่นโดยไม่บันทึกหรือไม่?',
+                  () => selectSong(s.id),
+                )
+              "
             >
               <div class="sb-song-main">
                 <div class="sb-song-head">

@@ -26,6 +26,11 @@ const props = withDefaults(
     showShortcuts?: boolean
     allowBlockedSelect?: boolean
     focusSeat?: string
+    compact?: boolean
+    zoom?: number
+    targetBrush?: boolean
+    stageWidth?: number
+    stageHeight?: number
   }>(),
   {
     mode: 'multi',
@@ -39,6 +44,11 @@ const props = withDefaults(
     showShortcuts: true,
     allowBlockedSelect: false,
     focusSeat: '',
+    compact: false,
+    zoom: 1,
+    targetBrush: false,
+    stageWidth: 0,
+    stageHeight: 0,
   },
 )
 
@@ -46,6 +56,9 @@ const emit = defineEmits<{
   (e: 'update:modelValue', value: string[]): void
   (e: 'update:reverse', value: boolean): void
   (e: 'seat-click', key: string): void
+  (e: 'brush-start', key: string): void
+  (e: 'brush-seat', key: string): void
+  (e: 'brush-finish', commit: boolean): void
 }>()
 
 const rows = computed(() => rowIndices(props.layout))
@@ -93,6 +106,24 @@ const activeKeys = computed(() => {
 })
 const selectedSet = computed(() => new Set(props.modelValue))
 const hasOnion = computed(() => Object.keys(props.onionColors).length > 0)
+const compactCellPx = computed(() => {
+  if (!props.compact) return 0
+  if (props.stageWidth > 0 && props.stageHeight > 0) {
+    const byW = (props.stageWidth - 54 - props.layout.cols * 2) / props.layout.cols
+    const byH = (props.stageHeight - 105 - props.layout.rows * 2) / props.layout.rows
+    return Math.max(4, Math.min(byW, byH)) * props.zoom
+  }
+  return 20 * props.zoom
+})
+const gridStyle = computed(() =>
+  props.compact
+    ? {
+        '--rsg-cols': String(props.layout.cols),
+        '--rsg-rows': String(props.layout.rows),
+        '--rsg-cell': `${compactCellPx.value.toFixed(2)}px`,
+      }
+    : { gridTemplateColumns: `2.4rem repeat(${props.layout.cols}, minmax(2.6rem, 1fr))` },
+)
 
 const DEFAULT_ZONE_OVERLAY_COLOR = '#60a5fa'
 const HEX_COLOR_RE = /^#[a-f0-9]{3,8}$/i
@@ -119,8 +150,58 @@ const seatZoneOverlay = computed(() => {
 // Drag-select support
 const dragging = ref(false)
 const dragMode = ref<'add' | 'remove'>('add')
+let dragStart: { key: string; selection: Set<string> } | null = null
+let keyboardAnchor = ''
+let brushing = false
+
+interface CompactSeatVisual {
+  bgColor: string
+  bgImage: string
+  whiteEdge: '' | 'all' | 'l' | 'r'
+}
 
 const SWATCH_STYLE_CACHE = new Map<string, Record<string, string>>()
+const COMPACT_VISUAL_CACHE = new Map<string, CompactSeatVisual>()
+const WHITE_CELL_RE = /^#(?:fff|ffffff|f8fafc)$/i
+
+function compactVisual(color: string, reverse: boolean): CompactSeatVisual {
+  const key = `${reverse ? '1' : '0'}:${color}`
+  const cached = COMPACT_VISUAL_CACHE.get(key)
+  if (cached !== undefined) return cached
+
+  let visual: CompactSeatVisual
+  const slashIdx = color.indexOf(' / ')
+  if (slashIdx < 0) {
+    visual = {
+      bgColor: color,
+      bgImage: '',
+      whiteEdge: WHITE_CELL_RE.test(color) ? 'all' : '',
+    }
+  } else {
+    const first = color.slice(0, slashIdx)
+    const second = color.slice(slashIdx + 3)
+    const left = reverse ? second : first
+    const right = reverse ? first : second
+    const leftWhite = WHITE_CELL_RE.test(left)
+    const rightWhite = WHITE_CELL_RE.test(right)
+    if (left === right) {
+      visual = {
+        bgColor: left,
+        bgImage: '',
+        whiteEdge: leftWhite ? 'all' : '',
+      }
+    } else {
+      const style = cachedSwatch(color, reverse)
+      visual = {
+        bgColor: style.backgroundColor ?? '',
+        bgImage: style.backgroundImage ?? '',
+        whiteEdge: leftWhite && rightWhite ? 'all' : leftWhite ? 'l' : rightWhite ? 'r' : '',
+      }
+    }
+  }
+  if (COMPACT_VISUAL_CACHE.size < 512) COMPACT_VISUAL_CACHE.set(key, visual)
+  return visual
+}
 
 function cachedSwatch(color: string | undefined, reverse: boolean): Record<string, string> {
   if (!color) return {}
@@ -155,14 +236,18 @@ const appliedColorByKey = new Map<string, string>()
 let appliedReverse = false
 
 const hasImageByKey = new Set<string>()
-let pendingTitleTimer: ReturnType<typeof setTimeout> | null = null
+const whiteEdgeByKey = new Map<string, string>()
 
-function scheduleTitleSync(): void {
-  if (pendingTitleTimer !== null) return
-  pendingTitleTimer = setTimeout(() => {
-    pendingTitleTimer = null
-    syncSeatTitles()
-  }, 0)
+function setWhiteEdge(key: string, btn: HTMLButtonElement, nextEdge: string): void {
+  const prevEdge = whiteEdgeByKey.get(key) ?? ''
+  if (prevEdge === nextEdge) return
+  if (nextEdge) {
+    btn.dataset.white = nextEdge
+    whiteEdgeByKey.set(key, nextEdge)
+  } else {
+    delete btn.dataset.white
+    whiteEdgeByKey.delete(key)
+  }
 }
 
 function applyColorToButton(
@@ -179,6 +264,18 @@ function applyColorToButton(
   if (!color) {
     st.backgroundColor = ''
     if (hasImageByKey.delete(key)) st.backgroundImage = ''
+    if (props.compact) setWhiteEdge(key, btn, '')
+  } else if (props.compact) {
+    const vis = compactVisual(color, reverse)
+    if (vis.bgImage) {
+      st.backgroundColor = ''
+      st.backgroundImage = vis.bgImage
+      hasImageByKey.add(key)
+    } else {
+      if (hasImageByKey.delete(key)) st.backgroundImage = ''
+      st.backgroundColor = vis.bgColor
+    }
+    setWhiteEdge(key, btn, vis.whiteEdge)
   } else {
     const sw = cachedSwatch(color, reverse)
     const bgImg = sw.backgroundImage ?? ''
@@ -206,6 +303,7 @@ function rebuildSeatElMap(): void {
   seatElByKey.clear()
   seatLabelByKey.clear()
   appliedColorByKey.clear()
+  whiteEdgeByKey.clear()
   for (const cell of seatCells.value) {
     seatLabelByKey.set(cell.key, cell.seatLabel)
   }
@@ -224,6 +322,7 @@ function rebuildSeatElMap(): void {
 }
 
 function syncSeatTitles(): void {
+  if (seatElByKey.size > 200) return
   const nextColors = props.colors
   const showZone = props.showZoneOverlay
   const zoneNames = seatZoneOverlay.value.names
@@ -239,6 +338,20 @@ function syncSeatTitles(): void {
   }
 }
 
+function syncSingleSeatTitle(target: EventTarget | null): void {
+  if (seatElByKey.size <= 200 || !(target instanceof Element)) return
+  const btn = target.closest<HTMLButtonElement>('button.rsg-seat[data-seat-key]')
+  const key = btn?.dataset.seatKey
+  if (!btn || !key) return
+  const nextTitle = seatTitle(
+    seatLabelByKey.get(key) ?? '',
+    props.showZoneOverlay ? (seatZoneOverlay.value.names.get(key) ?? '') : '',
+    props.colors[key] ?? '',
+    props.badges[key],
+  )
+  if (btn.title !== nextTitle) btn.title = nextTitle
+}
+
 function syncSeatColors(forceAll = false): void {
   const nextColors = props.colors
   const rev = props.reverse
@@ -246,7 +359,7 @@ function syncSeatColors(forceAll = false): void {
   const zoneNames = seatZoneOverlay.value.names
   const badges = props.badges
   const revChanged = rev !== appliedReverse
-  const syncTitleNow = forceAll || seatElByKey.size <= 200
+  const syncTitleNow = seatElByKey.size <= 200
   if (forceAll || revChanged) {
     appliedReverse = rev
     appliedColorByKey.clear()
@@ -255,16 +368,13 @@ function syncSeatColors(forceAll = false): void {
       applyColorToButton(key, btn, c, rev, syncTitleNow, showZone, zoneNames, badges)
       if (c) appliedColorByKey.set(key, c)
     }
-    if (!syncTitleNow) scheduleTitleSync()
     return
   }
 
-  let mutated = false
   // Clear or update previously colored seats
   for (const [key, prev] of appliedColorByKey) {
     const next = nextColors[key] ?? ''
     if (next === prev) continue
-    mutated = true
     const btn = seatElByKey.get(key)
     if (btn) applyColorToButton(key, btn, next, rev, syncTitleNow, showZone, zoneNames, badges)
     if (next) appliedColorByKey.set(key, next)
@@ -276,13 +386,10 @@ function syncSeatColors(forceAll = false): void {
     const next = nextColors[key] ?? ''
     if (!next) continue
     if (appliedColorByKey.get(key) === next) continue
-    mutated = true
     const btn = seatElByKey.get(key)
     if (btn) applyColorToButton(key, btn, next, rev, syncTitleNow, showZone, zoneNames, badges)
     appliedColorByKey.set(key, next)
   }
-
-  if (mutated && !syncTitleNow) scheduleTitleSync()
 }
 
 onMounted(() => {
@@ -314,19 +421,38 @@ watch(
 )
 
 function stopDrag() {
+  if (brushing) {
+    brushing = false
+    emit('brush-finish', true)
+  }
   dragging.value = false
+  dragStart = null
+}
+
+function cancelDrag() {
+  if (brushing) {
+    brushing = false
+    emit('brush-finish', false)
+  }
+  if (dragStart) updateSelection(dragStart.selection)
+  stopDrag()
+}
+
+function cancelDragOnEscape(event: KeyboardEvent) {
+  if (event.key === 'Escape' && (dragging.value || brushing)) cancelDrag()
 }
 
 if (typeof window !== 'undefined') {
   window.addEventListener('pointerup', stopDrag)
+  window.addEventListener('pointercancel', cancelDrag)
+  window.addEventListener('keydown', cancelDragOnEscape)
 }
 onBeforeUnmount(() => {
-  if (pendingTitleTimer !== null) {
-    clearTimeout(pendingTitleTimer)
-    pendingTitleTimer = null
-  }
+  if (brushing) cancelDrag()
   if (typeof window !== 'undefined') {
     window.removeEventListener('pointerup', stopDrag)
+    window.removeEventListener('pointercancel', cancelDrag)
+    window.removeEventListener('keydown', cancelDragOnEscape)
   }
 })
 
@@ -336,6 +462,11 @@ function updateSelection(next: Set<string>) {
 
 function onSeatPointerDown(key: string) {
   if (blocked.value.has(key) && !props.allowBlockedSelect) return
+  if (props.targetBrush) {
+    brushing = true
+    emit('brush-start', key)
+    return
+  }
   emit('seat-click', key)
   if (props.mode === 'single') {
     emit('update:modelValue', [key])
@@ -344,6 +475,7 @@ function onSeatPointerDown(key: string) {
   const has = selectedSet.value.has(key)
   dragMode.value = has ? 'remove' : 'add'
   dragging.value = true
+  dragStart = { key, selection: new Set(selectedSet.value) }
   const next = new Set(selectedSet.value)
   if (has) next.delete(key)
   else next.add(key)
@@ -351,12 +483,46 @@ function onSeatPointerDown(key: string) {
 }
 
 function onSeatPointerEnter(key: string) {
+  if (brushing) {
+    if (!blocked.value.has(key)) emit('brush-seat', key)
+    return
+  }
   if (!dragging.value || props.mode !== 'multi') return
+  if (props.compact && dragStart) {
+    selectRectangle(dragStart.key, key, dragStart.selection, dragMode.value)
+    return
+  }
   if (blocked.value.has(key) && !props.allowBlockedSelect) return
   const next = new Set(selectedSet.value)
   if (dragMode.value === 'add') next.add(key)
   else next.delete(key)
   updateSelection(next)
+}
+
+function selectRectangle(from: string, to: string, selection: Set<string>, operation: 'add' | 'remove') {
+  const [fromRow = 0, fromCol = 0] = from.split(',').map(Number)
+  const [toRow = 0, toCol = 0] = to.split(',').map(Number)
+  const next = new Set(selection)
+  for (let row = Math.min(fromRow, toRow); row <= Math.max(fromRow, toRow); row += 1) {
+    for (let col = Math.min(fromCol, toCol); col <= Math.max(fromCol, toCol); col += 1) {
+      const key = `${row},${col}`
+      if (blocked.value.has(key) && !props.allowBlockedSelect) continue
+      if (operation === 'add') next.add(key)
+      else next.delete(key)
+    }
+  }
+  updateSelection(next)
+}
+
+function onSeatKeyboardClick(key: string, event: MouseEvent) {
+  if (event.detail !== 0) return
+  if (props.compact && props.mode === 'multi' && event.shiftKey && keyboardAnchor) {
+    selectRectangle(keyboardAnchor, key, selectedSet.value, 'add')
+    return
+  }
+  keyboardAnchor = key
+  onSeatPointerDown(key)
+  stopDrag()
 }
 
 function toggleRow(r: number) {
@@ -414,9 +580,9 @@ function clearSelection() {
 </script>
 
 <template>
-  <div class="rsg-root">
+  <div class="rsg-root" :class="{ 'rsg-root--compact': compact }">
     <div class="rsg-toolbar">
-      <div class="rsg-perspective">
+      <div v-if="!compact" class="rsg-perspective">
         <span class="rsg-pill" :class="{ 'rsg-pill--student': reverse }">
           {{ reverse ? 'มุมเด็ก (นั่งหันออก)' : 'มุมพี่สตาฟ (หันเข้าหาแสตน)' }}
         </span>
@@ -470,7 +636,7 @@ function clearSelection() {
     <p class="rsg-hint">
       {{
         mode === 'multi'
-          ? 'คลิกหรือลากคลุมที่นั่ง · คลิกหัวแถว/หัวหลักเพื่อเลือกทั้งแถวหรือหลัก'
+          ? targetBrush ? 'คลิกหรือลากเพื่อระบายสีเป้าหมาย · กด Esc เพื่อยกเลิก' : 'คลิกหรือลากคลุมที่นั่ง · คลิกหัวแถว/หัวหลักเพื่อเลือกทั้งแถวหรือหลัก'
           : 'คลิกที่นั่งเพื่อดูรายละเอียด'
       }}
       <span v-if="mode === 'multi' && modelValue.length" class="rsg-count">
@@ -495,9 +661,12 @@ function clearSelection() {
           seatZoneOverlay,
           hasOnion ? colors : null,
           hasOnion ? onionColors : null,
+          gridStyle,
         ]"
         class="rsg-grid"
-        :style="{ gridTemplateColumns: `2.4rem repeat(${layout.cols}, minmax(2.6rem, 1fr))` }"
+        :style="gridStyle"
+        @pointerover="syncSingleSeatTitle($event.target)"
+        @focusin="syncSingleSeatTitle($event.target)"
       >
         <div class="rsg-corner" style="grid-column: 1; grid-row: 1" aria-hidden="true" />
         <button
@@ -557,10 +726,12 @@ function clearSelection() {
             'rsg-seat--dimmed': Boolean(focusSeat) && focusSeat !== cell.key,
           }"
           :disabled="blocked.has(cell.key) && !allowBlockedSelect"
+          :aria-label="compact ? `${cell.seatLabel}${issueSeats.has(cell.key) ? ' มีจุดต้องแก้' : ''}` : undefined"
           :aria-pressed="selectedSet.has(cell.key)"
           :style="{ gridColumn: cell.gridCol, gridRow: cell.gridRow }"
-          @pointerdown.prevent="onSeatPointerDown(cell.key)"
+          @pointerdown.left.prevent="onSeatPointerDown(cell.key)"
           @pointerenter="onSeatPointerEnter(cell.key)"
+          @click="onSeatKeyboardClick(cell.key, $event)"
         >
           <span
             v-if="hasOnion && onionColors[cell.key] && !colors[cell.key]"
@@ -635,6 +806,41 @@ function clearSelection() {
   user-select: none;
   contain: layout style;
 }
+.rsg-root--compact .rsg-grid {
+  grid-template-columns: 26px repeat(var(--rsg-cols), var(--rsg-cell, 20px));
+  grid-template-rows: 18px repeat(var(--rsg-rows), var(--rsg-cell, 20px));
+  gap: 2px;
+  width: max-content;
+  margin-inline: auto;
+}
+.rsg-root--compact .rsg-seat {
+  height: var(--rsg-cell, 20px);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background-color: var(--st-line);
+}
+.rsg-root--compact .rsg-axis { font-size: 9px; min-height: 0; line-height: 1; }
+.rsg-root--compact .rsg-corner { min-height: 18px; }
+.rsg-root--compact .rsg-seat-label { display: none; font-size: 8px; padding: 0; }
+.rsg-root--compact .rsg-seat:is(:hover, :focus-visible) .rsg-seat-label { display: block; }
+.rsg-root--compact .rsg-seat[data-white='all']:not(.rsg-seat--issue) { box-shadow: inset 0 0 0 1px var(--st-white-cell-line); }
+.rsg-root--compact .rsg-seat[data-white='l']:not(.rsg-seat--issue) {
+  box-shadow: inset 1px 0 0 var(--st-white-cell-line), inset 0 1px 0 var(--st-white-cell-line), inset 0 -1px 0 var(--st-white-cell-line);
+}
+.rsg-root--compact .rsg-seat[data-white='r']:not(.rsg-seat--issue) {
+  box-shadow: inset -1px 0 0 var(--st-white-cell-line), inset 0 1px 0 var(--st-white-cell-line), inset 0 -1px 0 var(--st-white-cell-line);
+}
+.rsg-root--compact .rsg-seat--issue { box-shadow: inset 0 0 0 2px var(--st-danger); }
+.rsg-root--compact .rsg-seat--selected,
+.rsg-root--compact .rsg-seat:focus-visible {
+  outline: 2px solid var(--st-selection);
+  outline-offset: -2px;
+}
+.rsg-root--compact .rsg-seat--blocked {
+  background-image: repeating-linear-gradient(135deg, var(--st-line) 0 2px, transparent 2px 5px);
+  opacity: 0.9;
+}
 .rsg-corner {
   min-height: 26px;
 }
@@ -667,7 +873,6 @@ function clearSelection() {
   border: 1px solid var(--st-line-strong);
   border-radius: 5px;
   background-color: var(--st-panel);
-  contain: strict;
 }
 .rsg-seat:not(:disabled):hover {
   border-color: var(--st-text-2);

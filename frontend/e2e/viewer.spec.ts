@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { mockPublicApi } from './fixtures'
+import { liveState, mockPublicApi } from './fixtures'
 
 test.beforeEach(async ({ page }) => {
   await mockPublicApi(page)
@@ -34,7 +34,56 @@ test('ผู้ชม: โพย → โฟกัส → ฉากถัดไ�
 
   await page.getByRole('button', { name: 'ฉากถัดไป' }).click()
   await expect(page.getByTestId('focus-code')).toHaveText('ด้าน B')
+  await expect(page.getByTitle('02 ขาว').first()).toHaveCSS('box-shadow', 'rgb(194, 201, 210) 0px 0px 0px 1px inset')
   await expect(page.getByTestId('next-cue')).toContainText('01 (แดงสด)')
+})
+
+test('viewer follows fresh live cues and keeps the manual scene when follow is off or the show stops', async ({ page }) => {
+  await page.addInitScript(() => {
+    const fetchOriginal = window.fetch.bind(window)
+    window.fetch = async (input, init) => {
+      if (typeof input !== 'string' || !input.endsWith('/sport69/live')) return fetchOriginal(input, init)
+      const state = window as Window & { connections?: number }
+      state.connections = (state.connections ?? 0) + 1
+      const stream = new ReadableStream({ start(controller) {
+        const send = (event: Event) => {
+          const data = Reflect.get(event, 'detail')
+          controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(data)}\n\n`))
+        }
+        window.addEventListener('test-live-state', send)
+        init?.signal?.addEventListener('abort', () => {
+          window.removeEventListener('test-live-state', send)
+          controller.close()
+        }, { once: true })
+      } })
+      return new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } })
+    }
+  })
+  await page.goto('/e/sport69')
+  const sendState = (id: number | null) => page.evaluate((state) => {
+    window.dispatchEvent(new CustomEvent('test-live-state', { detail: state }))
+  }, liveState(id))
+  const connections = () => page.evaluate(() => Reflect.get(window, 'connections'))
+  await expect.poll(connections).toBe(1)
+  await sendState(102)
+  await expect(page.getByTestId('focus-code')).toHaveText('ด้าน B')
+  await expect(page.getByTitle('กำลังตามคิวสด')).toBeVisible()
+  const follow = page.getByRole('button', { name: 'ติดตามคิวสด', exact: true }).last()
+  await follow.click()
+  await page.getByRole('button', { name: 'ฉากก่อนหน้า' }).click()
+  await sendState(102)
+  await expect(page.getByTestId('focus-code')).toHaveText('ด้าน A')
+  await expect(page.getByTitle('กำลังตามคิวสด')).toHaveCount(0)
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await expect(page.getByTestId('focus-code')).toHaveText('ด้าน A')
+  await follow.click()
+  await expect.poll(connections).toBe(2)
+  await sendState(102)
+  await expect(page.getByTestId('focus-code')).toHaveText('ด้าน B')
+  await sendState(null)
+  await expect(page.getByTitle('กำลังตามคิวสด')).toHaveCount(0)
+  await expect(page.getByTestId('focus-code')).toHaveText('ด้าน B')
+  await expect(follow).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('ผู้ชม: ไม่มีชื่อใน roster (403) → แสดงข้อความ ไม่จอขาว', async ({ page }) => {

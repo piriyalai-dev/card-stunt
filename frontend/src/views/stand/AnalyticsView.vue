@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import LayoutBar from '@/components/stand/LayoutBar.vue'
 import StageButton from '@/components/stand/StageButton.vue'
 import StagePanel from '@/components/stand/StagePanel.vue'
@@ -20,6 +20,7 @@ const projectId = Number(route.params.projectId)
 const ws = useRehearsalWorkspace(projectId)
 
 // Equipment catalog CRUD state
+const editingItemName = ref<string | null>(null)
 const gearName = ref('')
 const gearKind = ref<ItemKind>('สองหน้า')
 const faceFirst = ref('#00ff00')
@@ -31,7 +32,10 @@ const bufferPct = ref(10)
 // Packing row filter ('all' or rowIndex string)
 const selectedRowFilter = ref<string>('all')
 
-onMounted(() => void ws.runAction(() => ws.ensureLoaded()))
+onMounted(() => {
+  const preferredLayout = Number(route.query.layout) || 0
+  void ws.runAction(() => ws.ensureLoaded(false, preferredLayout))
+})
 
 const blockedSet = computed(
   () => new Set((ws.layout.value?.blocked_seats ?? []).map((s) => `${s.row},${s.col}`)),
@@ -62,9 +66,8 @@ const inventorySummary = computed(() => {
       if (counts[h.item]) counts[h.item]!.total += 1
     }
   }
-  const factor = 1 + clampedBuffer.value / 100
   for (const entry of Object.values(counts)) {
-    entry.orderTotal = Math.ceil(entry.total * factor)
+    entry.orderTotal = Math.ceil((entry.total * (100 + clampedBuffer.value)) / 100)
     entry.extra = entry.orderTotal - entry.total
   }
   return Object.values(counts)
@@ -123,12 +126,65 @@ async function persistKit(nextKit: Kit, successMsg: string) {
   ws.statusMsg.value = successMsg
 }
 
+function resetCatalogForm() {
+  editingItemName.value = null
+  gearName.value = ''
+  gearKind.value = 'สองหน้า'
+  faceFirst.value = '#00ff00'
+  faceSecond.value = '#ffffff'
+}
+
+function itemIsHeldBySeats(itemName: string): boolean {
+  if (!ws.dashboard.value) return false
+  return Object.values(ws.dashboard.value.equipment.seats).some((list) =>
+    list.some((h) => h.item === itemName),
+  )
+}
+
 async function handleDefineItem() {
   if (!ws.canEditRehearsal.value) throw new Error('ไม่มีสิทธิ์แก้ไขคลังอุปกรณ์ในสถานะงานนี้')
   const name = gearName.value.trim()
   if (!name) throw new Error('กรุณาใส่ชื่ออุปกรณ์')
   if (!ws.dashboard.value) return
   const next: Kit = JSON.parse(JSON.stringify(ws.dashboard.value.equipment))
+  const editing = editingItemName.value
+  const existing = editing ? next.items[editing] : undefined
+
+  if (editing && existing) {
+    const held = itemIsHeldBySeats(editing)
+    if (held && (name !== editing || existing.kind !== gearKind.value)) {
+      throw new Error(
+        `ยังมีที่นั่งถือ "${editing}" อยู่ จึงไม่สามารถเปลี่ยนชื่อหรือชนิดได้ (แก้ไขเฉพาะสีได้ หรือถอนออกจากที่นั่งก่อน)`,
+      )
+    }
+    if (name !== editing && next.items[name]) {
+      throw new Error(`มีอุปกรณ์ชื่อ "${name}" อยู่แล้ว`)
+    }
+    // Preserve existing state keys when kind is unchanged so song cue references remain intact
+    const states: Record<string, string> =
+      existing.kind === gearKind.value
+        ? (() => {
+            const keys = Object.keys(existing.states)
+            const out: Record<string, string> = {}
+            if (keys[0]) out[keys[0]] = faceFirst.value
+            if (keys[1]) out[keys[1]] = faceSecond.value
+            return Object.keys(out).length ? out : { หน้า: faceFirst.value }
+          })()
+        : gearKind.value === 'เปิดปิด'
+          ? { ปิด: faceFirst.value, เปิด: faceSecond.value }
+          : gearKind.value === 'สองหน้า'
+            ? { หน้า: faceFirst.value, หลัง: faceSecond.value }
+            : { หน้า: faceFirst.value }
+
+    if (name !== editing) {
+      delete next.items[editing]
+    }
+    next.items[name] = { kind: gearKind.value, states }
+    await persistKit(next, `อัปเดตอุปกรณ์ "${name}" แล้ว`)
+    resetCatalogForm()
+    return
+  }
+
   const states: Record<string, string> =
     gearKind.value === 'เปิดปิด'
       ? { ปิด: faceFirst.value, เปิด: faceSecond.value }
@@ -137,12 +193,13 @@ async function handleDefineItem() {
         : { หน้า: faceFirst.value }
   next.items[name] = { kind: gearKind.value, states }
   await persistKit(next, `บันทึกอุปกรณ์ "${name}" แล้ว`)
-  gearName.value = ''
+  resetCatalogForm()
 }
 
 function editExistingItem(name: string) {
   const def = ws.dashboard.value?.equipment.items[name]
   if (!def) return
+  editingItemName.value = name
   gearName.value = name
   gearKind.value = (def.kind as ItemKind) || 'สองหน้า'
   const cols = Object.values(def.states)
@@ -176,6 +233,7 @@ function printPacking() {
         :busy="ws.busy.value"
         :status-msg="ws.statusMsg.value"
         :error-msg="ws.errorMsg.value"
+        :can-create-layout="ws.canManageDesign.value"
         @select-layout="(id) => ws.runAction(() => ws.selectLayout(id))"
         @create-layout="(p) => ws.runAction(() => ws.addLayout(p).then(() => {}))"
       />
@@ -186,8 +244,16 @@ function printPacking() {
       <StagePanel
         class="av-no-print"
         title="คลังชนิดอุปกรณ์ของผัง"
-        meta="กำหนดชื่อ ชนิด และสีแต่ละหน้าของอุปกรณ์ (หลังบันทึกสามารถระบายแจกลงที่นั่งได้ที่แท็บ ภาพรวมแสตน)"
+        meta="กำหนดชื่อ ชนิด และสีแต่ละหน้าของอุปกรณ์ (หลังบันทึกสามารถแจกประจำที่นั่งได้ทันที)"
       >
+        <template #actions>
+          <RouterLink
+            :to="{ path: `/stand/${projectId}/stand`, query: { mode: 'equipment' } }"
+            class="st-btn st-btn--outline st-btn--sm"
+          >
+            <i class="bi bi-grid-3x3-gap" aria-hidden="true" /> จัดอุปกรณ์ประจำที่นั่ง →
+          </RouterLink>
+        </template>
         <div v-if="!ws.canEditRehearsal.value" class="av-readonly">
           สถานะงานปัจจุบันไม่อนุญาตให้แก้ไขคลังอุปกรณ์ (อ่านและพิมพ์ได้อย่างเดียว)
         </div>
@@ -228,7 +294,16 @@ function printPacking() {
             :disabled="!ws.canEditRehearsal.value || ws.busy.value"
             @click="ws.runAction(handleDefineItem)"
           >
-            บันทึกชนิดอุปกรณ์
+            {{ editingItemName ? 'บันทึกการแก้ไข' : 'บันทึกชนิดอุปกรณ์' }}
+          </StageButton>
+          <StageButton
+            v-if="editingItemName"
+            variant="ghost"
+            size="sm"
+            :disabled="ws.busy.value"
+            @click="resetCatalogForm"
+          >
+            ยกเลิก
           </StageButton>
         </div>
       </StagePanel>

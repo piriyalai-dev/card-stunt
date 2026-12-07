@@ -63,6 +63,9 @@ const props = withDefaults(
     ambiguousSeats?: readonly AmbiguousSeatMatch[]
     matchSummary?: string
     collapsible?: boolean
+    simple?: boolean
+    useIssuesDrawer?: boolean
+    compatibleMoveSeats?: (move: CompilerMoveInput, seats: readonly string[]) => string[]
   }>(),
   {
     selectedClipIndex: -1,
@@ -221,7 +224,9 @@ function onClipKindChange(ev: Event): void {
 
 function onClipDurationChange(ev: Event): void {
   if (!props.selectedClip || props.readOnly) return
-  const raw = Number.parseInt((ev.target as HTMLInputElement).value, 10)
+  const input = ev.target as HTMLInputElement
+  const raw = Number.parseInt(input.value, 10)
+  if (props.simple) input.value = String(props.selectedClip.duration_beats)
   if (!Number.isFinite(raw)) return
   const clamped = Math.max(1, Math.min(512, raw))
   emit('update-clip-meta', props.selectedClip.id, { duration_beats: clamped })
@@ -247,7 +252,23 @@ function onClipConfirmedChange(ev: Event): void {
 }
 
 // ── Move & Target Handlers ───────────────────────────────────────────────────
-function handleApplyMove(): void {
+const proposedMove = computed<CompilerMoveInput>(() => ({
+  action: action.value.trim(),
+  hand: hand.value,
+  item: item.value,
+  state: item.value ? state.value : '',
+  appearance: item.value ? '' : appearance.value.trim(),
+  visible: visible.value,
+  retrigger: retrigger.value,
+}))
+const compatibleSeats = computed(() =>
+  props.compatibleMoveSeats && seatList.value.length > 0 && proposedMove.value.action && (!item.value || state.value)
+    ? props.compatibleMoveSeats(proposedMove.value, seatList.value)
+    : null,
+)
+const partialCompatibility = computed(() => compatibleSeats.value !== null && compatibleSeats.value.length < seatList.value.length)
+
+function handleApplyMove(subset = false): void {
   if (!props.selectedClip || props.readOnly) return
   if (seatList.value.length === 0) {
     localError.value = 'กรุณาเลือกที่นั่งบนผังก่อนใส่ท่า'
@@ -262,15 +283,9 @@ function handleApplyMove(): void {
     return
   }
   localError.value = ''
-  emit('apply-move', props.selectedClip.id, seatList.value, {
-    action: action.value.trim(),
-    hand: hand.value,
-    item: item.value,
-    state: item.value ? state.value : '',
-    appearance: item.value ? '' : appearance.value.trim(),
-    visible: visible.value,
-    retrigger: retrigger.value,
-  })
+  const seats = subset ? compatibleSeats.value : seatList.value
+  if (!seats?.length || (!subset && partialCompatibility.value)) return
+  emit('apply-move', props.selectedClip.id, seats, proposedMove.value)
 }
 
 function handleClearMoves(): void {
@@ -1131,12 +1146,13 @@ function patchSection(patch: Partial<Omit<SongSectionMarker, 'id'>>): void {
       >
         <div class="sin-sec-head">
           <h3 class="sin-sec-title">
-            คิวหลัก
+            {{ simple ? 'ตั้งค่าท่าเชียร์' : 'คิวหลัก' }}
             <span v-if="selectedClipIndex >= 0" class="st-mono sin-muted">
               #{{ selectedClipIndex + 1 }}
             </span>
           </h3>
           <button
+            v-if="!simple"
             type="button"
             class="st-btn st-btn--ghost st-btn--sm"
             :disabled="readOnly"
@@ -1148,7 +1164,7 @@ function patchSection(patch: Partial<Omit<SongSectionMarker, 'id'>>): void {
         </div>
 
         <div>
-          <label class="st-label" for="sin-clip-signal">สัญญาณเริ่ม (Signal)</label>
+          <label class="st-label" for="sin-clip-signal">{{ simple ? 'สัญญาณเริ่มท่า' : 'สัญญาณเริ่ม (Signal)' }}</label>
           <input
             id="sin-clip-signal"
             type="text"
@@ -1163,7 +1179,7 @@ function patchSection(patch: Partial<Omit<SongSectionMarker, 'id'>>): void {
 
         <div class="sin-grid-2">
           <div>
-            <label class="st-label" for="sin-clip-kind">ประเภท</label>
+            <label class="st-label" for="sin-clip-kind">{{ simple ? 'เริ่มเมื่อ' : 'ประเภท' }}</label>
             <select
               id="sin-clip-kind"
               class="st-field"
@@ -1176,7 +1192,7 @@ function patchSection(patch: Partial<Omit<SongSectionMarker, 'id'>>): void {
             </select>
           </div>
           <div>
-            <label class="st-label" for="sin-clip-dur">ความยาว (บีต)</label>
+            <label class="st-label" for="sin-clip-dur">{{ simple ? 'ระยะเวลา (จังหวะ)' : 'ความยาว (บีต)' }}</label>
             <input
               id="sin-clip-dur"
               type="number"
@@ -1192,7 +1208,7 @@ function patchSection(patch: Partial<Omit<SongSectionMarker, 'id'>>): void {
         </div>
 
         <div>
-          <label class="st-label" for="sin-clip-line">ผูกบรรทัดเนื้อร้อง</label>
+          <label class="st-label" for="sin-clip-line">{{ simple ? 'ใช้คำร้องเป็นสัญญาณของท่านี้' : 'ผูกบรรทัดเนื้อร้อง' }}</label>
           <select
             id="sin-clip-line"
             class="st-field"
@@ -1230,7 +1246,7 @@ function patchSection(patch: Partial<Omit<SongSectionMarker, 'id'>>): void {
             data-testid="inspector-clip-confirmed"
             @change="onClipConfirmedChange"
           />
-          <span>ยืนยันท่าแล้ว (movement_confirmed)</span>
+          <span>{{ simple ? 'ตรวจท่านี้แล้ว' : 'ยืนยันท่าแล้ว (movement_confirmed)' }}</span>
         </label>
 
         <hr class="st-divider" />
@@ -1340,20 +1356,33 @@ function patchSection(patch: Partial<Omit<SongSectionMarker, 'id'>>): void {
             </label>
             <label class="sin-check">
               <input v-model="retrigger" type="checkbox" :disabled="readOnly" />
-              <span>สั่งท่าซ้ำ (retrigger)</span>
+              <span>{{ simple ? 'สั่งให้ทำท่าซ้ำ' : 'สั่งท่าซ้ำ (retrigger)' }}</span>
             </label>
           </div>
 
           <p v-if="localError" class="sin-inline-err">{{ localError }}</p>
+          <p v-if="compatibleSeats && seatList.length" class="sin-hint" role="status">
+            ใช้ท่านี้ได้ {{ compatibleSeats.length }} จาก {{ seatList.length }} ที่นั่ง
+          </p>
 
           <div class="sin-btn-row">
             <StageButton
               size="sm"
-              :disabled="readOnly || seatList.length === 0"
+              :disabled="readOnly || seatList.length === 0 || partialCompatibility"
               data-testid="inspector-apply-move"
-              @click="handleApplyMove"
+              @click="handleApplyMove()"
             >
               ใส่ท่าให้ที่เลือก
+            </StageButton>
+            <StageButton
+              v-if="partialCompatibility && compatibleSeats?.length"
+              size="sm"
+              variant="outline"
+              :disabled="readOnly"
+              data-testid="inspector-apply-compatible"
+              @click="handleApplyMove(true)"
+            >
+              ใช้กับ {{ compatibleSeats.length }} ที่นั่งที่อุปกรณ์ตรงกัน
             </StageButton>
             <StageButton
               size="sm"
@@ -1468,7 +1497,7 @@ function patchSection(patch: Partial<Omit<SongSectionMarker, 'id'>>): void {
       <hr class="st-divider" />
 
       <!-- ══ ส่วนตรวจสอบ Issues (CompiledTimeline.issues) ══ -->
-      <section class="sin-issues" data-testid="inspector-issues-section">
+      <section v-if="!useIssuesDrawer" class="sin-issues" data-testid="inspector-issues-section">
         <div class="sin-sec-head">
           <h3 class="sin-sec-title">ตรวจสอบความพร้อม (Issues)</h3>
           <div class="sin-issue-counts st-mono">

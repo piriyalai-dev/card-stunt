@@ -9,8 +9,7 @@ import { clearSavedRoute, markRestoredBoot, wasRestoredBoot } from '@/lib/routeM
 import * as eventsService from '@/services/events'
 import type { ApiError } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
-import { PIRIVOICE_WEB_ORIGIN } from '@/constants/pirivoice'
-import { sendToParent } from '@/services/hostBridge'
+import { exitToHost } from '@/services/hostBridge'
 import { setAppChoice } from '@/lib/appChoice'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppDropdown from '@/components/ui/AppDropdown.vue'
@@ -32,6 +31,12 @@ const loading = ref(true)
 const error = ref('')
 
 const eventId = computed(() => Number(route.params.eventId))
+const workspaceParent = computed(() => {
+  if (route.name === 'event-stunt-upload' || route.name === 'event-stunt-convert') return 'event-stunts'
+  if (route.name === 'event-roster-assign') return 'event-roster'
+  return route.name
+})
+let eventRequest = 0
 
 const statusMeta = computed(() => (event.value ? EVENT_STATUS[event.value.status] : null))
 const publicPath = computed(() =>
@@ -71,6 +76,8 @@ const navItems = computed(() =>
 )
 
 async function reload() {
+  const request = ++eventRequest
+  const id = eventId.value
   if (!Number.isFinite(eventId.value)) {
     clearSavedRoute()
     error.value = 'รหัสงานไม่ถูกต้อง'
@@ -84,9 +91,12 @@ async function reload() {
   loading.value = true
   error.value = ''
   try {
-    event.value = await eventsService.getEvent(eventId.value)
+    const loaded = await eventsService.getEvent(id)
+    if (request !== eventRequest) return
+    event.value = loaded
     markRestoredBoot(false)
   } catch (e) {
+    if (request !== eventRequest) return
     event.value = null
     const status = (e as ApiError).status
     if (status === 403 || status === 404) {
@@ -99,7 +109,7 @@ async function reload() {
     }
     error.value = errorMessage(e)
   } finally {
-    loading.value = false
+    if (request === eventRequest) loading.value = false
   }
 }
 
@@ -118,8 +128,7 @@ function switchToStand() {
 }
 
 function goBackToPirivoice() {
-  if (sendToParent({ type: 'PIXEL_EXIT' })) return
-  window.location.href = `${PIRIVOICE_WEB_ORIGIN}/app/home`
+  exitToHost()
 }
 
 function openPublic() {
@@ -183,11 +192,14 @@ const menuItems = computed<DropdownItem[]>(() => {
     <!-- sidebar (desktop) — แทน MainLayout ทั้งหมด: brand / กลับแดชบอร์ด / งาน / เมนู / ผู้ชม / บัญชี -->
     <aside
       v-if="event"
-      class="hidden w-64 shrink-0 flex-col border-r border-line bg-surface lg:sticky lg:top-0 lg:flex lg:h-screen"
+      class="hidden w-56 shrink-0 flex-col border-r border-line bg-surface lg:sticky lg:top-0 lg:flex lg:h-screen"
     >
-      <div class="flex h-14 items-center gap-2.5 border-b border-line px-5">
-        <div class="grid h-8 w-8 place-items-center rounded-lg bg-brand font-display font-extrabold text-white">P</div>
-        <span class="font-display font-bold">Pixel Stand</span>
+      <div class="flex h-14 items-center gap-2.5 border-b border-line px-4">
+        <div class="grid h-8 w-8 place-items-center rounded-control bg-brand font-display font-extrabold text-white">P</div>
+        <div class="min-w-0 leading-tight">
+          <div class="font-display text-sm font-bold text-ink-1">PIRIvoice</div>
+          <div class="text-[11px] text-ink-2">ระบบแปรอักษรแผ่นป้าย</div>
+        </div>
       </div>
 
       <div class="border-b border-line px-3 py-3">
@@ -217,7 +229,7 @@ const menuItems = computed<DropdownItem[]>(() => {
           :to="{ name: item.name, params: { eventId: event.id } }"
           class="flex items-center gap-2.5 rounded-control px-2 py-2.5 text-sm"
           :class="
-            route.name === item.name
+            workspaceParent === item.name
               ? 'bg-brand-tint text-brand'
               : 'text-ink-2 hover:bg-brand-tint hover:text-brand'
           "
@@ -247,7 +259,7 @@ const menuItems = computed<DropdownItem[]>(() => {
             @click="goBackToPirivoice"
           >
             <i class="bi bi-arrow-left text-base" aria-hidden="true" />
-            <span>กลับ PIRIvoice</span>
+            <span>กลับสู่ PIRIvoice</span>
           </button>
           <button
             type="button"
@@ -291,7 +303,7 @@ const menuItems = computed<DropdownItem[]>(() => {
       <!-- pb = ความสูงแถบล่างที่ fixed + safe-area · เนื้อหาจองพื้นที่ ไม่ถูกทับ -->
       <main class="flex-1 pb-24 lg:pb-8">
         <div class="mx-auto w-full max-w-5xl px-4 py-5 sm:px-6 lg:px-8">
-          <div v-if="loading && !event" class="space-y-3">
+          <div v-if="loading && event?.id !== eventId" class="space-y-3">
             <div class="h-8 w-56 rounded-control bg-canvas skeleton-shimmer" />
             <div class="h-40 rounded-card border border-line bg-surface skeleton-shimmer" />
           </div>
@@ -305,7 +317,7 @@ const menuItems = computed<DropdownItem[]>(() => {
             <AppButton variant="secondary" size="sm" :to="{ name: 'admin-home' }">กลับหน้างานทั้งหมด</AppButton>
           </div>
 
-          <RouterView v-else-if="event" />
+          <RouterView v-else-if="event?.id === eventId" :key="workspaceParent === route.name ? eventId : route.path" />
         </div>
       </main>
     </div>
