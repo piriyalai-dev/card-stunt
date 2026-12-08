@@ -21,6 +21,7 @@ import logging
 import redis.asyncio as aioredis
 
 from core.config import settings
+from core.live_state_cache import live_state_cache
 
 logger = logging.getLogger("LIVE_STREAM")
 
@@ -120,6 +121,9 @@ class LiveHub:
 
     # ── fan-out ────────────────────────────────────────────────────
     def _fanout(self, event_id: int, payload: dict) -> None:
+        # อัปเดต authoritative cache ก่อน fan-out — snapshot/probe/sync ทุก session
+        # ใน replica นี้จะเห็น state เดียวกันโดยไม่ต้อง query DB ต่อ session
+        live_state_cache.update(event_id, payload)
         for q in self._subscribers.get(int(event_id), ()):
             try:
                 q.put_nowait(payload)

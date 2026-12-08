@@ -1,17 +1,24 @@
 import asyncio
 import json
+import logging
+import random
 
 import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse, Response, JSONResponse
 
+from core import presence
 from core.config import settings
 from core.dependencies import get_db_pool, get_current_user
+from core.exceptions import ServiceUnavailableError
+from core.live_state_cache import live_state_cache
 from core.live_stream import hub
+from models.presence_schemas import CueAckRequest, PresencePongRequest
 from routers._common import map_err
-from services import live_service, viewer_service
+from services import viewer_service
 
 router = APIRouter(prefix="/viewer", tags=["Viewer"])
+logger = logging.getLogger("VIEWER_PRESENCE")
 
 
 @router.get("/my-events")
@@ -48,6 +55,47 @@ def _sse(event: str | None, data: str) -> str:
     return f"{prefix}data: {data}\n\n"
 
 
+def _comment(name: str, payload: dict) -> str:
+    """SSE comment frame — client เก่าข้ามบรรทัด ':' ได้; รูปแบบไม่ชนกับ event: live."""
+    data = json.dumps(payload, ensure_ascii=False, default=str, separators=(",", ":"))
+    return f": {name} {data}\n\n"
+
+
+def _probe_payload(
+    sid: str, session_ctx: dict, probe: dict, live: dict, interval_ms: int,
+) -> dict:
+    ptoken = probe.get("ptoken")
+    if not ptoken:
+        exp = presence.now_ms() + settings.PRESENCE_TOKEN_TTL_SECONDS * 1000
+        ptoken = presence.sign_token(
+            sid, session_ctx["event_id"], session_ctx["user_id"], session_ctx["identity"], exp,
+        )
+        probe["ptoken_exp_ms"] = exp
+    return {
+        "sid": sid,
+        "n": probe["n"],
+        "issued_ms": probe["issued_ms"],
+        "expires_ms": probe["expires_ms"],
+        "ptoken": ptoken,
+        "ptoken_exp_ms": probe.get("ptoken_exp_ms"),
+        "interval_ms": interval_ms,
+        "live": live,
+    }
+
+
+async def _presence_session(sid: str, slug: str, ptoken: str | None) -> dict:
+    """โหลด session + ตรวจ scoped token; raise HTTPException ที่เหมาะกับ endpoint."""
+    try:
+        sess = await presence.get_session(sid)
+    except ServiceUnavailableError as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
+    if not sess or sess.get("slug") != slug:
+        raise HTTPException(status_code=401, detail="invalid presence session")
+    if not presence.verify_session_token(ptoken, sess):
+        raise HTTPException(status_code=401, detail="invalid or expired presence token")
+    return sess
+
+
 @router.get("/events/{slug}/live")
 async def live(
     slug: str,
@@ -55,9 +103,20 @@ async def live(
     user_ctx: dict = Depends(get_current_user),
     pool: asyncpg.Pool = Depends(get_db_pool),
 ):
-    """SSE live (auth'd) — snapshot แรก + poke เมื่อ state เปลี่ยน · ตัด stunt_ids/event_id."""
+    """SSE live (auth'd) — snapshot/sync/probe + poke เมื่อ state เปลี่ยน.
+
+    - snapshot/live คงสัญญาเดิม (เพิ่ม live_seq)
+    - `: hello`, `: probe`, `: sync` เป็น comment frames → client เก่าข้ามได้
+    - ฟีเจอร์ presence ถูกเปิดด้วย settings.PRESENCE_ENABLED (default False)
+    """
+    presence_on = settings.PRESENCE_ENABLED
+    session_ctx = None
     try:
-        event_id = await viewer_service.event_id_for_member(pool, user_ctx["user_id"], slug)
+        if presence_on:
+            session_ctx = await viewer_service.live_presence_context(pool, user_ctx["user_id"], slug)
+            event_id = int(session_ctx["event_id"])
+        else:
+            event_id = await viewer_service.event_id_for_member(pool, user_ctx["user_id"], slug)
     except Exception as e:
         raise map_err(e)
 
@@ -66,20 +125,123 @@ async def live(
 
     async def event_gen():
         queue = hub.subscribe(event_id)
+        sid: str | None = None
+        session = None
         try:
-            state = await live_service.get_live_state_viewer(pool, event_id)
-            yield _sse("snapshot", json.dumps(state, ensure_ascii=False, default=str))
-            while True:
+            if presence_on and session_ctx is not None:
                 try:
-                    payload = await asyncio.wait_for(queue.get(), timeout=settings.STREAM_HEARTBEAT_SECONDS)
+                    session = await presence.open_session(
+                        event_id=event_id, slug=slug,
+                        user_id=session_ctx["user_id"], identity=session_ctx["identity"],
+                    )
+                    sid = session["sid"]
+                except ServiceUnavailableError:
+                    logger.warning("presence เปิด session ไม่ได้ — stream ยังทำงาน", exc_info=True)
+                    session = None
+
+            state = await live_state_cache.get(
+                pool, event_id, max_age=settings.LIVE_STATE_CACHE_TTL_SECONDS,
+            )
+            yield _sse("snapshot", json.dumps(state, ensure_ascii=False, default=str))
+
+            if session is not None:
+                interval_ms = max(1000, int(settings.PRESENCE_PING_SECONDS * 1000))
+                yield _comment("hello", {
+                    "sid": sid,
+                    "ptoken": session["ptoken"],
+                    "ptoken_exp_ms": session["ptoken_exp_ms"],
+                    "interval_ms": interval_ms,
+                    "ack_enabled": bool(settings.LIVE_ACK_ENABLED),
+                    "ack_min_interval_ms": settings.PRESENCE_ACK_MIN_INTERVAL_MS,
+                    "sync_seconds": settings.PRESENCE_SYNC_SECONDS if settings.LIVE_SYNC_ENABLED else 0,
+                })
+
+            loop = asyncio.get_running_loop()
+            interval = max(1.0, settings.PRESENCE_PING_SECONDS)
+            max_defer = max(1.0, settings.PRESENCE_MAX_PROBE_DEFER_SECONDS)
+            next_probe = loop.time() if session is not None else float("inf")
+            probe_defer_until = next_probe + max_defer
+            next_sync = (
+                loop.time() + max(1.0, settings.PRESENCE_SYNC_SECONDS)
+                if settings.LIVE_SYNC_ENABLED else float("inf")
+            )
+            next_keepalive = loop.time() + max(1.0, settings.STREAM_HEARTBEAT_SECONDS)
+            first_probe = True
+            interval_ms = max(1000, int(interval * 1000))
+
+            while True:
+                now = loop.time()
+                deadline = min(next_probe, next_sync, next_keepalive)
+                timeout = max(0.1, deadline - now)
+                payload = None
+                try:
+                    payload = await asyncio.wait_for(queue.get(), timeout=timeout)
                 except asyncio.TimeoutError:
+                    payload = None
+
+                if payload is not None:
+                    live_state_cache.update(event_id, payload)
+                    yield _sse("live", json.dumps(payload, ensure_ascii=False, default=str))
+                    # live priority: เลื่อน probe ได้ แต่ห้ามเกิน defer_until (กัน starvation)
+                    now = loop.time()
+                    wanted = now + max(1.0, settings.PRESENCE_LIVE_PRIORITY_SECONDS)
+                    if next_probe < wanted:
+                        next_probe = min(wanted, probe_defer_until)
+
+                now = loop.time()
+
+                if session is not None and now >= next_probe:
+                    try:
+                        # ใช้ max_age สั้นเท่า sync — probe ปกติพา authoritative state ที่กู้
+                        # missed pub/sub ได้ภายในรอบเดียว
+                        live = await live_state_cache.get(
+                            pool, event_id, max_age=settings.LIVE_STATE_SYNC_TTL_SECONDS,
+                        )
+                    except Exception:  # noqa: BLE001 — DB ล่มยังส่ง probe ด้วย cache ล่าสุด
+                        live = live_state_cache.peek(event_id)
+                        logger.debug("probe live refresh ล้มเหลว — ใช้ cache", exc_info=True)
+                    probe = None
+                    if live is not None:
+                        try:
+                            # Redis restart recovery: สร้าง session เดิม (sid เดิม) กลับมาถ้าถูก evict
+                            if session_ctx is not None:
+                                await presence.ensure_session(session_ctx, sid)
+                            probe = await presence.issue_probe(
+                                sid or "", interval_ms, force=first_probe,
+                            )
+                        except ServiceUnavailableError:
+                            logger.warning("presence probe ล้มเหลว — ข้ามรอบนี้", exc_info=True)
+                        first_probe = False
+                        if probe is not None and session_ctx is not None:
+                            yield _comment("probe", _probe_payload(
+                                sid or "", session_ctx, probe, live, interval_ms,
+                            ))
+                    # jitter ±20% — กัน probe พร้อมกันทั้งงาน
+                    next_probe = now + interval * random.uniform(0.8, 1.2)
+                    probe_defer_until = next_probe + max_defer
+
+                if settings.LIVE_SYNC_ENABLED and now >= next_sync:
+                    sync_live = live_state_cache.peek(event_id)
+                    try:
+                        sync_live = await live_state_cache.get(
+                            pool, event_id, max_age=settings.LIVE_STATE_SYNC_TTL_SECONDS,
+                        )
+                    except Exception:  # noqa: BLE001 — ใช้ cache ล่าสุดถ้า DB ล่ม
+                        logger.debug("sync refresh ล้มเหลว — ใช้ cache", exc_info=True)
+                    if sync_live:
+                        yield _comment("sync", {"live": sync_live})
+                    next_sync = now + max(1.0, settings.PRESENCE_SYNC_SECONDS)
+
+                if now >= next_keepalive:
                     yield ": keepalive\n\n"
-                    if await request.is_disconnected():
-                        return
-                    continue
-                yield _sse("live", json.dumps(payload, ensure_ascii=False, default=str))
+                    next_keepalive = now + max(1.0, settings.STREAM_HEARTBEAT_SECONDS)
         finally:
             hub.unsubscribe(event_id, queue)
+            if sid:
+                try:
+                    await presence.close_session(sid)
+                except Exception:  # noqa: BLE001
+                    logger.debug("presence ปิด session ไม่สำเร็จ", exc_info=True)
 
     return StreamingResponse(
         event_gen(),
@@ -90,3 +252,72 @@ async def live(
             "Connection": "keep-alive",
         },
     )
+
+
+@router.post("/events/{slug}/presence/pong", status_code=204)
+async def presence_pong(slug: str, req: PresencePongRequest):
+    """ACK ของ server-issued probe (HTTP) — วัด RTT ด้วย server issued time เท่านั้น."""
+    if not settings.PRESENCE_ENABLED:
+        raise HTTPException(status_code=404, detail="presence disabled")
+    await _presence_session(req.sid, slug, req.ptoken)
+    try:
+        result = await presence.record_pong(
+            req.sid, req.n, visibility=req.visibility, mode=req.mode, cache_ok=req.cache_ok,
+        )
+    except ServiceUnavailableError as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
+    if not result.get("ok"):
+        raise HTTPException(status_code=409, detail=result.get("reason") or "probe not valid")
+    return Response(status_code=204)
+
+
+@router.post("/events/{slug}/cue-ack", status_code=204)
+async def cue_ack(
+    slug: str,
+    req: CueAckRequest,
+    pool: asyncpg.Pool = Depends(get_db_pool),
+):
+    """นักเรียนยืนยันว่าแสดงฉาก seq ไหน — แยก historical (applied_seq) จาก currently displayed."""
+    if not settings.LIVE_ACK_ENABLED:
+        raise HTTPException(status_code=404, detail="ack disabled")
+    sess = await _presence_session(req.sid, slug, req.ptoken)
+
+    async def _live_state(max_age: float) -> dict:
+        try:
+            return await live_state_cache.get(
+                pool, int(sess["event_id"]), max_age=max_age,
+            )
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(status_code=503, detail="live state unavailable") from e
+
+    live = await _live_state(settings.LIVE_STATE_SYNC_TTL_SECONDS)
+    live_seq = int(live.get("live_seq", 0))
+    current_stunt = live.get("current_stunt_id")
+
+    # cue ใหม่อาจยังไม่ทัน cache (pub/sub latency) — refresh 1 ครั้งก่อนตัดสิน
+    if req.received_seq > live_seq:
+        live = await _live_state(0)
+        live_seq = int(live.get("live_seq", 0))
+        current_stunt = live.get("current_stunt_id")
+
+    if req.received_seq > live_seq:
+        raise HTTPException(status_code=409, detail="received_seq ahead of authoritative live state")
+    if req.applied_seq > req.received_seq:
+        raise HTTPException(status_code=422, detail="applied_seq must be <= received_seq")
+    if req.received_seq == live_seq and current_stunt is not None:
+        if req.stunt_id is None or int(req.stunt_id) != int(current_stunt):
+            raise HTTPException(status_code=409, detail="stunt_id does not match current live cue")
+    if req.applied and req.applied_seq == live_seq and current_stunt is not None:
+        if req.stunt_id is None or int(req.stunt_id) != int(current_stunt):
+            raise HTTPException(status_code=409, detail="applied stunt does not match current live cue")
+
+    try:
+        result = await presence.record_cue_ack(
+            req.sid, received_seq=req.received_seq, applied_seq=req.applied_seq,
+            stunt_id=req.stunt_id, applied=req.applied, mode=req.mode, cache_ok=req.cache_ok,
+        )
+    except ServiceUnavailableError as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
+    if not result.get("ok"):
+        raise HTTPException(status_code=409, detail=result.get("reason") or "ack not recorded")
+    return Response(status_code=204)

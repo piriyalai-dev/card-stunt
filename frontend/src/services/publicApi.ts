@@ -171,25 +171,90 @@ export async function checkVersion(slug: string): Promise<number | null> {
 
 // ── live sync (SSE — authenticated fetch + backoff/jitter) ─────────
 
-export interface LiveHandlers {
-  onState: (state: LiveState) => void
-  onOpen?: () => void
-  onError?: () => void
+export interface PresenceHello {
+  sid: string
+  ptoken: string
+  ptoken_exp_ms?: number
+  interval_ms: number
+  ack_enabled: boolean
+  ack_min_interval_ms?: number
+  sync_seconds: number
 }
 
-function parseSseFrame(frame: string, handlers: LiveHandlers): void {
+export interface PresenceProbe {
+  sid: string
+  n: string
+  issued_ms: number
+  expires_ms: number
+  ptoken: string
+  ptoken_exp_ms?: number
+  interval_ms: number
+  live: LiveState
+}
+
+export interface PresenceSync {
+  live: LiveState
+}
+
+export type LiveStateKind = 'snapshot' | 'live' | 'sync'
+
+export interface LiveHandlers {
+  onState: (state: LiveState, kind?: LiveStateKind) => void
+  onOpen?: () => void
+  onError?: () => void
+  onHello?: (hello: PresenceHello) => void
+  onProbe?: (probe: PresenceProbe) => void
+  onSync?: (sync: PresenceSync) => void
+}
+
+function parseJson<T>(raw: string): T | null {
+  try {
+    return JSON.parse(raw) as T
+  } catch {
+    return null
+  }
+}
+
+function parseComment(line: string, handlers: LiveHandlers): void {
+  // `: hello {...}` / `: probe {...}` / `: sync {...}` / `: keepalive`
+  const body = line.slice(1).trimStart()
+  if (body.startsWith('hello ')) {
+    const parsed = parseJson<PresenceHello>(body.slice(6))
+    if (parsed) handlers.onHello?.(parsed)
+    return
+  }
+  if (body.startsWith('probe ')) {
+    const parsed = parseJson<PresenceProbe>(body.slice(6))
+    if (parsed) handlers.onProbe?.(parsed)
+    return
+  }
+  if (body.startsWith('sync ')) {
+    const parsed = parseJson<PresenceSync>(body.slice(5))
+    if (parsed) handlers.onSync?.(parsed)
+  }
+}
+
+export function parseSseFrame(frame: string, handlers: LiveHandlers): void {
   const dataLines: string[] = []
+  let eventName = 'message'
   for (const raw of frame.split('\n')) {
     const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw
-    if (line.startsWith(':')) continue // comment / keepalive
+    if (line.startsWith(':')) {
+      parseComment(line, handlers)
+      continue
+    }
+    if (line.startsWith('event:')) {
+      eventName = line.slice(6).trim()
+      continue
+    }
     if (line.startsWith('data:')) dataLines.push(line.slice(5).replace(/^ /, ''))
   }
   if (!dataLines.length) return
-  try {
-    handlers.onState(JSON.parse(dataLines.join('\n')) as LiveState)
-  } catch {
-    /* payload เพี้ยน — ข้าม */
-  }
+  const state = parseJson<LiveState>(dataLines.join('\n'))
+  if (!state) return
+  const kind: LiveStateKind =
+    eventName === 'snapshot' ? 'snapshot' : eventName === 'sync' ? 'sync' : 'live'
+  handlers.onState(state, kind)
 }
 
 const BACKOFF_MIN = 3000
@@ -279,4 +344,58 @@ export function subscribeLive(slug: string, handlers: LiveHandlers): () => void 
     if (timer) window.clearTimeout(timer)
     controller.abort()
   }
+}
+
+// ── presence pong / cue ack (fire-and-forget; ห้าม block ลูปอ่าน SSE) ──
+
+export interface PresencePongPayload {
+  sid: string
+  ptoken: string
+  n: string
+  visibility: 'visible' | 'hidden'
+  mode: 'focus' | 'list'
+  cache_ok: boolean
+}
+
+export interface CueAckPayload {
+  sid: string
+  ptoken: string
+  received_seq: number
+  applied_seq: number
+  stunt_id: number | null
+  applied: boolean
+  mode: 'focus' | 'list'
+  cache_ok: boolean
+}
+
+async function postViewerTelemetry(path: string, body: unknown): Promise<boolean> {
+  try {
+    const res = await fetch(`${apiBase()}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify(body),
+      keepalive: true,
+      cache: 'no-store',
+    })
+    // 204 = บันทึกแล้ว · 409/422 = validation ไม่ผ่าน (อย่า retry)
+    // 401/503/network = ยังไม่บันทึก → ให้รอบ probe/cue ถัดไปลองใหม่
+    return res.ok || res.status === 409 || res.status === 422
+  } catch {
+    /* telemetry ห้ามทำให้ผู้ชมพัง — รอบถัดไปค่อยวัดใหม่ */
+    return false
+  }
+}
+
+export function sendPresencePong(slug: string, payload: PresencePongPayload): Promise<boolean> {
+  return postViewerTelemetry(
+    `/api/v1/viewer/events/${encodeURIComponent(slug)}/presence/pong`,
+    payload,
+  )
+}
+
+export function sendCueAck(slug: string, payload: CueAckPayload): Promise<boolean> {
+  return postViewerTelemetry(
+    `/api/v1/viewer/events/${encodeURIComponent(slug)}/cue-ack`,
+    payload,
+  )
 }

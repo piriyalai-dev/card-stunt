@@ -134,6 +134,7 @@ async def test_viewer_sse_snapshot(client, admin, student, event_row, stand_row,
         data = body_msg.get("body", b"").decode()
         assert "event: snapshot" in data
         assert "current_stunt_id" in data
+        assert "live_seq" in data
         # payload ตัด stunt_ids/event_id (ล็อกดาวน์)
         assert "stunt_ids" not in data
         assert "slug" not in data

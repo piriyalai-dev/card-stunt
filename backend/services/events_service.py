@@ -3,6 +3,7 @@ import json
 import asyncpg
 
 from core.exceptions import ConflictError, NotFoundError, ValidationError, ForbiddenError
+from core.live_state_cache import live_state_cache
 from core.logger import AuditLogger
 from core.rbac import require_permission, require_event_permission, get_user_role, get_role_info
 
@@ -480,4 +481,8 @@ async def publish_event(pool: asyncpg.Pool, actor_id: int, event_id: int):
                 conn, "PUBLISH_EVENT", str(actor_id), "web",
                 user_id=actor_id, entity_type="event", entity_id=str(event_id),
             )
-            return dict(await conn.fetchrow(f"SELECT {EVENT_COLUMNS} FROM events WHERE id = $1", event_id))
+            result = dict(await conn.fetchrow(f"SELECT {EVENT_COLUMNS} FROM events WHERE id = $1", event_id))
+    # commit แล้ว — ล้าง cache ให้ snapshot/probe ถัดไปอ่าน authoritative live state ใหม่
+    # (publish เปลี่ยน live_stunt_id/live_is_active โดยไม่ publish SSE)
+    live_state_cache.invalidate(event_id)
+    return result

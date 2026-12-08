@@ -78,11 +78,36 @@ class Settings(BaseSettings):
     # Redis — public cache + ETag (ว่าง = ปิด cache แล้วอ่านจาก DB ตรง ๆ)
     REDIS_URL: str = ""
 
-    # Live sync (SSE) — Redis Pub/Sub multiplexed hub (1 PSUBSCRIBE connection ต่อ replica)
+    # live sync (SSE) — Redis Pub/Sub multiplexed hub (1 PSUBSCRIBE connection ต่อ replica)
     # channel = f"{REDIS_LIVE_CHANNEL_PREFIX}:{event_id}"
     REDIS_LIVE_CHANNEL_PREFIX: str = "pixelstand:live"
     STREAM_HEARTBEAT_SECONDS: float = 20.0
     STREAM_MAX_SUBSCRIBERS: int = 2000
+
+    # ── Presence / viewer readiness (Batch 1) ───────────────────────
+    # ⚠️ ค่าเริ่มต้น False ทุกตัว — เปิดผ่าน env หลัง staging acceptance
+    PRESENCE_ENABLED: bool = False
+    LIVE_SYNC_ENABLED: bool = False
+    LIVE_ACK_ENABLED: bool = False
+    PRESENCE_PING_SECONDS: float = 20.0
+    PRESENCE_PROBE_TIMEOUT_SECONDS: float = 8.0
+    PRESENCE_SESSION_TTL_SECONDS: int = 600
+    PRESENCE_IDENTITY_TTL_SECONDS: int = 43200
+    PRESENCE_NONCE_TTL_SECONDS: int = 60
+    PRESENCE_TOKEN_TTL_SECONDS: int = 7200
+    PRESENCE_WARN_AFTER_SECONDS: int = 30
+    PRESENCE_OFFLINE_AFTER_SECONDS: int = 55
+    PRESENCE_RTT_WARN_MS: int = 800
+    PRESENCE_JITTER_WARN_MS: int = 300
+    PRESENCE_RTT_EWMA_ALPHA: float = 0.3
+    PRESENCE_MAX_RTT_MS: int = 10000
+    PRESENCE_ACK_MIN_INTERVAL_MS: int = 1000
+    PRESENCE_SYNC_SECONDS: float = 20.0
+    PRESENCE_LIVE_PRIORITY_SECONDS: float = 3.0
+    PRESENCE_MAX_PROBE_DEFER_SECONDS: float = 5.0
+    PRESENCE_KEY_PREFIX: str = "pixelstand:presence"
+    LIVE_STATE_CACHE_TTL_SECONDS: float = 30.0
+    LIVE_STATE_SYNC_TTL_SECONDS: float = 5.0
 
     # Public cache TTL (วินาที) — ETag ใช้ประกอบกับ `events.version`
     CACHE_META_TTL_SECONDS: int = 300

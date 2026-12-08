@@ -20,9 +20,20 @@ import { roleLabel } from '@/constants/roles'
 import { errorMessage } from '@/lib/format'
 import { sendToParent } from '@/services/hostBridge'
 import { setLastSlug, cacheKeys } from '@/services/publicCache'
-import { checkVersion, loadMySeat, subscribeLive, fetchMyEvents, PublicApiError } from '@/services/publicApi'
+import {
+  checkVersion,
+  loadMySeat,
+  subscribeLive,
+  fetchMyEvents,
+  PublicApiError,
+  sendCueAck,
+  sendPresencePong,
+} from '@/services/publicApi'
+import type { LiveStateKind, PresenceHello, PresenceProbe, PresenceSync } from '@/services/publicApi'
+import type { CueAckPayload } from '@/services/publicApi'
+import { computeCueAck, cueAckKey, nextReceivedSeq, shouldApplyLiveState } from '@/lib/liveSync'
 import { useAuthStore } from '@/stores/auth'
-import type { MyEvent, PublicSeat, ViewerMeta } from '@/types/public'
+import type { LiveState, MyEvent, PublicSeat, ViewerMeta } from '@/types/public'
 
 const route = useRoute()
 const router = useRouter()
@@ -44,9 +55,22 @@ const focusIndex = ref(0)
 const liveStuntId = ref<number | null>(null)
 const liveActive = ref(false)
 const liveConnected = ref(false)
+const liveSeq = ref(0)
+const receivedSeq = ref(0)
+const appliedSeq = ref(0)
+const lastAppliedLiveSeq = ref(0)
+const presence = ref<{
+  sid: string
+  ptoken: string
+  ackEnabled: boolean
+  ackMinIntervalMs: number
+} | null>(null)
 const notice = ref('')
 const followLive = ref(true)
 const followingLive = computed(() => followLive.value && liveActive.value && liveStuntId.value !== null)
+const displayedStuntId = computed(() =>
+  view.value === 'focus' ? (seat.value?.stunts[focusIndex.value]?.id ?? null) : null,
+)
 
 // 🏠 Smart Landing — เมื่อไม่มี slug (next=/ จาก PIRIvoice) ให้เลือกงานจาก my-events
 const myEvents = ref<MyEvent[] | null>(null)
@@ -58,6 +82,9 @@ let onlineHandler: (() => void) | null = null
 let liveGeneration = 0
 let contextGeneration = 0
 let seatLoad: AbortController | null = null
+let ackTimer: number | null = null
+let pendingAck: CueAckPayload | null = null
+let lastAckKey = ''
 
 const hasEvent = computed(() => !!slug.value)
 const accountName = computed(() => authStore.user?.username || '—')
@@ -166,6 +193,117 @@ function stopLive(): void {
   liveConnected.value = false
   liveActive.value = false
   liveStuntId.value = null
+  presence.value = null
+  pendingAck = null
+  lastAckKey = ''
+  // session ใหม่ = ACK/seq เริ่มนับใหม่ (กัน event ใหม่ที่มี seq ต่ำกว่าถูก ignore)
+  liveSeq.value = 0
+  receivedSeq.value = 0
+  appliedSeq.value = 0
+  lastAppliedLiveSeq.value = 0
+  if (ackTimer) {
+    window.clearTimeout(ackTimer)
+    ackTimer = null
+  }
+}
+
+/** ใช้ state จาก snapshot/live/sync/probe โดยรักษาลำดับ live_seq */
+function applyLiveState(state: LiveState, kind: LiveStateKind = 'live'): void {
+  const seq = Number(state.live_seq ?? 0)
+  receivedSeq.value = nextReceivedSeq(receivedSeq.value, seq)
+  if (!shouldApplyLiveState(kind, seq, lastAppliedLiveSeq.value)) {
+    scheduleAck()
+    return
+  }
+  if (seq > 0) lastAppliedLiveSeq.value = seq
+  liveSeq.value = seq
+  liveStuntId.value = state.current_stunt_id
+  liveActive.value = state.is_active
+  scheduleAck()
+}
+
+/** ส่ง ACK แบบ coalesce (≤1 ครั้ง/วินาที) จาก "ฉากที่กำลังแสดงจริง" */
+function scheduleAck(): void {
+  const currentPresence = presence.value
+  if (!currentPresence?.ackEnabled || !slug.value) return
+  const ack = computeCueAck({
+    receivedSeq: receivedSeq.value,
+    liveSeq: liveSeq.value,
+    liveStuntId: liveStuntId.value,
+    liveActive: liveActive.value,
+    displayedStuntId: displayedStuntId.value,
+    view: view.value,
+    lastAppliedSeq: appliedSeq.value,
+  })
+  if (!ack) return
+  if (ack.applied) appliedSeq.value = ack.applied_seq
+  const key = cueAckKey(ack)
+  if (key === lastAckKey && !pendingAck) return
+  pendingAck = {
+    sid: currentPresence.sid,
+    ptoken: currentPresence.ptoken,
+    received_seq: ack.received_seq,
+    applied_seq: ack.applied_seq,
+    stunt_id: ack.stunt_id,
+    applied: ack.applied,
+    mode: view.value === 'focus' ? 'focus' : 'list',
+    cache_ok: !!seat.value,
+  }
+  if (ackTimer) return
+  ackTimer = window.setTimeout(() => {
+    ackTimer = null
+    const payload = pendingAck
+    pendingAck = null
+    if (!payload) return
+    const sentSlug = slug.value
+    if (!sentSlug) return
+    const sentKey = `${payload.received_seq}:${payload.applied_seq}:${payload.applied ? 1 : 0}:${payload.stunt_id ?? 0}`
+    void sendCueAck(sentSlug, payload).then((ok) => {
+      // mark ว่า sync แล้วเฉพาะเมื่อ server ยืนยัน — ไม่งั้นรอบ probe/cue ถัดไปลองใหม่
+      if (ok) lastAckKey = sentKey
+    })
+  }, currentPresence.ackMinIntervalMs)
+}
+
+function handleHello(hello: PresenceHello): void {
+  presence.value = {
+    sid: hello.sid,
+    ptoken: hello.ptoken,
+    ackEnabled: Boolean(hello.ack_enabled),
+    ackMinIntervalMs: Math.max(250, Number(hello.ack_min_interval_ms) || 1000),
+  }
+  scheduleAck()
+}
+
+function handleProbe(probe: PresenceProbe): void {
+  if (probe.sid && probe.ptoken) {
+    presence.value = {
+      sid: probe.sid,
+      ptoken: probe.ptoken,
+      ackEnabled: presence.value?.ackEnabled ?? false,
+      ackMinIntervalMs: presence.value?.ackMinIntervalMs ?? 1000,
+    }
+  }
+  liveConnected.value = true
+  applyLiveState(probe.live, 'sync')
+  const p = presence.value
+  if (!p) return
+  void sendPresencePong(slug.value, {
+    sid: p.sid,
+    ptoken: p.ptoken,
+    n: probe.n,
+    visibility:
+      typeof document !== 'undefined' && document.visibilityState === 'visible'
+        ? 'visible'
+        : 'hidden',
+    mode: view.value === 'focus' ? 'focus' : 'list',
+    cache_ok: !!seat.value,
+  })
+}
+
+function handleSync(payload: PresenceSync): void {
+  liveConnected.value = true
+  applyLiveState(payload.live, 'sync')
 }
 
 function startLive(): void {
@@ -173,11 +311,20 @@ function startLive(): void {
   if (!slug.value || !followLive.value || !seat.value) return
   const generation = liveGeneration
   closeLive = subscribeLive(slug.value, {
-    onState(state) {
+    onState(state, kind) {
       if (generation !== liveGeneration || !followLive.value) return
       liveConnected.value = true
-      liveStuntId.value = state.current_stunt_id
-      liveActive.value = state.is_active
+      applyLiveState(state, kind ?? 'live')
+    },
+    onHello(hello) {
+      if (generation === liveGeneration) handleHello(hello)
+    },
+    onProbe(probe) {
+      if (generation !== liveGeneration) return
+      handleProbe(probe)
+    },
+    onSync(payload) {
+      if (generation === liveGeneration) handleSync(payload)
     },
     onOpen() {
       if (generation === liveGeneration) liveConnected.value = true
@@ -210,6 +357,9 @@ watch(
     if (found >= 0) openFocus(found)
   },
 )
+
+// ACK เมื่อง "ฉากที่กำลังแสดง"เปลี่ยน (manual/auto/live-seq) — ไม่ ACK ต่อ animation frame
+watch([displayedStuntId, liveStuntId, liveActive, liveSeq, view, followLive], () => scheduleAck())
 
 async function refreshData(reason?: string): Promise<void> {
   if (!slug.value) return

@@ -66,6 +66,8 @@ export interface LiveState {
   total: number
   published_version: number
   is_active: boolean
+  /** revision ของ authoritative live state (optional เพื่อรองรับ backend เก่า) */
+  live_seq?: number
 }
 
 /** ลายน้ำไดนามิก (Phase 5.1) — client เติมเวลาปัจจุบันของเครื่องผู้ชมเอง */
