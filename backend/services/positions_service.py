@@ -626,7 +626,7 @@ async def export_positions(
             )
 
     # validate คอลัมน์ก่อนยิง PIRIvoice (fail-fast 400)
-    resolved_fields = position_export.resolve_fields(fields, positions)
+    resolved_fields = position_export.resolve_fields(fields)
 
     grade = await pirivoice_client.client.get_grade(level)
     assignments_by_user: dict[int, set[int]] = {}

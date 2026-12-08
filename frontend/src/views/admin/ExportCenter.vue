@@ -22,13 +22,12 @@ import {
 import { errorMessage, formatDateTime, naturalSortBy } from '@/lib/format'
 import * as exportsService from '@/services/exports'
 import { listLevels } from '@/services/pirivoiceUsers'
-import { exportPositionsXlsx, listPositions } from '@/services/positions'
+import { exportPositionsXlsx } from '@/services/positions'
 import * as standsService from '@/services/stands'
 import type {
   ExportFormat,
   ExportJob,
   ExportStatus,
-  PositionOut,
   StandOut,
 } from '@/types/domain'
 
@@ -50,7 +49,6 @@ const creating = ref<ExportFormat | null>(null)
 // ── position Excel export ──────────────────────────────────────────
 const levels = ref<string[]>([])
 const selectedLevel = ref<string | null>(null)
-const positions = ref<PositionOut[]>([])
 const selectedFields = ref<string[]>([...DEFAULT_EXPORT_FIELD_IDS])
 const posLoading = ref(false)
 const posError = ref('')
@@ -80,9 +78,7 @@ const hasActiveJobs = computed(() =>
 )
 
 const sortedLevels = computed(() => naturalSortBy(levels.value, (l) => l))
-const categories = computed<ExportCategory[]>(() =>
-  buildPositionExportCategories(positions.value),
-)
+const categories = computed<ExportCategory[]>(() => buildPositionExportCategories())
 const fieldLabels = computed(() => {
   const map = new Map<string, string>()
   for (const category of categories.value) {
@@ -117,30 +113,14 @@ async function loadPositionExportData(): Promise<void> {
   posLoading.value = true
   posError.value = ''
   try {
-    const [lvlsR, posR] = await Promise.allSettled([listLevels(), listPositions()])
-    if (posR.status === 'fulfilled') {
-      positions.value = posR.value
-      const reserve = positions.value.find((p) => p.system_key === 'reserve')
-      if (reserve) {
-        const reserveField = `pos:${reserve.id}`
-        if (!selectedFields.value.includes(reserveField)) {
-          selectedFields.value = [...selectedFields.value, reserveField]
-        }
-      }
-    } else {
-      posError.value = errorMessage(posR.reason)
-    }
-
-    if (lvlsR.status === 'fulfilled') {
-      levels.value = lvlsR.value
-      const qLevel = typeof route.query.level === 'string' ? route.query.level : ''
-      selectedLevel.value =
-        (qLevel && levels.value.includes(qLevel) ? qLevel : null) ??
-        naturalSortBy(levels.value, (l) => l)[0] ??
-        null
-    } else if (!posError.value) {
-      posError.value = errorMessage(lvlsR.reason)
-    }
+    levels.value = await listLevels()
+    const qLevel = typeof route.query.level === 'string' ? route.query.level : ''
+    selectedLevel.value =
+      (qLevel && levels.value.includes(qLevel) ? qLevel : null) ??
+      naturalSortBy(levels.value, (l) => l)[0] ??
+      null
+  } catch (e) {
+    posError.value = errorMessage(e)
   } finally {
     posLoading.value = false
   }
@@ -422,7 +402,7 @@ onUnmounted(stopPolling)
         <div>
           <h3 class="font-display text-title-m font-bold">Excel ตำแหน่ง/ฝ่ายรายห้อง</h3>
           <p class="mt-0.5 text-caption text-ink-2">
-            สร้างไฟล์ Excel (ชีตสรุป + ชีตแยกตามห้องของระดับชั้นที่เลือก)
+            สร้างไฟล์ Excel (ชีตสรุปภาพรวม + สรุปตามห้อง + ชีตแยกตามห้อง) · คอลัมน์ตำแหน่ง/ฝ่ายเป็นข้อความรวม
           </p>
         </div>
         <div class="flex flex-wrap items-center gap-2">

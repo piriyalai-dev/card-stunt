@@ -73,7 +73,7 @@ export function positionNames(ids: Iterable<number>, positions: PositionOut[]): 
   return positions.filter((p) => wanted.has(p.id)).map((p) => p.name)
 }
 
-/** ใช้กับ export form — label ของ field id (รวม dynamic pos:{id}) */
+/** ใช้กับ export form — label ของ field id จาก categories */
 export function fieldLabel(
   id: string,
   categories: { fields: { id: string; label: string }[] }[],
