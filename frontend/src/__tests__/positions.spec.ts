@@ -79,13 +79,13 @@ describe('positions helpers', () => {
     expect(positionNames([999], positions)).toEqual([])
   })
 
-  it('fieldLabel resolves static and dynamic export fields', () => {
+  it('fieldLabel resolves field ids from export categories', () => {
     const categories = [
       { fields: [{ id: 'full_name', label: 'ชื่อ-นามสกุล' }] },
-      { fields: [{ id: 'pos:3', label: 'ฝ่ายดนตรี' }] },
+      { fields: [{ id: 'positions_summary', label: 'ตำแหน่ง/ฝ่าย' }] },
     ]
     expect(fieldLabel('full_name', categories)).toBe('ชื่อ-นามสกุล')
-    expect(fieldLabel('pos:3', categories)).toBe('ฝ่ายดนตรี')
+    expect(fieldLabel('positions_summary', categories)).toBe('ตำแหน่ง/ฝ่าย')
     expect(fieldLabel('unknown', categories)).toBe('unknown')
   })
 })

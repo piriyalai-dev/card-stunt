@@ -166,8 +166,8 @@ test('export form: เลือกคอลัมน์แล้วกดสร�
   await expect(page.getByRole('heading', { name: 'ส่งออกไฟล์' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Excel ตำแหน่ง/ฝ่ายรายห้อง' })).toBeVisible()
   await expect(page.getByText('ข้อมูลนักเรียน')).toBeVisible()
-  // ค่าเริ่มต้นมี "ขึ้นนั่ง (เลขที่นั่ง)" ในคอลัมน์ที่เลือก
-  await expect(page.getByText('ขึ้นนั่ง (เลขที่นั่ง)').first()).toBeVisible()
+  // ค่าเริ่มต้นมี "เลขที่นั่ง" หลังคอลัมน์ตำแหน่ง/ฝ่าย
+  await expect(page.getByText('เลขที่นั่ง').first()).toBeVisible()
 
   const exportReq = page.waitForRequest(
     (r) => r.method() === 'POST' && r.url().endsWith('/positions/export'),
@@ -175,8 +175,12 @@ test('export form: เลือกคอลัมน์แล้วกดสร�
   await page.getByRole('button', { name: /สร้างไฟล์ Excel/ }).click()
   const exportBody = (await exportReq).postDataJSON() as { level: string; fields: string[] }
   expect(exportBody.level).toBe('ม.4')
+  expect(exportBody.fields).toContain('positions_summary')
   expect(exportBody.fields).toContain('seat_label')
-  expect(exportBody.fields).toContain('pos:2') // สำรองถูกเพิ่มเป็นค่าเริ่มต้น
+  expect(exportBody.fields.indexOf('seat_label')).toBeGreaterThan(
+    exportBody.fields.indexOf('positions_summary'),
+  )
+  expect(exportBody.fields.some((field) => field.startsWith('pos:'))).toBe(false)
   await expect(page.getByText('สร้างไฟล์ Excel ตำแหน่ง/ฝ่ายแล้ว')).toBeVisible()
 })
 

@@ -3,7 +3,7 @@
  * 📗 Export ตำแหน่ง/ฝ่าย — ฟอร์มเลือกคอลัมน์ (ยึด Classroom Management)
  *
  * - เลือกงาน + ระดับชั้น + คอลัมน์ → POST /events/{id}/positions/export
- * - ไฟล์ Excel: ชีต `สรุป` + 1 ชีตต่อห้อง · มีคอลัมน์ `ขึ้นนั่ง (เลขที่นั่ง)`
+ * - ไฟล์ Excel: ชีต `สรุป` + 1 ชีตต่อห้อง · คอลัมน์ `ตำแหน่ง/ฝ่าย` เป็นข้อความรวม + `เลขที่นั่ง`
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
@@ -11,7 +11,7 @@ import AppButton from '@/components/ui/AppButton.vue'
 import AppEmptyState from '@/components/ui/AppEmptyState.vue'
 import { listEvents } from '@/services/events'
 import { listLevels } from '@/services/pirivoiceUsers'
-import { exportPositionsXlsx, listPositions } from '@/services/positions'
+import { exportPositionsXlsx } from '@/services/positions'
 import { saveBlob } from '@/services/exports'
 import {
   buildPositionExportCategories,
@@ -20,7 +20,7 @@ import {
   type ExportField,
 } from '@/constants/positionExportFields'
 import { errorMessage } from '@/lib/format'
-import type { EventOut, PositionOut } from '@/types/domain'
+import type { EventOut } from '@/types/domain'
 
 const route = useRoute()
 
@@ -28,7 +28,6 @@ const events = ref<EventOut[]>([])
 const selectedEventId = ref<number | null>(null)
 const levels = ref<string[]>([])
 const selectedLevel = ref<string | null>(null)
-const positions = ref<PositionOut[]>([])
 const selectedFields = ref<string[]>([...DEFAULT_EXPORT_FIELD_IDS])
 const loading = ref(false)
 const exporting = ref(false)
@@ -36,9 +35,7 @@ const error = ref('')
 const actionError = ref('')
 const message = ref('')
 
-const categories = computed<ExportCategory[]>(() =>
-  buildPositionExportCategories(positions.value),
-)
+const categories = computed<ExportCategory[]>(() => buildPositionExportCategories())
 const fieldLabels = computed(() => {
   const map = new Map<string, string>()
   for (const category of categories.value) {
@@ -91,24 +88,11 @@ async function load(): Promise<void> {
   error.value = ''
   try {
     // แยกผลรายตัว — API ตัวเดียวล่มไม่ควรทำให้ทั้งหน้าเหมือน "ไม่มีข้อมูล"
-    const [evsR, lvlsR, posR] = await Promise.allSettled([
+    const [evsR, lvlsR] = await Promise.allSettled([
       listEvents(),
       listLevels(),
-      listPositions(),
     ])
     if (evsR.status === 'fulfilled') events.value = evsR.value
-    if (posR.status === 'fulfilled') positions.value = posR.value
-
-    if (posR.status === 'fulfilled') {
-      // ค่าเริ่มต้น: เพิ่มคอลัมน์ "สำรอง" ให้ด้วย (ตำแหน่งพิเศษที่ผู้ใช้เน้น)
-      const reserve = positions.value.find((p) => p.system_key === 'reserve')
-      if (reserve) {
-        const reserveField = `pos:${reserve.id}`
-        if (!selectedFields.value.includes(reserveField)) {
-          selectedFields.value = [...selectedFields.value, reserveField]
-        }
-      }
-    }
 
     if (lvlsR.status === 'fulfilled') {
       levels.value = lvlsR.value
@@ -125,7 +109,6 @@ async function load(): Promise<void> {
     }
 
     if (evsR.status === 'rejected' && !error.value) error.value = errorMessage(evsR.reason)
-    if (posR.status === 'rejected' && !error.value) error.value = errorMessage(posR.reason)
   } finally {
     loading.value = false
   }
@@ -300,7 +283,7 @@ onMounted(load)
             </ol>
           </div>
           <p class="mt-2 text-caption text-ink-3">
-            ไฟล์จะมีชีต <b>สรุป</b> (จำนวนต่อตำแหน่ง/ขึ้นนั่ง) + 1 ชีตต่อห้องของระดับที่เลือก
+            ไฟล์จะมีชีต <b>สรุป</b> (ภาพรวม + สรุปตามห้อง + จำนวนต่อตำแหน่ง) + 1 ชีตต่อห้องของระดับที่เลือก
           </p>
         </aside>
       </div>
