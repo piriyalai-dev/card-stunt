@@ -1,25 +1,42 @@
 # Phase 6+ UX/UI Redesign Completion & Staging Acceptance Tracker
 
 **Branch:** `feat/pirivoice-clean-workspace`  
-**Authorization:** Owner approved execution of Batches 1–5 + staging-only deploy (`https://pixel-test.pirivoice.com/`) with Project #1 (`แสตน 69`) strictly read-only.
+**Code baseline:** `367019c`  
+**Authorization:** Owner approved Batches 1–5 and staging-only deployment and fixture creation. Project #1 (`แสตน 69`) remains read-only.
 
-## Batch Progress
+## Batch status
 
-- [ ] **Batch 1** — Stand tokens, Project cards, Primary buttons, Actionable dashboard (`ภาพรวมงาน`), and Rehearsal separation (`ตรวจสอบและซ้อม`)
-- [ ] **Batch 2** — Unified song creation (`+ เพิ่มเพลง`), Equipment Hub 3-tab layout (`จัดการอุปกรณ์`), CSV dry-run preview & plain-Thai terminology cleanup
-- [ ] **Batch 3** — Complete Default & Advanced Stand Studio (`StandStudioView`, `StudioDefaultCues`, `StudioInspector`, `StudioAssetBin`, `StudioWaveModal`)
-- [ ] **Batch 4** — Pixel Stand design consistency (`EventWorkspaceLayout` grouped nav, `EventSettingsView`, `EventOverview` modal, `StandConfigurator` heading, `AppCard`)
-- [ ] **Batch 5** — Safe `VITE_STAND_CLEAN_WORKSPACE` staging wiring, staging isolation check, isolated `"QA UX Redesign Preview"` 9×33 project, staging deploy, 3-viewport (`1280×900`, `1280×760`, `1366×650`) visual acceptance, and updated `07-phase-6-verification.md`
+- [x] **Batch 1** — Stand tokens, project cards, actionable dashboard, and rehearsal separation.
+- [x] **Batch 2** — Unified song creation, analytics tabs, and plain-Thai copy updates.
+- [x] **Batch 3** — Default and Advanced Stand Studio, cue editor, inspector, asset bin, and wave modal.
+- [x] **Batch 4** — Pixel workspace grouped navigation, settings, overview modal, and configurator heading.
+- [x] **Batch 5** — Safe Clean Workspace flag wiring, staging isolation and deployment, isolated QA fixture, and staging checks.
 
-## Target Files & Notes
+## Staging fixture and evidence
 
-- **Batch 1**: `frontend/src/components/stand/LayoutBar.vue`, `frontend/src/views/stand/SettingsView.vue`, `frontend/src/components/stand/StandProjectCard.vue`, `frontend/src/views/stand/ProjectHome.vue`, `frontend/src/views/stand/StandView.vue`, `frontend/src/layouts/stand/StandShell.vue`, `frontend/src/__tests__/standViewModes.spec.ts`
-- **Batch 2**: `frontend/src/views/stand/SongbookView.vue`, `frontend/src/views/stand/AnalyticsView.vue`, `frontend/src/views/stand/BadgesView.vue`, `frontend/src/views/stand/LiveConductorView.vue`, `frontend/src/__tests__/songbookMeta.spec.ts`, `frontend/src/__tests__/standManagementViews.spec.ts`
-- **Batch 3**: `frontend/src/views/stand/StandStudioView.vue`, `frontend/src/components/stand/studio/StudioDefaultCues.vue`, `frontend/src/components/stand/studio/StudioInspector.vue`, `frontend/src/components/stand/studio/StudioAssetBin.vue`, `frontend/src/components/stand/studio/StudioWaveModal.vue`, `frontend/src/__tests__/standStudioView.spec.ts`, `frontend/src/__tests__/standStudioPanels.spec.ts`
-- **Batch 4**: `frontend/src/layouts/EventWorkspaceLayout.vue`, `frontend/src/views/admin/EventSettingsView.vue`, `frontend/src/views/admin/EventOverview.vue`, `frontend/src/views/admin/StandConfigurator.vue`, `frontend/src/components/ui/AppCard.vue`
-- **Batch 5**: `frontend/Dockerfile`, `pull_all.sh`, `.env.example`, `/home/prscportal/pixel/test/.env` (staging only), `docs/6-ux-redesign/07-phase-6-verification.md`
+Created on `pixelstand_staging` with the staging backend services:
 
-## Rules Reminder
-- Performance: Preserve existing benchmark measurements & strict failures honestly in `07-phase-6-verification.md` (temporary exception at 297 & 500 seats). Keep DOM `RehearsalSeatGrid.vue`.
-- Staging Isolation: Create `"QA UX Redesign Preview"` (9×33 = 297 seats) for staging verification; keep Project #1 (`แสตน 69`) strictly read-only.
-- Production (`https://pixel.pirivoice.com/`) must NOT be touched (`VITE_STAND_CLEAN_WORKSPACE=false`, `STAND_STUDIO_V1_WRITES_ENABLED=false`).
+- Project **QA UX Redesign Preview**, ID `2`, lifecycle `preparation`.
+- Layout ID `3`, `9×33` = `297` seats.
+- Draft song ID `4`, with equipment assigned across 297 seats and front/back colors, lyrics, two main cues, and a Studio v1 overlay track.
+- Project #1, `แสตน 69`, was confirmed by read-only query as `lockdown` and untouched.
+
+Staging verification evidence provided at deployment tag `IMAGE_TAG=367019c`:
+
+- API `/health`: HTTP 200; staging frontend available at `https://pixel-test.pirivoice.com/`.
+- Deployed Studio chunk contains the Clean Workspace UI string `เพิ่มคิว`.
+- Unauthenticated load redirects to PIRIvoice SSO and produced zero console/page errors. No SSO bypass was attempted.
+- Authenticated Studio walkthrough remains for the owner to perform after signing in through PIRIvoice SSO.
+
+## Performance disposition
+
+The strict `< 16 ms` cue-switch/numeric-edit target remains unmet at 297 and 500 seats; measured misses, including `20.40 ms > 16 ms`, remain in [07-phase-6-verification.md](07-phase-6-verification.md). The owner approved a temporary exception and explicitly deferred that strict target. The 150-seat pass and all original benchmark tables are preserved there.
+
+## Owner acceptance steps
+
+1. Open `https://pixel-test.pirivoice.com/` and complete the normal PIRIvoice SSO sign-in.
+2. Open **QA UX Redesign Preview** (project 2), inspect the 9×33 layout, equipment assignments, and draft song.
+3. Open the song in Stand Studio and inspect the main cues, lyrics, and overlay track.
+4. Review default and advanced Studio modes, then report any acceptance issues.
+
+The repository/production default for `VITE_STAND_CLEAN_WORKSPACE` remains `false`; production was not part of this staging acceptance.

@@ -18,7 +18,7 @@ Times are median / p95 in milliseconds.
 | 2 | 20.10 / 27.90 | 41.60 / 63.00 | 7.50 / 17.90 | 16.70 / 33.40 | 0 |
 | 3 | 19.70 / 28.20 | 44.60 / 60.00 | 9.00 / 44.70 | 16.70 / 50.00 | 0 |
 
-Each strict run missed the cue-switch median budget of `< 16 ms`. The first run also missed the cadence target. The historical 500-seat strict rendering miss (20.00 ms median) remains an open sign-off item.
+Each strict run missed the cue-switch median budget of `< 16 ms`. The first run also missed the cadence target. The historical 500-seat strict rendering miss (20.00 ms median) remains an open sign-off item. The owner approved a temporary performance exception for the `< 16 ms` cue-switch and numeric-edit targets at 297 and 500 seats; the misses remain documented and are explicitly deferred.
 
 ## Studio preview build & remediation
 
@@ -135,3 +135,13 @@ Phase 5 changes already present in the working tree are outside this inventory u
 - Conversion and palette contracts — `frontend/src/components/PixelPaletteGuidance.vue`, `frontend/src/composables/usePixelConversion.ts`, `frontend/src/lib/pixelImport.ts`, `frontend/src/workers/quantize.worker.ts`, `frontend/src/views/admin/ImageConverter.vue`, `frontend/src/views/admin/PaletteManager.vue`, `frontend/src/views/admin/StuntUploadWizard.vue`, `frontend/src/services/events.ts`, `frontend/src/services/palettes.ts`, `frontend/src/services/stunts.ts`
 - Pixel operations and rendering — `frontend/src/views/admin/AuditLogView.vue`, `frontend/src/views/admin/EventOverview.vue`, `frontend/src/views/admin/ExportCenter.vue`, `frontend/src/views/admin/PixelStudio.vue`, `frontend/src/views/admin/StuntManager.vue`, `frontend/src/views/viewer/StudentViewer.vue`, `frontend/src/components/studio/StudioCanvas.vue`, `frontend/src/components/viewer/FocusMode.vue`, `frontend/src/components/viewer/PlateGrid.vue`, `frontend/src/services/publicApi.ts`, `frontend/src/lib/color.ts`, `frontend/src/assets/main.css`, `frontend/public/stadium-viewer.html`, `backend/services/export_builders.py`
 - Verification & reporting — `frontend/e2e/admin.spec.ts`, `frontend/e2e/pixel-conversion.spec.ts`, `frontend/e2e/staff-seats.spec.ts`, `frontend/e2e/stand-performance.spec.ts`, `frontend/e2e/stand-real-backend.spec.ts`, `frontend/e2e/viewer.spec.ts`, `frontend/src/__tests__/standMetronome.spec.ts`, `frontend/src/__tests__/standSeatGridMemo.spec.ts`, `frontend/src/__tests__/standStudioEditor.spec.ts`, `frontend/src/__tests__/standStudioOps.spec.ts`, `docs/6-ux-redesign/07-phase-6-verification.md`
+
+
+## Completion checklist
+
+1. **Implemented and verified** — Clean Workspace redesign batches 1–4, Studio default/advanced workflows, flag wiring, and the recorded local automated and visual checks.
+2. **Implemented but disabled** — Clean Workspace is gated by `VITE_STAND_CLEAN_WORKSPACE`; the repository and production default remains `false`. Staging was built with the flag enabled.
+3. **Partially implemented** — Performance remediation improves the 150-seat case and reduces latency at 297/500 seats, while strict timing targets remain unmet there. Usability, physical printing, and live Gotenberg acceptance remain open.
+4. **Not implemented** — Canvas-backed seat grid architecture and any other post-redesign items outside the delivered scope.
+5. **Not verified** — Authenticated staging walkthrough; it awaits owner sign-in through PIRIvoice SSO.
+6. **Explicitly deferred with owner approval** — Strict `< 16 ms` cue-switch/numeric-edit acceptance at 297/500 seats under the temporary performance exception.
