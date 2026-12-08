@@ -34,6 +34,28 @@ async def test_levels_and_grade_proxy(admin, student, client, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_get_grade_sorts_rooms_naturally(monkeypatch):
+    async def fake_get_json(path, params=None):
+        assert path == "/api/internal/roster/grade"
+        assert params == {"level": "ม.4"}
+        return {
+            "level": "ม.4",
+            "rooms": [
+                {"room_code": "ม.4/10"},
+                {"room_code": "ม.4/2"},
+                {"room_code": "ม.4/1"},
+                {"room_code": "ม.4/11"},
+            ],
+        }
+
+    monkeypatch.setattr(pirivoice_client.client, "_strict_get_json", fake_get_json)
+    data = await pirivoice_client.client.get_grade("ม.4")
+    assert [r["room_code"] for r in data["rooms"]] == [
+        "ม.4/1", "ม.4/2", "ม.4/10", "ม.4/11",
+    ]
+
+
+@pytest.mark.asyncio
 async def test_proxy_returns_503_when_pirivoice_down(admin, client, monkeypatch):
     async def boom():
         raise ServiceUnavailableError("PIRIVOICE ล่ม")

@@ -16,6 +16,7 @@ import httpx
 
 from core.config import settings
 from core.exceptions import ServiceUnavailableError
+from core.natural_sort import natural_key
 
 
 class PirivoiceClient:
@@ -145,10 +146,22 @@ class PirivoiceClient:
         return await self._strict_get_json("/api/internal/roster/levels")
 
     async def get_grade(self, level: str) -> dict:
-        """GET /api/internal/roster/grade?level=... → {"level","rooms"} (raise ถ้าใช้ไม่ได้)"""
-        return await self._strict_get_json(
+        """GET /api/internal/roster/grade?level=... → {"level","rooms"} (raise ถ้าใช้ไม่ได้)
+
+        เรียงห้องแบบ natural (ม.4/2 ก่อน ม.4/10) ให้ทุก consumer ได้ลำดับเดียวกัน
+        """
+        data = await self._strict_get_json(
             "/api/internal/roster/grade", params={"level": level},
         )
+        rooms = data.get("rooms")
+        if isinstance(rooms, list):
+            data["rooms"] = sorted(
+                rooms,
+                key=lambda r: natural_key(
+                    str(r.get("room_code") or "") if isinstance(r, dict) else ""
+                ),
+            )
+        return data
 
     async def get_user_strict(self, pirivoice_user_id: int) -> dict | None:
         """identity ของผู้ใช้คนเดียว · None = 404 (ไม่พบ) · error อื่น → raise"""

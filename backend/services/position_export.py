@@ -21,6 +21,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from core.exceptions import ValidationError
+from core.natural_sort import natural_key
 
 THAI_TZ = ZoneInfo("Asia/Bangkok")
 SEATED_KEY = "seated"
@@ -216,7 +217,10 @@ def build_positions_xlsx(
 ) -> bytes:
     """สร้าง workbook: สรุป + 1 ชีตต่อห้อง (คอลัมน์ตาม fields)"""
     generated_at = generated_at or datetime.now(THAI_TZ)
-    rooms = grade.get("rooms", [])
+    rooms = sorted(
+        grade.get("rooms", []),
+        key=lambda r: natural_key(str(r.get("room_code") or "")),
+    )
     non_seated = [p for p in positions if p.get("system_key") != SEATED_KEY]
     positions_in_order = [(int(p["id"]), p["name"]) for p in non_seated]
     known_ids = {pid for pid, _ in positions_in_order}
