@@ -27,7 +27,7 @@ import {
   resolveSeat,
   togglePosition,
 } from '@/lib/positions'
-import { errorMessage } from '@/lib/format'
+import { errorMessage, naturalSortBy } from '@/lib/format'
 import type {
   EventOut,
   PirivoiceGrade,
@@ -74,8 +74,11 @@ const reservePosition = computed(
 )
 const assignIndex = computed(() => buildAssignmentIndex(state.value.assignments))
 const seatedIndex = computed(() => buildSeatedIndex(state.value.seated))
+const sortedRooms = computed(() =>
+  grade.value ? naturalSortBy(grade.value.rooms, (r) => r.room_code) : [],
+)
 const currentRoom = computed(
-  () => grade.value?.rooms.find((r) => r.room_code === selectedRoomCode.value) ?? null,
+  () => sortedRooms.value.find((r) => r.room_code === selectedRoomCode.value) ?? null,
 )
 const students = computed(() => currentRoom.value?.students ?? [])
 const filteredStudents = computed(() => {
@@ -157,7 +160,8 @@ async function loadGrade(level: string): Promise<void> {
     const result = await listGrade(requested)
     if (selectedLevel.value !== requested) return
     grade.value = result
-    selectedRoomCode.value = result.rooms[0]?.room_code ?? null
+    selectedRoomCode.value =
+      naturalSortBy(result.rooms, (r) => r.room_code)[0]?.room_code ?? null
   } catch (e) {
     if (selectedLevel.value === requested) {
       grade.value = null
@@ -356,9 +360,9 @@ onMounted(async () => {
         </div>
 
         <!-- ห้อง -->
-        <div v-if="grade && grade.rooms.length" class="mb-3 flex gap-2 overflow-x-auto pb-1">
+        <div v-if="sortedRooms.length" class="mb-3 flex gap-2 overflow-x-auto pb-1">
           <button
-            v-for="room in grade.rooms"
+            v-for="room in sortedRooms"
             :key="room.room_code"
             type="button"
             class="flex min-h-11 shrink-0 items-center gap-1 rounded-control border px-3 text-sm font-semibold transition-colors"

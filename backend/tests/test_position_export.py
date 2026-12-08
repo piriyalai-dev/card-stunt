@@ -326,6 +326,53 @@ async def test_export_sanitizes_formula_in_positions_summary(
 
 
 @pytest.mark.asyncio
+async def test_export_orders_rooms_naturally(admin, client, event_row, monkeypatch):
+    """ห้องต้องเรียง ม.4/1, ม.4/2, ม.4/10 (ไม่ใช่ string order 1, 10, 2) ทั้งสรุปและชื่อชีต"""
+    def room(code: str, uid: int, no: int, name: str) -> dict:
+        return {
+            "room_code": code, "room_name": code, "level": "ม.4", "room_number": no,
+            "students": [_student(uid, str(uid), no, name)],
+        }
+
+    async def fake_get_grade(level: str):
+        return {
+            "level": level,
+            "rooms": [
+                room("ม.4/10", 4010, 10, "เด็ก สิบ"),
+                room("ม.4/2", 4002, 2, "เด็ก สอง"),
+                room("ม.4/1", 4001, 1, "เด็ก หนึ่ง"),
+            ],
+        }
+
+    monkeypatch.setattr(pirivoice_client.client, "get_grade", fake_get_grade)
+
+    res = client.post(
+        f"/api/v1/events/{event_row['id']}/positions/export",
+        json={"level": "ม.4", "fields": ["full_name"]}, headers=_auth(admin),
+    )
+    assert res.status_code == 200, res.text
+
+    wb = load_workbook(io.BytesIO(res.content))
+    assert wb.sheetnames == ["สรุป", "ม.4-1", "ม.4-2", "ม.4-10"]
+
+    summary = wb["สรุป"]
+    labels = {
+        summary.cell(row=r, column=1).value: r
+        for r in range(1, summary.max_row + 1)
+    }
+    header = labels["ห้อง"]
+    assert [
+        [summary.cell(row=header + offset, column=c).value for c in range(1, 5)]
+        for offset in range(1, 5)
+    ] == [
+        ["ม.4/1", 1, 0, 1],
+        ["ม.4/2", 1, 0, 1],
+        ["ม.4/10", 1, 0, 1],
+        ["รวมทั้งหมด", 3, 0, 3],
+    ]
+
+
+@pytest.mark.asyncio
 async def test_export_rejects_unknown_field(admin, client, event_row):
     res = client.post(
         f"/api/v1/events/{event_row['id']}/positions/export",
