@@ -154,7 +154,7 @@ function selectCol(index: number): void {
 function openAssign(row: number, col: number): void {
   if (!selectedStandId.value || !props.canEdit) return
   void router.push({
-    name: 'staff-seat-assign',
+    name: 'event-roster-assign',
     params: { eventId: props.eventId, standId: selectedStandId.value, rowIndex: row, colIndex: col },
     query: { view: viewMode.value },
   })

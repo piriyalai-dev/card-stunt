@@ -126,6 +126,7 @@ async function copyShareLink() {
       :busy="ws.busy.value"
       :status-msg="ws.statusMsg.value"
       :error-msg="ws.errorMsg.value"
+      :can-create-layout="ws.canManageDesign.value"
       @select-layout="(id) => ws.runAction(() => ws.selectLayout(id))"
       @create-layout="(p) => ws.runAction(() => ws.addLayout(p).then(() => {}))"
     />
@@ -179,7 +180,7 @@ async function copyShareLink() {
           </div>
         </StagePanel>
 
-        <StagePanel title="เพิ่มผังแสตนย่อยใหม่">
+        <StagePanel v-if="ws.canManageDesign.value && ws.layouts.value.length > 0" title="เพิ่มผังแสตนย่อยใหม่">
           <div class="set-form">
             <label class="set-field">
               <span>ชื่อผัง</span>
@@ -328,8 +329,9 @@ async function copyShareLink() {
 .set-collision {
   padding: 10px 12px;
   border-radius: 8px;
-  background: #fef3c7;
-  color: #92400e;
+  background: var(--st-warn-soft);
+  color: var(--st-warn);
+  border: 1px solid color-mix(in srgb, var(--st-warn) 35%, var(--st-line));
   font-size: 12px;
 }
 .set-collision ul {

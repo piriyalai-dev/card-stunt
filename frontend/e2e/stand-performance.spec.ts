@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import type { CompilerMoveInput, TimelineSourceDocInput } from '../src/lib/stand/timelineCompiler'
 
 /**
  * Phase 6C — Chromium Rendering & Frame-Switch Benchmark (NFR-PERF-1, UI-SPEC §13.1, ADR-016).
@@ -17,9 +18,10 @@ interface GridFixtureOpts {
   rows: number
   cols: number
   clipCount: number
+  mixedHands?: boolean
 }
 
-function buildStudioFixture({ rows, cols, clipCount }: GridFixtureOpts) {
+function buildStudioFixture({ rows, cols, clipCount, mixedHands }: GridFixtureOpts) {
   const layout = {
     id: 2,
     project_id: 1,
@@ -36,10 +38,11 @@ function buildStudioFixture({ rows, cols, clipCount }: GridFixtureOpts) {
     updated_at: '2026-01-05T00:00:00Z',
   }
 
-  const seatsKit: Record<string, Array<{ item: string; hand: 'ขวา' }>> = {}
+  const seatsKit: Record<string, Array<{ item: string; hand: 'ขวา' | 'ซ้าย' }>> = {}
   for (let r = 0; r < rows; r += 1) {
     for (let c = 0; c < cols; c += 1) {
       seatsKit[`${r},${c}`] = [{ item: 'เพลท', hand: 'ขวา' }]
+      if (mixedHands && c >= 2) seatsKit[`${r},${c}`]!.push({ item: 'เพลท', hand: 'ซ้าย' })
     }
   }
 
@@ -58,18 +61,7 @@ function buildStudioFixture({ rows, cols, clipCount }: GridFixtureOpts) {
   for (let i = 0; i < clipCount; i += 1) {
     const colorEntry = palette[i % palette.length]!
     const altEntry = palette[(i + 1) % palette.length]!
-    const moves: Record<
-      string,
-      Array<{
-        hand: 'ขวา'
-        item: string
-        action: string
-        state: string
-        appearance: string
-        visible: boolean
-        retrigger: boolean
-      }>
-    > = {}
+    const moves: Record<string, CompilerMoveInput[]> = {}
     const targets: Record<string, string> = {}
     const frame: Record<string, string> = {}
 
@@ -106,7 +98,10 @@ function buildStudioFixture({ rows, cols, clipCount }: GridFixtureOpts) {
             retrigger: false,
           },
         ]
-        targets[key] = chosen.hex
+        if (mixedHands && c >= 2 && (r + c) % 3 === 0) {
+          moves[key]!.push({ ...moves[key]![0]!, hand: 'ซ้าย', state: altEntry.state, appearance: altEntry.hex })
+        }
+        if (!mixedHands) targets[key] = chosen.hex
         frame[key] = chosen.hex
       }
     }
@@ -115,7 +110,7 @@ function buildStudioFixture({ rows, cols, clipCount }: GridFixtureOpts) {
       id: `clip-${String(i + 1).padStart(2, '0')}`,
       duration_beats: 4,
       signal: `คิว ${i + 1}`,
-      kind: 'นับ',
+      kind: 'นับ' as const,
       line: null,
       highlight: '',
       movement_confirmed: true,
@@ -125,14 +120,24 @@ function buildStudioFixture({ rows, cols, clipCount }: GridFixtureOpts) {
     frames.push(frame)
   }
 
-  const timeline = {
+  const timeline: TimelineSourceDocInput = {
     schema_version: 1,
     ticks_per_beat: 1,
     lyric_sync_locked: true,
-    sections: [],
-    lyric_blocks: [],
+    sections: mixedHands ? [{ id: 'chorus', label: 'ท่อนฮุก', start_beat: 4, duration_beats: 8, color_key: 'blue' }] : [],
+    lyric_blocks: mixedHands ? [{ id: 'lyric-1', kind: 'คำร้อง', start_beat: 4, duration_beats: 4, line_no: null, text: 'พิริยาลัย', highlight: '' }] : [],
     main_clips: mainClips,
-    overlay_tracks: [],
+    overlay_tracks: mixedHands ? [{
+      id: 'wave-track', name: 'เวฟ', sync_locked: true, muted: false, order_index: 0,
+      default_target: { type: 'global', zone_id: null, seats: [] },
+      clips: [{
+        id: 'wave-1', start_beat: 4, duration_beats: 8, label: 'เวฟ',
+        target: { type: 'seats', zone_id: null, seats: ['0,2', '1,3', '2,4'] },
+        move: { hand: 'ซ้าย', item: 'เพลท', action: 'พลิกขาว', state: 'ขาว', appearance: '#f8fafc', visible: true, retrigger: false },
+        wave: { direction: 'left_to_right', step_beats: 1, hold_mode: 'until_clip_end', hold_beats: null },
+        is_continuation: false,
+      }],
+    }] : [],
   }
 
   const dashboard = {
@@ -215,7 +220,7 @@ async function mountStudioWithFixture(page: Page, opts: GridFixtureOpts) {
   await page.route('**/api/v1/auth/me', (r) =>
     r.fulfill({
       json: {
-        user_id: 101,
+        id: 101,
         username: 'bench_designer',
         display_name: 'Bench Designer',
         role: 'designer',
@@ -248,6 +253,8 @@ async function mountStudioWithFixture(page: Page, opts: GridFixtureOpts) {
   await page.goto('/stand/1/studio/7')
   const totalSeats = opts.rows * opts.cols
   await expect(page.locator('button.rsg-seat')).toHaveCount(totalSeats, { timeout: 15_000 })
+  const advanced = page.getByTestId('studio-workspace-advanced')
+  if (await advanced.isVisible()) await advanced.click()
   await expect(page.getByTestId('timeline-clip-clip-01')).toBeVisible()
   return fx
 }
@@ -337,6 +344,250 @@ async function measureCueSwitches(page: Page, clipCount: number, measuredSteps: 
     { totalClips: clipCount, steps: measuredSteps },
   )
 }
+
+test.describe('Clean Workspace 9×33 comparison', () => {
+  test.use({ viewport: { width: 1280, height: 900 }, isMobile: false, deviceScaleFactor: 1, hasTouch: false })
+
+  test('dense mixed-hand Studio workload', async ({ page, browser }) => {
+    page.on('pageerror', (error) => console.error(error))
+    await mountStudioWithFixture(page, { rows: 9, cols: 33, clipCount: 16, mixedHands: true })
+    await expect(page.getByTestId('timeline-overlay-clip-wave-1')).toBeAttached()
+    await expect(page.getByTestId('timeline-lyric-lyric-1')).toBeAttached()
+    const cue = await measureCueSwitches(page, 16, 30)
+    await page.getByTestId('timeline-mode-table').click()
+    const edit = await page.evaluate(async () => {
+      const input = document.querySelector<HTMLInputElement>('[data-testid="quick-table-duration-clip-01"]')!
+      const samples: number[] = []
+      const channel = new MessageChannel()
+      for (let i = 0; i < 33; i += 1) {
+        const elapsed = await new Promise<number>((resolve) => requestAnimationFrame(() => {
+          const start = performance.now()
+          input.value = i % 2 === 0 ? '5' : '4'
+          input.dispatchEvent(new Event('change', { bubbles: true }))
+          channel.port1.onmessage = () => resolve(performance.now() - start)
+          channel.port2.postMessage(null)
+        }))
+        if (i >= 3) samples.push(elapsed)
+      }
+      channel.port1.close()
+      channel.port2.close()
+      samples.sort((a, b) => a - b)
+      return { median: samples[15]!, p95: samples[28]! }
+    })
+    await expect(page.getByTestId('quick-table-duration-clip-01')).toHaveValue('5')
+    await page.getByTestId('timeline-mode-nle').click()
+    const scrub = await page.evaluate(async () => {
+      const ruler = document.querySelector<HTMLElement>('[data-testid="timeline-ruler"]')!
+      const left = ruler.getBoundingClientRect().left
+      const samples: number[] = []
+      const channel = new MessageChannel()
+      ruler.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: left + 5 }))
+      for (let i = 0; i < 33; i += 1) {
+        const elapsed = await new Promise<number>((resolve) => requestAnimationFrame(() => {
+          const start = performance.now()
+          window.dispatchEvent(new PointerEvent('pointermove', { clientX: left + 20 + (i % 16) * 27 }))
+          channel.port1.onmessage = () => resolve(performance.now() - start)
+          channel.port2.postMessage(null)
+        }))
+        if (i >= 3) samples.push(elapsed)
+      }
+      window.dispatchEvent(new PointerEvent('pointerup'))
+      channel.port1.close()
+      channel.port2.close()
+      samples.sort((a, b) => a - b)
+      return { median: samples[15]!, p95: samples[28]! }
+    })
+    await page.getByTestId('timeline-clip-clip-01').click()
+    await page.getByTestId('studio-play-btn').click()
+    const playhead = await page.evaluate(async () => {
+      const head = document.querySelector<HTMLElement>('[data-testid="timeline-playhead"]')!
+      const grid = document.querySelector<HTMLElement>('.rsg-grid')!
+      let seatStyleMutations = 0
+      const observer = new MutationObserver((entries) => { seatStyleMutations += entries.length })
+      observer.observe(grid, { subtree: true, attributes: true, attributeFilter: ['style'] })
+      const transforms = new Set<string>()
+      const samples: number[] = []
+      let previous = await new Promise<number>(requestAnimationFrame)
+      for (let i = 0; i < 36; i += 1) {
+        const now = await new Promise<number>(requestAnimationFrame)
+        samples.push(now - previous)
+        previous = now
+        transforms.add(head.style.transform)
+      }
+      seatStyleMutations += observer.takeRecords().length
+      observer.disconnect()
+      samples.sort((a, b) => a - b)
+      return { median: samples[18]!, p95: samples[34]!, transforms: transforms.size, seatStyleMutations }
+    })
+    await page.getByTestId('studio-play-btn').click()
+    console.info('[9×33 Chromium]', JSON.stringify({ chromium: browser.version(), cue, edit, scrub, playhead }))
+    expect(cue.distinctColorsObserved).toBeGreaterThanOrEqual(2)
+    expect(cue.stableNodePreserved).toBe(true)
+    expect(cue.median).toBeLessThan(MAX_FRAME_SWITCH_MEDIAN_MS)
+    expect(playhead.transforms).toBeGreaterThan(2)
+    expect(playhead.median).toBeLessThan(MAX_PLAYHEAD_FRAME_MEDIAN_MS)
+    expect(playhead.seatStyleMutations).toBe(0)
+  })
+
+  if (process.env.VITE_STAND_CLEAN_WORKSPACE !== 'true') {
+    test('the legacy workspace remains reachable in the default build', async ({ page }) => {
+      await mountStudioWithFixture(page, { rows: 9, cols: 33, clipCount: 16, mixedHands: true })
+      await page.goto('/stand/1/studio/7?mode=default#workspace-default')
+      await expect(page.getByTestId('timeline-clip-clip-01')).toBeVisible()
+      await expect(page.getByTestId('studio-workspace-default')).toHaveCount(0)
+    })
+
+    return
+  }
+
+  test('workspace switching preserves the current editor and blocks an active drag', async ({ page }) => {
+    await mountStudioWithFixture(page, { rows: 9, cols: 33, clipCount: 16, mixedHands: true })
+    const simple = page.getByTestId('studio-workspace-default')
+    const advanced = page.getByTestId('studio-workspace-advanced')
+    const mutations: string[] = []
+    page.on('request', (request) => {
+      if (request.url().includes('/stand/') && request.method() !== 'GET') mutations.push(request.method())
+    })
+    await page.getByTestId('timeline-edit-mode-ripple').click()
+    await page.getByTestId('timeline-clip-trim-clip-01').dispatchEvent('pointerdown', { button: 0 })
+    await expect(simple).toHaveAttribute('aria-disabled', 'true')
+    await expect(page.getByRole('status').filter({ hasText: 'ก่อนสลับโหมด' })).toBeVisible()
+    await simple.dispatchEvent('click')
+    await expect(advanced).toHaveAttribute('aria-pressed', 'true')
+    await page.keyboard.press('Escape')
+    await expect(simple).toHaveAttribute('aria-disabled', 'false')
+
+    await page.getByTestId('studio-title-input').fill('บันทึกทดสอบ')
+    await page.getByTestId('studio-undo-btn').click()
+    await expect(page.getByTestId('studio-redo-btn')).toBeEnabled()
+    await page.getByTestId('timeline-clip-clip-02').click()
+    const beat = await page.getByTestId('studio-timecode').textContent()
+    for (let i = 0; i < 2; i += 1) {
+      await simple.click()
+      await expect(page.getByTestId('default-cue-clip-02')).toHaveAttribute('aria-current', 'true')
+      await expect(page.getByTestId('studio-timecode')).toHaveText(beat ?? '')
+      await expect(page.getByTestId('studio-redo-btn')).toBeEnabled()
+      await advanced.click()
+      await expect(page.getByTestId('timeline-overlay-clip-wave-1')).toBeAttached()
+      await expect(page.getByTestId('timeline-lyric-lyric-1')).toBeAttached()
+    }
+    expect(mutations).toEqual([])
+  })
+
+  test('Default timing review applies Ripple once and opens Advanced without a reorder', async ({ page }) => {
+    await mountStudioWithFixture(page, { rows: 9, cols: 33, clipCount: 16, mixedHands: true })
+    await page.getByTestId('timeline-edit-mode-ripple').click()
+    await page.getByTestId('studio-workspace-default').click()
+    await page.getByTestId('default-cue-clip-01').click()
+    const duration = page.getByTestId('inspector-clip-duration')
+    await duration.fill('2')
+    await duration.press('Tab')
+    const dialog = page.getByRole('dialog', { name: 'ตรวจผลก่อนปรับจังหวะ' })
+    await expect(dialog).toBeVisible()
+    await expect(dialog).toContainText('ย้ายจากจังหวะ 5 ไป 3')
+    await page.getByTestId('studio-timing-ripple').click()
+    await expect(duration).toHaveValue('2')
+    await expect(page.getByTestId('studio-undo-btn')).toContainText('(1)')
+    await page.getByTestId('studio-undo-btn').click()
+    await expect(duration).toHaveValue('4')
+    await page.getByRole('button', { name: 'หลัง →' }).click()
+    await expect(dialog).toBeVisible()
+    await expect(page.getByTestId('studio-timing-ripple')).toHaveCount(0)
+    await page.getByTestId('studio-timing-advanced').click()
+    await expect(page.getByTestId('studio-workspace-advanced')).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByTestId('timeline-clip-clip-01')).toBeFocused()
+    await expect(page.getByTestId('studio-undo-btn')).toBeDisabled()
+    await expect(page.getByTestId('studio-redo-btn')).toBeEnabled()
+  })
+
+  test('Default mode 9×33 cue switch and inspector numeric edit', async ({ page, browser }) => {
+    await mountStudioWithFixture(page, { rows: 9, cols: 33, clipCount: 16, mixedHands: true })
+    await page.getByTestId('studio-workspace-default').click()
+    await expect(page.getByTestId('default-cue-clip-01')).toBeVisible()
+    const cue = await measureCueSwitches(page, 16, 30)
+    await page.getByTestId('default-cue-clip-16').click()
+    const edit = await page.evaluate(async () => {
+      const input = document.querySelector<HTMLInputElement>('[data-testid="inspector-clip-duration"]')!
+      const samples: number[] = []
+      const channel = new MessageChannel()
+      for (let i = 0; i < 33; i += 1) {
+        const elapsed = await new Promise<number>((resolve) => requestAnimationFrame(() => {
+          const start = performance.now()
+          input.value = i % 2 === 0 ? '5' : '4'
+          input.dispatchEvent(new Event('change', { bubbles: true }))
+          channel.port1.onmessage = () => resolve(performance.now() - start)
+          channel.port2.postMessage(null)
+        }))
+        if (i >= 3) samples.push(elapsed)
+      }
+      channel.port1.close()
+      channel.port2.close()
+      samples.sort((a, b) => a - b)
+      return { median: samples[15]!, p95: samples[28]! }
+    })
+    console.info('[9×33 Default Chromium]', JSON.stringify({ chromium: browser.version(), cue, edit }))
+    expect(cue.distinctColorsObserved).toBeGreaterThanOrEqual(2)
+    expect(cue.stableNodePreserved).toBe(true)
+    expect(cue.median).toBeLessThan(MAX_FRAME_SWITCH_MEDIAN_MS)
+    await expect(page.getByTestId('inspector-clip-duration')).toHaveValue('5')
+  })
+
+  test('measures both mode switch directions during playback', async ({ page }) => {
+    await mountStudioWithFixture(page, { rows: 9, cols: 33, clipCount: 16, mixedHands: true })
+    await page.getByTestId('studio-play-btn').click()
+    const stats = await page.evaluate(async () => {
+      const simple = document.querySelector<HTMLButtonElement>('[data-testid="studio-workspace-default"]')!
+      const advanced = document.querySelector<HTMLButtonElement>('[data-testid="studio-workspace-advanced"]')!
+      const timecode = document.querySelector('[data-testid="studio-timecode"]')!
+      const initialTime = timecode.textContent
+      const channel = new MessageChannel()
+      const values = { toDefault: [] as number[], toAdvanced: [] as number[] }
+      for (let i = 0; i < 34; i += 1) {
+        const toDefault = i % 2 === 0
+        const elapsed = await new Promise<number>((resolve) => requestAnimationFrame(() => {
+          const start = performance.now()
+          ;(toDefault ? simple : advanced).click()
+          channel.port1.onmessage = () => resolve(performance.now() - start)
+          channel.port2.postMessage(null)
+        }))
+        if (i >= 4) values[toDefault ? 'toDefault' : 'toAdvanced'].push(elapsed)
+      }
+      channel.port1.close()
+      channel.port2.close()
+      const summary = (samples: number[]) => {
+        samples.sort((a, b) => a - b)
+        return { median: samples[7], p95: samples[14] }
+      }
+      return { toDefault: summary(values.toDefault), toAdvanced: summary(values.toAdvanced), advancedPlayback: initialTime !== timecode.textContent }
+    })
+    console.info('[9×33 mode switches while playing]', JSON.stringify(stats))
+    await expect(page.getByTestId('studio-play-btn')).toContainText('หยุด')
+    expect(stats.advancedPlayback).toBe(true)
+  })
+
+  for (const size of [{ width: 1280, height: 900 }, { width: 1280, height: 760 }, { width: 1366, height: 650 }]) {
+    test(`both modes fit the full grid with inspector at ${size.width}×${size.height}`, async ({ page }, testInfo) => {
+      await page.setViewportSize(size)
+      await mountStudioWithFixture(page, { rows: 9, cols: 33, clipCount: 16, mixedHands: true })
+      for (const mode of ['advanced', 'default'] as const) {
+        await page.getByTestId(`studio-workspace-${mode}`).click()
+        await expect(page.getByTestId('studio-right-panel')).toBeVisible()
+        await expect(page.getByTestId('studio-play-btn')).toBeInViewport()
+        const canvas = page.getByTestId('studio-stage-canvas')
+        await expect(canvas.locator('.rsg-grid .rsg-seat')).toHaveCount(297)
+        await expect(canvas.locator('.rsg-grid .rsg-axis')).toHaveCount(42)
+        const fit = await canvas.evaluate((element) => {
+          const monitor = element.getBoundingClientRect()
+          const grid = element.querySelector('.rsg-grid')!.getBoundingClientRect()
+          return grid.left >= monitor.left && grid.right <= monitor.right && grid.top >= monitor.top && grid.bottom <= monitor.bottom
+        })
+        expect(fit).toBe(true)
+        const screenshot = await page.screenshot({ path: testInfo.outputPath(`${mode}.png`) })
+        await testInfo.attach(`${mode} ${size.width}×${size.height}`, { body: screenshot, contentType: 'image/png' })
+      }
+    })
+  }
+})
 
 test.describe('Phase 6C: Studio Browser Rendering & Frame-Switch Benchmarks', () => {
   test.use({ viewport: { width: 1280, height: 800 } })

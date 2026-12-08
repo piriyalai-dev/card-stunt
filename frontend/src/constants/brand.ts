@@ -8,14 +8,14 @@
 //    ถ้าเปลี่ยนสีแบรนด์ ต้องแก้ทั้งสองที่ (Tailwind อ่าน CSS จาก JS, TS อ่านจากไฟล์นี้
 //    ⇒ รวมเป็นที่เดียวไม่ได้โดยไม่เพิ่ม dependency)
 
-/** แดงคาร์ดินัล — สีแบรนด์หลัก (Tailwind: `brand`) */
-export const BRAND = '#B91C1C'
+/** แดง PIRIvoice — สีแบรนด์หลัก (Tailwind: `brand`) */
+export const BRAND = '#A92132'
 
-/** แดงคาร์ดินัลเข้ม — hover/active (Tailwind: `brand-strong`) */
-export const BRAND_STRONG = '#991B1B'
+/** แดง PIRIvoice เข้ม — hover/active (Tailwind: `brand-strong`) */
+export const BRAND_STRONG = '#891A29'
 
 /** เทากลาง stone-500 — ใช้เป็นสีปุ่มรองใน Swal (Tailwind: `stone-500`) */
 export const NEUTRAL = '#78716C'
 
 /** ส้มอิฐ — ปุ่มยืนยันของ action ที่ "เตือน" ไม่ใช่ "อันตราย" (Tailwind: `warn`) */
-export const WARN = '#B45309'
+export const WARN = '#A66313'

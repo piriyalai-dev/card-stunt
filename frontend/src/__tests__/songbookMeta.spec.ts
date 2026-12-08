@@ -461,7 +461,9 @@ describe('SongbookView & LegacyCueSheetDrawer (Subphase 2E)', () => {
 
   it('opens LegacyCueSheetDrawer for creating and publishing a legacy song', async () => {
     const host = await mountSongbook()
-    findButton(host, '+ สร้างเพลงใหม่ (Legacy)').click()
+    host.querySelector<HTMLButtonElement>('button[aria-label="ตัวเลือกเพิ่มเติม"]')!.click()
+    await flushUi()
+    findButton(host, 'สร้างเพลงรูปแบบเดิม').click()
     await flushUi()
 
     expect(host.querySelector('.rsg-root')).not.toBeNull()
@@ -474,9 +476,9 @@ describe('SongbookView & LegacyCueSheetDrawer (Subphase 2E)', () => {
     expect(publishSongMock).toHaveBeenCalledWith(101, 12, 1)
   })
 
-  it('enables เปิดใน Studio and navigates to /stand/10/studio/7?layout=101 (Subphase 3E)', async () => {
+  it('enables ออกแบบท่าเชียร์ and navigates to /stand/10/studio/7?layout=101 (Subphase 3E)', async () => {
     const { host, router } = await mountSongbookWithRouter('/stand/10/songs')
-    const studioBtn = findButton(host, 'เปิดใน Studio')
+    const studioBtn = findButton(host, 'ออกแบบท่าเชียร์')
     expect(studioBtn.disabled).toBe(false)
 
     studioBtn.click()
@@ -490,5 +492,40 @@ describe('SongbookView & LegacyCueSheetDrawer (Subphase 2E)', () => {
 
     expect(host.querySelector('.rsg-root')).not.toBeNull()
     expect(router.currentRoute.value.query.legacySong).toBeUndefined()
+  })
+
+  it('protects unsaved song edits across song switches and route leave until discarded (BUG-ST-08)', async () => {
+    const first = baseDashboard.songs[0]!
+    const second = { ...first, id: first.id + 1, title: 'เพลงสอง' }
+    fetchDashboardMock.mockResolvedValue({ ...baseDashboard, songs: [first, second] })
+    const { host, router } = await mountSongbookWithRouter('/stand/10/songs')
+
+    const showCodeInput = host.querySelector<HTMLInputElement>('input[placeholder*="14-15"]')!
+    showCodeInput.value = '88'
+    showCodeInput.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushUi()
+
+    // Attempt switching to second song -> confirm bar appears and second song is NOT loaded yet
+    const rows = host.querySelectorAll<HTMLElement>('.sb-song-row')
+    rows[1]!.click()
+    await flushUi()
+    expect(host.textContent ?? '').toContain('มีการแก้ไขข้อมูลเพลงที่ยังไม่บันทึก')
+    expect(fetchSongMock).toHaveBeenCalledTimes(1)
+
+    // Cancel keeps dirty edits intact
+    findButton(host, 'อยู่หน้านี้ต่อ').click()
+    await flushUi()
+    expect(showCodeInput.value).toBe('88')
+
+    // Route leave is also blocked while dirty
+    await router.push('/stand/10/studio/7')
+    await flushUi()
+    expect(router.currentRoute.value.path).toBe('/stand/10/songs')
+    expect(host.textContent ?? '').toContain('มีการแก้ไขข้อมูลเพลงหรือเนื้อร้องที่ยังไม่บันทึก')
+
+    // Explicit discard proceeds to target route
+    findButton(host, 'ละทิ้งการแก้ไข').click()
+    await flushUi()
+    expect(router.currentRoute.value.path).toBe('/stand/10/studio/7')
   })
 })

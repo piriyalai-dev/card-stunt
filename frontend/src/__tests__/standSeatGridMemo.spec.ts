@@ -51,6 +51,7 @@ interface GridState {
   showZoneOverlay: boolean
   allowBlockedSelect: boolean
   focusSeat: string
+  compact: boolean
 }
 
 function mountGrid(initial: Partial<GridState> = {}) {
@@ -66,6 +67,7 @@ function mountGrid(initial: Partial<GridState> = {}) {
     showZoneOverlay: false,
     allowBlockedSelect: false,
     focusSeat: '',
+    compact: false,
     ...initial,
   })
 
@@ -84,6 +86,7 @@ function mountGrid(initial: Partial<GridState> = {}) {
           showZoneOverlay: state.showZoneOverlay,
           allowBlockedSelect: state.allowBlockedSelect,
           focusSeat: state.focusSeat,
+          compact: state.compact,
           'onUpdate:modelValue': (next: string[]) => {
             state.modelValue = next
           },
@@ -275,30 +278,66 @@ describe('RehearsalSeatGrid (Phase 3A: v-memo, onionColors, showZoneOverlay & da
 
     expect(css).toContain('.stand-root .stand-studio-dark {')
     const requiredTokens = [
-      '--st-bg: #09090b;',
-      '--st-panel: #121214;',
-      '--st-panel-2: #0f0f11;',
-      '--st-hover: #18181b;',
-      '--st-line: #27272a;',
-      '--st-line-strong: #3f3f46;',
-      '--st-text: #f4f4f5;',
-      '--st-text-2: #a1a1aa;',
-      '--st-text-3: #71717a;',
-      '--st-white: #fafafa;',
-      '--st-accent: #548235;',
-      '--st-accent-ink: #f4f4f5;',
-      '--st-ok: #4ade80;',
-      '--st-warn: #fbbf24;',
-      '--st-danger: #f87171;',
-      '--st-info: #60a5fa;',
-      '--st-draft: #71717a;',
-      '--st-staff: #fbbf24;',
-      '--st-published: #4ade80;',
+      '--st-bg: #1b1e25;',
+      '--st-panel: #272b34;',
+      '--st-panel-2: #191c22;',
+      '--st-hover: #303641;',
+      '--st-line: #424956;',
+      '--st-line-strong: #76808f;',
+      '--st-text: #f0f2f5;',
+      '--st-text-2: #aeb6c5;',
+      '--st-text-3: #aeb6c5;',
+      '--st-white: #f0f2f5;',
+      '--st-brand: #a92132;',
+      '--st-brand-hover: #b8283b;',
+      '--st-brand-soft: #422b36;',
+      '--st-brand-text: #d13b4e;',
+      '--st-brand-ink: #ffffff;',
+      '--st-accent: #a92132;',
+      '--st-accent-ink: #ffffff;',
+      '--st-selection: #77a9ff;',
+      '--st-selection-soft: #233753;',
+      '--st-ok: #9be3bd;',
+      '--st-warn: #ffd08a;',
+      '--st-danger: #ff9da9;',
+      '--st-info: #77a9ff;',
+      '--st-draft: #aeb6c5;',
+      '--st-staff: #ffd08a;',
+      '--st-published: #9be3bd;',
     ]
     for (const token of requiredTokens) {
       expect(css).toContain(token)
     }
     // Must never define unscoped :root or body rules in stand.css (ADR-012/015)
     expect(css).not.toMatch(/(^|\n)\s*(:root|body)\s*\{/)
+  })
+
+  it('preserves compact data-white edge attributes across seat selection and reverse flips', async () => {
+    const { state, seatButton } = mountGrid({
+      compact: true,
+      colors: {
+        '0,0': '#f8fafc',
+        '0,1': '#f8fafc / #dc2626',
+      },
+    })
+
+    expect(seatButton('A1').dataset.white).toBe('all')
+    expect(seatButton('B1').dataset.white).toBe('l')
+
+    // Selecting A1 updates :class without wiping data-white
+    state.modelValue = ['0,0']
+    await nextTick()
+    expect(seatButton('A1').classList.contains('rsg-seat--selected')).toBe(true)
+    expect(seatButton('A1').dataset.white).toBe('all')
+
+    // Reversing perspective flips the white edge of dual-hand seat B1
+    state.reverse = true
+    await nextTick()
+    expect(seatButton('B1').dataset.white).toBe('r')
+
+    // Clearing color removes data-white
+    state.colors = {}
+    await nextTick()
+    expect(seatButton('A1').dataset.white).toBeUndefined()
   })
 })

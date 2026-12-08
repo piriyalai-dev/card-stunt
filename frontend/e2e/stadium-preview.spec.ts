@@ -13,7 +13,7 @@ test.describe('desktop', () => {
     await page.goto('/admin/events/1')
 
     const navLink = page
-      .getByRole('link', { name: /พรีวิว 3D/ })
+      .getByRole('link', { name: /มุมมองสนาม 3D/ })
       .filter({ visible: true })
       .first()
     await navLink.click()

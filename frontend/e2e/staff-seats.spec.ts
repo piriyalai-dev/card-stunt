@@ -14,7 +14,7 @@ test('staff: จัดที่นั่ง — เลือกหลัก → 
   await page.getByRole('button', { name: /หลัก 2/ }).click()
   await expect(page.getByText('B2')).toBeVisible()
   await page.getByRole('button', { name: 'ลงชื่อ' }).first().click()
-  await expect(page).toHaveURL(/staff-seats\/assign\/1\/11\/1\/1/)
+  await expect(page).toHaveURL(/events\/1\/roster\/assign\/11\/1\/1/)
 
   await page.getByPlaceholder(/พิมพ์ชื่อ/).fill('เด็ก')
   await page.getByRole('button', { name: /เด็ก หนึ่ง/ }).click()
@@ -22,6 +22,15 @@ test('staff: จัดที่นั่ง — เลือกหลัก → 
   await expect(page).toHaveURL(/roster\?tab=seats&stand=11&col=1/)
   await expect(page.getByRole('heading', { name: /หลัก 2/ })).toBeVisible()
   await expect(page.getByText('เด็ก หนึ่ง')).toBeVisible()
+})
+
+test('staff: a legacy seat assignment forwards its context through the event shell', async ({ page }) => {
+  await mockStaffSeatsApi(page)
+  await page.goto('/admin/staff-seats/assign/1/11/0/0?view=table#seat')
+  await expect(page).toHaveURL(/events\/1\/roster\/assign\/11\/0\/0\?view=table#seat$/)
+  await expect(page.getByPlaceholder(/พิมพ์ชื่อ/)).toBeVisible()
+  await page.reload()
+  await expect(page.getByPlaceholder(/พิมพ์ชื่อ/)).toBeVisible()
 })
 
 test('staff: ชนที่นั่งเดิม → หน้าลงชื่อแสดงตัวเลือกย้าย → ย้าย', async ({ page }) => {

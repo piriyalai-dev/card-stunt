@@ -146,10 +146,6 @@ onBeforeUnmount(() => {
             {{ liveStatusBadge.label }}
           </span>
 
-          <span v-if="lc.liveState.value" class="lc-seq st-mono">
-            seq {{ lc.liveState.value.seq }}
-          </span>
-
           <button
             v-if="lc.wakeLock.supported"
             type="button"
@@ -165,6 +161,21 @@ onBeforeUnmount(() => {
 
       <!-- Status / Conflict Banners -->
       <div class="lc-banners">
+        <div
+          v-if="lc.studentAccessWarning.value"
+          class="lc-banner lc-banner--warn"
+          role="status"
+          data-testid="live-student-access-banner"
+        >
+          <i class="bi bi-shield-exclamation" aria-hidden="true" />
+          <div>
+            <strong>{{ lc.studentAccessWarning.value.title }}</strong>
+            <div style="font-size: 12px; opacity: 0.9">
+              {{ lc.studentAccessWarning.value.detail }}
+            </div>
+          </div>
+        </div>
+
         <div v-if="lc.project.value && !lc.canRunLive.value" class="lc-banner lc-banner--warn" role="status">
           <i class="bi bi-eye" aria-hidden="true" />
           <span>สถานะงานปัจจุบันอนุญาตให้ดูสถานะซ้อมสดเท่านั้น (สิทธิ์อ่านอย่างเดียว)</span>
@@ -183,7 +194,7 @@ onBeforeUnmount(() => {
             class="st-btn st-btn--outline st-btn--sm"
             @click="void lc.reloadLatestSnapshot()"
           >
-            โหลด Snapshot ล่าสุด
+            โหลดข้อมูลล่าสุด
           </button>
         </div>
 

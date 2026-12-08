@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { createApp, nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -494,5 +496,13 @@ describe('SeatReview Phase 5 — Live Sync, Finding #2 Overview Recheck & Practi
     vi.advanceTimersByTime(1600)
     await flushUi()
     expect(host.textContent ?? '').toContain('คิว 2 / 2')
+  })
+
+  it('defines >= 44px touch targets on SeatReview practice speed buttons', () => {
+    const vuePath = path.resolve(import.meta.dirname, '../views/stand/SeatReview.vue')
+    const source = fs.readFileSync(vuePath, 'utf8')
+    const speedRule = source.match(/\.sr-speed-btn\s*\{[\s\S]*?\}/)?.[0] ?? ''
+    expect(speedRule).toContain('min-height: 44px;')
+    expect(speedRule).toContain('min-width: 44px;')
   })
 })

@@ -4,6 +4,7 @@ import {
   MAX_SAVED_PATTERNS,
   beatToMs,
   compileTimeline,
+  isMoveCompatible,
   resolveOverlayTargetSeats,
   TimelineCompilerError,
   type BaseStateClip,
@@ -89,6 +90,7 @@ import {
   type OverlayClipMutationResult,
 } from '@/lib/stand/studioAdvancedOps'
 import { StandApiError } from '@/services/stand/api'
+import { preflightDefaultTiming, type DefaultTimingEdit, type DefaultTimingPlan, type TimingChoice } from '@/lib/stand/studioTimingPreflight'
 import { getLayout } from '@/services/stand/layouts'
 import {
   fetchDashboard,
@@ -250,6 +252,7 @@ export interface UseStudioEditorReturn {
   doc: Ref<TimelineSourceDoc>
   reviewedRevisions: Ref<ReviewedRevisions | null>
   hasPublishedRelease: Ref<boolean>
+  publishedReleaseId: Ref<string | null>
   hasUnpublishedChanges: Ref<boolean>
 
   // Layer 2 (compiledTimeline)
@@ -262,6 +265,9 @@ export interface UseStudioEditorReturn {
   activeCue: ComputedRef<CompiledCue | null>
   activeBaseClipRange: ComputedRef<BaseClipRange | null>
   currentFrameColors: ComputedRef<Record<string, string>>
+  compatibleMoveSeats: (move: CompilerMoveInput, seats: readonly string[]) => string[]
+  previewDefaultTiming: (edit: DefaultTimingEdit) => DefaultTimingPlan
+  applyDefaultTiming: (plan: DefaultTimingPlan, choice: TimingChoice) => boolean
   previousFrameColors: ComputedRef<Record<string, string>>
   activeIssueSeats: ComputedRef<Set<string>>
   errorIssues: ComputedRef<CompiledIssue[]>
@@ -498,6 +504,7 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
   const doc = shallowRef<TimelineSourceDoc>(createInitialStudioDoc(8, idFactory))
   const reviewedRevisions = ref<ReviewedRevisions | null>(null)
   const hasPublishedRelease = ref(false)
+  const publishedReleaseId = ref<string | null>(null)
   const hasUnpublishedChanges = ref(false)
 
   const isBlockedLegacy = computed(
@@ -692,10 +699,10 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
   )
 
   // ── Undo/Redo (50 Steps) & Drag Transaction Coalescing ─────────────────────
-  const undoStack = ref<string[]>([])
-  const redoStack = ref<string[]>([])
+  const undoStack = shallowRef<StudioSnapshot[]>([])
+  const redoStack = shallowRef<StudioSnapshot[]>([])
   const inTransaction = ref(false)
-  let transactionBeforeSnapshot: string | null = null
+  let transactionBeforeSnapshot: StudioSnapshot | null = null
   let transactionStartDoc: TimelineSourceDoc | null = null
   let transactionBeforeDirty = false
   let autosaveTimer: ReturnType<typeof setTimeout> | null = null
@@ -708,8 +715,8 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
   const undoCount = computed(() => undoStack.value.length)
   const redoCount = computed(() => redoStack.value.length)
 
-  function captureSnapshotJson(): string {
-    const snap: StudioSnapshot = {
+  function captureSnapshot(): StudioSnapshot {
+    return {
       title: title.value,
       bpm: bpm.value,
       meter: meter.value,
@@ -717,17 +724,80 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
       lyrics: [...lyrics.value],
       doc: doc.value,
     }
-    return JSON.stringify(snap)
   }
 
-  function restoreSnapshotJson(raw: string): void {
-    const parsed = JSON.parse(raw) as StudioSnapshot
-    title.value = parsed.title
-    bpm.value = parsed.bpm
-    meter.value = parsed.meter
-    countInBeats.value = parsed.countInBeats
-    lyrics.value = [...parsed.lyrics]
-    doc.value = cloneDoc(parsed.doc)
+  function arraySameOrJsonEqual<T>(a: readonly T[], b: readonly T[]): boolean {
+    if (a === b) return true
+    if (a.length !== b.length) return false
+    for (let i = 0; i < a.length; i += 1) {
+      if (a[i] === b[i]) continue
+      if (JSON.stringify(a[i]) !== JSON.stringify(b[i])) return false
+    }
+    return true
+  }
+
+  function docsEqual(a: TimelineSourceDoc, b: TimelineSourceDoc): boolean {
+    if (a === b) return true
+    if (
+      a.schema_version !== b.schema_version ||
+      a.ticks_per_beat !== b.ticks_per_beat ||
+      a.lyric_sync_locked !== b.lyric_sync_locked ||
+      a.main_clips.length !== b.main_clips.length
+    ) {
+      return false
+    }
+    for (let i = 0; i < a.main_clips.length; i += 1) {
+      const ca = a.main_clips[i]!
+      const cb = b.main_clips[i]!
+      if (ca === cb) continue
+      if (
+        ca.id !== cb.id ||
+        ca.duration_beats !== cb.duration_beats ||
+        ca.signal !== cb.signal ||
+        ca.kind !== cb.kind ||
+        ca.line !== cb.line ||
+        ca.highlight !== cb.highlight ||
+        ca.movement_confirmed !== cb.movement_confirmed
+      ) {
+        return false
+      }
+      if (ca.moves !== cb.moves && JSON.stringify(ca.moves) !== JSON.stringify(cb.moves)) {
+        return false
+      }
+      if (ca.targets !== cb.targets && JSON.stringify(ca.targets) !== JSON.stringify(cb.targets)) {
+        return false
+      }
+    }
+    return (
+      arraySameOrJsonEqual(a.lyric_blocks, b.lyric_blocks) &&
+      arraySameOrJsonEqual(a.overlay_tracks, b.overlay_tracks) &&
+      arraySameOrJsonEqual(a.sections, b.sections)
+    )
+  }
+
+  function snapshotsEqual(a: StudioSnapshot, b: StudioSnapshot): boolean {
+    if (
+      a.title !== b.title ||
+      a.bpm !== b.bpm ||
+      a.meter !== b.meter ||
+      a.countInBeats !== b.countInBeats ||
+      a.lyrics.length !== b.lyrics.length
+    ) {
+      return false
+    }
+    for (let i = 0; i < a.lyrics.length; i += 1) {
+      if (a.lyrics[i] !== b.lyrics[i]) return false
+    }
+    return docsEqual(a.doc, b.doc)
+  }
+
+  function restoreSnapshot(snap: StudioSnapshot): void {
+    title.value = snap.title
+    bpm.value = snap.bpm
+    meter.value = snap.meter
+    countInBeats.value = snap.countInBeats
+    lyrics.value = [...snap.lyrics]
+    doc.value = cloneDoc(snap.doc)
     reconcileSelection()
   }
 
@@ -814,7 +884,7 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
     scheduleAutosave()
   }
 
-  function pushUndo(beforeSnapshot: string): void {
+  function pushUndo(beforeSnapshot: StudioSnapshot): void {
     const next = [...undoStack.value, beforeSnapshot]
     undoStack.value = next.length > MAX_UNDO_STEPS ? next.slice(next.length - MAX_UNDO_STEPS) : next
     redoStack.value = []
@@ -823,7 +893,7 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
   function applyMutation(mutator: () => boolean | void): boolean {
     if (readOnly.value) return false
     errorMsg.value = ''
-    const before = inTransaction.value ? null : captureSnapshotJson()
+    const before = inTransaction.value ? null : captureSnapshot()
     const result = mutator()
     if (result === false) return false
 
@@ -831,8 +901,8 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
       return true
     }
 
-    const after = captureSnapshotJson()
-    if (after === before) return false
+    const after = captureSnapshot()
+    if (snapshotsEqual(before!, after)) return false
     pushUndo(before!)
     markDirty()
     return true
@@ -840,7 +910,7 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
 
   function beginTransaction(): void {
     if (readOnly.value || inTransaction.value) return
-    transactionBeforeSnapshot = captureSnapshotJson()
+    transactionBeforeSnapshot = captureSnapshot()
     transactionStartDoc = doc.value
     transactionBeforeDirty = dirty.value
     inTransaction.value = true
@@ -853,8 +923,8 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
     transactionBeforeSnapshot = null
     transactionStartDoc = null
     if (!before) return false
-    const after = captureSnapshotJson()
-    if (after === before) return false
+    const after = captureSnapshot()
+    if (snapshotsEqual(before, after)) return false
     pushUndo(before)
     markDirty()
     return true
@@ -868,7 +938,7 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
     transactionBeforeSnapshot = null
     transactionStartDoc = null
     if (before) {
-      restoreSnapshotJson(before)
+      restoreSnapshot(before)
     }
     dirty.value = prevDirty
     if (saveStatus.value !== 'conflict') {
@@ -882,26 +952,26 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
       return cancelTransaction()
     }
     if (readOnly.value || undoStack.value.length === 0) return false
-    const current = captureSnapshotJson()
+    const current = captureSnapshot()
     const nextUndo = [...undoStack.value]
     const previous = nextUndo.pop()!
     undoStack.value = nextUndo
     redoStack.value = [...redoStack.value, current]
-    restoreSnapshotJson(previous)
+    restoreSnapshot(previous)
     markDirty()
     return true
   }
 
   function redo(): boolean {
     if (inTransaction.value || readOnly.value || redoStack.value.length === 0) return false
-    const current = captureSnapshotJson()
+    const current = captureSnapshot()
     const nextRedo = [...redoStack.value]
     const restored = nextRedo.pop()!
     redoStack.value = nextRedo
     const nextUndo = [...undoStack.value, current]
     undoStack.value =
       nextUndo.length > MAX_UNDO_STEPS ? nextUndo.slice(nextUndo.length - MAX_UNDO_STEPS) : nextUndo
-    restoreSnapshotJson(restored)
+    restoreSnapshot(restored)
     markDirty()
     return true
   }
@@ -1019,6 +1089,22 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
           : deleteBaseClip(doc.value, clipId)
     })
     if (applied) reconcileSelection()
+    return applied
+  }
+
+  function previewDefaultTiming(edit: DefaultTimingEdit): DefaultTimingPlan {
+    return preflightDefaultTiming(doc.value, edit, compilerKit.value, idFactory)
+  }
+
+  function applyDefaultTiming(plan: DefaultTimingPlan, choice: TimingChoice): boolean {
+    if (plan.source !== doc.value || inTransaction.value) return false
+    const result = plan.options.find((option) => option.choice === choice)
+    if (!result || result.doc === doc.value) return false
+    const applied = applyMutation(() => { doc.value = result.doc })
+    if (applied) {
+      if (plan.createdId) selectClip(plan.createdId, true)
+      else reconcileSelection()
+    }
     return applied
   }
 
@@ -1526,6 +1612,11 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
     )
   }
 
+  function compatibleMoveSeats(move: CompilerMoveInput, seats: readonly string[]): string[] {
+    const active = currentActiveSeatSet()
+    return seats.filter((seat) => active?.has(seat) && isMoveCompatible(move, compilerKit.value, seat))
+  }
+
   async function loadPatterns(
     targetLayoutId?: number,
     opts?: { preserveError?: boolean },
@@ -1750,6 +1841,15 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
     }
   }
 
+  function syncMetronomeToTimeline(beat: number): void {
+    if (!metronomeEnabled.value) return
+    metronome.setTempo(bpm.value, meter.value)
+    void metronome.start({
+      countInBeats: countInBeats.value,
+      startBeat: beat,
+    })
+  }
+
   function play(): void {
     if (isPlaying.value) return
     const endBeat = totalBeats.value
@@ -1761,11 +1861,7 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
     playStartMs = nowFn()
     isPlaying.value = true
 
-    if (metronomeEnabled.value) {
-      metronome.setTempo(bpm.value, meter.value)
-      const preRoll = playStartBeat < 0 ? Math.ceil(-playStartBeat) : 0
-      void metronome.start(preRoll)
-    }
+    syncMetronomeToTimeline(playStartBeat)
     if (typeof requestAnimationFrame === 'function') {
       rafId = requestAnimationFrame(tickPlayback)
     }
@@ -1787,6 +1883,7 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
     if (isPlaying.value) {
       playStartBeat = clamped
       playStartMs = nowFn()
+      syncMetronomeToTimeline(clamped)
     }
   }
 
@@ -1819,9 +1916,9 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
     metronomeEnabled.value = enabled
     if (!isPlaying.value) return
     if (enabled) {
-      metronome.setTempo(bpm.value, meter.value)
-      const preRoll = playheadBeat.value < 0 ? Math.ceil(-playheadBeat.value) : 0
-      void metronome.start(preRoll)
+      const elapsedMs = Math.max(0, nowFn() - playStartMs)
+      const liveBeat = Math.min(totalBeats.value, playStartBeat + (elapsedMs * bpm.value) / 60_000)
+      syncMetronomeToTimeline(liveBeat)
     } else {
       metronome.stop()
     }
@@ -1842,6 +1939,7 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
     if (isPlaying.value) {
       playStartBeat = playheadBeat.value
       playStartMs = nowFn()
+      syncMetronomeToTimeline(playheadBeat.value)
     }
   })
 
@@ -1985,7 +2083,7 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
   function applyRecoveryDraft(): boolean {
     const rec = recoveryState.value
     if (!rec || readOnly.value || rec.status === 'stale_song_version') return false
-    const before = captureSnapshotJson()
+    const before = captureSnapshot()
     title.value = rec.draft.title
     bpm.value = clampBpm(rec.draft.bpm)
     meter.value = rec.draft.meter || '4/4'
@@ -2079,6 +2177,7 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
 
     const dashSong = targetDashboard.songs.find((s) => s.id === resolvedId)
     hasPublishedRelease.value = Boolean(dashSong?.published)
+    publishedReleaseId.value = dashSong?.release_id ?? null
     hasUnpublishedChanges.value = Boolean(dashSong?.has_unpublished_changes)
 
     if (r.timeline_upgrade_blocker || (!r.is_timeline_persisted && !r.timeline)) {
@@ -2192,6 +2291,7 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
     doc.value = createInitialStudioDoc(8, idFactory)
     reviewedRevisions.value = null
     hasPublishedRelease.value = false
+    publishedReleaseId.value = null
     hasUnpublishedChanges.value = false
 
     selectedClipId.value = doc.value.main_clips[0]?.id ?? ''
@@ -2361,6 +2461,7 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
       if (seq !== loadSeq) return false
       publishWarnings.value = res.warnings ?? []
       hasPublishedRelease.value = Boolean(res.published)
+      publishedReleaseId.value = res.release_id ?? null
       hasUnpublishedChanges.value = false
       statusMsg.value =
         publishWarnings.value.length > 0
@@ -2413,6 +2514,7 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
     upgradeBlocker.value = null
     loadedWithoutTimeline.value = false
     hasPublishedRelease.value = false
+    publishedReleaseId.value = null
     hasUnpublishedChanges.value = false
     clearSecondarySelections()
     savedPatterns.value = []
@@ -2471,6 +2573,7 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
     doc,
     reviewedRevisions,
     hasPublishedRelease,
+    publishedReleaseId,
     hasUnpublishedChanges,
 
     // Layer 2
@@ -2483,6 +2586,9 @@ export function useStudioEditor(options: UseStudioEditorOptions): UseStudioEdito
     activeCue,
     activeBaseClipRange,
     currentFrameColors,
+    compatibleMoveSeats,
+    previewDefaultTiming,
+    applyDefaultTiming,
     previousFrameColors,
     activeIssueSeats,
     errorIssues,

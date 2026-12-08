@@ -42,6 +42,13 @@ export const LIVE_WRITE_THROTTLE_MS = 500
 export const LIVE_HEARTBEAT_INTERVAL_MS = 30_000
 export const LIVE_OBSERVER_POLL_MS = 2_000
 export const LIVE_RATE_LIMIT_BACKOFF_MS = 4_000
+export const LIVE_PROJECT_REFRESH_MS = 30_000
+
+export interface StudentAccessWarning {
+  kind: 'blocked' | 'unknown'
+  title: string
+  detail: string
+}
 
 export interface PendingLiveWrite {
   song_id: number | null
@@ -98,6 +105,8 @@ export function useLiveConductor(options: UseLiveConductorOptions) {
   const countInBeat = ref<number>(0)
   const countInTotal = ref<number>(0)
   const metronomeAudioState = ref<MetronomeAudioState>('running')
+  const projectRefreshFailed = ref<boolean>(false)
+  const accessNowMs = ref<number>(Date.now())
 
   // ── Computed ───────────────────────────────────────────────────
   const layout = computed<StandLayout | null>(
@@ -143,6 +152,53 @@ export function useLiveConductor(options: UseLiveConductorOptions) {
     return sum
   })
 
+  const studentAccessWarning = computed<StudentAccessWarning | null>(() => {
+    if (projectRefreshFailed.value) {
+      return {
+        kind: 'unknown',
+        title: 'ไม่สามารถตรวจสอบสถานะสิทธิ์เข้าถึงของนักเรียนล่าสุดได้',
+        detail:
+          'กรุณาตรวจสอบสถานะงานและช่วงเวลาเปิดให้นักเรียนดูในหน้าตั้งค่างาน (ข้อมูลล่าสุดอาจเปลี่ยนแปลงแล้ว)',
+      }
+    }
+    const proj = project.value
+    if (!proj) return null
+    if (proj.lifecycle === 'preparation') {
+      return {
+        kind: 'blocked',
+        title: 'นักเรียนยังไม่สามารถเปิดดูคิวบนมือถือได้ (งานอยู่ในช่วงเตรียมงาน)',
+        detail:
+          'ผู้กำกับยังซ้อมคิวได้ตามปกติ แต่นักเรียนจะได้สถานะปิดกั้นจนกว่าหัวหน้างานจะเปิดช่วงซ้อมในตั้งค่างาน',
+      }
+    }
+    if (proj.lifecycle === 'lockdown') {
+      return {
+        kind: 'blocked',
+        title: 'นักเรียนถูกปิดกั้นการดูคิวบนมือถือชั่วคราว (โหมดล็อกก่อนแสดง)',
+        detail:
+          'หน้าจอมือถือนักเรียน (/stand/e/…) ถูกล็อกไว้ตามสถานะงานปัจจุบัน หากต้องการให้นักเรียนติดตามคิวสดให้หัวหน้างานสลับสถานะในตั้งค่างาน',
+      }
+    }
+    const now = accessNowMs.value
+    const startMs = proj.viewer_access_start ? Date.parse(proj.viewer_access_start) : Number.NaN
+    const endMs = proj.viewer_access_end ? Date.parse(proj.viewer_access_end) : Number.NaN
+    if (Number.isFinite(startMs) && now < startMs) {
+      return {
+        kind: 'blocked',
+        title: 'ยังไม่ถึงเวลาเปิดให้นักเรียนดูคิวบนมือถือ',
+        detail: 'งานตั้งช่วงเวลาเปิดให้เข้าถึงไว้ในอนาคต นักเรียนจะเริ่มเปิดดูได้เมื่อถึงเวลาที่กำหนด',
+      }
+    }
+    if (Number.isFinite(endMs) && now > endMs) {
+      return {
+        kind: 'blocked',
+        title: 'หมดเวลาช่วงเปิดให้นักเรียนดูคิวบนมือถือแล้ว',
+        detail: 'เกินกำหนดเวลาเข้าถึงของนักเรียน นักเรียนจะถูกปฏิเสธการเข้าถึงจนกว่าจะปรับช่วงเวลาในตั้งค่างาน',
+      }
+    }
+    return null
+  })
+
   // ── Internal timers & request generations ──────────────────────
   let layoutGen = 0
   let snapshotGen = 0
@@ -157,6 +213,11 @@ export function useLiveConductor(options: UseLiveConductorOptions) {
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null
   let observerTimer: ReturnType<typeof setTimeout> | null = null
   let observerInFlight = false
+  let projectRefreshTimer: ReturnType<typeof setInterval> | null = null
+  let accessBoundaryTimer: ReturnType<typeof setTimeout> | null = null
+  let projectRefreshInFlight: Promise<void> | null = null
+  let lastProjectRefreshAt = 0
+  let projectRefreshGen = 0
 
   let metronome: LookaheadMetronome | null = null
   let countInMetronome: LookaheadMetronome | null = null
@@ -195,6 +256,89 @@ export function useLiveConductor(options: UseLiveConductorOptions) {
       clearTimeout(observerTimer)
       observerTimer = null
     }
+  }
+
+  function clearAccessBoundaryTimer(): void {
+    if (accessBoundaryTimer !== null) {
+      clearTimeout(accessBoundaryTimer)
+      accessBoundaryTimer = null
+    }
+  }
+
+  function stopProjectRefreshLoop(): void {
+    if (projectRefreshTimer !== null) {
+      clearInterval(projectRefreshTimer)
+      projectRefreshTimer = null
+    }
+    clearAccessBoundaryTimer()
+  }
+
+  function scheduleAccessBoundaryCheck(proj: StandProject | null): void {
+    clearAccessBoundaryTimer()
+    if (disposed || !proj) return
+    const now = Date.now()
+    accessNowMs.value = now
+    const candidates: number[] = []
+    for (const raw of [proj.viewer_access_start, proj.viewer_access_end]) {
+      if (!raw) continue
+      const ms = Date.parse(raw)
+      if (Number.isFinite(ms) && ms > now) {
+        candidates.push(ms - now + 1)
+      }
+    }
+    if (!candidates.length) return
+    const nextDelay = Math.min(...candidates)
+    const MAX_TIMEOUT_MS = 2_147_483_647
+    if (nextDelay > MAX_TIMEOUT_MS) return
+    accessBoundaryTimer = setTimeout(() => {
+      accessBoundaryTimer = null
+      accessNowMs.value = Date.now()
+      scheduleAccessBoundaryCheck(project.value)
+    }, nextDelay)
+  }
+
+  function refreshProjectStatus(opts?: { force?: boolean }): Promise<void> {
+    if (disposed) return Promise.resolve()
+    const now = Date.now()
+    if (!opts?.force && lastProjectRefreshAt > 0 && now - lastProjectRefreshAt < LIVE_PROJECT_REFRESH_MS) {
+      return projectRefreshInFlight ?? Promise.resolve()
+    }
+    if (projectRefreshInFlight) return projectRefreshInFlight
+
+    const gen = layoutGen
+    const pGen = ++projectRefreshGen
+    const uid = currentUid()
+    lastProjectRefreshAt = now
+
+    let req: Promise<void> | null = null
+    req = (async () => {
+      try {
+        const latest = await getProject(options.projectId)
+        if (disposed || isStaleGen(gen, uid) || pGen !== projectRefreshGen) return
+        project.value = latest
+        projectRefreshFailed.value = false
+        scheduleAccessBoundaryCheck(latest)
+      } catch {
+        if (disposed || isStaleGen(gen, uid) || pGen !== projectRefreshGen) return
+        projectRefreshFailed.value = true
+      } finally {
+        if (projectRefreshInFlight === req) {
+          projectRefreshInFlight = null
+        }
+      }
+    })()
+
+    projectRefreshInFlight = req
+    return req
+  }
+
+  function startProjectRefreshLoop(): void {
+    if (projectRefreshTimer !== null || disposed) return
+    projectRefreshTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return
+      void refreshProjectStatus()
+    }, LIVE_PROJECT_REFRESH_MS)
   }
 
   function stopCountIn(): void {
@@ -593,6 +737,10 @@ export function useLiveConductor(options: UseLiveConductorOptions) {
       ])
       if (isStaleGen(gen, uid)) return
       project.value = proj
+      projectRefreshFailed.value = false
+      lastProjectRefreshAt = Date.now()
+      scheduleAccessBoundaryCheck(proj)
+      startProjectRefreshLoop()
       layouts.value = layoutList
       const preferred =
         options.initialLayoutId && layoutList.some((l) => l.id === options.initialLayoutId)
@@ -966,17 +1114,16 @@ export function useLiveConductor(options: UseLiveConductorOptions) {
   }
 
   function onVisibilityChange(): void {
-    if (
-      typeof document !== 'undefined' &&
-      document.visibilityState === 'visible' &&
-      !isController.value &&
-      layoutId.value
-    ) {
-      void runObserverPollTick()
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      void refreshProjectStatus({ force: true })
+      if (!isController.value && layoutId.value) {
+        void runObserverPollTick()
+      }
     }
   }
 
   function onOnline(): void {
+    void refreshProjectStatus({ force: true })
     if (!isController.value && layoutId.value) {
       void runObserverPollTick()
     }
@@ -986,10 +1133,12 @@ export function useLiveConductor(options: UseLiveConductorOptions) {
     disposed = true
     layoutGen += 1
     snapshotGen += 1
+    projectRefreshGen += 1
     stopAutoBpm()
     stopCountIn()
     stopHeartbeat()
     stopObserverPolling()
+    stopProjectRefreshLoop()
     clearAllPendingWrites()
     if (metronome) {
       metronome.dispose()
@@ -1063,6 +1212,8 @@ export function useLiveConductor(options: UseLiveConductorOptions) {
     metronomeAudioState,
     wakeLock,
     canRunLive,
+    studentAccessWarning,
+    projectRefreshFailed,
     publishedSongs,
     unpublishedSongCount,
     isController,
@@ -1089,6 +1240,7 @@ export function useLiveConductor(options: UseLiveConductorOptions) {
     dismissTakeover,
     claimControl,
     reloadLatestSnapshot,
+    refreshProjectStatus,
     dispose,
   }
 }

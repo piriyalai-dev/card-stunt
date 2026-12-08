@@ -63,6 +63,10 @@ const props = withDefaults(
     ambiguousSeats?: readonly AmbiguousSeatMatch[]
     matchSummary?: string
     collapsible?: boolean
+    simple?: boolean
+    bpm?: number
+    useIssuesDrawer?: boolean
+    compatibleMoveSeats?: (move: CompilerMoveInput, seats: readonly string[]) => string[]
   }>(),
   {
     selectedClipIndex: -1,
@@ -76,6 +80,7 @@ const props = withDefaults(
     ambiguousSeats: () => [],
     matchSummary: '',
     collapsible: true,
+    bpm: 120,
   },
 )
 
@@ -151,6 +156,15 @@ const visible = ref(true)
 const retrigger = ref(false)
 const targetColor = ref('#3b82f6')
 const localError = ref('')
+const showMoreDetails = ref(false)
+
+function stepClipDuration(delta: number): void {
+  if (!props.selectedClip || props.readOnly) return
+  const next = Math.max(1, Math.min(512, props.selectedClip.duration_beats + delta))
+  if (next !== props.selectedClip.duration_beats) {
+    emit('update-clip-meta', props.selectedClip.id, { duration_beats: next })
+  }
+}
 
 const seatList = computed<string[]>(() =>
   props.selectedSeats instanceof Set ? [...props.selectedSeats] : [...props.selectedSeats],
@@ -221,7 +235,9 @@ function onClipKindChange(ev: Event): void {
 
 function onClipDurationChange(ev: Event): void {
   if (!props.selectedClip || props.readOnly) return
-  const raw = Number.parseInt((ev.target as HTMLInputElement).value, 10)
+  const input = ev.target as HTMLInputElement
+  const raw = Number.parseInt(input.value, 10)
+  if (props.simple) input.value = String(props.selectedClip.duration_beats)
   if (!Number.isFinite(raw)) return
   const clamped = Math.max(1, Math.min(512, raw))
   emit('update-clip-meta', props.selectedClip.id, { duration_beats: clamped })
@@ -247,7 +263,23 @@ function onClipConfirmedChange(ev: Event): void {
 }
 
 // ── Move & Target Handlers ───────────────────────────────────────────────────
-function handleApplyMove(): void {
+const proposedMove = computed<CompilerMoveInput>(() => ({
+  action: action.value.trim(),
+  hand: hand.value,
+  item: item.value,
+  state: item.value ? state.value : '',
+  appearance: item.value ? '' : appearance.value.trim(),
+  visible: visible.value,
+  retrigger: retrigger.value,
+}))
+const compatibleSeats = computed(() =>
+  props.compatibleMoveSeats && seatList.value.length > 0 && proposedMove.value.action && (!item.value || state.value)
+    ? props.compatibleMoveSeats(proposedMove.value, seatList.value)
+    : null,
+)
+const partialCompatibility = computed(() => compatibleSeats.value !== null && compatibleSeats.value.length < seatList.value.length)
+
+function handleApplyMove(subset = false): void {
   if (!props.selectedClip || props.readOnly) return
   if (seatList.value.length === 0) {
     localError.value = 'กรุณาเลือกที่นั่งบนผังก่อนใส่ท่า'
@@ -262,15 +294,9 @@ function handleApplyMove(): void {
     return
   }
   localError.value = ''
-  emit('apply-move', props.selectedClip.id, seatList.value, {
-    action: action.value.trim(),
-    hand: hand.value,
-    item: item.value,
-    state: item.value ? state.value : '',
-    appearance: item.value ? '' : appearance.value.trim(),
-    visible: visible.value,
-    retrigger: retrigger.value,
-  })
+  const seats = subset ? compatibleSeats.value : seatList.value
+  if (!seats?.length || (!subset && partialCompatibility.value)) return
+  emit('apply-move', props.selectedClip.id, seats, proposedMove.value)
 }
 
 function handleClearMoves(): void {
@@ -756,7 +782,7 @@ function patchSection(patch: Partial<Omit<SongSectionMarker, 'id'>>): void {
                 :disabled="readOnly"
                 @change="patchOverlayMove({ retrigger: ($event.target as HTMLInputElement).checked })"
               />
-              <span>สั่งท่าซ้ำ (retrigger)</span>
+              <span>สั่งทำท่าซ้ำ</span>
             </label>
           </div>
         </div>
@@ -773,7 +799,7 @@ function patchSection(patch: Partial<Omit<SongSectionMarker, 'id'>>): void {
               data-testid="inspector-overlay-wave-toggle"
               @change="toggleOverlayWave"
             />
-            <span>⚡ โหมดท่าเวฟ (WaveSpec)</span>
+            <span>⚡ โหมดท่าเวฟ</span>
           </label>
 
           <template v-if="selectedOverlayClip.wave">
@@ -798,7 +824,7 @@ function patchSection(patch: Partial<Omit<SongSectionMarker, 'id'>>): void {
                 </select>
               </div>
               <div>
-                <label class="st-label" for="sin-ov-wstep">step_beats (1–16)</label>
+                <label class="st-label" for="sin-ov-wstep">ไล่ทีละ (จังหวะ 1–16)</label>
                 <input
                   id="sin-ov-wstep"
                   type="number"
@@ -838,7 +864,7 @@ function patchSection(patch: Partial<Omit<SongSectionMarker, 'id'>>): void {
                 </select>
               </div>
               <div v-if="selectedOverlayClip.wave.hold_mode === 'fixed_beats'">
-                <label class="st-label" for="sin-ov-whold">hold_beats (1–64)</label>
+                <label class="st-label" for="sin-ov-whold">ค้างท่า (จังหวะ 1–64)</label>
                 <input
                   id="sin-ov-whold"
                   type="number"
@@ -1131,12 +1157,13 @@ function patchSection(patch: Partial<Omit<SongSectionMarker, 'id'>>): void {
       >
         <div class="sin-sec-head">
           <h3 class="sin-sec-title">
-            คิวหลัก
+            {{ simple ? 'ตั้งค่าท่าเชียร์' : 'คิวหลัก' }}
             <span v-if="selectedClipIndex >= 0" class="st-mono sin-muted">
               #{{ selectedClipIndex + 1 }}
             </span>
           </h3>
           <button
+            v-if="!simple"
             type="button"
             class="st-btn st-btn--ghost st-btn--sm"
             :disabled="readOnly"
@@ -1148,7 +1175,7 @@ function patchSection(patch: Partial<Omit<SongSectionMarker, 'id'>>): void {
         </div>
 
         <div>
-          <label class="st-label" for="sin-clip-signal">สัญญาณเริ่ม (Signal)</label>
+          <label class="st-label" for="sin-clip-signal">สัญญาณเริ่มท่า</label>
           <input
             id="sin-clip-signal"
             type="text"
@@ -1163,7 +1190,7 @@ function patchSection(patch: Partial<Omit<SongSectionMarker, 'id'>>): void {
 
         <div class="sin-grid-2">
           <div>
-            <label class="st-label" for="sin-clip-kind">ประเภท</label>
+            <label class="st-label" for="sin-clip-kind">{{ simple ? 'เริ่มเมื่อ' : 'ประเภท' }}</label>
             <select
               id="sin-clip-kind"
               class="st-field"
@@ -1176,8 +1203,40 @@ function patchSection(patch: Partial<Omit<SongSectionMarker, 'id'>>): void {
             </select>
           </div>
           <div>
-            <label class="st-label" for="sin-clip-dur">ความยาว (บีต)</label>
+            <label class="st-label" for="sin-clip-dur">{{ simple ? 'ระยะเวลา (จังหวะ)' : 'ความยาว (บีต)' }}</label>
+            <div v-if="simple" class="sin-stepper">
+              <button
+                type="button"
+                class="st-btn st-btn--outline st-btn--sm"
+                aria-label="ลดจังหวะ"
+                :disabled="readOnly || selectedClip.duration_beats <= 1"
+                @click="stepClipDuration(-1)"
+              >
+                −
+              </button>
+              <input
+                id="sin-clip-dur"
+                type="number"
+                min="1"
+                max="512"
+                class="st-field st-mono"
+                :value="selectedClip.duration_beats"
+                :disabled="readOnly"
+                data-testid="inspector-clip-duration"
+                @change="onClipDurationChange"
+              />
+              <button
+                type="button"
+                class="st-btn st-btn--outline st-btn--sm"
+                aria-label="เพิ่มจังหวะ"
+                :disabled="readOnly || selectedClip.duration_beats >= 512"
+                @click="stepClipDuration(1)"
+              >
+                +
+              </button>
+            </div>
             <input
+              v-else
               id="sin-clip-dur"
               type="number"
               min="1"
@@ -1188,11 +1247,14 @@ function patchSection(patch: Partial<Omit<SongSectionMarker, 'id'>>): void {
               data-testid="inspector-clip-duration"
               @change="onClipDurationChange"
             />
+            <span v-if="simple" class="sin-hint st-mono">
+              ≈ {{ ((selectedClip.duration_beats * 60) / (bpm || 120)).toFixed(1) }} วินาที
+            </span>
           </div>
         </div>
 
         <div>
-          <label class="st-label" for="sin-clip-line">ผูกบรรทัดเนื้อร้อง</label>
+          <label class="st-label" for="sin-clip-line">{{ simple ? 'ใช้คำร้องเป็นสัญญาณของท่านี้' : 'ผูกบรรทัดเนื้อร้อง' }}</label>
           <select
             id="sin-clip-line"
             class="st-field"
@@ -1208,30 +1270,32 @@ function patchSection(patch: Partial<Omit<SongSectionMarker, 'id'>>): void {
           </select>
         </div>
 
-        <div>
-          <label class="st-label" for="sin-clip-hl">คำเน้นในบรรทัด (Highlight)</label>
-          <input
-            id="sin-clip-hl"
-            type="text"
-            class="st-field"
-            :value="selectedClip.highlight"
-            :disabled="readOnly"
-            placeholder="เช่น คำ|สัญญาณ"
-            data-testid="inspector-clip-highlight"
-            @input="onClipHighlightInput"
-          />
-        </div>
+        <template v-if="!simple">
+          <div>
+            <label class="st-label" for="sin-clip-hl">คำเน้นในบรรทัด</label>
+            <input
+              id="sin-clip-hl"
+              type="text"
+              class="st-field"
+              :value="selectedClip.highlight"
+              :disabled="readOnly"
+              placeholder="เช่น คำ|สัญญาณ"
+              data-testid="inspector-clip-highlight"
+              @input="onClipHighlightInput"
+            />
+          </div>
 
-        <label class="sin-check">
-          <input
-            type="checkbox"
-            :checked="selectedClip.movement_confirmed"
-            :disabled="readOnly"
-            data-testid="inspector-clip-confirmed"
-            @change="onClipConfirmedChange"
-          />
-          <span>ยืนยันท่าแล้ว (movement_confirmed)</span>
-        </label>
+          <label class="sin-check">
+            <input
+              type="checkbox"
+              :checked="selectedClip.movement_confirmed"
+              :disabled="readOnly"
+              data-testid="inspector-clip-confirmed"
+              @change="onClipConfirmedChange"
+            />
+            <span>ตรวจทานท่านี้แล้ว</span>
+          </label>
+        </template>
 
         <hr class="st-divider" />
 
@@ -1239,7 +1303,7 @@ function patchSection(patch: Partial<Omit<SongSectionMarker, 'id'>>): void {
         <div class="sin-subblock">
           <div class="sin-sec-head">
             <h4 class="sin-sub-title">
-              ใส่ท่าให้ที่นั่งที่เลือก
+              {{ simple ? 'คำสั่งสำหรับที่นั่งที่เลือก' : 'ใส่ท่าให้ที่นั่งที่เลือก' }}
               <span class="st-mono sin-pill">{{ seatList.length }}</span>
             </h4>
             <button
@@ -1252,6 +1316,11 @@ function patchSection(patch: Partial<Omit<SongSectionMarker, 'id'>>): void {
             </button>
           </div>
 
+          <p v-if="simple && seatList.length === 0" class="sin-empty-seats">
+            เลือกที่นั่งบนผังก่อน แล้วเลือกมือและอุปกรณ์ที่ต้องการให้นักเรียนยก
+          </p>
+
+          <template v-else>
           <div class="sin-grid-2">
             <div>
               <label class="st-label" for="sin-move-hand">มือ</label>
@@ -1333,27 +1402,40 @@ function patchSection(patch: Partial<Omit<SongSectionMarker, 'id'>>): void {
             />
           </div>
 
-          <div class="sin-check-row">
+          <div v-if="!simple" class="sin-check-row">
             <label class="sin-check">
               <input v-model="visible" type="checkbox" :disabled="readOnly" />
               <span>แสดงสี / ถือค้าง</span>
             </label>
             <label class="sin-check">
               <input v-model="retrigger" type="checkbox" :disabled="readOnly" />
-              <span>สั่งท่าซ้ำ (retrigger)</span>
+              <span>สั่งทำท่าซ้ำในคิวนี้</span>
             </label>
           </div>
 
           <p v-if="localError" class="sin-inline-err">{{ localError }}</p>
+          <p v-if="compatibleSeats && seatList.length" class="sin-hint" role="status">
+            ใช้ท่านี้ได้ {{ compatibleSeats.length }} จาก {{ seatList.length }} ที่นั่ง
+          </p>
 
           <div class="sin-btn-row">
             <StageButton
               size="sm"
-              :disabled="readOnly || seatList.length === 0"
+              :disabled="readOnly || seatList.length === 0 || partialCompatibility"
               data-testid="inspector-apply-move"
-              @click="handleApplyMove"
+              @click="handleApplyMove()"
             >
-              ใส่ท่าให้ที่เลือก
+              {{ simple ? `ใช้กับ ${seatList.length} ที่นั่ง` : 'ใส่ท่าให้ที่เลือก' }}
+            </StageButton>
+            <StageButton
+              v-if="partialCompatibility && compatibleSeats?.length"
+              size="sm"
+              variant="outline"
+              :disabled="readOnly"
+              data-testid="inspector-apply-compatible"
+              @click="handleApplyMove(true)"
+            >
+              ใช้กับ {{ compatibleSeats.length }} ที่นั่งที่อุปกรณ์ตรงกัน
             </StageButton>
             <StageButton
               size="sm"
@@ -1365,77 +1447,131 @@ function patchSection(patch: Partial<Omit<SongSectionMarker, 'id'>>): void {
               ตั้งเป็นค้างท่าเดิม
             </StageButton>
           </div>
+          </template>
         </div>
 
-        <hr class="st-divider" />
+        <button
+          v-if="simple"
+          type="button"
+          class="st-btn st-btn--ghost st-btn--sm sin-more-btn"
+          @click="showMoreDetails = !showMoreDetails"
+        >
+          รายละเอียดเพิ่มเติม {{ showMoreDetails ? '▴' : '▾' }}
+        </button>
 
-        <!-- ── ส่วนสีเป้าหมาย (targets) ── -->
-        <div class="sin-subblock">
-          <h4 class="sin-sub-title">สีเป้าหมาย (Targets)</h4>
-          <div class="sin-color-row">
-            <input
-              v-model="targetColor"
-              type="color"
-              class="sin-color-input"
+        <template v-if="!simple || showMoreDetails">
+          <div v-if="simple" class="sin-subblock sin-more-box">
+            <div>
+              <label class="st-label" for="sin-clip-hl">คำเน้นในบรรทัด</label>
+              <input
+                id="sin-clip-hl"
+                type="text"
+                class="st-field"
+                :value="selectedClip.highlight"
+                :disabled="readOnly"
+                placeholder="เช่น คำ|สัญญาณ"
+                data-testid="inspector-clip-highlight"
+                @input="onClipHighlightInput"
+              />
+            </div>
+
+            <label class="sin-check">
+              <input
+                type="checkbox"
+                :checked="selectedClip.movement_confirmed"
+                :disabled="readOnly"
+                data-testid="inspector-clip-confirmed"
+                @change="onClipConfirmedChange"
+              />
+              <span>ตรวจทานท่านี้แล้ว</span>
+            </label>
+
+            <label class="sin-check">
+              <input v-model="retrigger" type="checkbox" :disabled="readOnly" />
+              <span>สั่งทำท่าซ้ำในคิวนี้</span>
+            </label>
+
+            <button
+              type="button"
+              class="st-btn st-btn--outline st-btn--sm"
               :disabled="readOnly"
-              aria-label="เลือกสีเป้าหมาย"
-            />
-            <span class="st-mono sin-muted">{{ targetColor }}</span>
-            <StageButton
-              size="sm"
-              variant="outline"
-              :disabled="readOnly || seatList.length === 0"
-              data-testid="inspector-paint-targets"
-              @click="handlePaintTargets"
+              data-testid="inspector-save-pattern"
+              @click="emit('save-clip-as-pattern', selectedClip.id)"
             >
-              ระบายสีเป้าหมาย
-            </StageButton>
+              + บันทึกท่านี้ไว้ใช้ซ้ำ
+            </button>
           </div>
 
-          <div class="sin-btn-row">
-            <StageButton
-              size="sm"
-              variant="ghost"
-              :disabled="readOnly || seatList.length === 0"
-              data-testid="inspector-clear-targets"
-              @click="handleClearTargets"
-            >
-              ล้างสีเป้าหมาย
-            </StageButton>
-            <StageButton
-              size="sm"
-              variant="outline"
-              :disabled="readOnly"
-              data-testid="inspector-match-targets"
-              @click="handleMatchTargets"
-            >
-              จับคู่สีกับอุปกรณ์
-            </StageButton>
-          </div>
+          <hr class="st-divider" />
 
-          <p v-if="matchSummary" class="sin-hint">{{ matchSummary }}</p>
+          <!-- ── ส่วนภาพที่ต้องการ (กำหนดสีร่าง) ── -->
+          <div class="sin-subblock">
+            <h4 class="sin-sub-title">ภาพที่ต้องการ (กำหนดสีร่าง)</h4>
+            <div class="sin-color-row">
+              <input
+                v-model="targetColor"
+                type="color"
+                class="sin-color-input"
+                :disabled="readOnly"
+                aria-label="เลือกสีที่ต้องการ"
+              />
+              <span class="st-mono sin-muted">{{ targetColor }}</span>
+              <StageButton
+                size="sm"
+                variant="outline"
+                :disabled="readOnly || seatList.length === 0"
+                data-testid="inspector-paint-targets"
+                @click="handlePaintTargets"
+              >
+                ระบายสีที่ต้องการ
+              </StageButton>
+            </div>
 
-          <div v-if="ambiguousSeats.length > 0" class="sin-amb-box">
-            <p class="sin-amb-title">
-              เลือกวิธีจับคู่ที่นั่งที่มีหลายตัวเลือก ({{ ambiguousSeats.length }})
-            </p>
-            <div v-for="amb in ambiguousSeats" :key="amb.seat" class="sin-amb-row">
-              <span class="st-mono sin-amb-seat">{{ formatSeatLabel(amb.seat) }}</span>
-              <div class="sin-amb-opts">
-                <button
-                  v-for="(opt, idx) in amb.options"
-                  :key="idx"
-                  type="button"
-                  class="sin-mini-chip"
-                  :disabled="readOnly"
-                  @click="emit('resolve-ambiguous', selectedClip.id, amb.seat, opt)"
-                >
-                  {{ describe(opt) }}
-                </button>
+            <div class="sin-btn-row">
+              <StageButton
+                size="sm"
+                variant="ghost"
+                :disabled="readOnly || seatList.length === 0"
+                data-testid="inspector-clear-targets"
+                @click="handleClearTargets"
+              >
+                ล้างสีที่ต้องการ
+              </StageButton>
+              <StageButton
+                size="sm"
+                variant="outline"
+                :disabled="readOnly"
+                data-testid="inspector-match-targets"
+                @click="handleMatchTargets"
+              >
+                จับคู่สีกับอุปกรณ์
+              </StageButton>
+            </div>
+
+            <p v-if="matchSummary" class="sin-hint">{{ matchSummary }}</p>
+
+            <div v-if="ambiguousSeats.length > 0" class="sin-amb-box">
+              <p class="sin-amb-title">
+                เลือกวิธีจับคู่ที่นั่งที่มีหลายตัวเลือก ({{ ambiguousSeats.length }})
+              </p>
+              <div v-for="amb in ambiguousSeats" :key="amb.seat" class="sin-amb-row">
+                <span class="st-mono sin-amb-seat">{{ formatSeatLabel(amb.seat) }}</span>
+                <div class="sin-amb-opts">
+                  <button
+                    v-for="(opt, idx) in amb.options"
+                    :key="idx"
+                    type="button"
+                    class="sin-mini-chip"
+                    :disabled="readOnly"
+                    @click="emit('resolve-ambiguous', selectedClip.id, amb.seat, opt)"
+                  >
+                    {{ describe(opt) }}
+                  </button>
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        </template>
 
         <!-- ── สรุปท่าของที่นั่งที่เลือกในคิวนี้ ── -->
         <div v-if="seatList.length > 0" class="sin-subblock">
@@ -1468,7 +1604,7 @@ function patchSection(patch: Partial<Omit<SongSectionMarker, 'id'>>): void {
       <hr class="st-divider" />
 
       <!-- ══ ส่วนตรวจสอบ Issues (CompiledTimeline.issues) ══ -->
-      <section class="sin-issues" data-testid="inspector-issues-section">
+      <section v-if="!useIssuesDrawer" class="sin-issues" data-testid="inspector-issues-section">
         <div class="sin-sec-head">
           <h3 class="sin-sec-title">ตรวจสอบความพร้อม (Issues)</h3>
           <div class="sin-issue-counts st-mono">
@@ -1926,5 +2062,40 @@ function patchSection(patch: Partial<Omit<SongSectionMarker, 'id'>>): void {
   padding: 6px 8px;
   font-size: 11px;
   color: var(--st-text);
+}
+
+.sin-stepper {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 4px;
+  align-items: center;
+}
+
+.sin-stepper .st-field {
+  text-align: center;
+  min-width: 0;
+}
+
+.sin-empty-seats {
+  padding: 10px;
+  border: 1px solid var(--st-line);
+  border-radius: var(--st-r-ctl);
+  background: var(--st-panel-2);
+  color: var(--st-text-2);
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 0;
+}
+
+.sin-more-btn {
+  width: 100%;
+  justify-content: space-between;
+}
+
+.sin-more-box {
+  padding: 10px;
+  border: 1px solid var(--st-line);
+  border-radius: var(--st-r-ctl);
+  background: var(--st-panel-2);
 }
 </style>

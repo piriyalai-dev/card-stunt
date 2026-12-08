@@ -7,8 +7,8 @@ export async function listEvents(): Promise<EventOut[]> {
   return (await api.get(BASE)) as unknown as EventOut[]
 }
 
-export async function getEvent(eventId: number): Promise<EventOut> {
-  return (await api.get(`${BASE}/${eventId}`)) as unknown as EventOut
+export async function getEvent(eventId: number, fresh = false): Promise<EventOut> {
+  return (await api.get(`${BASE}/${eventId}`, { noCache: fresh })) as unknown as EventOut
 }
 
 export async function createEvent(body: EventCreate): Promise<EventOut> {

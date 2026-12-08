@@ -1372,10 +1372,15 @@ const print = () => window.print()
   gap: 6px;
 }
 .sr-speed-btn {
-  padding: 4px 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 12px;
   border-radius: var(--st-r-ctl);
   border: 1px solid var(--st-line-strong);
-  font-size: 12px;
+  font-size: 13px;
   color: var(--st-text-2);
 }
 .sr-speed-btn--active {

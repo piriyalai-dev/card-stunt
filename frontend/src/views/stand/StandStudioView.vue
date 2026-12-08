@@ -1,20 +1,26 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import RehearsalSeatGrid from '@/components/stand/RehearsalSeatGrid.vue'
 import StageButton from '@/components/stand/StageButton.vue'
 import StudioAssetBin, { type StudioMovePreset } from '@/components/stand/studio/StudioAssetBin.vue'
+import StudioDefaultCues from '@/components/stand/studio/StudioDefaultCues.vue'
+import StudioDialog from '@/components/stand/studio/StudioDialog.vue'
 import StudioInspector from '@/components/stand/studio/StudioInspector.vue'
+import StudioIssuesDrawer from '@/components/stand/studio/StudioIssuesDrawer.vue'
 import StudioTimeline from '@/components/stand/studio/StudioTimeline.vue'
+import StudioTimingGuard from '@/components/stand/studio/StudioTimingGuard.vue'
 import StudioWaveModal from '@/components/stand/studio/StudioWaveModal.vue'
 import { useRehearsalWorkspace } from '@/composables/stand/useRehearsalWorkspace'
 import { useStudioEditor, type CreateWaveClipPayload } from '@/composables/stand/useStudioEditor'
 import { describeMeter } from '@/lib/stand/metronome'
-import type { AmbiguousSeatMatch } from '@/lib/stand/studioOps'
+import type { AmbiguousSeatMatch, BaseClipRange } from '@/lib/stand/studioOps'
+import type { DefaultTimingEdit, DefaultTimingPlan, TimingChoice } from '@/lib/stand/studioTimingPreflight'
 import {
   beatToMs,
   type BaseStateClip,
   type CompiledIssue,
+  type CompiledTimeline,
   type CompilerMove,
   type CompilerMoveInput,
   type LyricTimelineBlock,
@@ -43,6 +49,190 @@ const editor = useStudioEditor({
   userId: () => auth.user?.id ?? null,
   canEdit: () => ws.canEditRehearsal.value,
 })
+
+// Temporary implementation build. Keep this scoped to the Studio view until sign-off.
+const cleanWorkspace = import.meta.env.VITE_STAND_CLEAN_WORKSPACE === 'true'
+type WorkspaceMode = 'default' | 'advanced'
+const workspaceMode = ref<WorkspaceMode>(cleanWorkspace ? 'default' : 'advanced')
+const defaultWorkspace = computed(() => cleanWorkspace && workspaceMode.value === 'default')
+const cuePanelCompiled = computed<CompiledTimeline | null>((previous) => defaultWorkspace.value ? editor.compiled.value : previous ?? null)
+const cuePanelRanges = computed<readonly BaseClipRange[]>((previous) => defaultWorkspace.value ? editor.clipRanges.value : previous ?? [])
+const cuePanelSelectedId = computed<string>((previous) => defaultWorkspace.value ? editor.selectedClipId.value : previous ?? '')
+const cuePanelReverse = computed<boolean>((previous) => defaultWorkspace.value ? editor.reverse.value : previous ?? false)
+const themeOverride = ref<'light' | 'charcoal' | null>(null)
+const charcoal = computed(() => !cleanWorkspace || (themeOverride.value ?? (defaultWorkspace.value ? 'light' : 'charcoal')) === 'charcoal')
+const monitorZoom = ref(1)
+const cleanPreview = ref(false)
+const issuesOpen = ref(false)
+const noSeats: string[] = []
+const noIssues = new Set<string>()
+const noColors: Record<string, string> = {}
+const brushEnabled = ref(false)
+const brushColor = ref('#2563eb')
+let brushStroke: { clipId: string; color: string; seats: Set<string> } | null = null
+const pendingTiming = shallowRef<DefaultTimingPlan | null>(null)
+const timingOpen = computed({
+  get: () => pendingTiming.value !== null,
+  set: (value: boolean) => { if (!value) pendingTiming.value = null },
+})
+const timelineDock = ref<HTMLElement | null>(null)
+const stageCanvasEl = ref<HTMLElement | null>(null)
+const stageSize = ref<{ width: number; height: number }>({ width: 0, height: 0 })
+const quickPatternId = ref('')
+const displayOptsOpen = ref(false)
+const SWATCH_HANDS: ReadonlyArray<{ label: string; value: 'ซ้าย' | 'ขวา' | 'สองมือ' }> = [
+  { label: 'ซ้าย', value: 'ซ้าย' },
+  { label: 'ขวา', value: 'ขวา' },
+  { label: 'ทั้งสอง', value: 'สองมือ' },
+]
+
+const equipmentSwatches = computed(() => {
+  const items = editor.dashboard.value?.equipment?.items ?? {}
+  const list: Array<{ item: string; face: string; hex: string }> = []
+  for (const [itemName, def] of Object.entries(items)) {
+    for (const [faceName, hex] of Object.entries(def.states ?? {})) {
+      list.push({ item: itemName, face: faceName, hex })
+    }
+  }
+  return list
+})
+
+function selectDefaultSwatch(item: string, face: string): void {
+  const curHand = activePreset.value?.hand ?? 'ซ้าย'
+  activePreset.value = {
+    hand: curHand,
+    item,
+    state: face,
+    action: 'ยก',
+    visible: true,
+    retrigger: activePreset.value?.retrigger ?? false,
+  }
+}
+
+function selectDefaultLower(): void {
+  const curHand = activePreset.value?.hand ?? 'ซ้าย'
+  activePreset.value = {
+    hand: curHand,
+    item: '',
+    state: '',
+    action: 'เก็บ',
+    visible: false,
+    retrigger: false,
+  }
+}
+
+function selectDefaultHand(hand: 'ซ้าย' | 'ขวา' | 'สองมือ'): void {
+  activePreset.value = {
+    hand,
+    item: activePreset.value?.item ?? '',
+    state: activePreset.value?.state ?? '',
+    action: activePreset.value?.action ?? 'ยก',
+    visible: activePreset.value?.visible ?? true,
+    retrigger: activePreset.value?.retrigger ?? false,
+  }
+}
+const publishReview = ref(false)
+
+function measureStageCanvas(): void {
+  const el = stageCanvasEl.value
+  if (!el) return
+  const width = el.clientWidth
+  const height = el.clientHeight
+  if (width !== stageSize.value.width || height !== stageSize.value.height) {
+    stageSize.value = { width, height }
+  }
+}
+
+watch(
+  stageCanvasEl,
+  (el, _prev, onCleanup) => {
+    if (!el || !cleanWorkspace) return
+    measureStageCanvas()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => measureStageCanvas())
+    observer.observe(el)
+    onCleanup(() => observer.disconnect())
+  },
+  { flush: 'post' },
+)
+
+function switchWorkspace(mode: WorkspaceMode): boolean {
+  if (!cleanWorkspace || editor.inTransaction.value) return false
+  workspaceMode.value = mode
+  void nextTick(measureStageCanvas)
+  return true
+}
+
+const targetBrush = computed(() => cleanWorkspace && brushEnabled.value && !cleanPreview.value && !editor.readOnly.value && Boolean(selectedClip.value))
+
+function toggleBrush(): void {
+  brushEnabled.value = !brushEnabled.value
+  if (brushEnabled.value) editor.colorLayer.value = 'target'
+}
+
+function startBrush(seat: string): void {
+  const clip = selectedClip.value
+  if (!targetBrush.value || !clip || editor.inTransaction.value) return
+  editor.beginTransaction()
+  brushStroke = { clipId: clip.id, color: brushColor.value, seats: new Set([seat]) }
+}
+
+function finishBrush(commit: boolean): void {
+  const stroke = brushStroke
+  brushStroke = null
+  if (!stroke || !editor.inTransaction.value) return
+  if (commit) {
+    editor.paintTargetsInClip(stroke.clipId, stroke.seats, stroke.color)
+    editor.commitTransaction()
+  } else {
+    editor.cancelTransaction()
+  }
+}
+
+function requestTimingEdit(edit: DefaultTimingEdit): void {
+  if (!defaultWorkspace.value || editor.readOnly.value || editor.inTransaction.value) return
+  const plan = editor.previewDefaultTiming(edit)
+  if (plan.requiresReview) pendingTiming.value = plan
+  else editor.applyDefaultTiming(plan, 'normal')
+}
+
+function chooseTiming(choice: TimingChoice): void {
+  const plan = pendingTiming.value
+  if (plan) editor.applyDefaultTiming(plan, choice)
+  pendingTiming.value = null
+}
+
+async function openTimingInAdvanced(): Promise<void> {
+  const plan = pendingTiming.value
+  if (!plan || !switchWorkspace('advanced')) return
+  pendingTiming.value = null
+  editor.editorMode.value = 'timeline'
+  if (plan.cueId) editor.selectClip(plan.cueId)
+  editor.seekBeat(plan.boundary)
+  await nextTick()
+  const clip = plan.cueId && timelineDock.value?.querySelector<HTMLElement>(`[data-testid="timeline-clip-${CSS.escape(plan.cueId)}"]`)
+  if (clip) clip.focus()
+}
+
+function handleInspectorClipMeta(id: string, patch: Parameters<typeof editor.updateClipMeta>[1]): void {
+  if (defaultWorkspace.value && patch.duration_beats !== undefined) {
+    requestTimingEdit({ kind: 'trim', clipId: id, duration: patch.duration_beats })
+    return
+  }
+  if (defaultWorkspace.value && patch.line != null && selectedClip.value?.id === id) {
+    const text = editor.lyrics.value[patch.line - 1]
+    if (text !== undefined) {
+      editor.updateClipMeta(id, { line: patch.line, kind: 'คำร้อง', signal: text.slice(0, 40) })
+      return
+    }
+  }
+  editor.updateClipMeta(id, patch)
+}
+
+function applyQuickPattern(): void {
+  const pattern = editor.savedPatterns.value.find((candidate) => candidate.id === quickPatternId.value)
+  if (pattern) handleApplyPattern(pattern, 'merge')
+}
 
 // Boot & Layout resolution state
 const bootLoading = ref(true)
@@ -175,6 +365,11 @@ async function bootStudio(targetSongId = routeSongId.value): Promise<void> {
   bootError.value = ''
   ambiguousSeats.value = []
   matchSummary.value = ''
+  pendingTiming.value = null
+  issuesOpen.value = false
+  publishReview.value = false
+  quickPatternId.value = ''
+  finishBrush(false)
 
   try {
     await ws.ensureLoaded(true)
@@ -281,6 +476,16 @@ async function handleSave(): Promise<void> {
 
 async function handlePublish(): Promise<void> {
   if (await editor.publishDraft()) await openCreatedSong()
+}
+
+function requestPublish(): void {
+  if (cleanWorkspace && editor.canPublish.value) publishReview.value = true
+  else void handlePublish()
+}
+
+function confirmPublish(): void {
+  publishReview.value = false
+  if (editor.canPublish.value) void handlePublish()
 }
 
 async function handleReloadFromServer(): Promise<void> {
@@ -527,6 +732,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 function onKeyDown(ev: KeyboardEvent): void {
+  if (ev.defaultPrevented || timingOpen.value || issuesOpen.value || publishReview.value) return
   const mod = ev.metaKey || ev.ctrlKey
   const key = ev.key
 
@@ -578,6 +784,7 @@ function onKeyDown(ev: KeyboardEvent): void {
   }
 
   if (key === ' ') {
+    if (ev.target instanceof HTMLElement && ev.target.closest('button, a, summary, [role="button"]')) return
     ev.preventDefault()
     editor.togglePlay()
     return
@@ -619,17 +826,28 @@ watch(() => auth.user?.id, () => {
   bootSeq += 1
   bootLoading.value = false
   waveModalOpen.value = false
+  pendingTiming.value = null
+  issuesOpen.value = false
+  publishReview.value = false
   pendingLeaveRoute.value = null
   allowLeaveOnce.value = false
   activePreset.value = null
   bootError.value = 'เซสชันเปลี่ยนแล้ว กรุณาโหลด Studio ใหม่'
 }, { flush: 'sync' })
 
+function onWindowResize(): void {
+  if (cleanWorkspace && window.innerHeight <= 800 && timelineHeight.value > 224) {
+    timelineHeight.value = 224
+  }
+}
+
 onMounted(() => {
+  if (cleanWorkspace && window.innerHeight <= 800) timelineHeight.value = 224
   if (typeof window !== 'undefined' && window.innerWidth < 1024) {
     leftPanelOpen.value = false
     rightPanelOpen.value = false
   }
+  window.addEventListener('resize', onWindowResize)
   window.addEventListener('beforeunload', onBeforeUnload)
   window.addEventListener('keydown', onKeyDown)
   void bootStudio()
@@ -637,6 +855,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   bootSeq += 1
+  window.removeEventListener('resize', onWindowResize)
   window.removeEventListener('beforeunload', onBeforeUnload)
   window.removeEventListener('keydown', onKeyDown)
 })
@@ -644,7 +863,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="stand-root stv-outer">
-    <div class="stand-studio-dark stv-screen" :style="accentStyle">
+    <div class="stv-screen" :class="{ 'stand-studio-dark': charcoal, 'stv-clean': cleanWorkspace }" :style="accentStyle">
       <!-- 48px Studio Header -->
       <header class="stv-header">
         <div class="stv-header-left">
@@ -658,6 +877,7 @@ onBeforeUnmount(() => {
           </button>
 
           <button
+            v-show="!defaultWorkspace"
             type="button"
             class="st-btn st-btn--ghost st-btn--sm stv-panel-toggle"
             :class="{ 'stv-panel-toggle--on': leftPanelOpen }"
@@ -695,6 +915,25 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="stv-header-right">
+          <div v-if="cleanWorkspace" class="stv-seg" role="group" aria-label="โหมด Studio">
+            <button
+              v-for="mode in (['default', 'advanced'] as const)"
+              :key="mode"
+              type="button"
+              class="stv-seg-btn"
+              :class="{ 'stv-seg-btn--on': workspaceMode === mode }"
+              :aria-pressed="workspaceMode === mode"
+              :aria-disabled="editor.inTransaction.value"
+              :aria-describedby="editor.inTransaction.value ? 'studio-mode-switch-blocked' : undefined"
+              :data-testid="`studio-workspace-${mode}`"
+              @click="switchWorkspace(mode)"
+            >
+              {{ mode === 'default' ? 'ทั่วไป' : 'ไทม์ไลน์' }}
+            </button>
+          </div>
+          <button v-if="cleanWorkspace" type="button" class="stv-chip" @click="themeOverride = charcoal ? 'light' : 'charcoal'">
+            {{ charcoal ? 'ใช้โทนสว่าง' : 'ใช้โทนมืด' }}
+          </button>
           <button
             type="button"
             class="st-btn st-btn--ghost st-btn--sm"
@@ -730,9 +969,9 @@ onBeforeUnmount(() => {
             size="sm"
             :disabled="!editor.canPublish.value || editor.publishing.value || bootLoading || Boolean(loadError)"
             data-testid="studio-publish-btn"
-            @click="handlePublish"
+            @click="requestPublish"
           >
-            {{ editor.publishing.value ? 'กำลังเผยแพร่...' : 'เผยแพร่' }}
+            {{ editor.publishing.value ? 'กำลังเผยแพร่...' : cleanWorkspace ? 'ตรวจและเผยแพร่' : 'เผยแพร่' }}
           </StageButton>
 
           <button
@@ -751,6 +990,9 @@ onBeforeUnmount(() => {
 
       <!-- Contextual Banners -->
       <div class="stv-banners">
+        <p v-if="cleanWorkspace && editor.inTransaction.value" id="studio-mode-switch-blocked" class="stv-banner stv-banner--info" role="status">
+          ปล่อยเมาส์เพื่อจบการลาก หรือกด Esc เพื่อยกเลิก ก่อนสลับโหมด
+        </p>
         <!-- 1. Oversized / Non-Convertible Legacy Banner -->
         <div
           v-if="editor.isBlockedLegacy.value"
@@ -945,11 +1187,26 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- Main 4-Panel Studio Workspace -->
-      <div v-else-if="editor.ready.value && editor.layout.value" class="stv-workspace">
+      <div v-else-if="editor.ready.value && editor.layout.value" class="stv-workspace" :class="{ 'stv-workspace--default': defaultWorkspace }">
+        <StudioDefaultCues
+          v-if="cleanWorkspace"
+          v-show="defaultWorkspace"
+          :ranges="cuePanelRanges"
+          :selected-id="cuePanelSelectedId"
+          :layout="editor.layout.value"
+          :compiled="cuePanelCompiled"
+          :lyric-blocks="editor.doc.value.lyric_blocks"
+          :overlay-tracks="editor.doc.value.overlay_tracks"
+          :reverse="cuePanelReverse"
+          :read-only="editor.readOnly.value"
+          @select="(id) => editor.selectClip(id, true)"
+          @timing="requestTimingEdit"
+        />
         <div class="stv-main-row">
           <!-- Left Dock: StudioAssetBin -->
           <div
             v-if="leftPanelOpen"
+            v-show="!defaultWorkspace"
             class="stv-side stv-side--left"
             data-testid="studio-left-panel"
           >
@@ -992,7 +1249,7 @@ onBeforeUnmount(() => {
                     :class="{ 'stv-seg-btn--on': editor.colorLayer.value === 'resolved' }"
                     @click="editor.colorLayer.value = 'resolved'"
                   >
-                    ภาพจริงจากท่า
+                    ภาพที่แสดงได้จริง
                   </button>
                   <button
                     type="button"
@@ -1000,25 +1257,35 @@ onBeforeUnmount(() => {
                     :class="{ 'stv-seg-btn--on': editor.colorLayer.value === 'target' }"
                     @click="editor.colorLayer.value = 'target'"
                   >
-                    สีเป้าหมาย
+                    ภาพที่ต้องการ
                   </button>
                 </div>
 
+                <template v-if="!defaultWorkspace || displayOptsOpen">
+                  <button
+                    type="button"
+                    class="stv-chip"
+                    :class="{ 'stv-chip--on': editor.onionSkin.value }"
+                    @click="editor.onionSkin.value = !editor.onionSkin.value"
+                  >
+                    👁 เงาเฟรมก่อน
+                  </button>
+                  <button
+                    type="button"
+                    class="stv-chip"
+                    :class="{ 'stv-chip--on': editor.showZoneOverlay.value }"
+                    @click="editor.showZoneOverlay.value = !editor.showZoneOverlay.value"
+                  >
+                    🗺️ กรอบโซน
+                  </button>
+                </template>
                 <button
+                  v-if="defaultWorkspace"
                   type="button"
                   class="stv-chip"
-                  :class="{ 'stv-chip--on': editor.onionSkin.value }"
-                  @click="editor.onionSkin.value = !editor.onionSkin.value"
+                  @click="displayOptsOpen = !displayOptsOpen"
                 >
-                  👁 เงาเฟรมก่อน
-                </button>
-                <button
-                  type="button"
-                  class="stv-chip"
-                  :class="{ 'stv-chip--on': editor.showZoneOverlay.value }"
-                  @click="editor.showZoneOverlay.value = !editor.showZoneOverlay.value"
-                >
-                  🗺️ กรอบโซน
+                  {{ displayOptsOpen ? 'ซ่อนตัวช่วย ▴' : 'ตัวช่วยมุมมอง ▾' }}
                 </button>
                 <button
                   type="button"
@@ -1026,7 +1293,7 @@ onBeforeUnmount(() => {
                   :class="{ 'stv-chip--on': editor.reverse.value }"
                   @click="editor.reverse.value = !editor.reverse.value"
                 >
-                  {{ editor.reverse.value ? 'มุมมองเด็ก' : 'มุมมองพี่สตาฟ' }}
+                  {{ editor.reverse.value ? 'มุมมองนักเรียน' : 'มุมมองผู้ชม' }}
                 </button>
               </div>
 
@@ -1047,21 +1314,134 @@ onBeforeUnmount(() => {
             </div>
 
             <!-- Stage Grid Canvas -->
-            <div class="stv-stage-canvas">
+            <div ref="stageCanvasEl" class="stv-stage-canvas" :class="{ 'stv-stage-canvas--fit': cleanWorkspace }" data-testid="studio-stage-canvas">
               <div class="stv-stage-inner">
                 <RehearsalSeatGrid
                   :layout="editor.layout.value"
-                  :model-value="selectedSeatsArray"
+                  :model-value="cleanPreview ? noSeats : selectedSeatsArray"
                   :reverse="editor.reverse.value"
-                  :colors="editor.currentFrameColors.value"
-                  :onion-colors="editor.previousFrameColors.value"
-                  :issue-seats="editor.activeIssueSeats.value"
+                  :colors="cleanPreview ? editor.compiled.value?.frames[editor.activeSliceIndex.value] ?? noColors : editor.currentFrameColors.value"
+                  :onion-colors="cleanPreview ? noColors : editor.previousFrameColors.value"
+                  :issue-seats="cleanPreview ? noIssues : editor.activeIssueSeats.value"
                   :zones="dashboardZones"
-                  :show-zone-overlay="editor.showZoneOverlay.value"
-                  @update:model-value="editor.setSelectedSeats"
+                  :show-zone-overlay="!cleanPreview && editor.showZoneOverlay.value"
+                  :show-shortcuts="!cleanPreview"
+                  :compact="cleanWorkspace"
+                  :zoom="monitorZoom"
+                  :target-brush="targetBrush"
+                  :stage-width="stageSize.width"
+                  :stage-height="stageSize.height"
+                  @update:model-value="(seats) => { if (!cleanPreview) editor.setSelectedSeats(seats) }"
                   @update:reverse="handleReverseUpdate"
+                  @brush-start="startBrush"
+                  @brush-seat="(seat) => brushStroke?.seats.add(seat)"
+                  @brush-finish="finishBrush"
                 />
+                <div v-if="cleanWorkspace" class="stv-stand-front">
+                  {{ editor.reverse.value ? 'ด้านหน้าแสตน (มุมมองจากบนแสตน · นักเรียน)' : 'ด้านหน้าแสตน · ผู้ชม' }}
+                </div>
               </div>
+            </div>
+
+            <div v-if="cleanWorkspace" class="stv-monitor-bar">
+              <label class="stv-monitor-group">
+                ขนาดผัง
+                <select v-model.number="monitorZoom" class="stv-sel" aria-label="ขนาดผัง">
+                  <option :value="1">พอดีแสตน</option>
+                  <option :value="1.5">150%</option>
+                  <option :value="2">200%</option>
+                </select>
+              </label>
+              <button type="button" class="stv-chip" :aria-pressed="cleanPreview" @click="cleanPreview = !cleanPreview">ภาพสำหรับผู้ชม</button>
+              <button
+                v-if="selectedClip && !editor.readOnly.value && !cleanPreview && (!defaultWorkspace || editor.colorLayer.value === 'target')"
+                type="button"
+                class="stv-chip"
+                :aria-pressed="targetBrush"
+                @click="toggleBrush"
+              >
+                ระบายสีที่ต้องการ
+              </button>
+              <input v-if="targetBrush" v-model="brushColor" type="color" aria-label="สีสำหรับระบาย" class="h-7 w-9 rounded border border-line" />
+              <button
+                v-if="editor.compiled.value?.issues.length || editor.compileFatalError.value"
+                type="button"
+                class="stv-chip stv-chip--danger"
+                @click="issuesOpen = true"
+              >
+                ดูและแก้ไขปัญหา · {{ editor.errorIssues.value.length }} ข้อผิดพลาด · {{ editor.warningIssues.value.length }} คำเตือน
+              </button>
+            </div>
+
+            <!-- Default Mode: Equipment & Color Quick Palette Bar -->
+            <div v-if="defaultWorkspace && !cleanPreview" class="stv-palette-bar" data-testid="studio-default-palette">
+              <template v-if="editor.colorLayer.value === 'resolved'">
+                <div class="stv-monitor-group">
+                  <span class="stv-palette-label">มือ:</span>
+                  <button
+                    v-for="h in SWATCH_HANDS"
+                    :key="h.value"
+                    type="button"
+                    class="stv-chip"
+                    :class="{ 'stv-chip--on': (activePreset?.hand ?? 'ซ้าย') === h.value }"
+                    :disabled="editor.readOnly.value"
+                    @click="selectDefaultHand(h.value)"
+                  >
+                    {{ h.label }}
+                  </button>
+                </div>
+                <div class="stv-monitor-group">
+                  <button
+                    v-for="sw in equipmentSwatches"
+                    :key="`${sw.item}::${sw.face}`"
+                    type="button"
+                    class="stv-swatch-btn"
+                    :class="{ 'stv-swatch-btn--on': activePreset?.visible !== false && activePreset?.item === sw.item && activePreset?.state === sw.face }"
+                    :disabled="editor.readOnly.value"
+                    @click="selectDefaultSwatch(sw.item, sw.face)"
+                  >
+                    <span
+                      class="stv-swatch-dot"
+                      :class="{ 'stv-swatch-dot--white': sw.hex.toUpperCase() === '#FFFFFF' }"
+                      :style="{ backgroundColor: sw.hex }"
+                    />
+                    <span>{{ sw.item }} · {{ sw.face }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="stv-swatch-btn"
+                    :class="{ 'stv-swatch-btn--on': activePreset?.visible === false }"
+                    :disabled="editor.readOnly.value"
+                    @click="selectDefaultLower"
+                  >
+                    <span class="stv-swatch-dot stv-swatch-dot--empty" />
+                    <span>ลดป้าย / เก็บท่า</span>
+                  </button>
+                </div>
+              </template>
+              <template v-else>
+                <div class="stv-monitor-group">
+                  <span class="stv-palette-label">ภาพที่ต้องการ (สีร่าง):</span>
+                  <input v-model="brushColor" type="color" aria-label="เลือกสีที่ต้องการ" class="h-7 w-9 rounded border border-line" :disabled="editor.readOnly.value" />
+                  <StageButton
+                    v-if="selectedClip"
+                    size="sm"
+                    variant="outline"
+                    :disabled="editor.readOnly.value || editor.selectedSeats.value.size === 0"
+                    @click="editor.paintTargetsInClip(selectedClip.id, editor.selectedSeats.value, brushColor)"
+                  >
+                    ระบายสีที่เลือก ({{ editor.selectedSeats.value.size }})
+                  </StageButton>
+                </div>
+                <StageButton
+                  v-if="selectedClip"
+                  size="sm"
+                  :disabled="editor.readOnly.value"
+                  @click="handleMatchTargets(selectedClip.id, selectedSeatsArray)"
+                >
+                  จับคู่สีกับอุปกรณ์จริงอัตโนมัติ
+                </StageButton>
+              </template>
             </div>
 
             <!-- Transport Bar -->
@@ -1078,7 +1458,7 @@ onBeforeUnmount(() => {
                 </button>
                 <button
                   type="button"
-                  class="st-btn st-btn--primary st-btn--sm"
+                  class="st-btn st-btn--solid st-btn--sm"
                   title="เล่น/หยุด (Space)"
                   data-testid="studio-play-btn"
                   @click="editor.togglePlay()"
@@ -1170,16 +1550,26 @@ onBeforeUnmount(() => {
             class="stv-side stv-side--right"
             data-testid="studio-right-panel"
           >
+            <div v-if="defaultWorkspace && editor.savedPatterns.value.length && selectedClip" class="stv-monitor-bar">
+              <label class="stv-monitor-group">
+                ท่าที่บันทึกไว้
+                <select v-model="quickPatternId" class="stv-sel" aria-label="ท่าที่บันทึกไว้">
+                  <option value="">เลือกท่า</option>
+                  <option v-for="pattern in editor.savedPatterns.value" :key="pattern.id" :value="pattern.id">{{ pattern.name }}</option>
+                </select>
+              </label>
+              <StageButton size="sm" variant="outline" :disabled="!quickPatternId || editor.readOnly.value" @click="applyQuickPattern">ใช้ท่า</StageButton>
+            </div>
             <StudioInspector
               :layout="editor.layout.value"
               :dashboard="editor.dashboard.value"
               :lyrics="editor.lyrics.value"
               :selected-clip="selectedClip"
               :selected-clip-index="selectedClipIndex"
-              :selected-lyric-block="selectedLyricBlock"
-              :selected-overlay-track="editor.selectedOverlayTrack.value"
-              :selected-overlay-clip="editor.selectedOverlayClip.value"
-              :selected-section="editor.selectedSection.value"
+              :selected-lyric-block="defaultWorkspace ? null : selectedLyricBlock"
+              :selected-overlay-track="defaultWorkspace ? null : editor.selectedOverlayTrack.value"
+              :selected-overlay-clip="defaultWorkspace ? null : editor.selectedOverlayClip.value"
+              :selected-section="defaultWorkspace ? null : editor.selectedSection.value"
               :overlay-tracks="editor.doc.value.overlay_tracks"
               :selected-seats="editor.selectedSeats.value"
               :compiled="editor.compiled.value"
@@ -1188,7 +1578,11 @@ onBeforeUnmount(() => {
               :active-preset="activePreset"
               :ambiguous-seats="ambiguousSeats"
               :match-summary="matchSummary"
-              @update-clip-meta="(id, patch) => editor.updateClipMeta(id, patch)"
+              :use-issues-drawer="cleanWorkspace"
+              :compatible-move-seats="cleanWorkspace ? editor.compatibleMoveSeats : undefined"
+              :simple="defaultWorkspace"
+              :bpm="editor.bpm.value"
+              @update-clip-meta="handleInspectorClipMeta"
               @apply-move="handleApplyMove"
               @clear-moves="(id, seats) => editor.clearMovesInClip(id, seats)"
               @paint-targets="(id, seats, hex) => editor.paintTargetsInClip(id, seats, hex)"
@@ -1215,8 +1609,38 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
+        <StudioIssuesDrawer
+          v-if="cleanWorkspace"
+          v-model="issuesOpen"
+          :compiled="editor.compiled.value"
+          :fatal-error="editor.compileFatalError.value"
+          :layout="editor.layout.value"
+          @select="(issue, seats) => { handleJumpToIssue(issue); editor.setSelectedSeats(seats) }"
+          @equipment="router.push({ name: 'stand-stand', params: { projectId }, query: { mode: 'equipment', layout: editor.layout.value?.id } })"
+        />
+        <StudioTimingGuard v-if="cleanWorkspace" v-model="timingOpen" :plan="pendingTiming" :read-only="editor.readOnly.value" @choose="chooseTiming" @advanced="openTimingInAdvanced" />
+        <StudioDialog v-if="cleanWorkspace" v-model="publishReview" title="ตรวจและเผยแพร่เพลง" heading-id="studio-publish-heading">
+          <p class="mb-2 font-semibold">{{ editor.title.value }}</p>
+          <p>{{ editor.clipRanges.value.length }} ท่าเชียร์ · {{ editor.totalBeats.value }} จังหวะ</p>
+          <p v-if="editor.publishedReleaseId.value" class="mt-2 break-all text-sm">
+            ฉบับที่นักเรียนใช้อยู่ <span class="st-mono">{{ editor.publishedReleaseId.value }}</span>
+          </p>
+          <p class="my-3">{{ editor.dirty.value ? 'ระบบจะบันทึกฉบับร่างนี้และเผยแพร่ให้ผู้ใช้ที่เข้าถึงงานได้' : 'ยืนยันให้นักเรียนและทีมงานใช้ฉบับที่ตรวจแล้วนี้' }}</p>
+          <div v-if="editor.warningIssues.value.length" class="stv-banner stv-banner--warn">
+            <div class="stv-banner-body">
+              <strong>{{ editor.warningIssues.value.length }} คำเตือนที่ยังเผยแพร่ได้</strong>
+              <ul class="list-disc ps-5">
+                <li v-for="(warning, index) in editor.warningIssues.value" :key="index">{{ warning.message }}</li>
+              </ul>
+            </div>
+          </div>
+          <StageButton class="mt-3" :disabled="!editor.canPublish.value" data-testid="studio-confirm-publish" @click="confirmPublish">ยืนยันเผยแพร่</StageButton>
+        </StudioDialog>
+
         <!-- Bottom Dock: Resizable StudioTimeline -->
         <section
+          v-show="!defaultWorkspace"
+          ref="timelineDock"
           class="stv-timeline-dock"
           :style="{ height: `${timelineHeight}px` }"
           data-testid="studio-bottom-panel"
@@ -1240,6 +1664,7 @@ onBeforeUnmount(() => {
             :edit-mode="editor.editMode.value"
             :zones="editor.dashboard.value?.zones ?? []"
             :read-only="editor.readOnly.value"
+            :clean-workspace="cleanWorkspace"
             @update:editor-mode="(m) => (editor.editorMode.value = m)"
             @update:edit-mode="(m) => editor.setEditMode(m)"
             @select-clip="(id, seek) => editor.selectClip(id, seek)"
@@ -1379,7 +1804,7 @@ onBeforeUnmount(() => {
 
 .stv-panel-toggle--on {
   background: var(--st-panel-2);
-  border-color: var(--st-line-2);
+  border-color: var(--st-line-strong);
 }
 
 .stv-code {
@@ -1408,7 +1833,7 @@ onBeforeUnmount(() => {
 .stv-title-input:hover,
 .stv-title-input:focus {
   background: var(--st-panel-2);
-  border-color: var(--st-line-2);
+  border-color: var(--st-line-strong);
   outline: none;
 }
 
@@ -1431,8 +1856,8 @@ onBeforeUnmount(() => {
 }
 
 .stv-status-pill--saved {
-  background: color-mix(in srgb, var(--st-success) 18%, var(--st-panel-2));
-  color: var(--st-success);
+  background: color-mix(in srgb, var(--st-ok) 18%, var(--st-panel-2));
+  color: var(--st-ok);
 }
 
 .stv-status-pill--dirty {
@@ -1551,6 +1976,21 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 
+.stv-workspace--default {
+  display: grid;
+  grid-template-columns: 208px minmax(0, 1fr);
+  grid-template-areas: 'cues monitor';
+}
+.stv-workspace--default > .stv-main-row { grid-area: monitor; }
+.stv-workspace--default > .default-cues { grid-area: cues; }
+@media (max-height: 800px), (max-width: 900px) {
+  .stv-workspace--default {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-areas: 'monitor' 'cues';
+  }
+}
+
 .stv-side {
   flex-shrink: 0;
   height: 100%;
@@ -1662,8 +2102,65 @@ onBeforeUnmount(() => {
 
 .stv-toast {
   font-size: 12px;
-  color: var(--st-success);
+  color: var(--st-ok);
   font-weight: 600;
+}
+.stv-stand-front {
+  text-align: center;
+  color: var(--st-text-2);
+  font-size: 11px;
+  padding-top: 6px;
+  margin-top: 6px;
+  border-top: 1px solid var(--st-line);
+}
+.stv-palette-bar {
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--st-panel);
+  border-top: 1px solid var(--st-line);
+}
+.stv-palette-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--st-text-2);
+}
+.stv-swatch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border: 1px solid var(--st-line);
+  border-radius: 6px;
+  background: var(--st-panel-2);
+  color: var(--st-text);
+  font-size: 12px;
+}
+.stv-swatch-btn--on {
+  border-color: var(--st-brand);
+  background: var(--st-brand-soft);
+  font-weight: 600;
+}
+.stv-swatch-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+.stv-swatch-dot--white {
+  box-shadow: inset 0 0 0 1px var(--st-white-cell-line);
+}
+.stv-swatch-dot--empty {
+  background: var(--st-panel);
+  border: 1px dashed var(--st-line-strong);
+}
+.stv-chip--danger {
+  border-color: var(--st-danger);
+  color: var(--st-danger);
 }
 
 .stv-seat-count {
@@ -1690,6 +2187,19 @@ onBeforeUnmount(() => {
   width: 100%;
   max-width: 960px;
 }
+.stv-stage-canvas--fit {
+  display: block;
+}
+.stv-stage-canvas--fit .stv-stage-inner {
+  min-height: 100%;
+  max-width: none;
+  display: grid;
+  align-items: center;
+}
+.stv-clean .stv-side--left { width: 240px; }
+.stv-clean .stv-timeline-dock { max-height: min(54%, 520px); }
+.stv-clean .stv-monitor { border-inline: 1px solid var(--st-line); }
+.stv-clean .stv-header { min-height: 48px; height: auto; flex-wrap: wrap; padding-block: 4px; }
 
 /* Transport Bar */
 .stv-transport {
@@ -1713,6 +2223,8 @@ onBeforeUnmount(() => {
 }
 
 .stv-timecode {
+  min-width: 15ch;
+  text-align: center;
   padding: 3px 8px;
   border-radius: 6px;
   background: var(--st-panel-2);
@@ -1780,7 +2292,7 @@ onBeforeUnmount(() => {
   padding: 18px;
   border-radius: 10px;
   background: var(--st-panel);
-  border: 1px solid var(--st-line-2);
+  border: 1px solid var(--st-line-strong);
   display: grid;
   gap: 10px;
 }

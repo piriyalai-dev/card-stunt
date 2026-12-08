@@ -5,6 +5,7 @@ import AppButton from '@/components/ui/AppButton.vue'
 import AppDropdown from '@/components/ui/AppDropdown.vue'
 import AppEmptyState from '@/components/ui/AppEmptyState.vue'
 import AppSheet from '@/components/ui/AppSheet.vue'
+import PixelPaletteGuidance from '@/components/PixelPaletteGuidance.vue'
 import IconButton from '@/components/ui/IconButton.vue'
 import StudioCanvas from '@/components/studio/StudioCanvas.vue'
 import BrushSizeRail from '@/components/studio/BrushSizeRail.vue'
@@ -15,6 +16,7 @@ import { cellToSeat, geometryOf, labelStyleOf, seatLabels } from '@/lib/geometry
 import { HAPTIC, vibrate } from '@/lib/haptics'
 import { FreehandStroke } from '@/lib/freehand'
 import { errorMessage, formatDateTime, formatNumber } from '@/lib/format'
+import { paletteSignature, pendingImportKey, type PixelImportContext } from '@/lib/pixelImport'
 import {
   EMPTY,
   GridEditor,
@@ -90,6 +92,7 @@ const countsTick = ref(0)
 
 const eventPaletteA = ref<number | null>(null)
 const eventPaletteB = ref<number | null>(null)
+const eventName = ref('')
 
 const history = new GridHistory()
 const historyTick = ref(0)
@@ -305,12 +308,13 @@ const hoverDetail = computed(() => {
 async function load() {
   loading.value = true
   error.value = ''
+  stunt.value = null
   try {
-    const st = await stuntsService.getStunt(stuntId.value)
-    stunt.value = st
+    const st = await stuntsService.getStunt(stuntId.value, true)
     stand.value = await standsService.getStand(st.stand_id)
-    palettes.value = await palettesService.listPalettes(st.event_id)
-    const ev = await eventsService.getEvent(st.event_id)
+    palettes.value = await palettesService.listPalettes(st.event_id, true)
+    const ev = await eventsService.getEvent(st.event_id, true)
+    eventName.value = ev.name
     eventPaletteA.value = ev.palette_a_id
     eventPaletteB.value = ev.palette_b_id
     gridW.value = st.grid_width
@@ -318,6 +322,7 @@ async function load() {
     textSize.value = Math.max(8, Math.floor(st.grid_height / 2))
 
     const g = await stuntsService.getGrid(st.id)
+    stunt.value = st
     grid.value = fromApiGrid(g.grid_data, g.grid_width, g.grid_height)
     revision.value += 1
     countsTick.value += 1
@@ -415,10 +420,8 @@ watch(inspectorOpen, (open) => {
 })
 
 // ── pending import / draft ──────────────────────────────────────
-const pendingKey = (id: number) => `pixelstand:pending-import:${id}`
-
 function takePendingImport(): { grid: Grid } | null {
-  const key = pendingKey(stuntId.value)
+  const key = pendingImportKey(stuntId.value)
   const raw = sessionStorage.getItem(key)
   if (!raw) return null
   sessionStorage.removeItem(key)
@@ -427,14 +430,28 @@ function takePendingImport(): { grid: Grid } | null {
       width?: number
       height?: number
       rle?: string
+      context?: PixelImportContext
     }
     if (data.width !== gridW.value || data.height !== gridH.value || !data.rle) {
       message.value = 'ผลลัพธ์จากตัวแปลงมีขนาดไม่ตรงกับกริด — ไม่ได้นำเข้า'
       return null
     }
+    const context = data.context
+    const scene = stunt.value
+    if (context && (!scene || context.stuntId !== scene.id || context.eventId !== scene.event_id ||
+        context.standId !== scene.stand_id || context.side !== scene.side || context.paletteId !== paletteId.value ||
+        context.paletteSignature !== paletteSignature(colors.value))) {
+      message.value = 'ฉากหรือชุดสีเปลี่ยนจากตอนแปลงรูป กรุณาแปลงใหม่ก่อนนำเข้า'
+      return null
+    }
     const decoded = decodeRle(data.rle, gridW.value * gridH.value)
     if (!decoded) {
       message.value = 'ข้อมูลจากตัวแปลงเสียหาย — ไม่ได้นำเข้า'
+      return null
+    }
+    const allowed = new Set(colors.value.map((color) => color.id))
+    if (decoded.some((color) => color !== EMPTY && !allowed.has(color))) {
+      message.value = 'ผลแปลงรูปมีสีที่ไม่มีในชุดสีของฉาก กรุณาแปลงรูปใหม่'
       return null
     }
     return { grid: decoded }
@@ -1411,7 +1428,7 @@ function openConverter() {
   cancelInteraction()
   if (dirty.value) persistDraft()
   if (!stunt.value) return
-  void router.push({ name: 'stunt-convert', params: { stuntId: stunt.value.id } })
+  void router.push({ name: 'event-stunt-convert', params: { eventId: stunt.value.event_id, stuntId: stunt.value.id } })
 }
 
 function setTool(next: Tool) {
@@ -1556,13 +1573,18 @@ function onDocPointerDown(event: PointerEvent): void {
     </div>
 
     <!-- ไม่มีชุดสี -->
-    <div v-else-if="!canEdit" class="flex min-h-0 flex-1 items-center justify-center overflow-y-auto">
+    <div v-else-if="!stunt" class="flex min-h-0 flex-1 items-center justify-center">
+      <AppButton variant="secondary" @click="load">ลองโหลดฉากใหม่</AppButton>
+    </div>
+    <div v-else-if="!canEdit" class="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-4">
       <AppEmptyState
         icon="bi-palette"
         title="ฉากนี้ยังไม่มีชุดสีที่ใช้ได้"
-        description="ไปที่หน้า ภาพรวม → ตั้งค่างาน เพื่อกำหนดชุดสี ด้าน A / ด้าน B ก่อนเปิด Studio"
       >
-        <AppButton size="sm" @click="backToStunts">กลับไปแก้ไขฉาก</AppButton>
+        <div class="space-y-3">
+          <PixelPaletteGuidance :event-name="eventName" :sides="[stunt.side]" />
+          <AppButton size="sm" @click="backToStunts">กลับไปแก้ไขฉาก</AppButton>
+        </div>
       </AppEmptyState>
     </div>
 

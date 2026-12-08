@@ -1068,18 +1068,15 @@ function shouldKeepAuthoredSlots(prev: SeatSlots, edge: CompilerMove): boolean {
   return prevM.action !== edge.action
 }
 
-function resolveValidatedMoveIndexed(
+function resolveValidatedMove(
   move: CompilerMove,
-  seatIdx: number,
-  kitItemStates: Map<string, Record<string, string>>,
-  seatHoldings: Array<readonly EquipmentHolding[] | undefined>,
+  states: Record<string, string> | undefined,
+  holdings: readonly EquipmentHolding[] | undefined,
 ): CompilerMove | null {
   if (!move.item) return move
-  const states = kitItemStates.get(move.item)
   if (!states || !Object.prototype.hasOwnProperty.call(states, move.state)) {
     return null
   }
-  const holdings = seatHoldings[seatIdx]
   if (!holdings) return null
   let found = false
   for (let i = 0; i < holdings.length; i += 1) {
@@ -1093,6 +1090,25 @@ function resolveValidatedMoveIndexed(
   const resolvedAppearance = states[move.state]!
   if (resolvedAppearance === move.appearance) return move
   return { ...move, appearance: resolvedAppearance }
+}
+
+function resolveValidatedMoveIndexed(
+  move: CompilerMove,
+  seatIdx: number,
+  kitItemStates: Map<string, Record<string, string>>,
+  seatHoldings: Array<readonly EquipmentHolding[] | undefined>,
+): CompilerMove | null {
+  if (!move.item) return move
+  return resolveValidatedMove(move, kitItemStates.get(move.item), seatHoldings[seatIdx])
+}
+
+export function isMoveCompatible(
+  input: CompilerMoveInput,
+  kit: Partial<CompilerEquipment> | null,
+  seat: string,
+): boolean {
+  const move = normalizeMove(input)
+  return resolveValidatedMove(move, kit?.items?.[move.item]?.states, kit?.seats?.[seat]) !== null
 }
 
 function collectOverlapErrors(doc: TimelineSourceDoc): CompiledIssue[] {

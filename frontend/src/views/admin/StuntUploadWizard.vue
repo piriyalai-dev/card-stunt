@@ -5,11 +5,16 @@
  * ต่างจาก ImageConverter (แปลงรูปของฉากที่มีอยู่แล้ว): นี่คือจุดเริ่มต้นสร้างฉากจากรูป
  * โดยไม่ต้องกรอกฟอร์มก่อน — quantize 2 รอบด้วย palette A/B แล้วให้เลือกว่าจะไปอยู่ด้านไหน
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import AppEmptyState from '@/components/ui/AppEmptyState.vue'
+import PixelPaletteGuidance from '@/components/PixelPaletteGuidance.vue'
+import { usePixelConversion } from '@/composables/usePixelConversion'
+import { useAuthStore } from '@/stores/auth'
+import { paletteSignature } from '@/lib/pixelImport'
+import type { ApiError } from '@/services/api'
 import { coverLayout, fitFrame, frameAspect, sourceRect } from '@/lib/crop'
 import { colorCounts, filledCount, toApiGrid, type Grid } from '@/lib/grid'
 import { errorMessage, formatNumber } from '@/lib/format'
@@ -19,11 +24,14 @@ import * as eventsService from '@/services/events'
 import * as palettesService from '@/services/palettes'
 import * as standsService from '@/services/stands'
 import * as stuntsService from '@/services/stunts'
-import type { ColorOut, EventOut, PaletteOut, StandOut } from '@/types/domain'
+import type { ColorOut, EventOut, PaletteOut, StandOut, StuntCreate, StuntOut } from '@/types/domain'
 
 const route = useRoute()
 const router = useRouter()
 const eventId = computed(() => Number(route.params.eventId))
+const conversion = usePixelConversion()
+const auth = useAuthStore()
+let active = true
 
 const event = ref<EventOut | null>(null)
 const stands = ref<StandOut[]>([])
@@ -36,6 +44,7 @@ const message = ref('')
 const stand = computed(() => stands.value.find((s) => s.id === standId.value) ?? null)
 const paletteA = computed(() => palettes.value.find((p) => p.id === event.value?.palette_a_id) ?? null)
 const paletteB = computed(() => palettes.value.find((p) => p.id === event.value?.palette_b_id) ?? null)
+const missingSides = computed(() => (['A', 'B'] as const).filter((side) => !(side === 'A' ? paletteA.value : paletteB.value)?.colors.length))
 
 const gridWidth = computed(() => stand.value?.grid_width ?? 0)
 const gridHeight = computed(() => stand.value?.grid_height ?? 0)
@@ -51,6 +60,7 @@ async function load() {
       standsService.listStands(eventId.value),
       palettesService.listPalettes(eventId.value),
     ])
+    if (!active) return
     event.value = ev
     stands.value = st
     palettes.value = pl
@@ -224,37 +234,35 @@ function flipV() {
   })
 }
 
-async function onFile(domEvent: Event) {
-  const input = domEvent.target as HTMLInputElement
+function onFile(event: Event) {
+  const input = event.target as HTMLInputElement
   const file = input.files?.[0]
-  if (!file) return
+  input.value = ''
+  if (file) void selectImage(file)
+}
+
+function onDrop(event: DragEvent) {
+  const file = event.dataTransfer?.files[0]
+  if (file && !creating.value) void selectImage(file)
+}
+
+async function selectImage(file: File) {
   error.value = ''
   message.value = ''
-  if (!file.type.startsWith('image/')) {
-    error.value = 'ไฟล์ต้องเป็นรูปภาพ (PNG/JPG/WEBP)'
-    return
+  conversion.invalidate()
+  resultA.value = null
+  resultB.value = null
+  computing.value = false
+  base.value = null
+  imageName.value = ''
+  try {
+    const canvas = await conversion.decode(file)
+    if (!canvas) return
+    imageName.value = file.name
+    setBase(canvas)
+  } catch (e) {
+    if (active) error.value = errorMessage(e)
   }
-  if (file.size > 10 * 1024 * 1024) {
-    error.value = 'ไฟล์ใหญ่เกิน 10 MB'
-    return
-  }
-  imageName.value = file.name
-  const url = URL.createObjectURL(file)
-  const img = new Image()
-  img.onload = () => {
-    const c = document.createElement('canvas')
-    c.width = img.naturalWidth
-    c.height = img.naturalHeight
-    c.getContext('2d')?.drawImage(img, 0, 0)
-    setBase(c)
-    URL.revokeObjectURL(url)
-  }
-  img.onerror = () => {
-    error.value = 'เปิดรูปไม่ได้ — ลองไฟล์อื่น'
-    URL.revokeObjectURL(url)
-  }
-  img.src = url
-  input.value = ''
 }
 
 // ── ปรับแต่ง + quantize (2 palettes) ─────────────────────────────
@@ -268,115 +276,60 @@ const resultB = ref<Grid | null>(null)
 const canvasA = ref<HTMLCanvasElement | null>(null)
 const canvasB = ref<HTMLCanvasElement | null>(null)
 const computing = ref(false)
-let computeTimer: number | undefined
 
 function scheduleCompute() {
-  if (computeTimer) window.clearTimeout(computeTimer)
-  computing.value = true
-  computeTimer = window.setTimeout(() => void compute(), 120)
+  resultA.value = null
+  resultB.value = null
+  computing.value = Boolean(base.value && (paletteA.value?.colors.length || paletteB.value?.colors.length) && gridWidth.value && gridHeight.value)
+  if (computing.value) conversion.schedule((token) => void compute(token))
+  else conversion.invalidate()
 }
 
-let quantizeWorker: Worker | null = null
-let quantizeReqId = 0
-const quantizePending = new Map<number, { resolve: (grid: Grid) => void; reject: (err: Error) => void }>()
-
-function getQuantizeWorker(): Worker {
-  if (!quantizeWorker) {
-    quantizeWorker = new Worker(new URL('../../workers/quantize.worker.ts', import.meta.url), {
-      type: 'module',
-    })
-    // worker ตัวเดียวรับหลายคำขอ (palette A + B พร้อมกัน) — ต้องแยกคำตอบด้วย id
-    quantizeWorker.addEventListener('message', (event: MessageEvent<{ id?: number; grid?: Grid; error?: string }>) => {
-      const { id, grid, error } = event.data ?? {}
-      if (id == null) return
-      const pending = quantizePending.get(id)
-      if (!pending) return
-      quantizePending.delete(id)
-      if (error) pending.reject(new Error(error))
-      else if (grid) pending.resolve(grid)
-      else pending.reject(new Error('quantize worker ตอบกลับไม่สมบูรณ์'))
-    })
-  }
-  return quantizeWorker
-}
-
-function runQuantizeFor(data: Uint8ClampedArray, gw: number, gh: number, colors: ColorOut[]): Promise<Grid> {
-  return new Promise((resolve, reject) => {
-    const worker = getQuantizeWorker()
-    const id = ++quantizeReqId
-    quantizePending.set(id, { resolve, reject })
-    worker.postMessage(
-      {
-        id,
-        data,
-        gw,
-        gh,
-        adjust: {
-          brightness: adjust.brightness,
-          contrast: adjust.contrast,
-          saturation: adjust.saturation,
-          sharpness: adjust.sharpness,
-        },
-        colors: colors.map((c) => ({ id: c.id, hex: c.hex })),
-        options: {
-          dither: dither.value,
-          ditherStrength: ditherStrength.value,
-          allowedIds: new Set(colors.map((c) => c.id)),
-          alphaThreshold: 16,
-          backgroundColor: null,
-          backgroundTolerance: 0,
-        },
-        despeckleOn: despeckleOn.value,
-      },
-      { transfer: [data.buffer] },
-    )
+function runQuantizeFor(image: ImageData, colors: ColorOut[]): Promise<Grid | null> {
+  if (!colors.length) return Promise.resolve(null)
+  return conversion.quantize({
+    data: new Uint8ClampedArray(image.data),
+    gw: image.width, gh: image.height, adjust: { ...adjust },
+    colors: colors.map(({ id, hex }) => ({ id, hex })),
+    options: {
+      dither: dither.value, ditherStrength: ditherStrength.value, allowedIds: new Set(colors.map((c) => c.id)),
+      alphaThreshold: 16, backgroundColor: null, backgroundTolerance: 0,
+    },
+    despeckleOn: despeckleOn.value,
   })
 }
 
-async function compute() {
+async function compute(token: number) {
   const src = base.value
-  const pa = paletteA.value
-  const pb = paletteB.value
-  if (!src || !pa || gridWidth.value === 0) {
-    resultA.value = null
-    resultB.value = null
-    computing.value = false
-    return
-  }
-  await nextTick()
-  computing.value = true
+  if (!src || !conversion.isCurrent(token)) return
   try {
     const gw = gridWidth.value
     const gh = gridHeight.value
-    const l = coverLayout(src.width, src.height, frameW.value, frameH.value, zoom.value, offsetX.value, offsetY.value)
-    const rect = sourceRect(l, frameW.value, frameH.value, src.width, src.height)
-
+    const pa = paletteA.value?.colors ?? []
+    const pb = paletteB.value?.colors ?? []
+    const crop = coverLayout(src.width, src.height, frameW.value, frameH.value, zoom.value, offsetX.value, offsetY.value)
+    const rect = sourceRect(crop, frameW.value, frameH.value, src.width, src.height)
     const out = document.createElement('canvas')
     out.width = gw
     out.height = gh
-    const octx = out.getContext('2d')
-    if (!octx) return
-    octx.imageSmoothingEnabled = true
-    octx.imageSmoothingQuality = 'high'
-    octx.drawImage(src, rect.sx, rect.sy, rect.sw, rect.sh, 0, 0, gw, gh)
-    const image = octx.getImageData(0, 0, gw, gh)
-
-    // ⚠️ transfer detach buffer ⇒ ต้อง copy ข้อมูลคนละชุดต่อ palette
-    const dataA = new Uint8ClampedArray(image.data)
-    const dataB = new Uint8ClampedArray(image.data)
-    const [a, b] = await Promise.all([
-      runQuantizeFor(dataA, gw, gh, pa.colors),
-      pb ? runQuantizeFor(dataB, gw, gh, pb.colors) : Promise.resolve(null),
-    ])
+    const context = out.getContext('2d')
+    if (!context) throw new Error('ไม่สามารถเตรียมภาพตัวอย่างได้')
+    context.imageSmoothingEnabled = true
+    context.imageSmoothingQuality = 'high'
+    context.drawImage(src, rect.sx, rect.sy, rect.sw, rect.sh, 0, 0, gw, gh)
+    const image = context.getImageData(0, 0, gw, gh)
+    const [a, b] = await Promise.all([runQuantizeFor(image, pa), runQuantizeFor(image, pb)])
+    if (!conversion.isCurrent(token)) return
     resultA.value = a
     resultB.value = b
     await nextTick()
-    drawResult(canvasA.value, resultA.value, pa.colors)
-    drawResult(canvasB.value, resultB.value, pb?.colors ?? [])
+    if (!conversion.isCurrent(token)) return
+    drawResult(canvasA.value, a, pa)
+    drawResult(canvasB.value, b, pb)
   } catch (e) {
-    error.value = errorMessage(e)
+    if (conversion.isCurrent(token)) error.value = errorMessage(e)
   } finally {
-    computing.value = false
+    if (conversion.isCurrent(token)) computing.value = false
   }
 }
 
@@ -421,32 +374,149 @@ const ownerName = ref('')
 const section = ref('')
 const creating = ref(false)
 
-async function createStunt(side: 'A' | 'B') {
-  if (!event.value || !stand.value) return
-  if (!code.value.trim() || !title.value.trim()) {
-    error.value = 'ต้องใส่รหัสและชื่อฉากก่อน'
-    return
+interface SceneAttempt {
+  eventId: number
+  body: StuntCreate
+  userId: number | undefined
+  width: number
+  height: number
+  paletteId: number
+  paletteSignature: string
+  grid: Array<number | null>
+}
+
+const pendingCreate = shallowRef<SceneAttempt | null>(null)
+const pendingWrite = shallowRef<{ attempt: SceneAttempt; scene: StuntOut } | null>(null)
+let allowNavigate = false
+onBeforeRouteLeave(() => allowNavigate || !creating.value)
+onBeforeRouteUpdate(() => !creating.value)
+
+function matchesAttempt(scene: StuntOut, attempt: SceneAttempt) {
+  const body = attempt.body
+  return scene.event_id === attempt.eventId && scene.stand_id === body.stand_id &&
+    scene.side === body.side && scene.code === body.code &&
+    scene.grid_width === attempt.width && scene.grid_height === attempt.height
+}
+
+async function writeGrid(retry: boolean) {
+  const pending = pendingWrite.value
+  if (!pending) return
+  const { attempt, scene } = pending
+  if (!matchesAttempt(scene, attempt)) throw new Error('ข้อมูลฉากเปลี่ยน กรุณาเปิดฉากเพื่อตรวจสอบก่อนบันทึก')
+  if (retry) {
+    const [latestScene, currentEvent, palettes] = await Promise.all([
+      stuntsService.getStunt(scene.id, true),
+      eventsService.getEvent(attempt.eventId, true),
+      palettesService.listPalettes(attempt.eventId, true),
+    ])
+    const binding = scene.side === 'A' ? currentEvent.palette_a_id : currentEvent.palette_b_id
+    const palette = palettes.find((entry) => entry.id === binding)
+    if (!matchesAttempt(latestScene, attempt) || palette?.id !== attempt.paletteId ||
+        paletteSignature(palette.colors) !== attempt.paletteSignature) {
+      throw new Error('ฉากหรือชุดสีเปลี่ยน กรุณาเปิดฉากแล้วแปลงรูปใหม่')
+    }
   }
+  await stuntsService.saveGrid(scene.id, { grid_data: attempt.grid })
+  pendingWrite.value = null
+  message.value = 'บันทึกรูปลงฉากแล้ว'
+  openScene(scene)
+}
+
+function openScene(scene: StuntOut) {
+  allowNavigate = true
+  void router.push({ name: 'stunt-studio', params: { stuntId: scene.id } })
+}
+
+async function retryGrid() {
+  if (creating.value || !pendingWrite.value) return
+  creating.value = true
+  error.value = ''
+  try {
+    await writeGrid(true)
+  } catch (e) {
+    error.value = errorMessage(e)
+  } finally {
+    creating.value = false
+  }
+}
+
+async function verifyCreate() {
+  const attempt = pendingCreate.value
+  if (!attempt) return
+  try {
+    const matches = (await stuntsService.listStunts(attempt.eventId, true)).find((item) => item.code === attempt.body.code)
+    pendingCreate.value = null
+    if (!matches) {
+      error.value = 'ยังไม่พบฉากรหัสนี้ในกิจกรรม สามารถลองสร้างด้วยรหัสเดิมได้'
+      scheduleCompute()
+      return
+    }
+    const sameAuthor = attempt.userId != null && matches.created_by === attempt.userId
+    if (!sameAuthor || !matchesAttempt(matches, attempt) || matches.title !== attempt.body.title ||
+        matches.section !== attempt.body.section || (matches.owner_name ?? null) !== attempt.body.owner_name || matches.has_grid) {
+      error.value = 'พบฉากที่ใช้รหัสนี้แล้ว กรุณาตรวจสอบฉากในรายการก่อนสร้างใหม่'
+      scheduleCompute()
+      return
+    }
+    pendingWrite.value = { attempt, scene: matches }
+    error.value = 'พบฉากที่สร้างแล้ว กดบันทึกรูปอีกครั้งเพื่อใช้ผลแปลงเดิม'
+  } catch (e) {
+    error.value = 'ยังตรวจสอบการสร้างฉากไม่ได้ กรุณาลองตรวจสอบอีกครั้ง: ' + errorMessage(e)
+  }
+}
+
+async function checkCreate() {
+  if (creating.value || !pendingCreate.value) return
+  creating.value = true
+  try {
+    await verifyCreate()
+  } finally {
+    creating.value = false
+  }
+}
+
+async function createStunt(side: 'A' | 'B') {
+  if (!event.value || !stand.value || creating.value || computing.value || pendingCreate.value || pendingWrite.value) return
   const grid = side === 'A' ? resultA.value : resultB.value
-  if (!grid) {
-    error.value = 'ยังไม่มีผลลัพธ์ — เลือกรูปก่อน'
-    return
+  const palette = side === 'A' ? paletteA.value : paletteB.value
+  if (!grid || !palette || !code.value.trim() || !title.value.trim()) return
+  const attempt: SceneAttempt = {
+    eventId: event.value.id,
+    userId: auth.user?.id,
+    body: {
+      code: code.value.trim(), title: title.value.trim(), owner_name: ownerName.value.trim() || null,
+      section: section.value.trim() || null, stand_id: stand.value.id, side,
+    },
+    width: gridWidth.value, height: gridHeight.value, paletteId: palette.id,
+    paletteSignature: paletteSignature(palette.colors), grid: toApiGrid(grid),
   }
   creating.value = true
   error.value = ''
   message.value = ''
   try {
-    const created = await stuntsService.createStunt(event.value.id, {
-      code: code.value.trim(),
-      title: title.value.trim(),
-      owner_name: ownerName.value.trim() || null,
-      section: section.value.trim() || null,
-      stand_id: stand.value.id,
-      side,
-    })
-    await stuntsService.saveGrid(created.id, { grid_data: toApiGrid(grid) })
-    message.value = `สร้างฉาก ${created.code} (ด้าน ${side}) แล้ว`
-    void router.push({ name: 'stunt-studio', params: { stuntId: created.id } })
+    const [latestEvent, latestPalettes] = await Promise.all([
+      eventsService.getEvent(attempt.eventId, true),
+      palettesService.listPalettes(attempt.eventId, true),
+    ])
+    const binding = side === 'A' ? latestEvent.palette_a_id : latestEvent.palette_b_id
+    const latestPalette = latestPalettes.find((entry) => entry.id === binding)
+    if (latestPalette?.id !== attempt.paletteId || paletteSignature(latestPalette.colors) !== attempt.paletteSignature) {
+      event.value = latestEvent
+      palettes.value = latestPalettes
+      throw new Error('ชุดสีเปลี่ยนแล้ว กรุณารอผลแปลงใหม่ก่อนสร้างฉาก')
+    }
+    if (!active || grid !== (side === 'A' ? resultA.value : resultB.value)) return
+    try {
+      const scene = await stuntsService.createStunt(attempt.eventId, attempt.body)
+      pendingWrite.value = { attempt, scene }
+    } catch (e) {
+      const status = (e as ApiError).status
+      if (status && status < 500 && status !== 408) throw e
+      pendingCreate.value = attempt
+      await verifyCreate()
+      return
+    }
+    await writeGrid(false)
   } catch (e) {
     error.value = errorMessage(e)
   } finally {
@@ -462,19 +532,16 @@ function backToStunts() {
 watch([zoom, offsetX, offsetY, frameW, frameH], () => {
   drawCrop()
   scheduleCompute()
-})
+}, { flush: 'sync' })
 watch(cropCanvas, (el) => {
   if (el) drawCrop()
 })
-watch(adjust, scheduleCompute, { deep: true })
-watch([dither, ditherStrength, despeckleOn], scheduleCompute)
-watch(standId, () => {
-  // แสตนเปลี่ยน → ขนาดกริดเปลี่ยน → reset ผลลัพธ์
-  resultA.value = null
-  resultB.value = null
-  drawCrop()
-  scheduleCompute()
-})
+watch(adjust, scheduleCompute, { deep: true, flush: 'sync' })
+watch([
+  dither, ditherStrength, despeckleOn, standId, paletteA, paletteB, gridWidth, gridHeight,
+  () => paletteSignature(paletteA.value?.colors ?? []),
+  () => paletteSignature(paletteB.value?.colors ?? []),
+], scheduleCompute, { flush: 'sync' })
 watch(frameBox, (el) => {
   resizeObserver?.disconnect()
   resizeObserver = null
@@ -494,11 +561,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('pointerup', onPointerUp)
   resizeObserver?.disconnect()
-  if (computeTimer) window.clearTimeout(computeTimer)
-  quantizeWorker?.terminate()
-  quantizeWorker = null
-  for (const pending of quantizePending.values()) pending.reject(new Error('ยกเลิกแล้ว'))
-  quantizePending.clear()
+  active = false
 })
 </script>
 
@@ -523,20 +586,32 @@ onBeforeUnmount(() => {
 
     <div v-if="loading" class="h-64 rounded-card border border-line bg-surface skeleton-shimmer" />
 
+    <AppButton v-else-if="!event" size="sm" variant="secondary" @click="load">ลองโหลดใหม่</AppButton>
+
+    <PixelPaletteGuidance v-if="event && !loading" :event-name="event.name" :sides="missingSides" />
+
     <AppEmptyState
-      v-else-if="stands.length === 0"
+      v-if="event && !loading && stands.length === 0"
       icon="bi-grid-3x3-gap"
       title="ยังไม่มีแสตน"
       description="ต้องสร้างแสตนก่อนจึงจะอัปโหลดรูปสร้างฉากได้"
     >
-      <AppButton size="sm" @click="backToStunts">กลับไปตั้งค่าแสตน</AppButton>
+      <AppButton size="sm" :to="{ name: 'event-stands', params: { eventId } }">กลับไปตั้งค่าแสตน</AppButton>
     </AppEmptyState>
 
-    <div v-else-if="!paletteA && !paletteB" class="rounded-control border border-warn/30 bg-warn-soft px-3 py-2 text-caption text-warn">
-      ยังไม่ได้กำหนดชุดสี ด้าน A/B — ไปที่หน้า ภาพรวม → ตั้งค่างาน เพื่อกำหนดชุดสีก่อน
-    </div>
+    <AppCard v-if="pendingWrite" :padded="true">
+      <p class="mb-3 font-semibold" role="status">สร้างฉาก {{ pendingWrite.scene.code }} แล้ว · รอการบันทึกรูป</p>
+      <div class="flex flex-wrap gap-2">
+        <AppButton :disabled="creating" @click="retryGrid">บันทึกรูปอีกครั้ง</AppButton>
+        <AppButton variant="secondary" :disabled="creating" @click="openScene(pendingWrite.scene)">เปิดฉากใน Pixel Studio</AppButton>
+      </div>
+    </AppCard>
+    <AppCard v-else-if="pendingCreate" :padded="true">
+      <p class="mb-3" role="status">กำลังตรวจสอบว่าฉาก {{ pendingCreate.body.code }} ถูกสร้างแล้วหรือยัง</p>
+      <AppButton :disabled="creating" @click="checkCreate">ตรวจสอบการสร้างฉาก</AppButton>
+    </AppCard>
 
-    <template v-else>
+    <fieldset v-else-if="event && !loading && stands.length && missingSides.length < 2" :disabled="creating" class="min-w-0 space-y-4" :class="{ 'pointer-events-none': creating }">
       <div class="grid items-start gap-4 lg:grid-cols-2">
         <!-- ฝั่งซ้าย: เลือกรูป + ครอป -->
         <AppCard :padded="true">
@@ -550,7 +625,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div ref="frameBox" class="w-full">
+          <div ref="frameBox" class="w-full" data-testid="pixel-converter-drop" @dragover.prevent @drop.prevent="onDrop">
             <div v-if="!base" class="grid place-items-center rounded-control border border-line bg-canvas px-4 py-16 text-center">
               <div>
                 <i class="bi bi-image text-3xl text-ink-3" aria-hidden="true" />
@@ -730,11 +805,11 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <div class="mt-3 flex flex-wrap gap-2">
-            <AppButton :disabled="!resultA || creating || !code.trim() || !title.trim()" :loading="creating" @click="createStunt('A')">
+            <AppButton :disabled="!resultA || computing || creating || !code.trim() || !title.trim()" :loading="creating" @click="createStunt('A')">
               <template #icon><i class="bi bi-plus-lg" aria-hidden="true" /></template>
               สร้างเป็นด้าน A
             </AppButton>
-            <AppButton variant="secondary" :disabled="!resultB || creating || !code.trim() || !title.trim()" :loading="creating" @click="createStunt('B')">
+            <AppButton variant="secondary" :disabled="!resultB || computing || creating || !code.trim() || !title.trim()" :loading="creating" @click="createStunt('B')">
               <template #icon><i class="bi bi-plus-lg" aria-hidden="true" /></template>
               สร้างเป็นด้าน B
             </AppButton>
@@ -742,6 +817,6 @@ onBeforeUnmount(() => {
           <p class="mt-2 text-caption text-ink-3">สร้างแล้วจะเปิด Pixel Studio ให้แก้ไขต่อได้ทันที</p>
         </div>
       </AppCard>
-    </template>
+    </fieldset>
   </div>
 </template>

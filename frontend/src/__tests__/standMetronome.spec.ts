@@ -330,4 +330,75 @@ describe('standMetronome — beatAccent, describeMeter, TapTempoTracker, Lookahe
 
     slowMetro.dispose()
   })
+
+  it('aligns bar beats and phase to timeline startBeat (integer, fractional, count-in, and 6/8)', async () => {
+    vi.useFakeTimers()
+    const fake = createFakeAudioContext('running')
+    const ticks: MetronomeTick[] = []
+    const metro = new LookaheadMetronome({
+      bpm: 120, // 0.5s per beat
+      meter: '4/4',
+      countInBeats: 4,
+      lookaheadMs: 25,
+      scheduleAheadSec: 0.05,
+      onTick: (tick) => ticks.push(tick),
+      createAudioContext: () => fake.ctx,
+    })
+
+    // 1. Starting on beat 3 (beatIndex = 2) of a 4/4 bar -> barBeatIndex [2, 3, 0, 1], accent primary ONLY at beatIndex 4
+    await metro.start({ countInBeats: 4, startBeat: 2 })
+    expect(ticks).toHaveLength(1)
+    expect(ticks[0]).toMatchObject({ beatIndex: 2, barBeatIndex: 2, isCountIn: false, accent: 'normal' })
+
+    for (let i = 0; i < 3; i += 1) {
+      fake.advanceTime(0.5)
+      vi.advanceTimersByTime(25)
+    }
+    expect(ticks.map((tk) => [tk.beatIndex, tk.barBeatIndex, tk.accent])).toEqual([
+      [2, 2, 'normal'],
+      [3, 3, 'normal'],
+      [4, 0, 'primary'],
+      [5, 1, 'normal'],
+    ])
+
+    // 2. Starting mid-beat (startBeat = 2.25) -> waits 0.75 * 0.5s = 0.375s for beatIndex = 3
+    ticks.length = 0
+    await metro.start({ countInBeats: 4, startBeat: 2.25 })
+    expect(ticks).toHaveLength(0)
+    fake.advanceTime(0.35)
+    vi.advanceTimersByTime(25)
+    expect(ticks).toHaveLength(1) // scheduled at now + 0.375s, within 0.05s lookahead from now + 0.35s
+    expect(ticks[0]).toMatchObject({ beatIndex: 3, barBeatIndex: 3, accent: 'normal' })
+    expect(ticks[0]!.scheduledTimeSec).toBeCloseTo(1.5 + 0.375, 5)
+
+    // 3. Starting mid-count-in preserves countInBeats bar alignment (-2 -> barBeatIndex 2, -1 -> 3, 0 -> 0)
+    ticks.length = 0
+    await metro.start({ countInBeats: 4, startBeat: -2 })
+    fake.advanceTime(0.5)
+    vi.advanceTimersByTime(25)
+    fake.advanceTime(0.5)
+    vi.advanceTimersByTime(25)
+    expect(ticks.map((tk) => [tk.beatIndex, tk.barBeatIndex, tk.isCountIn, tk.accent])).toEqual([
+      [-2, 2, true, 'normal'],
+      [-1, 3, true, 'normal'],
+      [0, 0, false, 'primary'],
+    ])
+
+    // 4. 6/8 starting on beatIndex 3 schedules secondary accent immediately, then primary at beatIndex 6
+    ticks.length = 0
+    metro.setTempo(120, '6/8')
+    await metro.start({ countInBeats: 0, startBeat: 3 })
+    for (let i = 0; i < 3; i += 1) {
+      fake.advanceTime(0.5)
+      vi.advanceTimersByTime(25)
+    }
+    expect(ticks.map((tk) => [tk.beatIndex, tk.barBeatIndex, tk.accent])).toEqual([
+      [3, 3, 'secondary'],
+      [4, 4, 'normal'],
+      [5, 5, 'normal'],
+      [6, 0, 'primary'],
+    ])
+
+    metro.dispose()
+  })
 })

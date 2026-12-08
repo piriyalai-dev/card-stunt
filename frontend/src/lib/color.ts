@@ -182,3 +182,7 @@ export function mixRgb(a: Rgb, b: Rgb, t: number): Rgb {
     b: clamp255(a.b + (b.b - a.b) * k),
   }
 }
+
+export function isWhitePlateColor(hex: string | undefined): boolean {
+  return /^#(?:fff|ffffff)$/i.test(hex?.trim() ?? '')
+}

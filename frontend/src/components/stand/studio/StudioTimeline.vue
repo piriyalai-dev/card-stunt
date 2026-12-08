@@ -48,6 +48,7 @@ const props = withDefaults(
     zones?: readonly DashboardZone[]
     readOnly?: boolean
     resizable?: boolean
+    cleanWorkspace?: boolean
   }>(),
   {
     selectedOverlayTrackId: '',
@@ -827,7 +828,10 @@ onBeforeUnmount(() => {
       role="separator"
       aria-orientation="horizontal"
       aria-label="ปรับความสูงพาเนลไทม์ไลน์"
+      :tabindex="cleanWorkspace ? 0 : undefined"
       @pointerdown="startPanelResize"
+      @keydown.up.prevent="emit('resize-height', -24)"
+      @keydown.down.prevent="emit('resize-height', 24)"
     />
 
     <!-- ── Toolbar ด้านบน ── -->
@@ -877,7 +881,7 @@ onBeforeUnmount(() => {
           data-testid="timeline-edit-mode-ripple"
           @click="emit('update:editMode', 'ripple')"
         >
-          Ripple
+          {{ cleanWorkspace ? 'เลื่อนช่วงที่ล็อกตาม' : 'Ripple' }}
         </button>
         <button
           type="button"
@@ -888,7 +892,7 @@ onBeforeUnmount(() => {
           data-testid="timeline-edit-mode-rolling"
           @click="emit('update:editMode', 'rolling')"
         >
-          Rolling
+          {{ cleanWorkspace ? 'ปรับขอบร่วม' : 'Rolling' }}
         </button>
       </div>
 
@@ -1058,6 +1062,7 @@ onBeforeUnmount(() => {
               <div
                 v-for="tick in rulerTicks"
                 :key="tick.beat"
+                v-memo="[tick.x, tick.isBar, tick.label]"
                 class="stl-tick"
                 :class="{ 'stl-tick--bar': tick.isBar }"
                 :style="{ left: `${tick.x}px` }"
@@ -1190,6 +1195,23 @@ onBeforeUnmount(() => {
               <div
                 v-for="r in clipRanges"
                 :key="r.clip.id"
+                v-memo="[
+                  r.clip.id === selectedClipId &&
+                    !selectedLyricBlockId &&
+                    !selectedOverlayClipId &&
+                    !selectedSectionId,
+                  r.startBeat,
+                  r.index,
+                  r.clip.duration_beats,
+                  r.clip.signal,
+                  pxPerBeat,
+                  readOnly,
+                  editMode,
+                  r.index === clipRanges.length - 1,
+                  issueCountByClipId.get(r.clip.id)?.errors ?? 0,
+                  issueCountByClipId.get(r.clip.id)?.warnings ?? 0,
+                  countMoveSeats(r.clip),
+                ]"
                 class="stl-main-clip"
                 :class="{
                   'stl-main-clip--active':
@@ -1207,6 +1229,7 @@ onBeforeUnmount(() => {
                   width: `${Math.max(r.clip.duration_beats * pxPerBeat, 36)}px`,
                 }"
                 :data-testid="`timeline-clip-${r.clip.id}`"
+                tabindex="-1"
                 @click="emit('select-clip', r.clip.id, true)"
               >
                 <div class="stl-clip-top">
@@ -1259,8 +1282,12 @@ onBeforeUnmount(() => {
                   v-if="!readOnly && editMode === 'rolling' && r.index < clipRanges.length - 1"
                   class="stl-rolling-handle"
                   title="Rolling Trim: ลากขอบร่วมเพื่อปรับซ้าย+Δ / ขวา-Δ (Esc ยกเลิก)"
+                  :tabindex="cleanWorkspace ? 0 : undefined"
+                  :aria-label="`ปรับขอบร่วมท้ายคิว ${r.index + 1} ด้วยลูกศรซ้ายและขวา`"
                   :data-testid="`timeline-rolling-handle-${r.clip.id}`"
                   @pointerdown="startRollingTrim(r.clip.id, $event)"
+                  @keydown.left.stop.prevent="emit('rolling-trim', r.clip.id, -1)"
+                  @keydown.right.stop.prevent="emit('rolling-trim', r.clip.id, 1)"
                 />
                 <div
                   v-else-if="!readOnly"

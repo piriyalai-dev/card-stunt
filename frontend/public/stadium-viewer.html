@@ -177,6 +177,7 @@
     const atlasSrcB = document.createElement('canvas');
     const atlasSrcCtxB = atlasSrcB.getContext('2d');
     const hasAtlas = { A: false, B: false };
+    const whiteCells = { A: [], B: [] };
     let textureA, textureB;
 
     // Protocol / animation state
@@ -798,6 +799,17 @@
         ctx.fillRect(0, 0, canvas.width, canvas.height);
       }
       drawGridLines(ctx);
+      if (hasAtlas[side] && whiteCells[side].length) {
+        ctx.strokeStyle = '#C2C9D2';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (const index of whiteCells[side]) {
+          const x = index % TOTAL_W;
+          const y = Math.floor(index / TOTAL_W);
+          ctx.rect(x * CELL_PX + 0.5, y * CELL_PX + 0.5, CELL_PX - 1, CELL_PX - 1);
+        }
+        ctx.stroke();
+      }
       if (tex) tex.needsUpdate = true;
       needsRender = true;
     }
@@ -892,6 +904,11 @@
       const srcCtx = side === 'A' ? atlasSrcCtxA : atlasSrcCtxB;
       const image = new ImageData(new Uint8ClampedArray(rgba), width, height);
       srcCtx.putImageData(image, 0, 0);
+      const white = [];
+      for (let index = 0; index < rgba.length; index += 4) {
+        if (rgba[index] === 255 && rgba[index + 1] === 255 && rgba[index + 2] === 255 && rgba[index + 3] === 255) white.push(index / 4);
+      }
+      whiteCells[side] = white;
       hasAtlas[side] = true;
       drawAtlas(side);
       return true;

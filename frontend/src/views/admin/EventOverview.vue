@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
+import AppModal from '@/components/ui/AppModal.vue'
 import QrCode from '@/components/QrCode.vue'
 import { useEventContext } from '@/composables/eventContext'
 import { errorMessage, formatDate, formatDateTime, formatNumber } from '@/lib/format'
@@ -74,6 +75,11 @@ const stats = computed(() => {
 })
 
 const contentCount = computed(() => stats.value.stunts)
+const sideReadiness = computed(() => (['A', 'B'] as const).map((side) => {
+  const id = side === 'A' ? event?.value?.palette_a_id : event?.value?.palette_b_id
+  const palette = palettes.value.find((entry) => entry.id === id)
+  return { side, label: palette?.colors.length ? palette.name : id ? 'ยังไม่มีสีที่ใช้ได้' : 'ยังไม่ได้กำหนดชุดสี' }
+}))
 
 // ── ขั้นตอนเตรียมงาน (stepper) ────────────────────────────────────
 const steps = computed(() => {
@@ -138,14 +144,11 @@ onMounted(() => {
 
 // ── เผยแพร่ ───────────────────────────────────────────────────────
 const publishing = ref(false)
+const confirmPublishOpen = ref(false)
 
 async function publish() {
   if (!event?.value) return
-  const ok = window.confirm(
-    `เผยแพร่ทุกฉาก (${stats.value.stunts} ฉาก) ให้ผู้ชมเห็น และเริ่ม live ที่ฉากแรก?\n` +
-      'ผู้ชมจะเห็นเวอร์ชันนี้ทันที',
-  )
-  if (!ok) return
+  confirmPublishOpen.value = false
   publishing.value = true
   actionError.value = ''
   actionMessage.value = ''
@@ -201,7 +204,7 @@ function go(name: string) {
           v-if="canPublish"
           :loading="publishing"
           :disabled="contentCount === 0"
-          @click="publish"
+          @click="confirmPublishOpen = true"
         >
           <template #icon><i class="bi bi-send" aria-hidden="true" /></template>
           เผยแพร่ทุกฉาก
@@ -225,6 +228,7 @@ function go(name: string) {
             {{ formatNumber(stats.colorSets) }}
             <span class="text-caption font-normal text-ink-3">({{ stats.colors }} สี)</span>
           </div>
+          <p v-for="entry in sideReadiness" :key="entry.side" class="text-caption text-ink-2">ด้าน {{ entry.side }} · {{ entry.label }}</p>
         </div>
         <div class="px-4 py-3">
           <div class="text-caption text-ink-2">ที่นั่ง</div>
@@ -331,5 +335,17 @@ function go(name: string) {
     </AppCard>
 
     <p v-if="loading" class="text-caption text-ink-3">กำลังโหลดข้อมูลงาน…</p>
+
+    <AppModal v-model="confirmPublishOpen" title="ยืนยันเผยแพร่ทุกฉาก">
+      <p class="text-sm text-ink-2">
+        เผยแพร่ทุกฉาก ({{ formatNumber(stats.stunts) }} ฉาก) ให้ผู้ชมเห็น และเริ่ม live ที่ฉากแรก
+      </p>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <AppButton variant="secondary" @click="confirmPublishOpen = false">ยกเลิก</AppButton>
+          <AppButton :loading="publishing" @click="publish">ยืนยันเผยแพร่</AppButton>
+        </div>
+      </template>
+    </AppModal>
   </div>
 </template>

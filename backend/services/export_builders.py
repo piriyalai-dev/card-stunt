@@ -29,6 +29,7 @@ from core.grid import StandGeometry, extract_plate, normalize_blocked, seat_labe
 # ── palette / colors ────────────────────────────────────────────────
 
 WHITE = (255, 255, 255)
+WHITE_CELL_LINE = (194, 201, 210)
 INK = (31, 35, 40)
 MUTED = (95, 99, 104)
 LINE = (211, 219, 229)
@@ -314,7 +315,7 @@ def _draw_plate(draw: ImageDraw.ImageDraw, plate: list, colors: dict[int, dict],
             x0, y0 = x + c * cell, y + r * cell
             draw.rounded_rectangle(
                 (x0, y0, x0 + cell - gutter, y0 + cell - gutter),
-                radius=min(8, cell // 12), fill=fill, outline=LINE if fill == WHITE else None,
+                radius=min(8, cell // 12), fill=fill, outline=WHITE_CELL_LINE if fill == WHITE else None,
                 width=max(1, cell // 90),
             )
             cx = x0 + (cell - gutter) / 2

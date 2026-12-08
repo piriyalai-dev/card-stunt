@@ -5,7 +5,7 @@
  * รายการ audit_logs — กรองตาม action / service / status / entity + ค้นหาข้อความ
  * โหลดเพิ่มแบบ cursor (สร้างเวลา DESC)
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
@@ -20,6 +20,8 @@ const loadingMore = ref(false)
 const error = ref('')
 const nextCursor = ref<string | null>(null)
 const hasMore = ref(false)
+let loadSequence = 0
+let searchTimer: number | undefined
 
 // filters
 const q = ref('')
@@ -56,32 +58,37 @@ const hasFilters = computed(
 )
 
 async function load(reset = true): Promise<void> {
+  if (!reset && (loading.value || loadingMore.value || !nextCursor.value)) return
+  const sequence = ++loadSequence
   if (reset) {
     loading.value = true
-    items.value = []
     nextCursor.value = null
     hasMore.value = false
+    loadingMore.value = false
   } else {
     loadingMore.value = true
   }
   error.value = ''
   try {
     const page = await auditService.listAuditLogs({
-      q: q.value || undefined,
+      q: q.value.trim() || undefined,
       action: action.value || undefined,
       service_name: serviceName.value || undefined,
       status: status.value || undefined,
       entity_type: entityType.value || undefined,
       cursor: nextCursor.value ?? undefined,
     })
+    if (sequence !== loadSequence) return
     items.value = reset ? page.items : [...items.value, ...page.items]
     nextCursor.value = page.next_cursor
     hasMore.value = page.has_more
   } catch (e) {
-    error.value = errorMessage(e)
+    if (sequence === loadSequence) error.value = errorMessage(e)
   } finally {
-    loading.value = false
-    loadingMore.value = false
+    if (sequence === loadSequence) {
+      loading.value = false
+      loadingMore.value = false
+    }
   }
 }
 
@@ -93,7 +100,23 @@ async function loadOptions(): Promise<void> {
   }
 }
 
-watch([q, action, serviceName, status, entityType], () => void load(true))
+watch(q, () => {
+  loadSequence += 1
+  window.clearTimeout(searchTimer)
+  loading.value = true
+  hasMore.value = false
+  searchTimer = window.setTimeout(() => void load(), 300)
+}, { flush: 'sync' })
+
+watch([action, serviceName, status, entityType], () => {
+  window.clearTimeout(searchTimer)
+  void load()
+}, { flush: 'sync' })
+
+onBeforeUnmount(() => {
+  loadSequence += 1
+  window.clearTimeout(searchTimer)
+})
 
 onMounted(() => {
   void loadOptions()
@@ -132,15 +155,16 @@ onMounted(() => {
         </select>
       </div>
 
-      <div v-if="loading" class="py-10 text-center text-sm text-ink-2">กำลังโหลด…</div>
+      <p v-if="error && items.length" class="mb-2 text-sm text-danger" role="alert">{{ error }}</p>
+      <div v-if="loading && !items.length" class="py-10 text-center text-sm text-ink-2">กำลังโหลด…</div>
 
-      <p v-else-if="error" class="py-10 text-center text-sm text-danger">{{ error }}</p>
+      <p v-else-if="error && !items.length" class="py-10 text-center text-sm text-danger">{{ error }}</p>
 
       <p v-else-if="items.length === 0" class="py-10 text-center text-sm text-ink-2">
         {{ hasFilters ? 'ไม่มีรายการที่ตรงกับตัวกรอง' : 'ยังไม่มีบันทึก' }}
       </p>
 
-      <ul v-else class="divide-y divide-line">
+      <ul v-else class="divide-y divide-line" :aria-busy="loading">
         <li v-for="log in items" :key="log.id" class="py-3">
           <div class="flex items-start gap-2">
             <span

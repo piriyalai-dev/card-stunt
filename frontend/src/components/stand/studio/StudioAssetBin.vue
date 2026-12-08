@@ -681,7 +681,7 @@ defineExpose({ openPatternsTab })
             data-testid="asset-retrigger-toggle"
             @change="toggleRetrigger"
           />
-          <span>สั่งท่าซ้ำแม้สีเดิม (retrigger)</span>
+          <span>สั่งทำท่าซ้ำแม้ถือสีเดิมค้างอยู่</span>
         </label>
 
         <div class="sab-quick-apply">
@@ -733,7 +733,7 @@ defineExpose({ openPatternsTab })
                 :data-testid="`asset-lyric-bind-${entry.lineNo}`"
                 @click="handleBindLyric(entry.lineNo, entry.text)"
               >
-                ผูกกับคิวที่เลือก
+                ใช้เป็นสัญญาณของคิวที่เลือก
               </button>
               <button
                 type="button"
@@ -742,7 +742,7 @@ defineExpose({ openPatternsTab })
                 :data-testid="`asset-lyric-add-${entry.lineNo}`"
                 @click="handleAddLyricBlock(entry.lineNo, entry.text)"
               >
-                + วางบนแทร็กคำร้องที่หัวอ่าน
+                + วางบล็อกคำร้องที่จังหวะปัจจุบัน
               </button>
             </div>
           </div>

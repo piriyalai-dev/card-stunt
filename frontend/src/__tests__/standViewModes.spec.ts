@@ -156,7 +156,7 @@ async function flushUi(): Promise<void> {
 
 let activeUnmount: (() => void) | null = null
 
-async function mountStandView() {
+async function mountStandView(initialPath = '/stand/10/stand') {
   const pinia = createPinia()
   setActivePinia(pinia)
   const auth = useAuthStore()
@@ -176,14 +176,25 @@ async function mountStandView() {
       { path: '/stand/:projectId/stand', name: 'stand-stand', component: StandView },
       { path: '/stand/:projectId/live', name: 'stand-live', component: { template: '<div />' } },
       { path: '/stand/:projectId/songs', name: 'stand-songs', component: { template: '<div />' } },
+      { path: '/stand/:projectId/badges', name: 'stand-badges', component: { template: '<div />' } },
       {
         path: '/stand/:projectId/analytics',
         name: 'stand-analytics',
         component: { template: '<div />' },
       },
+      {
+        path: '/stand/:projectId/settings',
+        name: 'stand-settings',
+        component: { template: '<div />' },
+      },
+      {
+        path: '/stand/:projectId/studio/:songId',
+        name: 'stand-studio',
+        component: { template: '<div />' },
+      },
     ],
   })
-  await router.push('/stand/10/stand')
+  await router.push(initialPath)
   await router.isReady()
 
   const host = document.createElement('div')
@@ -208,7 +219,7 @@ function findButton(host: HTMLElement, textPart: string): HTMLButtonElement {
   return btn
 }
 
-describe('StandView — 4 Readiness Cards & 3 Modes (Subphase 2D)', () => {
+describe('StandView — Overview Dashboard & Separated Operational Modes', () => {
   beforeEach(() => {
     syncSharedProject(null)
     vi.clearAllMocks()
@@ -228,34 +239,39 @@ describe('StandView — 4 Readiness Cards & 3 Modes (Subphase 2D)', () => {
     activeUnmount = null
   })
 
-  it('renders 4 readiness cards with accurate counts and loads preview mode by default', async () => {
+  it('renders actionable overview dashboard and checklist without full editable grid by default', async () => {
     const host = await mountStandView()
     const text = host.textContent ?? ''
-    expect(text).toContain('เพลงพร้อมโชว์')
+    expect(text).toContain('ภาพรวมงาน')
+    expect(text).toContain('ขั้นตอนถัดไปที่แนะนำ')
+    expect(text).toContain('รายการเตรียมความพร้อม')
     expect(text).toContain('1 / 1 เพลง')
     expect(text).toContain('1 เพลงมีร่างใหม่')
-    expect(text).toContain('จัดคนลงที่นั่ง')
     expect(text).toContain('1 / 3 ที่นั่ง')
     expect(text).toContain('ปิดกั้น 1 ที่นั่ง')
-    expect(text).toContain('แจกอุปกรณ์ประจำที่นั่ง')
     expect(text).toContain('คลังมี 1 ชนิดอุปกรณ์')
+    expect(host.querySelector('button.rsg-seat')).toBeNull()
     const liveLink = host.querySelector<HTMLAnchorElement>('a[href*="/stand/10/live"]')
     expect(liveLink).not.toBeNull()
     expect(liveLink?.textContent ?? '').toContain('คุมซ้อมสด')
     expect(liveLink?.getAttribute('href')).toContain('layoutId=101')
-    expect(fetchSongMock).toHaveBeenCalledWith(101, 1)
-    expect(text).toContain('คิว 1 / 2')
   })
 
-  it('stops playback when leaving preview mode and paints equipment using equipment_version', async () => {
-    const host = await mountStandView()
+  it('renders dedicated rehearsal mode with playback and NOW/NEXT cues when ?mode=preview', async () => {
+    const host = await mountStandView('/stand/10/stand?mode=preview')
+    const text = host.textContent ?? ''
+    expect(text).toContain('ตรวจสอบและซ้อม')
+    expect(text).toContain('ฉบับเผยแพร่ (ทางการ)')
+    expect(text).toContain('ฉบับร่าง (ตรวจสอบ)')
+    expect(fetchSongMock).toHaveBeenCalledWith(101, 1)
+    expect(text).toContain('คิว 1 / 2')
     findButton(host, '▶ เล่น').click()
     await flushUi()
     expect(host.textContent ?? '').toContain('⏸ หยุด')
+  })
 
-    // Switch to equipment mode -> playback stops
-    findButton(host, 'ระบายแจกอุปกรณ์').click()
-    await flushUi()
+  it('paints equipment using equipment_version in ?mode=equipment', async () => {
+    const host = await mountStandView('/stand/10/stand?mode=equipment')
 
     const seatA1 = Array.from(host.querySelectorAll<HTMLButtonElement>('button.rsg-seat')).find((b) =>
       (b.textContent ?? '').includes('A1'),
@@ -270,11 +286,9 @@ describe('StandView — 4 Readiness Cards & 3 Modes (Subphase 2D)', () => {
     expect(saveEquipmentMock).toHaveBeenCalledWith(101, 7, expect.any(Object))
   })
 
-  it('supports zone create/delete, blocked seats toggle, and surfaces API errors without swallowing them', async () => {
-    const host = await mountStandView()
-
-    findButton(host, 'ตั้งโซน & ที่นั่งปิดกั้น').click()
-    await flushUi()
+  it('supports zone create/delete, blocked seats toggle, and surfaces API errors in ?mode=zones', async () => {
+    const host = await mountStandView('/stand/10/stand?mode=zones')
+    expect(host.textContent ?? '').toContain('ผังแสตน โซน & ที่นั่งปิดกั้น')
 
     const blockedSeatBtn = host.querySelector<HTMLButtonElement>('button.rsg-seat--blocked')!
     expect(blockedSeatBtn.disabled).toBe(false)

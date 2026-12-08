@@ -9,9 +9,11 @@ export default {
       fontFamily: {
         // ฟอนต์หลัก 'Noto Sans Thai' (รองรับภาษาไทย) — fallback เป็น sans-serif เสมอ
         // กัน Google Fonts โหลดไม่ทัน/โดน block แล้วหลุดไปเป็น serif
-        sans: ['"Noto Sans Thai"', 'sans-serif'],
-        // พาดหัว/Display 'Anuphan' (จับคู่กับ Landing) — ใช้กับ headline/ตัวเลขใหญ่
-        display: ['"Anuphan"', '"Noto Sans Thai"', 'sans-serif'],
+        sans: ['"Noto Sans Thai"', '"Leelawadee UI"', 'Tahoma', 'system-ui', 'sans-serif'],
+        // หัวข้อใช้ 'Noto Sans Thai' เช่นเดียวกันเพื่อให้ทั้งชุดเป็น PIRIvoice Clean Workspace เดียวกัน
+        display: ['"Noto Sans Thai"', '"Leelawadee UI"', 'Tahoma', 'system-ui', 'sans-serif'],
+        // ตัวเลข/รหัส/เวลา/พิกัดที่นั่ง
+        mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
       },
 
       // ============================================================
@@ -30,18 +32,18 @@ export default {
       // ⚠️ `extend` = **รวม** กับพาเลตต์เดิม ไม่ใช่แทนที่ ⇒ `stone-*`, `emerald-*` ยังใช้ได้ปกติ
       // ============================================================
       colors: {
-        /** แดงคาร์ดินัล — สีแบรนด์ · ใช้กับ "ปุ่มหลัก/สิ่งที่ต้องสนใจ" เท่านั้น */
+        /** แดง PIRIvoice — สีแบรนด์ · ใช้กับ "ปุ่มหลัก/สิ่งที่ต้องสนใจ" เท่านั้น */
         brand: {
-          DEFAULT: '#B91C1C',
-          strong: '#991B1B',
-          tint: '#FEF2F2',
+          DEFAULT: '#A92132',
+          strong: '#891A29',
+          tint: '#FCEBED',
         },
-        /** พื้นหลังหน้า (เทาอ่อน) — เดิมปนกัน 2 ค่า (#F5F5F7 / #FAFAF9) */
-        canvas: '#F7F7F8',
+        /** พื้นหลังหน้า (เทาอ่อน Clean Workspace) */
+        canvas: '#F5F6F8',
         /** พื้นการ์ด/แถบ (ขาว) */
         surface: '#FFFFFF',
-        /** เส้นขอบ 1px — แทนการใช้ stone-100/200/300 ปนกัน */
-        line: '#E7E7EA',
+        /** เส้นขอบ 1px */
+        line: '#DCE0E6',
         /**
          * สีตัวอักษร 3 ระดับ — **ทุกตัวผ่าน WCAG AA (≥ 4.5:1) บนทุกพื้นของระบบ**
          *
@@ -60,9 +62,9 @@ export default {
          *    ถ้าต้องการแยกชั้นให้ชัดกว่านี้ **อย่าไปจาง `ink-3` ลง** ให้ **เข้ม `ink-2` ขึ้น** แทน
          */
         ink: {
-          1: '#1F2328', // เนื้อหาหลัก / หัวข้อ
-          2: '#5F6368', // รอง / คำอธิบาย
-          3: '#6B6F76', // เมตาดาตา / เวลา (ห้ามใช้เป็นเนื้อหาสำคัญ)
+          1: '#20242C', // เนื้อหาหลัก / หัวข้อ
+          2: '#626B78', // รอง / คำอธิบาย (>= 4.8:1 บนขาว)
+          3: '#626B78', // เมตาดาตา / เวลา (คง >= 4.8:1 WCAG AA)
         },
         /**
          * สถานะ: สำเร็จ — **สเกลเดียวจบ ทุกค่ามีที่มา**
@@ -110,20 +112,22 @@ export default {
           faint: '#ECFDF5',
           soft: '#F0FDF4', // ⚠️ มีมาก่อน R5.5 — ดูคำเตือนข้างบนก่อนคิดจะแก้ค่า
         },
+        /** สถานะ: เลือกและโฟกัสคีย์บอร์ด — แยกจากสีแบรนด์และสีอุปกรณ์ */
+        selection: { DEFAULT: '#2563EB', soft: '#EAF2FF' },
         /** สถานะ: เตือน / ใกล้ครบกำหนด */
-        warn: { DEFAULT: '#B45309', soft: '#FFFBEB' },
+        warn: { DEFAULT: '#A66313', soft: '#FFF4DF' },
         /** สถานะ: ผิดพลาด / อันตราย (ต่างจาก `brand` ที่เป็นสีแบรนด์) */
-        danger: { DEFAULT: '#DC2626', soft: '#FEF2F2' },
+        danger: { DEFAULT: '#B42332', soft: '#FDECEE' },
       },
 
       /**
-       * มุมโค้ง — 3 ระดับพอ (เดิมปนกัน `rounded-xl`/`2xl`/`3xl`/`full` ตามใจ)
+       * มุมโค้ง — 3 ระดับพอ (Clean Workspace restrained geometry)
        * `sheet` ใช้กับ bottom sheet ที่ติดขอบล่างเท่านั้น
        */
       borderRadius: {
-        card: '16px',
-        control: '12px',
-        sheet: '24px',
+        card: '10px',
+        control: '8px',
+        sheet: '20px',
       },
 
       /**
@@ -131,7 +135,7 @@ export default {
        * ถ้าต้องการเงาใหม่ ให้เพิ่มที่นี่พร้อมเหตุผล ไม่ใช่พิมพ์ arbitrary value ในไฟล์
        */
       boxShadow: {
-        fab: '0 6px 16px rgba(185,28,28,.28)',
+        fab: '0 6px 16px rgba(169,33,50,.28)',
         sheet: '0 -8px 32px rgba(0,0,0,.14)',
       },
 

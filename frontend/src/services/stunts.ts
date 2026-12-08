@@ -8,12 +8,12 @@ import type {
   StuntUpdate,
 } from '@/types/domain'
 
-export async function listStunts(eventId: number): Promise<StuntOut[]> {
-  return (await api.get(`/api/v1/events/${eventId}/stunts`)) as unknown as StuntOut[]
+export async function listStunts(eventId: number, fresh = false): Promise<StuntOut[]> {
+  return (await api.get(`/api/v1/events/${eventId}/stunts`, { noCache: fresh })) as unknown as StuntOut[]
 }
 
-export async function getStunt(stuntId: number): Promise<StuntOut> {
-  return (await api.get(`/api/v1/stunts/${stuntId}`)) as unknown as StuntOut
+export async function getStunt(stuntId: number, fresh = false): Promise<StuntOut> {
+  return (await api.get(`/api/v1/stunts/${stuntId}`, { noCache: fresh })) as unknown as StuntOut
 }
 
 export async function createStunt(eventId: number, body: StuntCreate): Promise<StuntOut> {

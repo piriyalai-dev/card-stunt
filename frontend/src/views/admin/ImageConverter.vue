@@ -3,6 +3,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { useRoute, useRouter } from 'vue-router'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
+import PixelPaletteGuidance from '@/components/PixelPaletteGuidance.vue'
+import { usePixelConversion } from '@/composables/usePixelConversion'
+import { paletteSignature, pendingImportKey } from '@/lib/pixelImport'
 import { coverLayout, fitFrame, frameAspect, sourceRect } from '@/lib/crop'
 import { colorCounts, encodeRle, filledCount, type Grid } from '@/lib/grid'
 import { errorMessage, formatNumber } from '@/lib/format'
@@ -17,6 +20,10 @@ import type { PaletteOut, StandOut, StuntOut } from '@/types/domain'
 const route = useRoute()
 const router = useRouter()
 const stuntId = computed(() => Number(route.params.stuntId))
+const eventId = computed(() => Number(route.params.eventId))
+const conversion = usePixelConversion()
+const eventName = ref('')
+let active = true
 
 const stunt = ref<StuntOut | null>(null)
 const stand = ref<StandOut | null>(null)
@@ -46,23 +53,43 @@ const aspect = computed(() =>
     : 1,
 )
 
+const missingSides = computed(() =>
+  (['A', 'B'] as const).filter((candidate) => {
+    const id = candidate === 'A' ? eventPaletteA.value : eventPaletteB.value
+    return !palettes.value.some((entry) => entry.id === id && entry.colors.length)
+  }),
+)
+
 async function load() {
   loading.value = true
   error.value = ''
   try {
-    const st = await stuntsService.getStunt(stuntId.value)
-    stunt.value = st
-    stand.value = await standsService.getStand(st.stand_id)
-    palettes.value = await palettesService.listPalettes(st.event_id)
-    const ev = await eventsService.getEvent(st.event_id)
+    const st = await stuntsService.getStunt(stuntId.value, true)
+    if (!active) return
+    if (!Number.isSafeInteger(eventId.value)) {
+      await router.replace({ name: 'event-stunt-convert', params: { eventId: st.event_id, stuntId: st.id }, query: route.query, hash: route.hash })
+      return
+    }
+    if (st.event_id !== eventId.value) throw new Error('ฉากนี้ไม่อยู่ในกิจกรรมที่เปิด')
+    const [currentStand, currentPalettes, ev] = await Promise.all([
+      standsService.getStand(st.stand_id),
+      palettesService.listPalettes(st.event_id),
+      eventsService.getEvent(st.event_id),
+    ])
+    if (!active) return
+    if (currentStand.event_id !== st.event_id) throw new Error('ผังแสตนของฉากไม่อยู่ในกิจกรรมนี้')
+    eventName.value = ev.name
+    stand.value = currentStand
+    palettes.value = currentPalettes
     eventPaletteA.value = ev.palette_a_id
     eventPaletteB.value = ev.palette_b_id
     side.value = st.side
+    stunt.value = st
     resetAllowed()
   } catch (e) {
-    error.value = errorMessage(e)
+    if (active) error.value = errorMessage(e)
   } finally {
-    loading.value = false
+    if (active) loading.value = false
   }
 }
 
@@ -72,16 +99,17 @@ function resetAllowed() {
   allowed.value = new Set(colors.value.map((c) => c.id))
 }
 
-watch(paletteId, () => {
+watch([paletteId, () => paletteSignature(colors.value)], () => {
   resetAllowed()
   scheduleCompute()
-})
+}, { flush: 'sync' })
 
-const canUseSideB = computed(() => !!eventPaletteB.value)
+const canUseSideB = computed(() => !missingSides.value.includes('B'))
 
 function setSide(next: 'A' | 'B') {
   if (next === 'B' && !canUseSideB.value) return
   side.value = next
+  scheduleCompute()
 }
 
 // ── frame / crop ─────────────────────────────────────────────────
@@ -251,38 +279,36 @@ function flipV() {
   })
 }
 
-async function onFile(domEvent: Event) {
-  const input = domEvent.target as HTMLInputElement
+function onFile(event: Event) {
+  const input = event.target as HTMLInputElement
   const file = input.files?.[0]
-  if (!file) return
+  input.value = ''
+  if (file) void selectImage(file)
+}
+
+function onDrop(event: DragEvent) {
+  const file = event.dataTransfer?.files[0]
+  if (file) void selectImage(file)
+}
+
+async function selectImage(file: File) {
   error.value = ''
   message.value = ''
-  if (!file.type.startsWith('image/')) {
-    error.value = 'ไฟล์ต้องเป็นรูปภาพ (PNG/JPG/WEBP)'
-    return
+  conversion.invalidate()
+  resultGrid.value = null
+  computing.value = false
+  base.value = null
+  originalFile.value = null
+  imageName.value = ''
+  try {
+    const canvas = await conversion.decode(file)
+    if (!canvas) return
+    originalFile.value = file
+    imageName.value = file.name
+    setBase(canvas)
+  } catch (e) {
+    if (active) error.value = errorMessage(e)
   }
-  if (file.size > 10 * 1024 * 1024) {
-    error.value = 'ไฟล์ใหญ่เกิน 10 MB'
-    return
-  }
-  originalFile.value = file
-  imageName.value = file.name
-  const url = URL.createObjectURL(file)
-  const img = new Image()
-  img.onload = () => {
-    const c = document.createElement('canvas')
-    c.width = img.naturalWidth
-    c.height = img.naturalHeight
-    c.getContext('2d')?.drawImage(img, 0, 0)
-    setBase(c)
-    URL.revokeObjectURL(url)
-  }
-  img.onerror = () => {
-    error.value = 'เปิดรูปไม่ได้ — ลองไฟล์อื่น'
-    URL.revokeObjectURL(url)
-  }
-  img.src = url
-  input.value = ''
 }
 
 // ── settings ─────────────────────────────────────────────────────
@@ -298,12 +324,12 @@ const despeckleOn = ref(false)
 const resultGrid = ref<Grid | null>(null)
 const resultCanvas = ref<HTMLCanvasElement | null>(null)
 const computing = ref(false)
-let computeTimer: number | undefined
 
 function scheduleCompute() {
-  if (computeTimer) window.clearTimeout(computeTimer)
-  computing.value = true
-  computeTimer = window.setTimeout(() => void compute(), 120)
+  resultGrid.value = null
+  computing.value = Boolean(base.value && palette.value && colors.value.length && gridWidth.value && gridHeight.value)
+  if (computing.value) conversion.schedule((token) => void compute(token))
+  else conversion.invalidate()
 }
 
 function toggleColor(id: number) {
@@ -311,102 +337,43 @@ function toggleColor(id: number) {
   if (next.has(id)) next.delete(id)
   else next.add(id)
   allowed.value = next
-  scheduleCompute()
 }
 
-let quantizeWorker: Worker | null = null
-
-function getQuantizeWorker(): Worker {
-  if (!quantizeWorker) {
-    quantizeWorker = new Worker(new URL('../../workers/quantize.worker.ts', import.meta.url), {
-      type: 'module',
-    })
-  }
-  return quantizeWorker
-}
-
-/** ส่งภาพ (Uint8ClampedArray) ไป worker ทำ adjust + quantize + despeckle → คืน Grid */
-function runQuantize(data: Uint8ClampedArray, gw: number, gh: number): Promise<Grid> {
-  return new Promise((resolve, reject) => {
-    const worker = getQuantizeWorker()
-    const onMessage = (event: MessageEvent<{ grid?: Grid; error?: string }>) => {
-      worker.removeEventListener('message', onMessage)
-      if (event.data?.error) reject(new Error(event.data.error))
-      else if (event.data?.grid) resolve(event.data.grid)
-      else reject(new Error('quantize worker ตอบกลับไม่สมบูรณ์'))
-    }
-    worker.addEventListener('message', onMessage)
-    worker.postMessage(
-      {
-        data,
-        gw,
-        gh,
-        adjust: {
-          brightness: adjust.brightness,
-          contrast: adjust.contrast,
-          saturation: adjust.saturation,
-          sharpness: adjust.sharpness,
-        },
-        colors: colors.value.map((c) => ({ id: c.id, hex: c.hex })),
-        options: {
-          dither: dither.value,
-          ditherStrength: ditherStrength.value,
-          allowedIds: allowed.value,
-          alphaThreshold: 16,
-          backgroundColor: useBackground.value ? backgroundHex.value : null,
-          backgroundTolerance: backgroundTolerance.value,
-        },
-        despeckleOn: despeckleOn.value,
-      },
-      { transfer: [data.buffer] },
-    )
-  })
-}
-
-async function compute() {
+async function compute(token: number) {
   const src = base.value
-  const p = palette.value
-  if (!src || !p || colors.value.length === 0 || gridWidth.value === 0) {
-    resultGrid.value = null
-    computing.value = false
-    return
-  }
-  await nextTick()
-  computing.value = true
+  if (!src || !conversion.isCurrent(token)) return
   try {
     const gw = gridWidth.value
     const gh = gridHeight.value
-    const l = coverLayout(
-      src.width,
-      src.height,
-      frameW.value,
-      frameH.value,
-      zoom.value,
-      offsetX.value,
-      offsetY.value,
-    )
-    const rect = sourceRect(l, frameW.value, frameH.value, src.width, src.height)
-
+    const crop = coverLayout(src.width, src.height, frameW.value, frameH.value, zoom.value, offsetX.value, offsetY.value)
+    const rect = sourceRect(crop, frameW.value, frameH.value, src.width, src.height)
     const out = document.createElement('canvas')
     out.width = gw
     out.height = gh
-    const octx = out.getContext('2d')
-    if (!octx) return
-    octx.imageSmoothingEnabled = true
-    octx.imageSmoothingQuality = 'high'
-    octx.drawImage(src, rect.sx, rect.sy, rect.sw, rect.sh, 0, 0, gw, gh)
-    const image = octx.getImageData(0, 0, gw, gh)
-
-    // CPU หนัก (adjust + quantize + despeckle) ย้ายไป worker — ไม่ block main thread
-    const grid = await runQuantize(image.data, gw, gh)
-
+    const context = out.getContext('2d')
+    if (!context) throw new Error('ไม่สามารถเตรียมภาพตัวอย่างได้')
+    context.imageSmoothingEnabled = true
+    context.imageSmoothingQuality = 'high'
+    context.drawImage(src, rect.sx, rect.sy, rect.sw, rect.sh, 0, 0, gw, gh)
+    const grid = await conversion.quantize({
+      data: context.getImageData(0, 0, gw, gh).data,
+      gw, gh, adjust: { ...adjust },
+      colors: colors.value.map(({ id, hex }) => ({ id, hex })),
+      options: {
+        dither: dither.value, ditherStrength: ditherStrength.value, allowedIds: new Set(allowed.value),
+        alphaThreshold: 16, backgroundColor: useBackground.value ? backgroundHex.value : null,
+        backgroundTolerance: backgroundTolerance.value,
+      },
+      despeckleOn: despeckleOn.value,
+    })
+    if (!conversion.isCurrent(token)) return
     resultGrid.value = grid
     await nextTick()
-    drawResult()
+    if (conversion.isCurrent(token)) drawResult()
   } catch (e) {
-    error.value = errorMessage(e)
+    if (conversion.isCurrent(token)) error.value = errorMessage(e)
   } finally {
-    computing.value = false
+    if (conversion.isCurrent(token)) computing.value = false
   }
 }
 
@@ -447,31 +414,46 @@ const resultDisplay = computed(() => {
 })
 
 // ── apply ────────────────────────────────────────────────────────
-const pendingKey = (id: number) => `pixelstand:pending-import:${id}`
+const matchesSceneSide = computed(() => side.value === stunt.value?.side)
 
-function applyToStudio() {
-  if (!resultGrid.value || !stunt.value) return
-  sessionStorage.setItem(
-    pendingKey(stunt.value.id),
-    JSON.stringify({
+async function applyToStudio() {
+  const scene = stunt.value
+  const grid = resultGrid.value
+  if (!grid || !scene || !palette.value || !matchesSceneSide.value || computing.value) return
+  const key = pendingImportKey(scene.id)
+  try {
+    sessionStorage.setItem(key, JSON.stringify({
       width: gridWidth.value,
       height: gridHeight.value,
-      rle: encodeRle(resultGrid.value),
+      rle: encodeRle(grid),
       at: Date.now(),
-    }),
-  )
-  void router.push({ name: 'stunt-studio', params: { stuntId: stunt.value.id } })
+      context: {
+        eventId: scene.event_id,
+        stuntId: scene.id,
+        standId: scene.stand_id,
+        side: scene.side,
+        paletteId: palette.value.id,
+        paletteSignature: paletteSignature(palette.value.colors),
+      },
+    }))
+    const failure = await router.push({ name: 'stunt-studio', params: { stuntId: scene.id } })
+    if (failure) sessionStorage.removeItem(key)
+  } catch (e) {
+    sessionStorage.removeItem(key)
+    error.value = errorMessage(e)
+  }
 }
 
 const uploadingRef = ref(false)
 
 async function uploadReference() {
-  if (!stunt.value || !originalFile.value) return
+  const file = originalFile.value
+  if (!stunt.value || !file || uploadingRef.value) return
   uploadingRef.value = true
   error.value = ''
   try {
-    await stuntsService.uploadReference(stunt.value.id, originalFile.value)
-    message.value = 'อัปโหลดภาพอ้างอิงแล้ว (การแสดงภาพอ้างอิงใน Studio จะมา Phase 5)'
+    await stuntsService.uploadReference(stunt.value.id, file)
+    if (active && file === originalFile.value) message.value = 'อัปโหลดภาพอ้างอิงแล้ว'
   } catch (e) {
     error.value = errorMessage(e)
   } finally {
@@ -480,21 +462,21 @@ async function uploadReference() {
 }
 
 function backToStunts() {
-  if (!stunt.value) return
-  router.push({ name: 'event-stunts', params: { eventId: stunt.value.event_id } })
+  if (!Number.isSafeInteger(eventId.value)) { void router.push({ name: 'admin-home' }); return }
+  void router.push({ name: 'event-stunts', params: { eventId: eventId.value } })
 }
 
 // ── wiring ───────────────────────────────────────────────────────
 watch([zoom, offsetX, offsetY, frameW, frameH], () => {
   drawCrop()
   scheduleCompute()
-})
+}, { flush: 'sync' })
 
 // canvas อาจถูก mount ทีหลัง (v-if) — วาดเมื่อ ref พร้อม
 watch(cropCanvas, (el) => {
   if (el) drawCrop()
 })
-watch(adjust, scheduleCompute, { deep: true })
+watch(adjust, scheduleCompute, { deep: true, flush: 'sync' })
 watch(
   [
     dither,
@@ -503,8 +485,12 @@ watch(
     backgroundHex,
     backgroundTolerance,
     despeckleOn,
+    allowed,
+    gridWidth,
+    gridHeight,
   ],
   scheduleCompute,
+  { flush: 'sync' },
 )
 
 watch(frameBox, (el) => {
@@ -526,9 +512,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('pointerup', onPointerUp)
   resizeObserver?.disconnect()
-  if (computeTimer) window.clearTimeout(computeTimer)
-  quantizeWorker?.terminate()
-  quantizeWorker = null
+  active = false
 })
 </script>
 
@@ -578,13 +562,11 @@ onBeforeUnmount(() => {
 
     <div v-if="loading" class="h-64 rounded-card border border-line bg-surface skeleton-shimmer" />
 
-    <AppCard v-else-if="!palette" :padded="true">
-      <p class="text-caption text-ink-2">
-        ฉากนี้ยังไม่มีชุดสีสำหรับด้าน {{ side }} — ไปที่หน้า ภาพรวม → ตั้งค่างาน เพื่อกำหนดชุดสีก่อน
-      </p>
-    </AppCard>
+    <AppButton v-else-if="!stunt || !stand" size="sm" variant="secondary" @click="load">ลองโหลดใหม่</AppButton>
 
-    <div v-else class="grid items-start gap-4 lg:grid-cols-2">
+    <PixelPaletteGuidance v-if="!loading && stunt && stand" :event-name="eventName" :sides="missingSides" />
+
+    <div v-if="!loading && stunt && stand && colors.length" class="grid items-start gap-4 lg:grid-cols-2">
       <!-- ฝั่งซ้าย: crop -->
       <AppCard :padded="true">
         <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -596,7 +578,7 @@ onBeforeUnmount(() => {
           </label>
         </div>
 
-        <div ref="frameBox" class="w-full">
+        <div ref="frameBox" class="w-full" data-testid="pixel-converter-drop" @dragover.prevent @drop.prevent="onDrop">
           <div v-if="!base" class="grid place-items-center rounded-control border border-line bg-canvas px-4 py-16 text-center">
             <div>
               <i class="bi bi-image text-3xl text-ink-3" aria-hidden="true" />
@@ -770,7 +752,8 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div class="mt-4 flex flex-wrap items-center gap-2">
-        <AppButton :disabled="!resultGrid || filled === 0" @click="applyToStudio">
+        <p v-if="!matchesSceneSide" class="text-sm text-ink-2">ฉากนี้ใช้ชุดสีด้าน {{ stunt?.side }} เลือกด้านนี้ก่อนนำเข้า Pixel Studio</p>
+        <AppButton :disabled="!resultGrid || filled === 0 || computing || !matchesSceneSide" @click="applyToStudio">
           <template #icon><i class="bi bi-brush" aria-hidden="true" /></template>
           ส่งไปที่ Studio
         </AppButton>

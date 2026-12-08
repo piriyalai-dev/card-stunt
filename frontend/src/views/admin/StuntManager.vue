@@ -6,6 +6,7 @@ import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import AppDropdown from '@/components/ui/AppDropdown.vue'
 import AppEmptyState from '@/components/ui/AppEmptyState.vue'
+import AppModal from '@/components/ui/AppModal.vue'
 import type { DropdownItem } from '@/components/ui/types'
 import { useEventContext } from '@/composables/eventContext'
 import { STUNT_STATUS } from '@/constants/status'
@@ -104,6 +105,16 @@ const draft = reactive<Draft>({
   is_main: false,
 })
 const formError = ref('')
+const duplicateTarget = ref<StuntOut | null>(null)
+const duplicateCode = ref('')
+const deleteTarget = ref<StuntOut | null>(null)
+const confirmPublishOpen = ref(false)
+const mainSceneCount = computed(() => stunts.value.filter((stunt) => stunt.stand_id === draft.stand_id && stunt.is_main && stunt.id !== draft.id).length + (draft.is_main ? 1 : 0))
+
+function openDuplicate(stunt: StuntOut) {
+  duplicateTarget.value = stunt
+  duplicateCode.value = `${stunt.code}-copy`
+}
 
 function openCreate() {
   if (stands.value.length === 0) {
@@ -188,10 +199,10 @@ async function saveDraft() {
   }
 }
 
-async function duplicateStunt(stunt: StuntOut) {
-  if (!event?.value) return
-  const code = window.prompt('รหัสของฉากสำเนา', `${stunt.code}-copy`)
-  if (!code?.trim()) return
+async function duplicateStunt() {
+  const stunt = duplicateTarget.value
+  const code = duplicateCode.value.trim()
+  if (!event?.value || !stunt || !code || saving.value) return
   saving.value = true
   error.value = ''
   message.value = ''
@@ -219,6 +230,7 @@ async function duplicateStunt(stunt: StuntOut) {
       })
     }
     await load()
+    duplicateTarget.value = null
     message.value = `ทำสำเนาฉาก ${stunt.code} แล้ว`
   } catch (e) {
     if (createdId !== null) {
@@ -234,13 +246,15 @@ async function duplicateStunt(stunt: StuntOut) {
   }
 }
 
-async function removeStunt(stunt: StuntOut) {
-  if (!window.confirm(`ลบฉาก ${stunt.code} · ${stunt.title}? ประวัติ revision จะถูกลบตาม`)) return
+async function removeStunt() {
+  const stunt = deleteTarget.value
+  if (!stunt || saving.value) return
   saving.value = true
   error.value = ''
   try {
     await stuntsService.deleteStunt(stunt.id)
     stunts.value = stunts.value.filter((s) => s.id !== stunt.id)
+    deleteTarget.value = null
     message.value = 'ลบฉากแล้ว'
   } catch (e) {
     error.value = errorMessage(e)
@@ -298,19 +312,14 @@ function onDrop(target: StuntOut) {
 const publishing = ref(false)
 
 async function publish() {
-  if (!event?.value) return
-  const unpublished = stunts.value.filter((s) => s.status !== 'published').length
-  const ok = window.confirm(
-    `เผยแพร่ทุกฉาก (${stunts.value.length} ฉาก · ยังไม่เผยแพร่ ${unpublished})?\n` +
-      'ผู้ชมจะเห็นเวอร์ชันใหม่ทันที',
-  )
-  if (!ok) return
+  if (!event?.value || !canPublish.value || publishing.value) return
   publishing.value = true
   error.value = ''
   try {
     await eventsService.publishEvent(event.value.id)
     await ctx?.reload()
     await load()
+    confirmPublishOpen.value = false
     message.value = 'เผยแพร่ทุกฉากแล้ว'
   } catch (e) {
     error.value = errorMessage(e)
@@ -324,7 +333,7 @@ function openStudio(stunt: StuntOut) {
 }
 
 function openConvert(stunt: StuntOut) {
-  router.push({ name: 'stunt-convert', params: { stuntId: stunt.id } })
+  router.push({ name: 'event-stunt-convert', params: { eventId: stunt.event_id, stuntId: stunt.id } })
 }
 
 function openStadium(stunt: StuntOut) {
@@ -337,7 +346,7 @@ function openStadium(stunt: StuntOut) {
 
 function openUpload() {
   if (!event?.value) return
-  router.push({ name: 'stunt-upload', params: { eventId: event.value.id } })
+  router.push({ name: 'event-stunt-upload', params: { eventId: event.value.id } })
 }
 
 /** เมนู `⋮` ของการ์ดฉาก — รวม action รอง (แก้ไข/ทำสำเนา/ลบ) ให้การ์ดเหลือแค่ 2 ปุ่มหลัก */
@@ -345,8 +354,8 @@ function rowMenu(stunt: StuntOut): DropdownItem[] {
   return [
     { label: 'แก้ไข', icon: 'bi-pencil', onClick: () => openEdit(stunt) },
     { label: 'พรีวิว 3D', icon: 'bi-badge-3d', onClick: () => openStadium(stunt) },
-    { label: 'ทำสำเนา', icon: 'bi-copy', onClick: () => duplicateStunt(stunt) },
-    { label: 'ลบฉาก', icon: 'bi-trash', danger: true, onClick: () => removeStunt(stunt) },
+    { label: 'ทำสำเนา', icon: 'bi-copy', onClick: () => openDuplicate(stunt) },
+    { label: 'ลบฉาก', icon: 'bi-trash', danger: true, onClick: () => { deleteTarget.value = stunt } },
   ]
 }
 
@@ -402,7 +411,7 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
           <div class="text-sm font-semibold text-ink-1">{{ draftCount }} ฉากรอเผยแพร่</div>
           <div class="mt-0.5 text-caption text-ink-2">ผู้ชมจะเห็นเวอร์ชันใหม่ทันทีหลังเผยแพร่</div>
         </div>
-        <AppButton size="sm" :loading="publishing" @click="publish">
+        <AppButton size="sm" :loading="publishing" @click="confirmPublishOpen = true">
           <template #icon><i class="bi bi-send" aria-hidden="true" /></template>
           เผยแพร่ทุกฉาก
         </AppButton>
@@ -473,7 +482,8 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
             โค้ดหลัก (ปริ้นท์ลงแผ่น)
           </label>
           <p id="main-stunt-print-hint" class="mt-1 text-caption text-ink-3">
-            แนะนำไม่เกิน 6 ฉากหลักต่อแสตน เพื่อให้ตาราง 5×5 ในโพย A4 อ่านง่าย
+            แสตนนี้มี {{ mainSceneCount }} ฉากหลัก ·
+            แนะนำไม่เกิน 6 ฉากหลักต่อแสตนเพื่อให้ใบป้ายประจำที่นั่ง A4 อ่านง่าย แผ่นรวมโค้ด 4×4 แบ่งหน้าละ 16 ฉากหลัก
           </p>
         </div>
         <div v-if="draft.id !== null">
@@ -598,5 +608,25 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
       </section>
     </template>
 
+    <AppModal :model-value="Boolean(duplicateTarget)" title="ทำสำเนาฉาก" @update:model-value="(open) => { if (!open && !saving) duplicateTarget = null }">
+      <form class="space-y-3" @submit.prevent="duplicateStunt">
+        <label class="block text-sm">
+          รหัสของฉากสำเนา
+          <input v-model="duplicateCode" class="field mt-1" required :disabled="saving" />
+        </label>
+        <p v-if="error" class="text-sm text-danger" role="alert">{{ error }}</p>
+        <AppButton type="submit" :disabled="!duplicateCode.trim()" :loading="saving">ทำสำเนา</AppButton>
+      </form>
+    </AppModal>
+    <AppModal :model-value="Boolean(deleteTarget)" title="ลบฉาก" @update:model-value="(open) => { if (!open && !saving) deleteTarget = null }">
+      <p class="mb-3 text-sm">ลบฉาก {{ deleteTarget?.code }} · {{ deleteTarget?.title }} พร้อมประวัติการแก้ไข</p>
+      <p v-if="error" class="mb-2 text-sm text-danger" role="alert">{{ error }}</p>
+      <AppButton variant="danger" :loading="saving" @click="removeStunt">ยืนยันลบฉาก</AppButton>
+    </AppModal>
+    <AppModal v-model="confirmPublishOpen" title="เผยแพร่ทุกฉาก">
+      <p class="mb-3 text-sm">เผยแพร่ {{ stunts.length }} ฉาก รวม {{ draftCount }} ฉากที่รอเผยแพร่ ผู้ชมจะเห็นเวอร์ชันใหม่ทันที</p>
+      <p v-if="error" class="mb-2 text-sm text-danger" role="alert">{{ error }}</p>
+      <AppButton :loading="publishing" @click="publish">ยืนยันเผยแพร่</AppButton>
+    </AppModal>
   </div>
 </template>

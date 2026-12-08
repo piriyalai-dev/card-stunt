@@ -30,3 +30,9 @@ export function notifyReady(): boolean {
 export function notifyRoute(path: string): boolean {
   return sendToParent({ type: 'PIXEL_ROUTE', path })
 }
+
+/** ออกจากแอปกลับไป PIRIvoice — ใช้ PIXEL_EXIT ถ้าอยู่ใน iframe เพื่อกัน iframe inception */
+export function exitToHost(): void {
+  if (sendToParent({ type: 'PIXEL_EXIT' })) return
+  window.location.href = `${PIRIVOICE_WEB_ORIGIN}/app/home`
+}

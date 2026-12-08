@@ -117,7 +117,8 @@ test('สตาฟสร้างคิวฝั่งซ้ายของพ�
     r.fulfill({ json: { published: true, release_id: 'rel-e2e-1', warnings: [] } }),
   )
   await page.goto('/stand/1/songs')
-  await page.getByRole('button', { name: '+ สร้างเพลงใหม่ (Legacy)' }).click()
+  await page.getByRole('button', { name: 'ตัวเลือกเพิ่มเติม' }).click()
+  await page.getByRole('button', { name: 'สร้างเพลงรูปแบบเดิม' }).click()
   const drawer = page.getByRole('dialog', { name: 'ตัวแก้คิว Legacy' })
   await expect(drawer).toBeVisible()
   await drawer.getByLabel('ชื่อเพลง').fill('ขึ้นมือ')
@@ -231,9 +232,9 @@ test('Phase 2 Management UI: แก้ meta (6/8 + count_in), กู้คืน
   })
 
   await page.goto('/stand/1/songs')
-  await page.getByLabel('รหัสโชว์ (show_code)').fill('08')
+  await page.getByLabel('รหัสลำดับโชว์').fill('08')
   await page.getByLabel('สัดส่วนจังหวะ').selectOption('6/8')
-  await page.getByLabel('นับเข้า (count_in_beats)').fill('6')
+  await page.getByLabel('จังหวะนับเข้าก่อนเริ่ม').fill('6')
   await page.getByRole('button', { name: 'บันทึกข้อมูลเพลง' }).click()
   await expect(page.getByRole('status')).toHaveText('บันทึกข้อมูลเพลงและจังหวะแล้ว')
   expect(patchedBody).toMatchObject({ show_code: '08', meter: '6/8', count_in_beats: 6 })
@@ -782,7 +783,7 @@ test.describe('Phase 3 Stand Studio MVP (Mocked E2E)', () => {
     })
 
     await page.goto('/stand/1/songs')
-    await page.getByRole('button', { name: 'เปิดใน Studio' }).first().click()
+    await page.getByRole('button', { name: 'ออกแบบท่าเชียร์' }).first().click()
 
     await expect(page).toHaveURL(/\/stand\/1\/studio\/7\?layout=2/)
     await expect(page.locator('.stand-root .stand-studio-dark')).toBeVisible()
@@ -1114,7 +1115,7 @@ test.describe('Phase 4 Advanced Studio Features (Mocked E2E)', () => {
     await page.getByTestId('wave-duration-input').fill('8')
     await page.getByTestId('wave-step-input').fill('2')
     await page.getByTestId('wave-hand-select').selectOption('ขวา')
-    await page.getByTestId('wave-generator-modal').getByLabel('สั่งท่าซ้ำ (retrigger)').check()
+    await page.getByTestId('wave-generator-modal').getByLabel('สั่งทำท่าซ้ำแม้ถือสีเดิม').check()
     await expect(page.getByTestId('wave-group-count')).toHaveText('3')
     await page.getByTestId('wave-submit-btn').click()
 

@@ -42,7 +42,7 @@ const isLink = computed(() => props.to !== undefined && !props.disabled)
         ? { to: props.to }
         : { type: 'button', disabled: props.disabled, 'aria-pressed': props.active }
     "
-    class="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-[13px] font-semibold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:border-line disabled:bg-canvas disabled:text-ink-3"
+    class="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-[13px] font-semibold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-selection focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:border-line disabled:bg-canvas disabled:text-ink-3"
     :class="
       props.active
         ? 'border-brand/30 bg-brand-tint text-brand'

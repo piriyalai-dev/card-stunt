@@ -4,7 +4,9 @@ import { useRoute, useRouter } from 'vue-router'
 import LayoutBar from '@/components/stand/LayoutBar.vue'
 import LegacyCueSheetDrawer from '@/components/stand/LegacyCueSheetDrawer.vue'
 import StageButton from '@/components/stand/StageButton.vue'
+import StageMenu from '@/components/stand/StageMenu.vue'
 import StagePanel from '@/components/stand/StagePanel.vue'
+import type { StageMenuItem } from '@/components/stand/types'
 import { useRehearsalWorkspace } from '@/composables/stand/useRehearsalWorkspace'
 import {
   LookaheadMetronome,
@@ -74,6 +76,85 @@ const hasOrphanRemaps = computed(() => removedLyricLines.value.some((line) => or
 
 // Publish warnings (non-blocking e.g. BAR_ALIGNMENT_WARNING)
 const publishWarnings = ref<CompiledIssue[]>([])
+
+const isFormDirty = computed(() => {
+  const detail = songDetail.value
+  if (!detail || detail.songId !== selectedSongId.value) return false
+  return (
+    formShowCode.value !== (detail.show_code ?? '') ||
+    formTitle.value !== detail.sheet.title ||
+    formKind.value !== (detail.kind ?? 'grid_timeline') ||
+    formSubtitle.value !== (detail.subtitle ?? '') ||
+    formNotes.value !== (detail.notes ?? '') ||
+    formBpm.value !== detail.sheet.bpm ||
+    formMeter.value !== detail.sheet.meter ||
+    formDefaultBeats.value !== (detail.default_beats ?? 16) ||
+    formCountInBeats.value !== (detail.count_in_beats ?? 0) ||
+    lyricsChanged()
+  )
+})
+
+const pendingNavConfirm = ref<{
+  message: string
+  proceed: () => void | Promise<void>
+} | null>(null)
+let bypassRouteGuardOnce = false
+
+function guardDirtyNavigation(message: string, proceed: () => void | Promise<void>) {
+  if (!isFormDirty.value) {
+    void proceed()
+    return
+  }
+  pendingNavConfirm.value = { message, proceed }
+}
+
+async function confirmDiscardAndProceed() {
+  const pending = pendingNavConfirm.value
+  pendingNavConfirm.value = null
+  if (!pending) return
+  bypassRouteGuardOnce = true
+  try {
+    await pending.proceed()
+  } finally {
+    bypassRouteGuardOnce = false
+  }
+}
+
+async function confirmSaveAndProceed() {
+  const pending = pendingNavConfirm.value
+  if (!pending) return
+  await ws.runAction(() => saveMeta())
+  if (isFormDirty.value) return
+  pendingNavConfirm.value = null
+  bypassRouteGuardOnce = true
+  try {
+    await pending.proceed()
+  } finally {
+    bypassRouteGuardOnce = false
+  }
+}
+
+function cancelDirtyNavigation() {
+  pendingNavConfirm.value = null
+}
+
+const removeRouteGuard = router.beforeEach((to, from) => {
+  if (bypassRouteGuardOnce || !isFormDirty.value) return true
+  if (to.path === from.path) return true
+  pendingNavConfirm.value = {
+    message: 'มีการแก้ไขข้อมูลเพลงหรือเนื้อร้องที่ยังไม่บันทึก ต้องการออกจากหน้านี้หรือไม่?',
+    proceed: async () => {
+      await router.push(to.fullPath)
+    },
+  }
+  return false
+})
+
+function onBeforeUnload(event: BeforeUnloadEvent) {
+  if (isFormDirty.value) {
+    event.preventDefault()
+  }
+}
 
 // Delete confirmation
 const pendingDeleteSong = ref<DashboardSong | null>(null)
@@ -437,20 +518,38 @@ async function handleRestoreSong(item: SongTrashItem) {
 
 // ── Studio Navigation & Legacy Drawer Handlers ─────────────────
 function openInStudio(songId: number) {
-  stopMetronome()
-  const layoutId = ws.layoutId.value
-  void router.push({
-    name: 'stand-studio',
-    params: { projectId: String(projectId), songId: String(songId) },
-    query: layoutId > 0 ? { layout: String(layoutId) } : undefined,
-  })
+  guardDirtyNavigation(
+    'มีการแก้ไขข้อมูลเพลงที่ยังไม่บันทึก ต้องการเปิด Studio โดยไม่บันทึกข้อมูลเพลงในหน้านี้หรือไม่?',
+    () => {
+      stopMetronome()
+      const layoutId = ws.layoutId.value
+      void router.push({
+        name: 'stand-studio',
+        params: { projectId: String(projectId), songId: String(songId) },
+        query: layoutId > 0 ? { layout: String(layoutId) } : undefined,
+      })
+    },
+  )
 }
 
 function openLegacyDrawer(songId: number) {
-  stopMetronome()
-  drawerSongId.value = songId
-  drawerOpen.value = true
+  guardDirtyNavigation(
+    'มีการแก้ไขข้อมูลเพลงที่ยังไม่บันทึก ต้องการเปิดหน้าแก้ไขคิวเดิมโดยไม่บันทึกข้อมูลเพลงหรือไม่?',
+    () => {
+      stopMetronome()
+      drawerSongId.value = songId
+      drawerOpen.value = true
+    },
+  )
 }
+
+const extraMenuItems = computed<StageMenuItem[]>(() => [
+  {
+    label: 'สร้างเพลงรูปแบบเดิม',
+    icon: 'bi-table',
+    onClick: () => openLegacyDrawer(0),
+  },
+])
 
 async function applyLegacyQueryParam() {
   const qLayout = Number(route.query.layout) || 0
@@ -495,9 +594,11 @@ watch(
   },
 )
 
-onMounted(() =>
+onMounted(() => {
+  window.addEventListener('beforeunload', onBeforeUnload)
+  const preferredLayout = Number(route.query.layout) || 0
   void ws.runAction(async () => {
-    await ws.ensureLoaded()
+    await ws.ensureLoaded(false, preferredLayout)
     if (Number(route.query.legacySong) > 0) {
       await applyLegacyQueryParam()
       return
@@ -506,10 +607,12 @@ onMounted(() =>
     if (first && !selectedSongId.value) {
       await selectSong(first.id)
     }
-  }),
-)
+  })
+})
 
 onBeforeUnmount(() => {
+  removeRouteGuard()
+  window.removeEventListener('beforeunload', onBeforeUnload)
   songRequest += 1
   stopMetronome()
   if (metronome) {
@@ -527,20 +630,30 @@ onBeforeUnmount(() => {
       :busy="ws.busy.value"
       :status-msg="ws.statusMsg.value"
       :error-msg="ws.errorMsg.value"
+      :can-create-layout="ws.canManageDesign.value"
       @select-layout="
         (id) =>
-          ws.runAction(async () => {
-            await selectSong(0)
-            await ws.selectLayout(id)
-            const first = ws.dashboard.value?.songs[0]
-            if (first) await selectSong(first.id)
-          })
+          guardDirtyNavigation(
+            'มีการแก้ไขข้อมูลเพลงที่ยังไม่บันทึก ต้องการสลับผังโดยไม่บันทึกหรือไม่?',
+            () =>
+              ws.runAction(async () => {
+                await selectSong(0)
+                await ws.selectLayout(id)
+                const first = ws.dashboard.value?.songs[0]
+                if (first) await selectSong(first.id)
+              }),
+          )
       "
       @create-layout="
-        (p) => ws.runAction(async () => {
-          await selectSong(0)
-          await ws.addLayout(p)
-        })
+        (p) =>
+          guardDirtyNavigation(
+            'มีการแก้ไขข้อมูลเพลงที่ยังไม่บันทึก ต้องการสร้างผังใหม่โดยไม่บันทึกหรือไม่?',
+            () =>
+              ws.runAction(async () => {
+                await selectSong(0)
+                await ws.addLayout(p)
+              }),
+          )
       "
     />
 
@@ -560,23 +673,36 @@ onBeforeUnmount(() => {
               <i class="bi bi-trash" aria-hidden="true" /> ถังขยะ
             </StageButton>
             <StageButton
-              variant="outline"
-              size="sm"
-              :disabled="!ws.canEditRehearsal.value"
-              @click="openLegacyDrawer(0)"
-            >
-              + สร้างเพลงใหม่ (Legacy)
-            </StageButton>
-            <StageButton
               size="sm"
               :disabled="!ws.canEditRehearsal.value"
               @click="openInStudio(0)"
             >
-              + สร้างเพลงใหม่ (Studio)
+              + เพิ่มเพลง
             </StageButton>
+            <StageMenu
+              v-if="ws.canEditRehearsal.value"
+              label="ตัวเลือกเพิ่มเติม"
+              :items="extraMenuItems"
+            />
           </div>
         </div>
       </StagePanel>
+
+      <!-- Unsaved Song Guard Banner -->
+      <div v-if="pendingNavConfirm" class="sb-confirm-bar" role="alertdialog" aria-label="ยืนยันการละทิ้งการแก้ไขเพลง">
+        <span>{{ pendingNavConfirm.message }}</span>
+        <div class="sb-btn-group">
+          <StageButton variant="outline" size="sm" @click="cancelDirtyNavigation">
+            อยู่หน้านี้ต่อ
+          </StageButton>
+          <StageButton variant="outline" size="sm" :disabled="ws.busy.value" @click="confirmDiscardAndProceed">
+            ละทิ้งการแก้ไข
+          </StageButton>
+          <StageButton size="sm" :disabled="ws.busy.value" @click="confirmSaveAndProceed">
+            บันทึกก่อน
+          </StageButton>
+        </div>
+      </div>
 
       <!-- Delete Confirmation Banner -->
       <div v-if="pendingDeleteSong" class="sb-confirm-bar">
@@ -610,7 +736,12 @@ onBeforeUnmount(() => {
               @dragstart="draggingSongId = s.id"
               @dragover.prevent
               @drop.prevent="ws.runAction(() => handleDropSong(s.id))"
-              @click="selectSong(s.id)"
+              @click="
+                guardDirtyNavigation(
+                  'มีการแก้ไขข้อมูลเพลงที่ยังไม่บันทึก ต้องการสลับไปเพลงอื่นโดยไม่บันทึกหรือไม่?',
+                  () => selectSong(s.id),
+                )
+              "
             >
               <div class="sb-song-main">
                 <div class="sb-song-head">
@@ -641,8 +772,8 @@ onBeforeUnmount(() => {
                         : 'ร่าง'
                     }}
                   </span>
-                  <span class="sb-pill sb-pill--mode">
-                    {{ s.is_timeline_persisted ? 'Studio v1' : 'Legacy' }}
+                  <span v-if="!s.is_timeline_persisted" class="sb-pill sb-pill--mode">
+                    เพลงรูปแบบเดิม
                   </span>
                 </div>
               </div>
@@ -672,13 +803,13 @@ onBeforeUnmount(() => {
                   size="sm"
                   @click="openLegacyDrawer(s.id)"
                 >
-                  แก้คิว (Legacy)
+                  เปิดตารางคิวเดิม
                 </StageButton>
                 <StageButton
                   size="sm"
                   @click="openInStudio(s.id)"
                 >
-                  เปิดใน Studio
+                  ออกแบบท่าเชียร์
                 </StageButton>
                 <button
                   v-if="ws.canEditRehearsal.value"
@@ -693,7 +824,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <p v-else class="sb-empty">
-            ยังไม่มีเพลงในผังนี้ กด "+ สร้างเพลงใหม่ (Studio)" หรือ "+ สร้างเพลงใหม่ (Legacy)" เพื่อเริ่มต้น
+            ยังไม่มีเพลงในผังนี้ กด "+ เพิ่มเพลง" เพื่อเริ่มต้นออกแบบท่าเชียร์
           </p>
         </StagePanel>
 
@@ -713,8 +844,8 @@ onBeforeUnmount(() => {
 
           <template v-else>
             <StagePanel
-              title="ตั้งค่าหัวเพลงและจังหวะ"
-              meta="แก้ไขหัวเพลง, สัดส่วนจังหวะ, นับเข้า และเนื้อร้องผ่าน PATCH /meta"
+              title="ตั้งค่าเพลงและจังหวะ"
+              meta="ตั้งค่าชื่อเพลง สัดส่วนจังหวะ จังหวะนับเข้า และเนื้อร้องที่ใช้ร่วมกับ Studio"
             >
               <template #actions>
                 <div class="sb-btn-group">
@@ -724,14 +855,14 @@ onBeforeUnmount(() => {
                     size="sm"
                     @click="openLegacyDrawer(activeDashSong.id)"
                   >
-                    แก้คิว (Legacy)
+                    เปิดตารางคิวเดิม
                   </StageButton>
                   <StageButton
                     variant="outline"
                     size="sm"
                     @click="openInStudio(activeDashSong.id)"
                   >
-                    เปิดใน Studio
+                    ออกแบบท่าเชียร์
                   </StageButton>
                   <StageButton
                     size="sm"
@@ -745,7 +876,7 @@ onBeforeUnmount(() => {
 
               <div v-if="songDetail.timeline_upgrade_blocker" class="sb-confirm-bar" style="margin-bottom: 10px">
                 <span>
-                  <strong>เพลงนี้ยังแปลงเป็น Studio v1 ไม่ได้อัตโนมัติ:</strong>
+                  <strong>เพลงนี้ยังคงใช้ตารางคิวเดิม:</strong>
                   {{ songDetail.timeline_upgrade_blocker.message }}
                 </span>
                 <StageButton
@@ -753,13 +884,13 @@ onBeforeUnmount(() => {
                   size="sm"
                   @click="openLegacyDrawer(activeDashSong.id)"
                 >
-                  แก้คิว (Legacy)
+                  เปิดตารางคิวเดิม
                 </StageButton>
               </div>
 
               <div class="sb-grid">
                 <label class="sb-field sb-w-sm">
-                  <span>รหัสโชว์ (show_code)</span>
+                  <span>รหัสลำดับโชว์</span>
                   <input
                     v-model="formShowCode"
                     type="text"
@@ -788,7 +919,7 @@ onBeforeUnmount(() => {
 
               <div class="sb-grid" style="margin-top: 8px">
                 <label class="sb-field sb-grow">
-                  <span>คำอธิบายสั้น (subtitle)</span>
+                  <span>คำอธิบายสั้น</span>
                   <input
                     v-model="formSubtitle"
                     type="text"
@@ -809,7 +940,7 @@ onBeforeUnmount(() => {
               </div>
 
               <label class="sb-field" style="margin-top: 8px">
-                <span>โน้ตสำหรับทีมซ้อม (notes)</span>
+                <span>โน้ตสำหรับทีมซ้อม</span>
                 <textarea
                   v-model="formNotes"
                   rows="2"
@@ -838,7 +969,7 @@ onBeforeUnmount(() => {
                     </select>
                   </label>
                   <label class="sb-field sb-w-sm">
-                    <span>นับเข้า (count_in_beats)</span>
+                    <span>จังหวะนับเข้าก่อนเริ่ม</span>
                     <input
                       v-model.number="formCountInBeats"
                       type="number"

@@ -7,8 +7,8 @@ import type {
   PaletteOut,
 } from '@/types/domain'
 
-export async function listPalettes(eventId: number): Promise<PaletteOut[]> {
-  return (await api.get(`/api/v1/events/${eventId}/palettes`)) as unknown as PaletteOut[]
+export async function listPalettes(eventId: number, fresh = false): Promise<PaletteOut[]> {
+  return (await api.get(`/api/v1/events/${eventId}/palettes`, { noCache: fresh })) as unknown as PaletteOut[]
 }
 
 export async function getPalette(paletteId: number): Promise<PaletteOut> {

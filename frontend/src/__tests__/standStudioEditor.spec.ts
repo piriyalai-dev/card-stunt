@@ -197,12 +197,19 @@ function makeSongResponse(overrides: Partial<SongResponse> = {}): SongResponse {
   }
 }
 
-function makeFakeAudioContext(): { ctx: AudioContextLike; closed: () => boolean } {
+function makeFakeAudioContext(): {
+  ctx: AudioContextLike
+  closed: () => boolean
+  scheduledFreqs: Array<{ freq: number; time: number }>
+  advanceTime: (deltaSec: number) => void
+} {
   let isClosed = false
   let state: AudioContextState = 'running'
+  let currentTime = 1.0
+  const scheduledFreqs: Array<{ freq: number; time: number }> = []
   const ctx: AudioContextLike = {
     get currentTime() {
-      return 1.0
+      return currentTime
     },
     get state() {
       return state
@@ -211,7 +218,9 @@ function makeFakeAudioContext(): { ctx: AudioContextLike; closed: () => boolean 
     createOscillator: () => ({
       type: 'triangle',
       frequency: {
-        setValueAtTime: vi.fn<(value: number, startTime: number) => void>(),
+        setValueAtTime: vi.fn<(value: number, startTime: number) => void>((value, startTime) => {
+          scheduledFreqs.push({ freq: value, time: startTime })
+        }),
         exponentialRampToValueAtTime: vi.fn<(value: number, endTime: number) => void>(),
       },
       connect: vi.fn<(destination: unknown) => void>(),
@@ -233,7 +242,14 @@ function makeFakeAudioContext(): { ctx: AudioContextLike; closed: () => boolean 
       state = 'closed'
     }),
   }
-  return { ctx, closed: () => isClosed }
+  return {
+    ctx,
+    closed: () => isClosed,
+    scheduledFreqs,
+    advanceTime: (deltaSec: number) => {
+      currentTime += deltaSec
+    },
+  }
 }
 
 describe('useStudioEditor (Phase 3C)', () => {
@@ -1157,6 +1173,56 @@ describe('useStudioEditor (Phase 3C)', () => {
     expect(editor.playheadBeat.value).toBe(2)
     expect(editor.selectedSeats.value.has('0,0')).toBe(true)
     expect(editor.selectedOverlayClipId.value).toBe(c1.ok ? c1.affectedId : '')
+
+    editor.dispose()
+  })
+
+  it('plays metronome on the timeline bar basis from non-zero beat, mid-playback toggle, and seek', async () => {
+    const clockMs = 10_000
+    const fakeAudio = makeFakeAudioContext()
+    vi.stubGlobal('requestAnimationFrame', vi.fn<() => number>(() => 1))
+    vi.stubGlobal('cancelAnimationFrame', vi.fn<(handle: number) => void>())
+
+    const editor = useStudioEditor({
+      projectId: () => 7,
+      userId: () => 42,
+      canEdit: () => true,
+      now: () => clockMs,
+      idFactory: () => 'metro-id-1',
+      createAudioContext: () => fakeAudio.ctx,
+    })
+    editor.initNewSong(sampleLayout, sampleDashboard)
+    editor.setMeter('4/4')
+    editor.setBpm(120) // 0.5s per beat
+
+    // Starting on beat 3 of bar 1 (playheadBeat = 2) -> beat 2 normal (550 Hz), beat 3 normal (550 Hz), beat 4 primary (1000 Hz)
+    editor.seekBeat(2)
+    editor.setMetronomeEnabled(true)
+    editor.play()
+    expect(fakeAudio.scheduledFreqs.map((f) => f.freq)).toEqual([550])
+
+    fakeAudio.advanceTime(0.5)
+    vi.advanceTimersByTime(25)
+    fakeAudio.advanceTime(0.5)
+    vi.advanceTimersByTime(25)
+    expect(fakeAudio.scheduledFreqs.map((f) => f.freq)).toEqual([550, 550, 1000])
+
+    // Seeking to beat 0 during playback immediately re-syncs metronome to bar 1 beat 1 (1000 Hz)
+    fakeAudio.scheduledFreqs.length = 0
+    editor.seekBeat(0)
+    expect(fakeAudio.scheduledFreqs.map((f) => f.freq)).toEqual([1000])
+
+    // Enabling metronome mid-playback at beat 1.25 waits 0.75 beats for beat 2 (550 Hz)
+    editor.setMetronomeEnabled(false)
+    fakeAudio.scheduledFreqs.length = 0
+    editor.seekBeat(1.25)
+    editor.setMetronomeEnabled(true)
+    expect(fakeAudio.scheduledFreqs).toHaveLength(0)
+    fakeAudio.advanceTime(0.35)
+    vi.advanceTimersByTime(25)
+    expect(fakeAudio.scheduledFreqs).toHaveLength(1)
+    expect(fakeAudio.scheduledFreqs[0]!.freq).toBe(550)
+    expect(fakeAudio.scheduledFreqs[0]!.time).toBeCloseTo(2.0 + 0.375, 5)
 
     editor.dispose()
   })
