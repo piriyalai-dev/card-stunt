@@ -461,7 +461,9 @@ describe('SongbookView & LegacyCueSheetDrawer (Subphase 2E)', () => {
 
   it('opens LegacyCueSheetDrawer for creating and publishing a legacy song', async () => {
     const host = await mountSongbook()
-    findButton(host, '+ สร้างเพลงใหม่ (Legacy)').click()
+    host.querySelector<HTMLButtonElement>('button[aria-label="ตัวเลือกเพิ่มเติม"]')!.click()
+    await flushUi()
+    findButton(host, 'สร้างเพลงรูปแบบเดิม').click()
     await flushUi()
 
     expect(host.querySelector('.rsg-root')).not.toBeNull()
@@ -474,9 +476,9 @@ describe('SongbookView & LegacyCueSheetDrawer (Subphase 2E)', () => {
     expect(publishSongMock).toHaveBeenCalledWith(101, 12, 1)
   })
 
-  it('enables เปิดใน Studio and navigates to /stand/10/studio/7?layout=101 (Subphase 3E)', async () => {
+  it('enables ออกแบบท่าเชียร์ and navigates to /stand/10/studio/7?layout=101 (Subphase 3E)', async () => {
     const { host, router } = await mountSongbookWithRouter('/stand/10/songs')
-    const studioBtn = findButton(host, 'เปิดใน Studio')
+    const studioBtn = findButton(host, 'ออกแบบท่าเชียร์')
     expect(studioBtn.disabled).toBe(false)
 
     studioBtn.click()

@@ -90,14 +90,14 @@ function submitCreate() {
   font-weight: 500;
 }
 .lb-banner--ok {
-  background: #dcfce7;
-  color: #166534;
-  border: 1px solid #bbf7d0;
+  background: var(--st-ok-soft);
+  color: var(--st-ok);
+  border: 1px solid color-mix(in srgb, var(--st-ok) 35%, var(--st-line));
 }
 .lb-banner--err {
-  background: #fee2e2;
-  color: #991b1b;
-  border: 1px solid #fecaca;
+  background: var(--st-danger-soft);
+  color: var(--st-danger);
+  border: 1px solid color-mix(in srgb, var(--st-danger) 35%, var(--st-line));
 }
 .lb-bar {
   display: flex;

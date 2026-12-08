@@ -56,23 +56,51 @@ interface EventNavItem {
   permission: string | null
 }
 
-const NAV_ITEMS: EventNavItem[] = [
-  { name: 'event-overview', label: 'ภาพรวม', icon: 'bi-house-door', permission: null },
-  { name: 'event-stands', label: 'ตั้งค่าแสตน', icon: 'bi-grid-3x3-gap', permission: 'MANAGE_STANDS' },
-  { name: 'event-palettes', label: 'ชุดสี', icon: 'bi-palette', permission: 'MANAGE_PALETTES' },
-  { name: 'event-stunts', label: 'ฉาก', icon: 'bi-easel2', permission: 'MANAGE_STUNTS' },
-  { name: 'event-roster', label: 'ที่นั่ง & รายชื่อ', icon: 'bi-person-check', permission: 'VIEW_ROSTERS' },
-  { name: 'event-live', label: 'คิวสดวันแข่ง', icon: 'bi-broadcast', permission: 'CONTROL_LIVE' },
-  { name: 'event-seat-viewer', label: 'ดูโพยรายที่นั่ง', icon: 'bi-eye', permission: 'VIEW_STUNTS' },
-  { name: 'event-stadium', label: 'พรีวิว 3D', icon: 'bi-badge-3d', permission: 'VIEW_STUNTS' },
-  { name: 'event-exports', label: 'ส่งออกไฟล์', icon: 'bi-file-earmark-arrow-down', permission: 'EXPORT' },
-  { name: 'event-settings', label: 'ตั้งค่างาน', icon: 'bi-gear', permission: 'MANAGE_EVENTS' },
+interface EventNavGroup {
+  label: string
+  items: EventNavItem[]
+}
+
+const NAV_GROUPS: EventNavGroup[] = [
+  {
+    label: '',
+    items: [
+      { name: 'event-overview', label: 'ภาพรวมกิจกรรม', icon: 'bi-house-door', permission: null },
+    ],
+  },
+  {
+    label: 'เตรียมผังและสี',
+    items: [
+      { name: 'event-stands', label: 'ผังแสตนและเพลท 5×5', icon: 'bi-grid-3x3-gap', permission: 'MANAGE_STANDS' },
+      { name: 'event-palettes', label: 'ชุดสีแผ่นป้าย Side A / B', icon: 'bi-palette', permission: 'MANAGE_PALETTES' },
+      { name: 'event-roster', label: 'จัดที่นั่งและห้องเรียน', icon: 'bi-person-check', permission: 'VIEW_ROSTERS' },
+    ],
+  },
+  {
+    label: 'ออกแบบและควบคุมโชว์',
+    items: [
+      { name: 'event-stunts', label: 'ฉากแปรอักษร', icon: 'bi-easel2', permission: 'MANAGE_STUNTS' },
+      { name: 'event-live', label: 'ควบคุมคิวสด', icon: 'bi-broadcast', permission: 'CONTROL_LIVE' },
+      { name: 'event-seat-viewer', label: 'ตรวจป้ายรายที่นั่ง', icon: 'bi-eye', permission: 'VIEW_STUNTS' },
+      { name: 'event-stadium', label: 'มุมมองสนาม 3D', icon: 'bi-badge-3d', permission: 'VIEW_STUNTS' },
+    ],
+  },
+  {
+    label: 'เอกสารและตั้งค่า',
+    items: [
+      { name: 'event-exports', label: 'ส่งออกเอกสาร', icon: 'bi-file-earmark-arrow-down', permission: 'EXPORT' },
+      { name: 'event-settings', label: 'ตั้งค่ากิจกรรม', icon: 'bi-gear', permission: 'MANAGE_EVENTS' },
+    ],
+  },
 ]
 
-const navItems = computed(() =>
-  NAV_ITEMS.filter(
-    (item) => !item.permission || authStore.hasPermission(item.permission),
-  ),
+const navGroups = computed(() =>
+  NAV_GROUPS.map((group) => ({
+    label: group.label,
+    items: group.items.filter(
+      (item) => !item.permission || authStore.hasPermission(item.permission),
+    ),
+  })).filter((group) => group.items.length > 0),
 )
 
 async function reload() {
@@ -222,21 +250,28 @@ const menuItems = computed<DropdownItem[]>(() => {
       </div>
 
       <nav class="flex-1 overflow-y-auto px-3 py-4">
-        <div class="px-2 pb-1 text-caption font-semibold text-ink-3">เมนูงาน</div>
-        <RouterLink
-          v-for="item in navItems"
-          :key="item.name"
-          :to="{ name: item.name, params: { eventId: event.id } }"
-          class="flex items-center gap-2.5 rounded-control px-2 py-2.5 text-sm"
-          :class="
-            workspaceParent === item.name
-              ? 'bg-brand-tint text-brand'
-              : 'text-ink-2 hover:bg-brand-tint hover:text-brand'
-          "
-        >
-          <i :class="['bi', item.icon]" aria-hidden="true" />
-          {{ item.label }}
-        </RouterLink>
+        <template v-for="(group, gIdx) in navGroups" :key="group.label || `root-${gIdx}`">
+          <div
+            v-if="group.label"
+            class="px-2 pb-1 pt-3 text-caption font-semibold text-ink-3 first:pt-0"
+          >
+            {{ group.label }}
+          </div>
+          <RouterLink
+            v-for="item in group.items"
+            :key="item.name"
+            :to="{ name: item.name, params: { eventId: event.id } }"
+            class="flex items-center gap-2.5 rounded-control px-2 py-2.5 text-sm"
+            :class="
+              workspaceParent === item.name
+                ? 'bg-brand-tint text-brand font-semibold'
+                : 'text-ink-2 hover:bg-brand-tint hover:text-brand'
+            "
+          >
+            <i :class="['bi', item.icon]" aria-hidden="true" />
+            {{ item.label }}
+          </RouterLink>
+        </template>
       </nav>
 
       <div class="border-t border-line px-4 py-3.5">

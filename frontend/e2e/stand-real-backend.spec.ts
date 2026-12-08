@@ -119,7 +119,8 @@ test.describe('Phase 1 Real-Backend Compatibility Gate (030 FE x 031 BE)', () =>
 
     // 3. Phase 2 SongbookView + LegacyCueSheetDrawer + PATCH /meta against real 031 backend
     await headPage.goto(`/stand/${project.id}/songs`)
-    await headPage.getByRole('button', { name: '+ สร้างเพลงใหม่ (Legacy)' }).click()
+    await headPage.getByRole('button', { name: 'ตัวเลือกเพิ่มเติม' }).click()
+    await headPage.getByRole('button', { name: 'สร้างเพลงรูปแบบเดิม' }).click()
     const drawer = headPage.getByRole('dialog', { name: 'ตัวแก้คิว Legacy' })
     await expect(drawer).toBeVisible()
     await drawer.getByLabel('ชื่อเพลง').fill('เพลงทดสอบจริง')
@@ -462,7 +463,7 @@ test.describe('Phase 1 Real-Backend Compatibility Gate (030 FE x 031 BE)', () =>
     await expect(stuPage.getByRole('heading', { name: 'นับ · คิวเกินเพดานแก้แล้ว' })).toBeVisible()
 
     await headPage.goto(`/stand/${project.id}/songs`)
-    await headPage.getByRole('button', { name: '+ สร้างเพลงใหม่ (Studio)', exact: true }).click()
+    await headPage.getByRole('button', { name: '+ เพิ่มเพลง', exact: true }).click()
     await headPage.getByTestId('studio-title-input').fill('เพลงใหม่หลังการตรวจทาน')
     const createdSongResponse = headPage.waitForResponse(
       (r) => r.request().method() === 'PUT' && r.url().endsWith('/songs/0'),

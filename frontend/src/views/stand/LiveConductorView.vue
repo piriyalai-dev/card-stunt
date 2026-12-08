@@ -194,7 +194,7 @@ onBeforeUnmount(() => {
             class="st-btn st-btn--outline st-btn--sm"
             @click="void lc.reloadLatestSnapshot()"
           >
-            โหลด Snapshot ล่าสุด
+            โหลดข้อมูลล่าสุด
           </button>
         </div>
 

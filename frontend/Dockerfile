@@ -19,6 +19,9 @@ ENV VITE_PIRIVOICE_WEB_ORIGIN=$VITE_PIRIVOICE_WEB_ORIGIN
 # 🧪 ยอมให้เปิด top-level (ไม่ bounce) — ใช้เฉพาะ E2E test
 ARG VITE_ALLOW_TOP_LEVEL
 ENV VITE_ALLOW_TOP_LEVEL=$VITE_ALLOW_TOP_LEVEL
+# 🎨 Clean Workspace Studio preview toggle (default false; enable explicitly in staging)
+ARG VITE_STAND_CLEAN_WORKSPACE=false
+ENV VITE_STAND_CLEAN_WORKSPACE=$VITE_STAND_CLEAN_WORKSPACE
 COPY . .
 RUN npm run build
 

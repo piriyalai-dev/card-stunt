@@ -4,6 +4,7 @@ import { RouterLink, useRoute } from 'vue-router'
 import LayoutBar from '@/components/stand/LayoutBar.vue'
 import StageButton from '@/components/stand/StageButton.vue'
 import StagePanel from '@/components/stand/StagePanel.vue'
+import StageTabs, { type StageTabItem } from '@/components/stand/StageTabs.vue'
 import { useRehearsalWorkspace } from '@/composables/stand/useRehearsalWorkspace'
 import {
   colIndices,
@@ -19,12 +20,22 @@ const route = useRoute()
 const projectId = Number(route.params.projectId)
 const ws = useRehearsalWorkspace(projectId)
 
+type EquipmentTab = 'catalog' | 'assign' | 'packing'
+const activeTab = ref<EquipmentTab>('catalog')
+const tabItems: StageTabItem[] = [
+  { key: 'catalog', label: 'ชนิดอุปกรณ์', icon: 'bi-tags' },
+  { key: 'assign', label: 'จัดอุปกรณ์ประจำที่นั่ง', icon: 'bi-grid-3x3-gap' },
+  { key: 'packing', label: 'สรุปจำนวนและจัดของ', icon: 'bi-box-seam' },
+]
+
 // Equipment catalog CRUD state
 const editingItemName = ref<string | null>(null)
 const gearName = ref('')
 const gearKind = ref<ItemKind>('สองหน้า')
 const faceFirst = ref('#00ff00')
 const faceSecond = ref('#ffffff')
+const showCustomHex = ref(false)
+const PRESET_PROP_COLORS = ['#FFFFFF', '#D71932', '#EC4899', '#237A50', '#2563EB', '#FACC15', '#111827']
 
 // Order buffer % (0..50, default 10)
 const bufferPct = ref(10)
@@ -240,19 +251,21 @@ function printPacking() {
     </div>
 
     <template v-if="ws.layout.value && ws.dashboard.value">
-      <!-- Section 1: Equipment Catalog CRUD -->
+      <div class="av-no-print">
+        <StageTabs v-model="activeTab" :items="tabItems" />
+      </div>
+
+      <!-- Tab 1: Equipment Catalog CRUD -->
       <StagePanel
+        v-show="activeTab === 'catalog'"
         class="av-no-print"
         title="คลังชนิดอุปกรณ์ของผัง"
         meta="กำหนดชื่อ ชนิด และสีแต่ละหน้าของอุปกรณ์ (หลังบันทึกสามารถแจกประจำที่นั่งได้ทันที)"
       >
         <template #actions>
-          <RouterLink
-            :to="{ path: `/stand/${projectId}/stand`, query: { mode: 'equipment' } }"
-            class="st-btn st-btn--outline st-btn--sm"
-          >
+          <StageButton variant="outline" size="sm" @click="activeTab = 'assign'">
             <i class="bi bi-grid-3x3-gap" aria-hidden="true" /> จัดอุปกรณ์ประจำที่นั่ง →
-          </RouterLink>
+          </StageButton>
         </template>
         <div v-if="!ws.canEditRehearsal.value" class="av-readonly">
           สถานะงานปัจจุบันไม่อนุญาตให้แก้ไขคลังอุปกรณ์ (อ่านและพิมพ์ได้อย่างเดียว)
@@ -276,25 +289,54 @@ function printPacking() {
               <option value="เปิดปิด">เปิดปิด (ปิด-เปิด)</option>
             </select>
           </label>
-          <label class="av-field">
+          <div class="av-field">
             <span>{{ gearKind === 'เปิดปิด' ? 'สีตอนปิด' : 'สีหน้าแรก' }}</span>
             <div class="av-color-row">
+              <button
+                v-for="hex in PRESET_PROP_COLORS"
+                :key="`f1-${hex}`"
+                type="button"
+                class="av-preset-dot"
+                :class="{ 'av-preset-dot--on': faceFirst.toUpperCase() === hex }"
+                :style="{ backgroundColor: hex }"
+                :disabled="!ws.canEditRehearsal.value"
+                :aria-label="`เลือกสีหน้าแรก ${hex}`"
+                @click="faceFirst = hex"
+              />
               <input v-model="faceFirst" type="color" class="av-color" :disabled="!ws.canEditRehearsal.value" />
-              <input v-model="faceFirst" type="text" class="av-hex" :disabled="!ws.canEditRehearsal.value" />
+              <input v-if="showCustomHex" v-model="faceFirst" type="text" class="av-hex" :disabled="!ws.canEditRehearsal.value" />
             </div>
-          </label>
-          <label v-if="gearKind !== 'หน้าเดียว'" class="av-field">
+          </div>
+          <div v-if="gearKind !== 'หน้าเดียว'" class="av-field">
             <span>{{ gearKind === 'เปิดปิด' ? 'สีตอนเปิด' : 'สีหน้าหลัง' }}</span>
             <div class="av-color-row">
+              <button
+                v-for="hex in PRESET_PROP_COLORS"
+                :key="`f2-${hex}`"
+                type="button"
+                class="av-preset-dot"
+                :class="{ 'av-preset-dot--on': faceSecond.toUpperCase() === hex }"
+                :style="{ backgroundColor: hex }"
+                :disabled="!ws.canEditRehearsal.value"
+                :aria-label="`เลือกสีหน้าหลัง ${hex}`"
+                @click="faceSecond = hex"
+              />
               <input v-model="faceSecond" type="color" class="av-color" :disabled="!ws.canEditRehearsal.value" />
-              <input v-model="faceSecond" type="text" class="av-hex" :disabled="!ws.canEditRehearsal.value" />
+              <input v-if="showCustomHex" v-model="faceSecond" type="text" class="av-hex" :disabled="!ws.canEditRehearsal.value" />
             </div>
-          </label>
+          </div>
           <StageButton
             :disabled="!ws.canEditRehearsal.value || ws.busy.value"
             @click="ws.runAction(handleDefineItem)"
           >
             {{ editingItemName ? 'บันทึกการแก้ไข' : 'บันทึกชนิดอุปกรณ์' }}
+          </StageButton>
+          <StageButton
+            variant="ghost"
+            size="sm"
+            @click="showCustomHex = !showCustomHex"
+          >
+            {{ showCustomHex ? 'ซ่อนรหัสสี' : 'รหัสสีขั้นสูง' }}
           </StageButton>
           <StageButton
             v-if="editingItemName"
@@ -306,10 +348,66 @@ function printPacking() {
             ยกเลิก
           </StageButton>
         </div>
+
+        <div v-if="inventorySummary.length" class="av-cards" style="margin-top: 14px">
+          <div v-for="item in inventorySummary" :key="`cat-${item.name}`" class="av-card">
+            <div class="av-card-top">
+              <strong>{{ item.name }}</strong>
+              <div class="av-card-actions av-no-print">
+                <span class="av-kind">{{ item.kind }}</span>
+                <button
+                  v-if="ws.canEditRehearsal.value"
+                  type="button"
+                  class="st-btn st-btn--ghost st-btn--sm"
+                  :aria-label="`แก้ไขอุปกรณ์ ${item.name}`"
+                  @click="editExistingItem(item.name)"
+                >
+                  แก้
+                </button>
+                <button
+                  v-if="ws.canEditRehearsal.value"
+                  type="button"
+                  class="st-btn st-btn--ghost st-btn--sm"
+                  :aria-label="`ลบอุปกรณ์ ${item.name}`"
+                  @click="ws.runAction(() => handleDeleteItem(item.name))"
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+            <div class="av-breakdown">แจกแล้ว {{ item.total }} ที่นั่ง</div>
+            <div class="av-swatches">
+              <span v-for="(col, face) in item.states" :key="face" class="av-face">
+                <span class="av-dot" :style="{ backgroundColor: col }" />
+                {{ face }}
+              </span>
+            </div>
+          </div>
+        </div>
       </StagePanel>
 
-      <!-- Section 2: Order Summary with Buffer % -->
+      <!-- Tab 2: Seat Equipment Assignment Link -->
       <StagePanel
+        v-show="activeTab === 'assign'"
+        class="av-no-print"
+        title="จัดอุปกรณ์ประจำที่นั่งบนผัง"
+        meta="กำหนดว่าแต่ละที่นั่งถืออุปกรณ์ใดในมือซ้าย มือขวา หรือสองมือ"
+      >
+        <p class="av-assign-note">
+          คลังปัจจุบันมี <strong>{{ Object.keys(ws.dashboard.value.equipment.items).length }}</strong> ชนิดอุปกรณ์ ·
+          แจกอุปกรณ์แล้ว <strong>{{ Object.values(ws.dashboard.value.equipment.seats).filter((l) => l.length > 0).length }}</strong> ที่นั่ง
+        </p>
+        <RouterLink
+          :to="{ path: `/stand/${projectId}/stand`, query: { mode: 'equipment' } }"
+          class="st-btn st-btn--solid"
+        >
+          <i class="bi bi-grid-3x3-gap" aria-hidden="true" /> เปิดผังจัดอุปกรณ์ประจำที่นั่ง →
+        </RouterLink>
+      </StagePanel>
+
+      <!-- Section 2 (Tab 3): Order Summary with Buffer % -->
+      <StagePanel
+        v-show="activeTab === 'packing'"
         class="av-printable"
         title="สรุปยอดสั่งซื้ออุปกรณ์ (พร้อมเผื่อสำรอง)"
         :meta="`${ws.layout.value.name} (${ws.layout.value.rows}×${ws.layout.value.cols}) · เผื่อสำรอง ${clampedBuffer}%`"
@@ -378,8 +476,9 @@ function printPacking() {
         <p v-else class="av-empty">ยังไม่มีการกำหนดอุปกรณ์ในผังนี้</p>
       </StagePanel>
 
-      <!-- Section 3: Packing List by Row -->
+      <!-- Section 3 (Tab 3): Packing List by Row -->
       <StagePanel
+        v-show="activeTab === 'packing'"
         class="av-printable"
         title="รายการจัดของประจำที่นั่ง (แยกตามแถว)"
         meta="ใช้สำหรับทีมจัดของวางประจำแต่ละที่นั่งก่อนเริ่มซ้อม"
@@ -432,6 +531,22 @@ function printPacking() {
 .av-page {
   display: grid;
   gap: 14px;
+}
+.av-assign-note {
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: var(--st-text-2);
+}
+.av-preset-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  border: 1px solid var(--st-white-cell-line);
+  cursor: pointer;
+}
+.av-preset-dot--on {
+  outline: 2px solid var(--st-selection);
+  outline-offset: 1px;
 }
 .av-readonly {
   margin-bottom: 10px;

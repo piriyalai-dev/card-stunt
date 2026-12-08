@@ -4,7 +4,9 @@ import { useRoute, useRouter } from 'vue-router'
 import LayoutBar from '@/components/stand/LayoutBar.vue'
 import LegacyCueSheetDrawer from '@/components/stand/LegacyCueSheetDrawer.vue'
 import StageButton from '@/components/stand/StageButton.vue'
+import StageMenu from '@/components/stand/StageMenu.vue'
 import StagePanel from '@/components/stand/StagePanel.vue'
+import type { StageMenuItem } from '@/components/stand/types'
 import { useRehearsalWorkspace } from '@/composables/stand/useRehearsalWorkspace'
 import {
   LookaheadMetronome,
@@ -541,6 +543,14 @@ function openLegacyDrawer(songId: number) {
   )
 }
 
+const extraMenuItems = computed<StageMenuItem[]>(() => [
+  {
+    label: 'สร้างเพลงรูปแบบเดิม',
+    icon: 'bi-table',
+    onClick: () => openLegacyDrawer(0),
+  },
+])
+
 async function applyLegacyQueryParam() {
   const qLayout = Number(route.query.layout) || 0
   const qLegacySong = Number(route.query.legacySong) || 0
@@ -663,20 +673,17 @@ onBeforeUnmount(() => {
               <i class="bi bi-trash" aria-hidden="true" /> ถังขยะ
             </StageButton>
             <StageButton
-              variant="outline"
-              size="sm"
-              :disabled="!ws.canEditRehearsal.value"
-              @click="openLegacyDrawer(0)"
-            >
-              + สร้างเพลงใหม่ (Legacy)
-            </StageButton>
-            <StageButton
               size="sm"
               :disabled="!ws.canEditRehearsal.value"
               @click="openInStudio(0)"
             >
-              + สร้างเพลงใหม่ (Studio)
+              + เพิ่มเพลง
             </StageButton>
+            <StageMenu
+              v-if="ws.canEditRehearsal.value"
+              label="ตัวเลือกเพิ่มเติม"
+              :items="extraMenuItems"
+            />
           </div>
         </div>
       </StagePanel>
@@ -765,8 +772,8 @@ onBeforeUnmount(() => {
                         : 'ร่าง'
                     }}
                   </span>
-                  <span class="sb-pill sb-pill--mode">
-                    {{ s.is_timeline_persisted ? 'Studio v1' : 'Legacy' }}
+                  <span v-if="!s.is_timeline_persisted" class="sb-pill sb-pill--mode">
+                    เพลงรูปแบบเดิม
                   </span>
                 </div>
               </div>
@@ -796,13 +803,13 @@ onBeforeUnmount(() => {
                   size="sm"
                   @click="openLegacyDrawer(s.id)"
                 >
-                  แก้คิว (Legacy)
+                  เปิดตารางคิวเดิม
                 </StageButton>
                 <StageButton
                   size="sm"
                   @click="openInStudio(s.id)"
                 >
-                  เปิดใน Studio
+                  ออกแบบท่าเชียร์
                 </StageButton>
                 <button
                   v-if="ws.canEditRehearsal.value"
@@ -817,7 +824,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <p v-else class="sb-empty">
-            ยังไม่มีเพลงในผังนี้ กด "+ สร้างเพลงใหม่ (Studio)" หรือ "+ สร้างเพลงใหม่ (Legacy)" เพื่อเริ่มต้น
+            ยังไม่มีเพลงในผังนี้ กด "+ เพิ่มเพลง" เพื่อเริ่มต้นออกแบบท่าเชียร์
           </p>
         </StagePanel>
 
@@ -837,8 +844,8 @@ onBeforeUnmount(() => {
 
           <template v-else>
             <StagePanel
-              title="ตั้งค่าหัวเพลงและจังหวะ"
-              meta="แก้ไขหัวเพลง, สัดส่วนจังหวะ, นับเข้า และเนื้อร้องผ่าน PATCH /meta"
+              title="ตั้งค่าเพลงและจังหวะ"
+              meta="ตั้งค่าชื่อเพลง สัดส่วนจังหวะ จังหวะนับเข้า และเนื้อร้องที่ใช้ร่วมกับ Studio"
             >
               <template #actions>
                 <div class="sb-btn-group">
@@ -848,14 +855,14 @@ onBeforeUnmount(() => {
                     size="sm"
                     @click="openLegacyDrawer(activeDashSong.id)"
                   >
-                    แก้คิว (Legacy)
+                    เปิดตารางคิวเดิม
                   </StageButton>
                   <StageButton
                     variant="outline"
                     size="sm"
                     @click="openInStudio(activeDashSong.id)"
                   >
-                    เปิดใน Studio
+                    ออกแบบท่าเชียร์
                   </StageButton>
                   <StageButton
                     size="sm"
@@ -869,7 +876,7 @@ onBeforeUnmount(() => {
 
               <div v-if="songDetail.timeline_upgrade_blocker" class="sb-confirm-bar" style="margin-bottom: 10px">
                 <span>
-                  <strong>เพลงนี้ยังแปลงเป็น Studio v1 ไม่ได้อัตโนมัติ:</strong>
+                  <strong>เพลงนี้ยังคงใช้ตารางคิวเดิม:</strong>
                   {{ songDetail.timeline_upgrade_blocker.message }}
                 </span>
                 <StageButton
@@ -877,13 +884,13 @@ onBeforeUnmount(() => {
                   size="sm"
                   @click="openLegacyDrawer(activeDashSong.id)"
                 >
-                  แก้คิว (Legacy)
+                  เปิดตารางคิวเดิม
                 </StageButton>
               </div>
 
               <div class="sb-grid">
                 <label class="sb-field sb-w-sm">
-                  <span>รหัสโชว์ (show_code)</span>
+                  <span>รหัสลำดับโชว์</span>
                   <input
                     v-model="formShowCode"
                     type="text"
@@ -912,7 +919,7 @@ onBeforeUnmount(() => {
 
               <div class="sb-grid" style="margin-top: 8px">
                 <label class="sb-field sb-grow">
-                  <span>คำอธิบายสั้น (subtitle)</span>
+                  <span>คำอธิบายสั้น</span>
                   <input
                     v-model="formSubtitle"
                     type="text"
@@ -933,7 +940,7 @@ onBeforeUnmount(() => {
               </div>
 
               <label class="sb-field" style="margin-top: 8px">
-                <span>โน้ตสำหรับทีมซ้อม (notes)</span>
+                <span>โน้ตสำหรับทีมซ้อม</span>
                 <textarea
                   v-model="formNotes"
                   rows="2"
@@ -962,7 +969,7 @@ onBeforeUnmount(() => {
                     </select>
                   </label>
                   <label class="sb-field sb-w-sm">
-                    <span>นับเข้า (count_in_beats)</span>
+                    <span>จังหวะนับเข้าก่อนเริ่ม</span>
                     <input
                       v-model.number="formCountInBeats"
                       type="number"

@@ -473,7 +473,7 @@ onBeforeUnmount(() => {
             </select>
           </div>
           <div>
-            <label class="st-label" for="swm-step">ระยะห่างแต่ละกลุ่ม (step_beats · 1–16)</label>
+            <label class="st-label" for="swm-step">ระยะห่างแต่ละกลุ่ม (จังหวะต่อกลุ่ม · 1–16)</label>
             <input
               id="swm-step"
               v-model.number="stepBeats"
@@ -635,7 +635,7 @@ onBeforeUnmount(() => {
           </label>
           <label class="swm-check">
             <input v-model="retrigger" type="checkbox" :disabled="readOnly" />
-            <span>สั่งท่าซ้ำ (retrigger)</span>
+            <span>สั่งทำท่าซ้ำแม้ถือสีเดิม</span>
           </label>
         </div>
 

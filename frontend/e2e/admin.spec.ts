@@ -136,7 +136,7 @@ test('rbac: staff เข้างานได้และซ่อนเมน�
   await page.goto('/admin/events/1/live')
   await expect(page.getByRole('heading', { name: 'คิวสดวันแข่ง' })).toBeVisible()
   // Sidebar แสดงเมนูที่มีสิทธิ์ และซ่อนเมนูที่ไม่มีสิทธิ์
-  await expect(page.getByRole('link', { name: 'ที่นั่ง & รายชื่อ' })).toBeVisible()
-  await expect(page.getByRole('link', { name: 'ตั้งค่าแสตน' })).toHaveCount(0)
-  await expect(page.getByRole('link', { name: 'ตั้งค่างาน' })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: 'จัดที่นั่งและห้องเรียน' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'ผังแสตนและเพลท 5×5' })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: 'ตั้งค่ากิจกรรม' })).toHaveCount(0)
 })

@@ -6,7 +6,6 @@ import LifecycleBadge from '@/components/stand/LifecycleBadge.vue'
 import RehearsalSeatGrid from '@/components/stand/RehearsalSeatGrid.vue'
 import StageButton from '@/components/stand/StageButton.vue'
 import StagePanel from '@/components/stand/StagePanel.vue'
-import StageTabs, { type StageTabItem } from '@/components/stand/StageTabs.vue'
 import { useRehearsalWorkspace } from '@/composables/stand/useRehearsalWorkspace'
 import {
   LookaheadMetronome,
@@ -16,16 +15,20 @@ import { beatToMs } from '@/lib/stand/timelineCompiler'
 import { createZone, deleteZone, setBlockedSeats, updateZone } from '@/services/stand/layouts'
 import {
   describe as describeMove,
+  fetchPublishedRelease,
   fetchSong,
   label,
   saveEquipment,
   type DashboardZone,
   type Hand,
   type Kit,
+  type PublishedReleaseSnapshot,
   type SongResponse,
 } from '@/services/stand/rehearsal'
+import { getErrorStatus } from '@/services/stand/reviewCache'
 
-type StandMode = 'preview' | 'equipment' | 'zones'
+type StandMode = 'overview' | 'preview' | 'equipment' | 'zones'
+type RehearsalSource = 'draft' | 'published'
 
 const route = useRoute()
 const router = useRouter()
@@ -33,16 +36,11 @@ const projectId = Number(route.params.projectId)
 const ws = useRehearsalWorkspace(projectId)
 
 function parseModeQuery(raw: unknown): StandMode {
-  if (raw === 'equipment' || raw === 'zones' || raw === 'preview') return raw
-  return 'preview'
+  if (raw === 'preview' || raw === 'equipment' || raw === 'zones' || raw === 'overview') return raw
+  return 'overview'
 }
 
 const mode = ref<StandMode>(parseModeQuery(route.query.mode))
-const modeTabs: StageTabItem[] = [
-  { key: 'preview', label: 'เล่นพรีวิวโชว์', icon: 'bi-play-circle' },
-  { key: 'equipment', label: 'ระบายแจกอุปกรณ์', icon: 'bi-backpack2' },
-  { key: 'zones', label: 'ตั้งโซน & ที่นั่งปิดกั้น', icon: 'bi-map' },
-]
 
 const selected = ref<string[]>([])
 const reverse = ref(false)
@@ -78,11 +76,112 @@ const equipmentStats = computed(() => {
 
 const zonesList = computed<DashboardZone[]>(() => ws.dashboard.value?.zones ?? [])
 
+const checklistItems = computed(() => {
+  const layoutDone = Boolean(ws.layout.value && activeSeatCount.value > 0)
+  const equipDone = activeSeatCount.value > 0 && equipmentStats.value.equippedSeats >= activeSeatCount.value
+  const rosterDone = activeSeatCount.value > 0 && rosterStats.value.count >= activeSeatCount.value
+  const songsDone = songStats.value.total > 0 && songStats.value.published === songStats.value.total && songStats.value.unpublishedChanges === 0
+  return [
+    {
+      key: 'layout',
+      title: 'กำหนดผังแสตนและโซน',
+      detail: ws.layout.value
+        ? `${ws.layout.value.name} (${ws.layout.value.rows}×${ws.layout.value.cols}) · ${zonesList.value.length} โซน`
+        : 'ยังไม่มีผังแสตน',
+      done: layoutDone,
+      cta: 'ดูผัง ›',
+      to: { name: 'stand-stand', params: { projectId }, query: { mode: 'zones' } },
+    },
+    {
+      key: 'equipment',
+      title: 'จัดอุปกรณ์ประจำที่นั่ง',
+      detail:
+        equipmentStats.value.itemTypes === 0
+          ? 'ยังไม่ได้สร้างชนิดอุปกรณ์'
+          : `คลัง ${equipmentStats.value.itemTypes} ชนิด · แจกแล้ว ${equipmentStats.value.equippedSeats}/${activeSeatCount.value} ที่นั่ง`,
+      done: equipDone,
+      cta: 'จัดการ ›',
+      to: { name: 'stand-analytics', params: { projectId } },
+    },
+    {
+      key: 'roster',
+      title: 'จัดรายชื่อนักเรียนและป้าย QR',
+      detail: `จัดแล้ว ${rosterStats.value.count} จาก ${activeSeatCount.value} ที่นั่งที่ใช้งาน`,
+      done: rosterDone,
+      cta: 'จัดที่นั่ง ›',
+      to: { name: 'stand-badges', params: { projectId } },
+    },
+    {
+      key: 'songs',
+      title: 'ออกแบบและเผยแพร่เพลงเชียร์',
+      detail:
+        songStats.value.total === 0
+          ? 'ยังไม่มีเพลงในงานนี้'
+          : `${songStats.value.published} จาก ${songStats.value.total} เพลงพร้อมแสดง`,
+      done: songsDone,
+      cta: 'เพลงและท่า ›',
+      to: { name: 'stand-songs', params: { projectId } },
+    },
+  ]
+})
+
+const completedChecklistCount = computed(() => checklistItems.value.filter((item) => item.done).length)
+
+const nextStepRecommendation = computed(() => {
+  if (equipmentStats.value.itemTypes === 0 || equipmentStats.value.equippedSeats < activeSeatCount.value) {
+    return {
+      eyebrow: 'ขั้นตอนถัดไปที่แนะนำ',
+      title: 'ตั้งค่าและแจกอุปกรณ์ประจำที่นั่ง',
+      detail: `แจกอุปกรณ์แล้ว ${equipmentStats.value.equippedSeats} จาก ${activeSeatCount.value} ที่นั่งที่ใช้งาน`,
+      cta: 'ไปจัดการอุปกรณ์ →',
+      to: { name: 'stand-analytics', params: { projectId } },
+    }
+  }
+  if (rosterStats.value.count < activeSeatCount.value) {
+    return {
+      eyebrow: 'ขั้นตอนถัดไปที่แนะนำ',
+      title: 'จัดรายชื่อนักเรียนลงที่นั่ง',
+      detail: `จัดที่นั่งแล้ว ${rosterStats.value.count} จาก ${activeSeatCount.value} ที่นั่งที่ใช้งาน`,
+      cta: 'ไปจัดรายชื่อ →',
+      to: { name: 'stand-badges', params: { projectId } },
+    }
+  }
+  if (songStats.value.total === 0) {
+    return {
+      eyebrow: 'ขั้นตอนถัดไปที่แนะนำ',
+      title: 'เพิ่มเพลงแรกและออกแบบท่าเชียร์',
+      detail: 'ผังและอุปกรณ์พร้อมแล้ว เริ่มสร้างเพลงและออกแบบท่าใน Studio ได้ทันที',
+      cta: 'ไปหน้าเพลงและท่าเชียร์ →',
+      to: { name: 'stand-songs', params: { projectId } },
+    }
+  }
+  if (songStats.value.published < songStats.value.total || songStats.value.unpublishedChanges > 0) {
+    return {
+      eyebrow: 'ขั้นตอนถัดไปที่แนะนำ',
+      title: 'ตรวจสอบและเผยแพร่เพลงสำหรับซ้อม',
+      detail: `มีเพลงที่รอเผยแพร่หรืออัปเดต ${Math.max(songStats.value.total - songStats.value.published, songStats.value.unpublishedChanges)} เพลง`,
+      cta: 'ไปหน้าตรวจสอบและซ้อม →',
+      to: { name: 'stand-stand', params: { projectId }, query: { mode: 'preview' } },
+    }
+  }
+  return {
+    eyebrow: 'สถานะงาน',
+    title: 'พร้อมตรวจสอบ ซ้อม และพิมพ์เอกสาร',
+    detail: `เผยแพร่ครบทั้ง ${songStats.value.total} เพลงแล้ว สามารถซ้อมหรือพิมพ์ใบคิวได้ทันที`,
+    cta: 'ไปหน้าตรวจสอบและซ้อม →',
+    to: { name: 'stand-stand', params: { projectId }, query: { mode: 'preview' } },
+  }
+})
+
+const latestSongSummary = computed(() => ws.dashboard.value?.songs[0] ?? null)
+
 // ── Mode 1: Preview playback + Metronome + Seat search ─────────
 const previewSongId = ref<number>(0)
+const previewSource = ref<RehearsalSource>('draft')
 const previewSong = ref<SongResponse | null>(null)
 const previewLoading = ref(false)
 const previewError = ref('')
+const previewUnpublished = ref(false)
 const previewCueIdx = ref(0)
 const playing = ref(false)
 const metronomeEnabled = ref(false)
@@ -93,6 +192,7 @@ let playTimer: ReturnType<typeof setTimeout> | null = null
 let metronome: LookaheadMetronome | null = null
 
 const currentCue = computed(() => previewSong.value?.sheet.cues[previewCueIdx.value] ?? null)
+const nextCue = computed(() => previewSong.value?.sheet.cues[previewCueIdx.value + 1] ?? null)
 const currentFrameColors = computed<Record<string, string>>(
   () => previewSong.value?.frames[previewCueIdx.value] ?? {},
 )
@@ -169,23 +269,48 @@ function stepCue(delta: number) {
   previewCueIdx.value = Math.max(0, Math.min(total - 1, previewCueIdx.value + delta))
 }
 
-async function loadPreviewSong(songId: number) {
+async function loadPreviewSong(songId: number, sourceOverride?: RehearsalSource) {
   stopPlayback()
   previewSongId.value = songId
+  if (sourceOverride) previewSource.value = sourceOverride
   previewCueIdx.value = 0
   previewError.value = ''
+  previewUnpublished.value = false
   if (!songId || !ws.layout.value) {
     previewSong.value = null
     return
   }
   previewLoading.value = true
   try {
-    previewSong.value = await fetchSong(ws.layout.value.id, songId)
+    if (previewSource.value === 'published') {
+      const snap: PublishedReleaseSnapshot = await fetchPublishedRelease(ws.layout.value.id, songId)
+      previewSong.value = {
+        id: songId,
+        version: 0,
+        issues: [],
+        frames: snap.frames,
+        sheet: snap.sheet,
+      }
+    } else {
+      previewSong.value = await fetchSong(ws.layout.value.id, songId)
+    }
   } catch (err) {
     previewSong.value = null
-    previewError.value = err instanceof Error ? err.message : 'ไม่สามารถโหลดข้อมูลเพลงได้'
+    if (previewSource.value === 'published' && getErrorStatus(err) === 404) {
+      previewUnpublished.value = true
+    } else {
+      previewError.value = err instanceof Error ? err.message : 'ไม่สามารถโหลดข้อมูลเพลงได้'
+    }
   } finally {
     previewLoading.value = false
+  }
+}
+
+function setPreviewSource(next: RehearsalSource) {
+  if (previewSource.value === next) return
+  previewSource.value = next
+  if (previewSongId.value) {
+    void loadPreviewSong(previewSongId.value, next)
   }
 }
 
@@ -387,8 +512,13 @@ watch(mode, (nextMode) => {
   stopPlayback()
   selected.value = []
   if (nextMode !== 'preview') seatSearch.value = ''
-  if (parseModeQuery(route.query.mode) !== nextMode) {
-    void router.replace({ query: { ...route.query, mode: nextMode } })
+  const targetQuery = nextMode === 'overview' ? undefined : nextMode
+  const currentQuery = typeof route.query.mode === 'string' ? route.query.mode : undefined
+  if (currentQuery !== targetQuery) {
+    const nextQuery = { ...route.query }
+    if (targetQuery) nextQuery.mode = targetQuery
+    else delete nextQuery.mode
+    void router.replace({ query: nextQuery })
   }
 })
 
@@ -458,96 +588,258 @@ onBeforeUnmount(() => {
     />
 
     <template v-if="ws.layout.value && ws.dashboard.value">
-      <!-- 4 Readiness Cards -->
-      <section class="sv-cards" aria-label="สรุปความพร้อมโชว์">
-        <div class="sv-card">
-          <div class="sv-card-label">เพลงพร้อมโชว์</div>
-          <div class="sv-card-value">
-            {{ songStats.published }} <span class="sv-card-sub">/ {{ songStats.total }} เพลง</span>
+      <!-- Overview Mode: Actionable Dashboard & Preparation Checklist -->
+      <template v-if="mode === 'overview'">
+        <header class="sv-page-head">
+          <div>
+            <p class="sv-breadcrumb">งานของฉัน / {{ ws.project.value?.name || 'งานแสตน' }}</p>
+            <h1 class="st-title">ภาพรวมงาน</h1>
+            <p class="st-subtitle">สรุปความพร้อมและขั้นตอนถัดไปสำหรับการเตรียมแสตนเชียร์</p>
           </div>
-          <div class="sv-card-meta">
-            <span v-if="songStats.unpublishedChanges > 0" class="sv-warn-pill">
-              {{ songStats.unpublishedChanges }} เพลงมีร่างใหม่
-            </span>
-            <span v-else>เผยแพร่ครบตามร่างล่าสุด</span>
-            <RouterLink
-              :to="{ name: 'stand-songs', params: { projectId } }"
-              class="st-btn st-btn--ghost st-btn--sm"
-            >
-              เพลงและท่าเชียร์ →
-            </RouterLink>
-          </div>
-        </div>
-
-        <div class="sv-card">
-          <div class="sv-card-label">จัดคนลงที่นั่ง</div>
-          <div class="sv-card-value">
-            {{ rosterStats.count }} <span class="sv-card-sub">/ {{ activeSeatCount }} ที่นั่ง</span>
-          </div>
-          <div class="sv-card-meta">
-            {{ rosterStats.pct }}% ของที่นั่งใช้งาน · ปิดกั้น {{ blockedSeatCount }} ที่นั่ง
-            <RouterLink
-              :to="{ name: 'stand-badges', params: { projectId } }"
-              class="st-btn st-btn--ghost st-btn--sm"
-            >
-              รายชื่อนักเรียน →
-            </RouterLink>
-          </div>
-        </div>
-
-        <div class="sv-card">
-          <div class="sv-card-label">แจกอุปกรณ์ประจำที่นั่ง</div>
-          <div class="sv-card-value">
-            {{ equipmentStats.equippedSeats }}
-            <span class="sv-card-sub">/ {{ activeSeatCount }} ที่นั่ง</span>
-          </div>
-          <div class="sv-card-meta">
-            คลังมี {{ equipmentStats.itemTypes }} ชนิดอุปกรณ์
-            <RouterLink
-              :to="{ name: 'stand-analytics', params: { projectId } }"
-              class="st-btn st-btn--ghost st-btn--sm"
-            >
-              จัดการอุปกรณ์ →
-            </RouterLink>
-          </div>
-        </div>
-
-        <div class="sv-card">
-          <div class="sv-card-label">โซน &amp; สถานะงาน</div>
-          <div class="sv-card-row">
-            <span class="sv-card-value">{{ zonesList.length }}</span>
-            <span class="sv-card-sub">โซน</span>
+          <div class="sv-head-actions">
             <LifecycleBadge v-if="ws.project.value" :lifecycle="ws.project.value.lifecycle" />
-          </div>
-          <div class="sv-card-meta">
             <RouterLink
-              v-if="ws.canRunLive.value"
-              :to="{
-                name: 'stand-live',
-                params: { projectId },
-                query: ws.layoutId.value ? { layoutId: String(ws.layoutId.value) } : undefined,
-              }"
+              :to="{ name: 'stand-settings', params: { projectId } }"
               class="st-btn st-btn--outline st-btn--sm"
             >
-              <i class="bi bi-broadcast" aria-hidden="true" /> คุมซ้อมสด
+              ตั้งค่างาน
             </RouterLink>
-            <span v-else>ดูภาพรวมตามสิทธิ์ปัจจุบัน</span>
           </div>
+        </header>
+
+        <!-- Recommended Next Step Banner -->
+        <section class="sv-next-banner" aria-label="ขั้นตอนถัดไปที่แนะนำ">
+          <div>
+            <p class="sv-next-eyebrow">{{ nextStepRecommendation.eyebrow }}</p>
+            <h2 class="sv-next-title">{{ nextStepRecommendation.title }}</h2>
+            <p class="sv-next-detail">{{ nextStepRecommendation.detail }}</p>
+          </div>
+          <RouterLink :to="nextStepRecommendation.to" class="st-btn st-btn--solid">
+            {{ nextStepRecommendation.cta }}
+          </RouterLink>
+        </section>
+
+        <!-- 4 Readiness Metric Cards -->
+        <section class="sv-cards" aria-label="สรุปความพร้อมโชว์">
+          <div class="sv-card">
+            <div class="sv-card-label">ผังแสตนที่ใช้งาน</div>
+            <div class="sv-card-value">
+              {{ activeSeatCount }}
+              <span class="sv-card-sub">ที่นั่ง</span>
+            </div>
+            <div class="sv-card-meta">
+              {{ ws.layout.value.rows }} แถว × {{ ws.layout.value.cols }} หลัก
+              <template v-if="blockedSeatCount > 0"> · ปิดกั้น {{ blockedSeatCount }} ที่นั่ง</template>
+            </div>
+          </div>
+
+          <div class="sv-card">
+            <div class="sv-card-label">นักเรียนที่จัดที่นั่งแล้ว</div>
+            <div class="sv-card-value">
+              {{ rosterStats.count }} <span class="sv-card-sub">/ {{ activeSeatCount }} ที่นั่ง</span>
+            </div>
+            <div class="sv-card-meta">
+              <span v-if="rosterStats.count === 0">ยังไม่ได้จัดรายชื่อ</span>
+              <span v-else>{{ rosterStats.pct }}% ของที่นั่งใช้งาน</span>
+            </div>
+          </div>
+
+          <div class="sv-card">
+            <div class="sv-card-label">จัดอุปกรณ์ประจำที่นั่ง</div>
+            <div class="sv-card-value">
+              {{ equipmentStats.equippedSeats }}
+              <span class="sv-card-sub">/ {{ activeSeatCount }} ที่นั่ง</span>
+            </div>
+            <div class="sv-card-meta">
+              <span v-if="equipmentStats.equippedSeats >= activeSeatCount && activeSeatCount > 0" class="sv-ok-text">
+                ✓ แจกครบทุกที่นั่ง ({{ equipmentStats.itemTypes }} ชนิด)
+              </span>
+              <span v-else>คลังมี {{ equipmentStats.itemTypes }} ชนิดอุปกรณ์</span>
+            </div>
+          </div>
+
+          <div class="sv-card">
+            <div class="sv-card-label">เพลงพร้อมแสดง</div>
+            <div class="sv-card-value">
+              {{ songStats.published }} <span class="sv-card-sub">/ {{ songStats.total }} เพลง</span>
+            </div>
+            <div class="sv-card-meta">
+              <span v-if="songStats.unpublishedChanges > 0" class="sv-warn-pill">
+                {{ songStats.unpublishedChanges }} เพลงมีร่างใหม่
+              </span>
+              <span v-else-if="songStats.total === 0">ยังไม่มีเพลง</span>
+              <span v-else>เผยแพร่ครบตามร่างล่าสุด</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2-Column Checklist + Latest Song Card -->
+        <div class="sv-overview-cols">
+          <StagePanel title="รายการเตรียมความพร้อม">
+            <template #actions>
+              <span class="sv-card-meta">
+                เสร็จแล้ว {{ completedChecklistCount }} จาก {{ checklistItems.length }} รายการ
+              </span>
+            </template>
+            <div class="sv-checklist">
+              <div v-for="item in checklistItems" :key="item.key" class="sv-task-row">
+                <span class="sv-check-circle" :class="{ 'sv-check-circle--done': item.done }">
+                  {{ item.done ? '✓' : '' }}
+                </span>
+                <div class="sv-task-body">
+                  <strong>{{ item.title }}</strong>
+                  <p class="sv-card-meta">{{ item.detail }}</p>
+                </div>
+                <RouterLink :to="item.to" class="st-btn st-btn--ghost st-btn--sm">
+                  {{ item.cta }}
+                </RouterLink>
+              </div>
+            </div>
+          </StagePanel>
+
+          <StagePanel title="เพลงและการแสดงล่าสุด">
+            <template #actions>
+              <RouterLink
+                :to="{ name: 'stand-songs', params: { projectId } }"
+                class="st-btn st-btn--ghost st-btn--sm"
+              >
+                ดูเพลงทั้งหมด →
+              </RouterLink>
+            </template>
+
+            <div v-if="latestSongSummary" class="sv-latest-song">
+              <div class="sv-latest-head">
+                <div>
+                  <strong class="sv-latest-name">
+                    {{ latestSongSummary.show_code ? `[${latestSongSummary.show_code}] ` : '' }}{{ latestSongSummary.title }}
+                  </strong>
+                  <p class="sv-card-meta">
+                    {{ latestSongSummary.bpm ?? 120 }} BPM · {{ latestSongSummary.meter ?? '4/4' }} ·
+                    {{ latestSongSummary.published ? (latestSongSummary.has_unpublished_changes ? 'มีร่างใหม่รอเผยแพร่' : 'เผยแพร่แล้ว') : 'ฉบับร่าง' }}
+                  </p>
+                </div>
+              </div>
+              <div class="sv-latest-actions">
+                <RouterLink
+                  :to="{ name: 'stand-studio', params: { projectId, songId: latestSongSummary.id }, query: { layout: String(ws.layout.value.id) } }"
+                  class="st-btn st-btn--solid st-btn--sm"
+                >
+                  ออกแบบต่อ →
+                </RouterLink>
+                <RouterLink
+                  :to="{ name: 'stand-stand', params: { projectId }, query: { mode: 'preview' } }"
+                  class="st-btn st-btn--outline st-btn--sm"
+                >
+                  ตรวจสอบและซ้อม
+                </RouterLink>
+                <RouterLink
+                  v-if="ws.canRunLive.value"
+                  :to="{
+                    name: 'stand-live',
+                    params: { projectId },
+                    query: ws.layoutId.value ? { layoutId: String(ws.layoutId.value) } : undefined,
+                  }"
+                  class="st-btn st-btn--outline st-btn--sm"
+                >
+                  <i class="bi bi-broadcast" aria-hidden="true" /> คุมซ้อมสด
+                </RouterLink>
+              </div>
+            </div>
+
+            <div v-else class="sv-empty-box">
+              ยังไม่มีเพลงในผังนี้ — เริ่มสร้างเพลงแรกเพื่อออกแบบท่าเชียร์
+              <div style="margin-top: 10px">
+                <RouterLink
+                  :to="{ name: 'stand-songs', params: { projectId } }"
+                  class="st-btn st-btn--solid st-btn--sm"
+                >
+                  + เพิ่มเพลงแรก
+                </RouterLink>
+              </div>
+            </div>
+          </StagePanel>
         </div>
-      </section>
 
-      <!-- Mode Switcher -->
-      <StageTabs v-model="mode" :items="modeTabs" />
+        <StagePanel
+          title="ผังแสตนและอุปกรณ์"
+          meta="ดูตำแหน่งที่นั่ง โซน และที่นั่งปิดกั้นได้ในพื้นที่เฉพาะโดยไม่รบกวนหน้าภาพรวม"
+        >
+          <template #actions>
+            <RouterLink
+              :to="{ name: 'stand-stand', params: { projectId }, query: { mode: 'zones' } }"
+              class="st-btn st-btn--outline st-btn--sm"
+            >
+              ดูผังแสตน →
+            </RouterLink>
+          </template>
+          <p class="sv-card-meta">
+            {{ ws.layout.value.name }} ({{ ws.layout.value.rows }}×{{ ws.layout.value.cols }}) ·
+            {{ activeSeatCount }} ที่นั่งใช้งาน · {{ zonesList.length }} โซน
+          </p>
+        </StagePanel>
+      </template>
 
-      <!-- Mode 1: Preview -->
+      <!-- Separated Operational Workspace (Preview / Equipment / Zones) -->
+      <template v-else>
+        <header class="sv-page-head">
+          <div>
+            <p class="sv-breadcrumb">
+              <RouterLink :to="{ name: 'stand-stand', params: { projectId } }">ภาพรวมงาน</RouterLink>
+              /
+              {{ mode === 'preview' ? 'ตรวจสอบและซ้อม' : mode === 'equipment' ? 'จัดอุปกรณ์ประจำที่นั่ง' : 'ผังแสตน' }}
+            </p>
+            <h1 class="st-title">
+              {{ mode === 'preview' ? 'ตรวจสอบและซ้อม' : mode === 'equipment' ? 'จัดอุปกรณ์ประจำที่นั่ง' : 'ผังแสตนและโซน' }}
+            </h1>
+          </div>
+          <div class="sv-head-actions">
+            <RouterLink
+              v-if="mode === 'preview' && previewSongId"
+              :to="{ name: 'stand-studio', params: { projectId, songId: previewSongId }, query: { layout: String(ws.layout.value.id) } }"
+              class="st-btn st-btn--outline st-btn--sm"
+            >
+              แก้ไขใน Studio →
+            </RouterLink>
+            <RouterLink
+              v-else-if="mode === 'equipment'"
+              :to="{ name: 'stand-analytics', params: { projectId } }"
+              class="st-btn st-btn--outline st-btn--sm"
+            >
+              จัดการชนิดอุปกรณ์ &amp; ใบจัดของ →
+            </RouterLink>
+          </div>
+        </header>
+
+      <!-- Mode 1: Rehearsal Preview -->
       <StagePanel
         v-if="mode === 'preview'"
-        title="โหมดเล่นพรีวิวโชว์"
-        meta="เลือกเพลง กดเล่นเพื่อดูสีอุปกรณ์บนผังตามจังหวะจริง หรือค้นหาที่นั่งเพื่อดูท่าเฉพาะคน"
+        title="ตรวจสอบและซ้อมตามจังหวะ"
+        meta="เลือกแหล่งข้อมูลและเพลง กดเล่นเพื่อดูสีอุปกรณ์บนผังตามจังหวะจริง หรือค้นหาที่นั่งเฉพาะคน"
       >
+        <template #actions>
+          <div class="sv-source-switch" role="group" aria-label="แหล่งข้อมูลซ้อม">
+            <button
+              type="button"
+              class="sv-source-btn"
+              :class="{ 'sv-source-btn--on': previewSource === 'published' }"
+              @click="setPreviewSource('published')"
+            >
+              ฉบับเผยแพร่ (ทางการ)
+            </button>
+            <button
+              type="button"
+              class="sv-source-btn"
+              :class="{ 'sv-source-btn--on': previewSource === 'draft' }"
+              @click="setPreviewSource('draft')"
+            >
+              ฉบับร่าง (ตรวจสอบ)
+            </button>
+          </div>
+        </template>
+
         <div v-if="!ws.dashboard.value.songs.length" class="sv-empty-box">
-          ยังไม่มีเพลงในผังนี้ — สร้างเพลงได้ที่แท็บ
-          <RouterLink :to="{ name: 'stand-songs', params: { projectId } }">ใบเพลง</RouterLink>
+          ยังไม่มีเพลงในผังนี้ — สร้างเพลงได้ที่หน้า
+          <RouterLink :to="{ name: 'stand-songs', params: { projectId } }">เพลงและท่าเชียร์</RouterLink>
         </div>
 
         <template v-else>
@@ -628,19 +920,32 @@ onBeforeUnmount(() => {
           </div>
 
           <div v-if="previewLoading" class="sv-meta-bar">กำลังโหลดคิวเพลง…</div>
-          <div v-else-if="previewError" class="st-error">{{ previewError }}</div>
-          <div v-else-if="previewSong && !previewSong.sheet.cues.length" class="sv-empty-box">
+          <div v-else-if="previewUnpublished" class="sv-empty-box" style="margin-top: 10px">
+            เพลงนี้ยังไม่มีฉบับเผยแพร่ — สลับไปดู
+            <button type="button" class="st-btn st-btn--outline st-btn--sm" @click="setPreviewSource('draft')">
+              ฉบับร่าง (ตรวจสอบ)
+            </button>
+            หรือเผยแพร่จาก Studio ก่อน
+          </div>
+          <div v-else-if="previewError" class="st-error" style="margin-top: 10px">{{ previewError }}</div>
+          <div v-else-if="previewSong && !previewSong.sheet.cues.length" class="sv-empty-box" style="margin-top: 10px">
             เพลงนี้ยังไม่มีคิว
           </div>
-          <div v-else-if="previewSong && currentCue" class="sv-meta-bar">
-            <strong class="sv-mono">
-              คิว {{ previewCueIdx + 1 }} / {{ previewSong.sheet.cues.length }}
-            </strong>
-            <span>{{ currentCue.signal }}</span>
-            <span class="sv-mono">
-              {{ previewSong.sheet.bpm }} BPM · {{ previewSong.sheet.meter }} ·
-              {{ currentCue.beats }} บีต
-            </span>
+          <div v-else-if="previewSong && currentCue" class="sv-cue-cards">
+            <div class="sv-cue-box sv-cue-box--now">
+              <small>ท่าปัจจุบัน · คิว {{ previewCueIdx + 1 }} / {{ previewSong.sheet.cues.length }}</small>
+              <strong>{{ currentCue.signal }}</strong>
+              <span class="sv-mono sv-card-meta">
+                {{ previewSong.sheet.bpm }} BPM · {{ previewSong.sheet.meter }} · {{ currentCue.beats }} จังหวะ
+              </span>
+            </div>
+            <div class="sv-cue-box">
+              <small>ท่าถัดไป</small>
+              <strong>{{ nextCue ? nextCue.signal : 'จบเพลง' }}</strong>
+              <span class="sv-mono sv-card-meta">
+                {{ nextCue ? `${nextCue.beats} จังหวะ` : 'ครบทุกคิวแล้ว' }}
+              </span>
+            </div>
           </div>
         </template>
       </StagePanel>
@@ -648,7 +953,7 @@ onBeforeUnmount(() => {
       <!-- Mode 2: Equipment Paint -->
       <StagePanel
         v-else-if="mode === 'equipment'"
-        title="โหมดระบายแจกอุปกรณ์ประจำที่นั่ง"
+        title="จัดอุปกรณ์ประจำที่นั่ง"
         meta="เลือกมือและอุปกรณ์ แล้วคลิก/ลากคลุมที่นั่งบนผังด้านล่าง"
       >
         <div v-if="!ws.canEditRehearsal.value" class="sv-readonly-note">
@@ -701,7 +1006,7 @@ onBeforeUnmount(() => {
       <!-- Mode 3: Zones & Blocked Seats -->
       <StagePanel
         v-else
-        title="โหมดตั้งโซน & ที่นั่งปิดกั้น"
+        title="ผังแสตน โซน & ที่นั่งปิดกั้น"
         meta="เลือกที่นั่งบนผังเพื่อบันทึกเป็นโซน หรือสลับปิดกั้น/ปลดบล็อกที่นั่ง"
       >
         <div v-if="!ws.canManageDesign.value" class="sv-readonly-note">
@@ -831,6 +1136,7 @@ onBeforeUnmount(() => {
           </template>
         </div>
       </StagePanel>
+      </template>
     </template>
   </div>
 </template>
@@ -839,6 +1145,139 @@ onBeforeUnmount(() => {
 .sv-page {
   display: grid;
   gap: 14px;
+}
+.sv-page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sv-breadcrumb {
+  font-size: 12px;
+  color: var(--st-text-3);
+  margin-bottom: 2px;
+}
+.sv-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.sv-next-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--st-line);
+  border-radius: var(--st-r-panel);
+  background: var(--st-panel);
+}
+.sv-next-eyebrow {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--st-text-3);
+}
+.sv-next-title {
+  font-size: 17px;
+  font-weight: 650;
+  margin-top: 2px;
+}
+.sv-next-detail {
+  font-size: 13px;
+  color: var(--st-text-2);
+  margin-top: 2px;
+}
+.sv-overview-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 14px;
+}
+.sv-checklist {
+  display: grid;
+}
+.sv-task-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--st-line);
+}
+.sv-task-row:last-child {
+  border-bottom: 0;
+}
+.sv-check-circle {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--st-line-strong);
+  border-radius: 50%;
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 700;
+}
+.sv-check-circle--done {
+  background: var(--st-ok-soft);
+  color: var(--st-ok);
+  border-color: color-mix(in srgb, var(--st-ok) 35%, var(--st-line));
+}
+.sv-task-body {
+  flex: 1;
+  min-width: 0;
+}
+.sv-ok-text {
+  color: var(--st-ok);
+  font-weight: 600;
+}
+.sv-latest-song {
+  display: grid;
+  gap: 12px;
+}
+.sv-latest-name {
+  font-size: 15px;
+}
+.sv-latest-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sv-source-switch {
+  display: inline-flex;
+  border: 1px solid var(--st-line);
+  border-radius: var(--st-r-ctl);
+  overflow: hidden;
+  background: var(--st-panel-2);
+}
+.sv-source-btn {
+  padding: 5px 10px;
+  font-size: 12px;
+  color: var(--st-text-2);
+}
+.sv-source-btn--on {
+  background: var(--st-brand);
+  color: var(--st-brand-ink);
+  font-weight: 600;
+}
+.sv-cue-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.sv-cue-box {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--st-line);
+  border-radius: var(--st-r-ctl);
+  background: var(--st-panel-2);
+}
+.sv-cue-box--now {
+  border-color: var(--st-brand);
+  background: var(--st-brand-soft);
 }
 .sv-cards {
   display: grid;
@@ -884,8 +1323,8 @@ onBeforeUnmount(() => {
   align-items: center;
   padding: 2px 8px;
   border-radius: 999px;
-  background: #fef3c7;
-  color: #92400e;
+  background: var(--st-warn-soft);
+  color: var(--st-warn);
   font-weight: 600;
 }
 .sv-controls {
@@ -981,8 +1420,8 @@ onBeforeUnmount(() => {
   background: var(--st-panel-2);
 }
 .sv-chip--active {
-  border-color: var(--st-accent);
-  background: #fef2f2;
+  border-color: var(--st-brand);
+  background: var(--st-brand-soft);
 }
 .sv-chip-kind {
   color: var(--st-text-2);
@@ -1026,8 +1465,8 @@ onBeforeUnmount(() => {
 .sv-insp-move {
   padding: 2px 8px;
   border-radius: 999px;
-  background: #eff6ff;
-  color: #1d4ed8;
+  background: var(--st-selection-soft);
+  color: var(--st-selection);
   font-size: 12px;
   font-weight: 600;
 }

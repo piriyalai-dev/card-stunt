@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
+import AppModal from '@/components/ui/AppModal.vue'
 import QrCode from '@/components/QrCode.vue'
 import { useEventContext } from '@/composables/eventContext'
 import { errorMessage, formatDate, formatDateTime, formatNumber } from '@/lib/format'
@@ -143,14 +144,11 @@ onMounted(() => {
 
 // ── เผยแพร่ ───────────────────────────────────────────────────────
 const publishing = ref(false)
+const confirmPublishOpen = ref(false)
 
 async function publish() {
   if (!event?.value) return
-  const ok = window.confirm(
-    `เผยแพร่ทุกฉาก (${stats.value.stunts} ฉาก) ให้ผู้ชมเห็น และเริ่ม live ที่ฉากแรก?\n` +
-      'ผู้ชมจะเห็นเวอร์ชันนี้ทันที',
-  )
-  if (!ok) return
+  confirmPublishOpen.value = false
   publishing.value = true
   actionError.value = ''
   actionMessage.value = ''
@@ -206,7 +204,7 @@ function go(name: string) {
           v-if="canPublish"
           :loading="publishing"
           :disabled="contentCount === 0"
-          @click="publish"
+          @click="confirmPublishOpen = true"
         >
           <template #icon><i class="bi bi-send" aria-hidden="true" /></template>
           เผยแพร่ทุกฉาก
@@ -337,5 +335,17 @@ function go(name: string) {
     </AppCard>
 
     <p v-if="loading" class="text-caption text-ink-3">กำลังโหลดข้อมูลงาน…</p>
+
+    <AppModal v-model="confirmPublishOpen" title="ยืนยันเผยแพร่ทุกฉาก">
+      <p class="text-sm text-ink-2">
+        เผยแพร่ทุกฉาก ({{ formatNumber(stats.stunts) }} ฉาก) ให้ผู้ชมเห็น และเริ่ม live ที่ฉากแรก
+      </p>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <AppButton variant="secondary" @click="confirmPublishOpen = false">ยกเลิก</AppButton>
+          <AppButton :loading="publishing" @click="publish">ยืนยันเผยแพร่</AppButton>
+        </div>
+      </template>
+    </AppModal>
   </div>
 </template>

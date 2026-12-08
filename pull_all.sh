@@ -41,8 +41,8 @@ echo "🏷️ Commit: ${IMAGE_TAG}"
 BUILD_NETWORK="--network=${DOCKER_BUILD_NETWORK:-host}"
 echo "🔨 Build backend (GIT_SHA=${IMAGE_TAG})..."
 docker build $BUILD_NETWORK --build-arg GIT_SHA="${IMAGE_TAG}" -t "pixelstand-${ENV_NAME}-backend:${IMAGE_TAG}" ./backend
-echo "🔨 Build frontend (VITE_API_BASE_URL=${VITE_API_BASE_URL:-http://localhost:8000}, VITE_APP_ENV=${VITE_APP_ENV:-production})..."
-docker build $BUILD_NETWORK --build-arg VITE_API_BASE_URL="${VITE_API_BASE_URL:-http://localhost:8000}" --build-arg VITE_APP_ENV="${VITE_APP_ENV:-production}" --build-arg VITE_PIRIVOICE_ORIGIN="${VITE_PIRIVOICE_ORIGIN:-https://www.pirivoice.com}" --build-arg VITE_PIRIVOICE_WEB_ORIGIN="${VITE_PIRIVOICE_WEB_ORIGIN:-${VITE_PIRIVOICE_ORIGIN:-https://www.pirivoice.com}}" -t "pixelstand-${ENV_NAME}-frontend:${IMAGE_TAG}" ./frontend
+echo "🔨 Build frontend (VITE_API_BASE_URL=${VITE_API_BASE_URL:-http://localhost:8000}, VITE_APP_ENV=${VITE_APP_ENV:-production}, VITE_STAND_CLEAN_WORKSPACE=${VITE_STAND_CLEAN_WORKSPACE:-false})..."
+docker build $BUILD_NETWORK --build-arg VITE_API_BASE_URL="${VITE_API_BASE_URL:-http://localhost:8000}" --build-arg VITE_APP_ENV="${VITE_APP_ENV:-production}" --build-arg VITE_PIRIVOICE_ORIGIN="${VITE_PIRIVOICE_ORIGIN:-https://www.pirivoice.com}" --build-arg VITE_PIRIVOICE_WEB_ORIGIN="${VITE_PIRIVOICE_WEB_ORIGIN:-${VITE_PIRIVOICE_ORIGIN:-https://www.pirivoice.com}}" --build-arg VITE_STAND_CLEAN_WORKSPACE="${VITE_STAND_CLEAN_WORKSPACE:-false}" -t "pixelstand-${ENV_NAME}-frontend:${IMAGE_TAG}" ./frontend
 
 # 6. ตรวจ image มีจริงก่อน deploy (docker stack deploy ไม่ตรวจให้)
 for img in "pixelstand-${ENV_NAME}-backend" "pixelstand-${ENV_NAME}-frontend"; do

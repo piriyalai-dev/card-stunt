@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import AppModal from '@/components/ui/AppModal.vue'
+import PageHeader from '@/components/ui/PageHeader.vue'
 import SeatMapEditor from '@/components/stand/SeatMapEditor.vue'
 import { useEventContext } from '@/composables/eventContext'
 import { gridSize, seatLabels } from '@/lib/geometry'
@@ -391,6 +392,10 @@ async function saveAll(): Promise<void> {
 
 <template>
   <div class="space-y-4">
+    <PageHeader
+      title="ผังแสตนและเพลท 5×5"
+      :description="event ? `กำหนดขนาดแถว หลัก ทิศทางป้าย และที่นั่งปิดกั้นของ ${event.name}` : undefined"
+    />
     <p v-if="error" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">
       {{ error }}
     </p>

@@ -79,6 +79,58 @@ const timelineDock = ref<HTMLElement | null>(null)
 const stageCanvasEl = ref<HTMLElement | null>(null)
 const stageSize = ref<{ width: number; height: number }>({ width: 0, height: 0 })
 const quickPatternId = ref('')
+const displayOptsOpen = ref(false)
+const SWATCH_HANDS: ReadonlyArray<{ label: string; value: 'ซ้าย' | 'ขวา' | 'สองมือ' }> = [
+  { label: 'ซ้าย', value: 'ซ้าย' },
+  { label: 'ขวา', value: 'ขวา' },
+  { label: 'ทั้งสอง', value: 'สองมือ' },
+]
+
+const equipmentSwatches = computed(() => {
+  const items = editor.dashboard.value?.equipment?.items ?? {}
+  const list: Array<{ item: string; face: string; hex: string }> = []
+  for (const [itemName, def] of Object.entries(items)) {
+    for (const [faceName, hex] of Object.entries(def.states ?? {})) {
+      list.push({ item: itemName, face: faceName, hex })
+    }
+  }
+  return list
+})
+
+function selectDefaultSwatch(item: string, face: string): void {
+  const curHand = activePreset.value?.hand ?? 'ซ้าย'
+  activePreset.value = {
+    hand: curHand,
+    item,
+    state: face,
+    action: 'ยก',
+    visible: true,
+    retrigger: activePreset.value?.retrigger ?? false,
+  }
+}
+
+function selectDefaultLower(): void {
+  const curHand = activePreset.value?.hand ?? 'ซ้าย'
+  activePreset.value = {
+    hand: curHand,
+    item: '',
+    state: '',
+    action: 'เก็บ',
+    visible: false,
+    retrigger: false,
+  }
+}
+
+function selectDefaultHand(hand: 'ซ้าย' | 'ขวา' | 'สองมือ'): void {
+  activePreset.value = {
+    hand,
+    item: activePreset.value?.item ?? '',
+    state: activePreset.value?.state ?? '',
+    action: activePreset.value?.action ?? 'ยก',
+    visible: activePreset.value?.visible ?? true,
+    retrigger: activePreset.value?.retrigger ?? false,
+  }
+}
 const publishReview = ref(false)
 
 function measureStageCanvas(): void {
@@ -783,12 +835,19 @@ watch(() => auth.user?.id, () => {
   bootError.value = 'เซสชันเปลี่ยนแล้ว กรุณาโหลด Studio ใหม่'
 }, { flush: 'sync' })
 
+function onWindowResize(): void {
+  if (cleanWorkspace && window.innerHeight <= 800 && timelineHeight.value > 224) {
+    timelineHeight.value = 224
+  }
+}
+
 onMounted(() => {
   if (cleanWorkspace && window.innerHeight <= 800) timelineHeight.value = 224
   if (typeof window !== 'undefined' && window.innerWidth < 1024) {
     leftPanelOpen.value = false
     rightPanelOpen.value = false
   }
+  window.addEventListener('resize', onWindowResize)
   window.addEventListener('beforeunload', onBeforeUnload)
   window.addEventListener('keydown', onKeyDown)
   void bootStudio()
@@ -796,6 +855,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   bootSeq += 1
+  window.removeEventListener('resize', onWindowResize)
   window.removeEventListener('beforeunload', onBeforeUnload)
   window.removeEventListener('keydown', onKeyDown)
 })
@@ -1135,6 +1195,8 @@ onBeforeUnmount(() => {
           :selected-id="cuePanelSelectedId"
           :layout="editor.layout.value"
           :compiled="cuePanelCompiled"
+          :lyric-blocks="editor.doc.value.lyric_blocks"
+          :overlay-tracks="editor.doc.value.overlay_tracks"
           :reverse="cuePanelReverse"
           :read-only="editor.readOnly.value"
           @select="(id) => editor.selectClip(id, true)"
@@ -1187,7 +1249,7 @@ onBeforeUnmount(() => {
                     :class="{ 'stv-seg-btn--on': editor.colorLayer.value === 'resolved' }"
                     @click="editor.colorLayer.value = 'resolved'"
                   >
-                    ภาพจริงจากท่า
+                    ภาพที่แสดงได้จริง
                   </button>
                   <button
                     type="button"
@@ -1195,25 +1257,35 @@ onBeforeUnmount(() => {
                     :class="{ 'stv-seg-btn--on': editor.colorLayer.value === 'target' }"
                     @click="editor.colorLayer.value = 'target'"
                   >
-                    สีเป้าหมาย
+                    ภาพที่ต้องการ
                   </button>
                 </div>
 
+                <template v-if="!defaultWorkspace || displayOptsOpen">
+                  <button
+                    type="button"
+                    class="stv-chip"
+                    :class="{ 'stv-chip--on': editor.onionSkin.value }"
+                    @click="editor.onionSkin.value = !editor.onionSkin.value"
+                  >
+                    👁 เงาเฟรมก่อน
+                  </button>
+                  <button
+                    type="button"
+                    class="stv-chip"
+                    :class="{ 'stv-chip--on': editor.showZoneOverlay.value }"
+                    @click="editor.showZoneOverlay.value = !editor.showZoneOverlay.value"
+                  >
+                    🗺️ กรอบโซน
+                  </button>
+                </template>
                 <button
+                  v-if="defaultWorkspace"
                   type="button"
                   class="stv-chip"
-                  :class="{ 'stv-chip--on': editor.onionSkin.value }"
-                  @click="editor.onionSkin.value = !editor.onionSkin.value"
+                  @click="displayOptsOpen = !displayOptsOpen"
                 >
-                  👁 เงาเฟรมก่อน
-                </button>
-                <button
-                  type="button"
-                  class="stv-chip"
-                  :class="{ 'stv-chip--on': editor.showZoneOverlay.value }"
-                  @click="editor.showZoneOverlay.value = !editor.showZoneOverlay.value"
-                >
-                  🗺️ กรอบโซน
+                  {{ displayOptsOpen ? 'ซ่อนตัวช่วย ▴' : 'ตัวช่วยมุมมอง ▾' }}
                 </button>
                 <button
                   type="button"
@@ -1221,7 +1293,7 @@ onBeforeUnmount(() => {
                   :class="{ 'stv-chip--on': editor.reverse.value }"
                   @click="editor.reverse.value = !editor.reverse.value"
                 >
-                  {{ editor.reverse.value ? 'มุมมองเด็ก' : 'มุมมองพี่สตาฟ' }}
+                  {{ editor.reverse.value ? 'มุมมองนักเรียน' : 'มุมมองผู้ชม' }}
                 </button>
               </div>
 
@@ -1265,6 +1337,9 @@ onBeforeUnmount(() => {
                   @brush-seat="(seat) => brushStroke?.seats.add(seat)"
                   @brush-finish="finishBrush"
                 />
+                <div v-if="cleanWorkspace" class="stv-stand-front">
+                  {{ editor.reverse.value ? 'ด้านหน้าแสตน (มุมมองจากบนแสตน · นักเรียน)' : 'ด้านหน้าแสตน · ผู้ชม' }}
+                </div>
               </div>
             </div>
 
@@ -1278,16 +1353,95 @@ onBeforeUnmount(() => {
                 </select>
               </label>
               <button type="button" class="stv-chip" :aria-pressed="cleanPreview" @click="cleanPreview = !cleanPreview">ภาพสำหรับผู้ชม</button>
-              <button v-if="selectedClip && !editor.readOnly.value && !cleanPreview" type="button" class="stv-chip" :aria-pressed="targetBrush" @click="toggleBrush">ระบายสีเป้าหมาย</button>
+              <button
+                v-if="selectedClip && !editor.readOnly.value && !cleanPreview && (!defaultWorkspace || editor.colorLayer.value === 'target')"
+                type="button"
+                class="stv-chip"
+                :aria-pressed="targetBrush"
+                @click="toggleBrush"
+              >
+                ระบายสีที่ต้องการ
+              </button>
               <input v-if="targetBrush" v-model="brushColor" type="color" aria-label="สีสำหรับระบาย" class="h-7 w-9 rounded border border-line" />
               <button
                 v-if="editor.compiled.value?.issues.length || editor.compileFatalError.value"
                 type="button"
-                class="stv-chip"
+                class="stv-chip stv-chip--danger"
                 @click="issuesOpen = true"
               >
                 ดูและแก้ไขปัญหา · {{ editor.errorIssues.value.length }} ข้อผิดพลาด · {{ editor.warningIssues.value.length }} คำเตือน
               </button>
+            </div>
+
+            <!-- Default Mode: Equipment & Color Quick Palette Bar -->
+            <div v-if="defaultWorkspace && !cleanPreview" class="stv-palette-bar" data-testid="studio-default-palette">
+              <template v-if="editor.colorLayer.value === 'resolved'">
+                <div class="stv-monitor-group">
+                  <span class="stv-palette-label">มือ:</span>
+                  <button
+                    v-for="h in SWATCH_HANDS"
+                    :key="h.value"
+                    type="button"
+                    class="stv-chip"
+                    :class="{ 'stv-chip--on': (activePreset?.hand ?? 'ซ้าย') === h.value }"
+                    :disabled="editor.readOnly.value"
+                    @click="selectDefaultHand(h.value)"
+                  >
+                    {{ h.label }}
+                  </button>
+                </div>
+                <div class="stv-monitor-group">
+                  <button
+                    v-for="sw in equipmentSwatches"
+                    :key="`${sw.item}::${sw.face}`"
+                    type="button"
+                    class="stv-swatch-btn"
+                    :class="{ 'stv-swatch-btn--on': activePreset?.visible !== false && activePreset?.item === sw.item && activePreset?.state === sw.face }"
+                    :disabled="editor.readOnly.value"
+                    @click="selectDefaultSwatch(sw.item, sw.face)"
+                  >
+                    <span
+                      class="stv-swatch-dot"
+                      :class="{ 'stv-swatch-dot--white': sw.hex.toUpperCase() === '#FFFFFF' }"
+                      :style="{ backgroundColor: sw.hex }"
+                    />
+                    <span>{{ sw.item }} · {{ sw.face }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="stv-swatch-btn"
+                    :class="{ 'stv-swatch-btn--on': activePreset?.visible === false }"
+                    :disabled="editor.readOnly.value"
+                    @click="selectDefaultLower"
+                  >
+                    <span class="stv-swatch-dot stv-swatch-dot--empty" />
+                    <span>ลดป้าย / เก็บท่า</span>
+                  </button>
+                </div>
+              </template>
+              <template v-else>
+                <div class="stv-monitor-group">
+                  <span class="stv-palette-label">ภาพที่ต้องการ (สีร่าง):</span>
+                  <input v-model="brushColor" type="color" aria-label="เลือกสีที่ต้องการ" class="h-7 w-9 rounded border border-line" :disabled="editor.readOnly.value" />
+                  <StageButton
+                    v-if="selectedClip"
+                    size="sm"
+                    variant="outline"
+                    :disabled="editor.readOnly.value || editor.selectedSeats.value.size === 0"
+                    @click="editor.paintTargetsInClip(selectedClip.id, editor.selectedSeats.value, brushColor)"
+                  >
+                    ระบายสีที่เลือก ({{ editor.selectedSeats.value.size }})
+                  </StageButton>
+                </div>
+                <StageButton
+                  v-if="selectedClip"
+                  size="sm"
+                  :disabled="editor.readOnly.value"
+                  @click="handleMatchTargets(selectedClip.id, selectedSeatsArray)"
+                >
+                  จับคู่สีกับอุปกรณ์จริงอัตโนมัติ
+                </StageButton>
+              </template>
             </div>
 
             <!-- Transport Bar -->
@@ -1304,7 +1458,7 @@ onBeforeUnmount(() => {
                 </button>
                 <button
                   type="button"
-                  class="st-btn st-btn--primary st-btn--sm"
+                  class="st-btn st-btn--solid st-btn--sm"
                   title="เล่น/หยุด (Space)"
                   data-testid="studio-play-btn"
                   @click="editor.togglePlay()"
@@ -1427,6 +1581,7 @@ onBeforeUnmount(() => {
               :use-issues-drawer="cleanWorkspace"
               :compatible-move-seats="cleanWorkspace ? editor.compatibleMoveSeats : undefined"
               :simple="defaultWorkspace"
+              :bpm="editor.bpm.value"
               @update-clip-meta="handleInspectorClipMeta"
               @apply-move="handleApplyMove"
               @clear-moves="(id, seats) => editor.clearMovesInClip(id, seats)"
@@ -1649,7 +1804,7 @@ onBeforeUnmount(() => {
 
 .stv-panel-toggle--on {
   background: var(--st-panel-2);
-  border-color: var(--st-line-2);
+  border-color: var(--st-line-strong);
 }
 
 .stv-code {
@@ -1678,7 +1833,7 @@ onBeforeUnmount(() => {
 .stv-title-input:hover,
 .stv-title-input:focus {
   background: var(--st-panel-2);
-  border-color: var(--st-line-2);
+  border-color: var(--st-line-strong);
   outline: none;
 }
 
@@ -1701,8 +1856,8 @@ onBeforeUnmount(() => {
 }
 
 .stv-status-pill--saved {
-  background: color-mix(in srgb, var(--st-success) 18%, var(--st-panel-2));
-  color: var(--st-success);
+  background: color-mix(in srgb, var(--st-ok) 18%, var(--st-panel-2));
+  color: var(--st-ok);
 }
 
 .stv-status-pill--dirty {
@@ -1947,8 +2102,65 @@ onBeforeUnmount(() => {
 
 .stv-toast {
   font-size: 12px;
-  color: var(--st-success);
+  color: var(--st-ok);
   font-weight: 600;
+}
+.stv-stand-front {
+  text-align: center;
+  color: var(--st-text-2);
+  font-size: 11px;
+  padding-top: 6px;
+  margin-top: 6px;
+  border-top: 1px solid var(--st-line);
+}
+.stv-palette-bar {
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--st-panel);
+  border-top: 1px solid var(--st-line);
+}
+.stv-palette-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--st-text-2);
+}
+.stv-swatch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border: 1px solid var(--st-line);
+  border-radius: 6px;
+  background: var(--st-panel-2);
+  color: var(--st-text);
+  font-size: 12px;
+}
+.stv-swatch-btn--on {
+  border-color: var(--st-brand);
+  background: var(--st-brand-soft);
+  font-weight: 600;
+}
+.stv-swatch-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+.stv-swatch-dot--white {
+  box-shadow: inset 0 0 0 1px var(--st-white-cell-line);
+}
+.stv-swatch-dot--empty {
+  background: var(--st-panel);
+  border: 1px dashed var(--st-line-strong);
+}
+.stv-chip--danger {
+  border-color: var(--st-danger);
+  color: var(--st-danger);
 }
 
 .stv-seat-count {
@@ -2080,7 +2292,7 @@ onBeforeUnmount(() => {
   padding: 18px;
   border-radius: 10px;
   background: var(--st-panel);
-  border: 1px solid var(--st-line-2);
+  border: 1px solid var(--st-line-strong);
   display: grid;
   gap: 10px;
 }

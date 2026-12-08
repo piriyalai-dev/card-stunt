@@ -263,7 +263,7 @@ const menuItems = computed<StageMenuItem[]>(() => {
     })
     if (settingsVisible.value) {
       items.push({
-        label: 'ตั้งค่าโปรเจกต์',
+        label: 'ตั้งค่างาน',
         icon: 'bi-gear',
         onClick: () =>
           void router.push({

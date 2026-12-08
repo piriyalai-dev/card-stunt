@@ -192,7 +192,7 @@ async function saveSettings() {
       <AppCard :padded="true" class="mt-4">
         <h3 class="mb-1 font-display text-title-m font-bold">ความปลอดภัยของผู้ชม</h3>
         <p class="mb-3 text-caption text-ink-2">
-          ลายน้ำ · ล็อกการเข้าดู · ช่วงเวลาเปิดดู · แกลเลอรีหลังจบงาน
+          ลายน้ำ · ล็อกการเข้าดู · ช่วงเวลาเปิดดู
         </p>
         <div class="divide-y divide-line">
           <label class="flex items-center justify-between gap-3 py-3 first:pt-0">

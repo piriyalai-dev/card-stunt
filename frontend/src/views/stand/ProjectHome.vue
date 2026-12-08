@@ -55,6 +55,13 @@ function openProject(project: StandProject) {
   })
 }
 
+function openProjectSongs(project: StandProject) {
+  void router.push({
+    name: 'stand-songs',
+    params: { projectId: project.id },
+  })
+}
+
 function resetForm() {
   form.name = ''
   form.slug = ''
@@ -220,18 +227,24 @@ onMounted(load)
       </StageButton>
     </div>
 
-    <div v-else class="st-grid">
+    <div v-else class="ph-cards">
       <StandProjectCard
         v-for="project in projects"
         :key="project.id"
         :project="project"
         @open="openProject(project)"
+        @open-songs="openProjectSongs(project)"
       />
     </div>
   </div>
 </template>
 
 <style scoped>
+.ph-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 380px));
+  gap: 16px;
+}
 .ph-swatch {
   width: 28px;
   height: 28px;

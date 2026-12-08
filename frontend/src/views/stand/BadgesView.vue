@@ -36,7 +36,8 @@ const historyNextCursor = ref<number | null>(null)
 const historyLoading = ref(false)
 const historyError = ref('')
 
-// PII-free QR for /stand/e/{slug}
+const showSwapHistory = ref(true)
+// QR ปลอดข้อมูลส่วนตัวสำหรับ /stand/e/{slug}
 const qrDataUrl = ref('')
 
 const reviewPath = computed(() => (ws.project.value ? `/stand/e/${ws.project.value.slug}` : ''))
@@ -377,6 +378,12 @@ function printBadges() {
         title="ประวัติการสลับที่นั่ง"
         meta="บันทึกทุกครั้งที่มีการสลับตำแหน่งพร้อมผู้ทำรายการและเหตุผล"
       >
+        <template #actions>
+          <StageButton variant="ghost" size="sm" @click="showSwapHistory = !showSwapHistory">
+            {{ showSwapHistory ? 'ซ่อนประวัติ ▴' : 'แสดงประวัติ ▾' }}
+          </StageButton>
+        </template>
+        <template v-if="showSwapHistory">
         <p v-if="historyLoading && !swapHistory.length" class="bv-empty">กำลังโหลดประวัติการสลับ…</p>
         <div v-else-if="historyError" class="st-error">{{ historyError }}</div>
         <div v-else-if="swapHistory.length" class="bv-history-list">
@@ -406,9 +413,10 @@ function printBadges() {
           </StageButton>
         </div>
         <p v-else class="bv-empty">ยังไม่มีประวัติการสลับที่นั่งในผังนี้</p>
+        </template>
       </StagePanel>
 
-      <!-- Printable Student Badges & PII-Free QR -->
+      <!-- Printable Student Badges & QR -->
       <StagePanel
         class="bv-printable"
         title="ป้ายประจำตัว & QR ทบทวนสำหรับเด็ก"
@@ -439,7 +447,7 @@ function printBadges() {
             :data-qr-url="reviewUrl"
           />
           <div class="bv-qr-info">
-            <div class="bv-qr-title">ลิงก์หน้าทบทวนกลาง (ปลอด Token/PII)</div>
+            <div class="bv-qr-title">ลิงก์หน้าทบทวนกลาง (ปลอดภัย · ไม่ฝังข้อมูลส่วนตัว)</div>
             <code class="bv-mono bv-qr-url">{{ reviewUrl }}</code>
           </div>
         </div>

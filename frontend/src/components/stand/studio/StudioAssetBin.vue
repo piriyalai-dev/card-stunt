@@ -681,7 +681,7 @@ defineExpose({ openPatternsTab })
             data-testid="asset-retrigger-toggle"
             @change="toggleRetrigger"
           />
-          <span>สั่งท่าซ้ำแม้สีเดิม (retrigger)</span>
+          <span>สั่งทำท่าซ้ำแม้ถือสีเดิมค้างอยู่</span>
         </label>
 
         <div class="sab-quick-apply">

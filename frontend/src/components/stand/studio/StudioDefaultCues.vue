@@ -3,7 +3,7 @@ import { computed, type Directive } from 'vue'
 import StageButton from '@/components/stand/StageButton.vue'
 import { findSliceIndexAtBeat, type BaseClipRange } from '@/lib/stand/studioOps'
 import type { DefaultTimingEdit } from '@/lib/stand/studioTimingPreflight'
-import type { CompiledTimeline } from '@/lib/stand/timelineCompiler'
+import type { CompiledTimeline, LyricTimelineBlock, OverlayTrack } from '@/lib/stand/timelineCompiler'
 import { colIndices, rowIndices } from '@/services/stand/rehearsal'
 import type { StandLayout } from '@/types/stand'
 
@@ -12,6 +12,8 @@ const props = defineProps<{
   selectedId: string
   layout: StandLayout
   compiled: CompiledTimeline | null
+  lyricBlocks?: readonly LyricTimelineBlock[]
+  overlayTracks?: readonly OverlayTrack[]
   reverse: boolean
   readOnly: boolean
 }>()
@@ -21,10 +23,19 @@ const rows = computed(() => rowIndices(props.layout))
 const cols = computed(() => colIndices(props.layout, props.reverse))
 const selectedIndex = computed(() => props.ranges.findIndex((range) => range.clip.id === props.selectedId))
 const cueThumbEntries = computed(() =>
-  props.ranges.map((range) => ({
-    range,
-    frame: props.compiled?.frames[findSliceIndexAtBeat(props.compiled, range.startBeat)],
-  })),
+  props.ranges.map((range) => {
+    const hasLyric = (props.lyricBlocks ?? []).some(
+      (b) => b.start_beat < range.endBeat && b.start_beat + b.duration_beats > range.startBeat,
+    )
+    const hasOverlay = (props.overlayTracks ?? []).some((t) =>
+      t.clips.some((c) => c.start_beat < range.endBeat && c.start_beat + c.duration_beats > range.startBeat),
+    )
+    return {
+      range,
+      hasComplex: hasLyric || hasOverlay,
+      frame: props.compiled?.frames[findSliceIndexAtBeat(props.compiled, range.startBeat)],
+    }
+  }),
 )
 
 function drawCue(canvas: HTMLCanvasElement, frame: Record<string, string> | undefined) {
@@ -68,7 +79,7 @@ const vCueArt: Directive<HTMLCanvasElement, { frame: Record<string, string> | un
       <li
         v-for="(entry, index) in cueThumbEntries"
         :key="entry.range.clip.id"
-        v-memo="[entry.range.clip.id === selectedId, index, entry.range.clip.signal, entry.range.clip.duration_beats, entry.frame, reverse]"
+        v-memo="[entry.range.clip.id === selectedId, index, entry.range.clip.signal, entry.range.clip.duration_beats, entry.frame, entry.hasComplex, reverse]"
         class="min-w-0"
       >
         <button
@@ -85,8 +96,11 @@ const vCueArt: Directive<HTMLCanvasElement, { frame: Record<string, string> | un
             :height="layout.rows * 3"
             aria-hidden="true"
           />
-          <strong>{{ entry.range.clip.signal || `ท่าที่ ${index + 1}` }}</strong>
-          <span>{{ entry.range.clip.duration_beats }} จังหวะ</span>
+          <strong>{{ String(index + 1).padStart(2, '0') }} {{ entry.range.clip.signal || `ท่าที่ ${index + 1}` }}</strong>
+          <div class="default-cue-meta">
+            <span>{{ entry.range.clip.duration_beats }} จังหวะ</span>
+            <span v-if="entry.hasComplex" class="default-cue-tag">ไทม์ไลน์</span>
+          </div>
         </button>
       </li>
     </ol>
@@ -130,8 +144,22 @@ const vCueArt: Directive<HTMLCanvasElement, { frame: Record<string, string> | un
   background: var(--st-bg);
 }
 .default-cue[aria-current='true'] {
-  border-color: var(--st-selection);
+  border-color: var(--st-brand);
+  background: var(--st-brand-soft);
+}
+.default-cue-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.default-cue-tag {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
   background: var(--st-selection-soft);
+  color: var(--st-selection);
+  font-weight: 600;
 }
 .default-cue span { color: var(--st-text-2); }
 .default-cue strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

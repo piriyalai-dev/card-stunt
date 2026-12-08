@@ -329,8 +329,9 @@ async function copyShareLink() {
 .set-collision {
   padding: 10px 12px;
   border-radius: 8px;
-  background: #fef3c7;
-  color: #92400e;
+  background: var(--st-warn-soft);
+  color: var(--st-warn);
+  border: 1px solid color-mix(in srgb, var(--st-warn) 35%, var(--st-line));
   font-size: 12px;
 }
 .set-collision ul {
