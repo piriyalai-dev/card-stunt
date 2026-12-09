@@ -1,0 +1,95 @@
+# Presence, live sync และ Student Readiness
+
+> แหล่งอ้างอิงหลักของ protocol/operation ฝั่ง presence — ไฟล์อื่นให้ลิงก์มาที่นี่
+> โค้ด: `backend/core/presence.py`, `backend/routers/viewer_router.py`,
+> `backend/services/presence_service.py`, `frontend/src/views/viewer/StudentViewer.vue`
+
+## ภาพรวม
+
+นักเรียนแต่ละแท็บเปิด SSE `GET /api/v1/viewer/events/{slug}/live` (authenticated)
+backend ส่ง `snapshot`/`live` ตามด้วย comment frames:
+
+| Frame | ความหมาย |
+|---|---|
+| `: hello {sid,ptoken,interval_ms,probe_interval_ms,warn_after_ms,offline_after_ms,ack_*} ` | เปิด session สำเร็จ |
+| `: probe {sid,n,issued_ms,expires_ms,ptoken,live,...}` | server-issued nonce; client ตอบ `POST .../presence/pong` |
+| `: sync {live}` | reconcile missed live state (flag `LIVE_SYNC_ENABLED`) |
+| `: keepalive` | กัน idle timeout |
+
+- **verified SSE** = pong ที่ server ออก nonce และ RTT ใช้ `issued_ms` ของ server เท่านั้น
+- HTTP reachable (`last_http_ms`) เป็นหลักฐานเสริม **ไม่ทำให้เขียว**
+- ACK แยก `received_seq` (เคยได้รับ) / `applied_seq` (เคยแสดง) / `live_displayed` (ตอนนี้แสดงฉากสด)
+- 1 identity = `pv:<pirivoice_user_id>` หรือ `sc:<student_code>`; 1 session = 1 แท็บ
+- network/readiness/cue delivery ใช้ **primary session** เดียว (ไม่ mix RTT ของแท็บ A กับ ACK ของแท็บ B)
+
+## Redis keys (`PRESENCE_KEY_PREFIX`, default `pixelstand:presence`)
+
+| Key | ใช้ |
+|---|---|
+| `sess:<sid>` | session + probe/ACK counters (TTL 10 นาที) |
+| `id:<event>:<identity>` | ever_connected/state/hysteresis (TTL 12 ชม.) |
+| `act:<event>` | HTTP evidence |
+| `stats:<event>` | window 30 วิ: probes/pongs/late/timeouts/degraded (TTL 60 วิ) |
+| `mode:<event>` | `congested` เท่านั้น (TTL 20 วิ; ไม่มี key = normal) |
+| `budget:<event>` | probe token bucket (TTL 60 วิ) |
+| `ackbudget:<event>` | event ACK token bucket (TTL 60 วิ) |
+| `pulse:<event>` | on-demand pulse (TTL 10 วิ) |
+
+Redis ล่ม: pong/ACK คืน 503, readiness แสดงเทา (`presence_available=false`) — ไม่รายงานว่า recorded
+in-memory fallback ใช้เฉพาะ `ENV=test` หรือไม่มี `REDIS_URL`
+
+## Congestion / intervals / budgets
+
+- congested เมื่อ timeout rate >25% **หรือ** degraded fraction >30% ใน window 30 วิ
+- intervals: normal 20 วิ · isolated degraded 12 วิ (≤3 ครั้งแล้ว 20) · hidden 40 วิ · event congested 30 วิ (ห้ามเร่ง)
+- jammer ±20% ทุก probe; live priority 3 วิ, probe defer สูงสุด 5 วิ (ไม่ starve)
+- probe budget 20/s burst 40 ต่อ event; หมด → ส่ง `: sync`/keepalive แทน (ไม่กิน token จาก pending/fresh)
+- ACK budget 200/s burst 300 ต่อ event; หมด → `429 + Retry-After: 1` client เก็บ pending แล้ว retry
+- final ACK: client ส่งอีกครั้งหลังฉากนิ่ง 500 ms (เฉพาะ `applied=true`) เพื่อยืนยันตอนนี้แสดงจริง
+
+Threshold ผูกกับ interval ปัจจุบัน (warn/offline/next_state) — normal offline = max(55, 3×20+8) = **68 วิ**
+(เปลี่ยนจาก 55 ใน Phase 5)
+
+## On-demand pulse
+
+`POST /api/v1/events/{event_id}/presence/pulse` (RBAC `CONTROL_LIVE` หรือ `VIEW_ROSTERS`)
+ตั้ง `pulse:<event>` TTL 10 วิ; generator ส่ง probe รอบถัดไปพร้อม jitter แต่ **ไม่ bypass budget**
+ปุ่ม "ตรวจซ้ำ" ในหน้า readiness เรียก endpoint นี้แล้ว poll ใหม่
+
+## Feature flags
+
+| Flag | default | ผล |
+|---|---|---|
+| `PRESENCE_ENABLED` | false | probe/pong/readiness/pulse |
+| `LIVE_SYNC_ENABLED` | false | `: sync` reconcile |
+| `LIVE_ACK_ENABLED` | false | cue ACK |
+| `PRESENCE_EVENT_CONGESTION` | **true** | stats/mode/probe+ACK budget (ข้อยกเว้นที่อนุมัติ; ปิดได้ด้วย env) |
+
+- backend deploy ก่อน frontend; flags ใน staging `.env` เปิดสามตัวแรก
+- rollback: ปิด flags (endpoints ยัง harmless) — **อย่า drop `live_seq`** (additive)
+
+## Verification
+
+```bash
+# backend (memory + Redis parity)
+docker compose -f docker-compose.test.yml up -d test_db test_redis
+docker compose -f docker-compose.test.yml run --rm test_runner \
+  pytest /app/tests/test_presence.py /app/tests/test_presence_phase5.py \
+         /app/tests/test_presence_redis.py /app/tests/test_readiness.py -q
+
+# frontend
+cd frontend && npm run type-check && npm run lint && npm run test:unit && npm run build
+
+# load test (staging; ต้องมี viewer tokens + admin token)
+python ops/loadtest/load_presence.py --help
+```
+
+Load harness วัด advance→applied / pong / ACK / readiness p50-p95-p99 และ delivery success;
+รายละเอียดและเป้าหมายอยู่ใน `ops/loadtest/README.md` และแผน §9.3
+
+## Operational checks
+
+- `/health` = `{"status":"ok","database":"connected"}`
+- `GET /api/v1/events/{id}/readiness` = 401 เมื่อไม่ auth (route มีจริง)
+- SSE idle: Traefik ปัจจุบันไม่ตั้ง `respondingTimeouts` (readTimeout default 0) และ keepalive 20 วิ
+- อย่าแตะ `LiveControl.vue` จากงาน presence; readiness เป็นหน้าแยก

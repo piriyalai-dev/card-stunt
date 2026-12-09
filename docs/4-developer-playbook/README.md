@@ -25,6 +25,7 @@ frontend (Vue 3 + Vite)
 - Swarm แยก staging และ production ด้วย `ENV_NAME` ในชื่อ stack, image, volume และ network. ดู [Swarm และ worker](../../.agents/skills/swarm-operations/SKILL.md).
 - backend ไม่มี ORM · SQL อยู่ใน `services/` เท่านั้น · router map exception → HTTP
 - public endpoints มี Redis cache + ETag (`core/cache.py`) — mutation bump `events.version`
+- Presence / live sync / cue ACK / student readiness: [`readiness-and-presence.md`](readiness-and-presence.md)
 
 ## Phase 5 ที่เพิ่มเข้ามา
 

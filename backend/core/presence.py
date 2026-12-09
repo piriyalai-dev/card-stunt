@@ -800,7 +800,7 @@ class PresenceStore:
 
     async def record_pong(
         self, sid: str, nonce: str, *, visibility: str, mode: str, cache_ok: bool,
-        now: int | None = None,
+        now: int | None = None, event_id: int | None = None, identity: str | None = None,
     ) -> dict:
         now = now or now_ms()
         timeout_ms = int(settings.PRESENCE_PROBE_TIMEOUT_SECONDS * 1000)
@@ -859,15 +859,20 @@ class PresenceStore:
             }
 
         r = self._need_redis()
-        # อ่าน session เพื่อเอา event/identity (1 GET) แล้วใช้ Lua atomic
-        try:
-            rec = await self.get_session(sid)
-        except ServiceUnavailableError:
-            raise
-        if not rec:
-            return {"ok": False, "reason": "missing"}
-        if int(rec.get("closed", 0)):
-            return {"ok": False, "reason": "closed"}
+        # router ส่ง event_id/identity มาแล้ว = ไม่ต้อง HGETALL session ซ้ำ;
+        # ถ้าไม่ส่ง (test/legacy) อ่าน session 1 ครั้งเหมือนเดิม
+        if event_id is not None and identity:
+            eid, ident = int(event_id), identity
+        else:
+            try:
+                rec = await self.get_session(sid)
+            except ServiceUnavailableError:
+                raise
+            if not rec:
+                return {"ok": False, "reason": "missing"}
+            if int(rec.get("closed", 0)):
+                return {"ok": False, "reason": "closed"}
+            eid, ident = int(rec["event_id"]), rec["identity"]
         script = """
         local key = KEYS[1]
         local idkey = KEYS[2]
@@ -951,8 +956,8 @@ class PresenceStore:
         """
         try:
             res = await r.eval(
-                script, 3, self._sess_key(sid), self._id_key(rec["event_id"], rec["identity"]),
-                self._stats_key(rec["event_id"]),
+                script, 3, self._sess_key(sid), self._id_key(eid, ident),
+                self._stats_key(eid),
                 nonce, now, visibility, mode, 1 if cache_ok else 0, timeout_ms,
                 settings.PRESENCE_SESSION_TTL_SECONDS, settings.PRESENCE_IDENTITY_TTL_SECONDS,
                 settings.PRESENCE_RTT_WARN_MS, settings.PRESENCE_JITTER_WARN_MS,
@@ -993,6 +998,7 @@ class PresenceStore:
     async def record_cue_ack(
         self, sid: str, *, received_seq: int, applied_seq: int, stunt_id: int | None,
         applied: bool, mode: str, cache_ok: bool, now: int | None = None,
+        event_id: int | None = None, identity: str | None = None,
     ) -> dict:
         now = now or now_ms()
         if self.memory_mode:
@@ -1010,14 +1016,18 @@ class PresenceStore:
             return {"ok": True, "changed": changed}
 
         r = self._need_redis()
-        try:
-            rec = await self.get_session(sid)
-        except ServiceUnavailableError:
-            raise
-        if not rec:
-            return {"ok": False, "reason": "missing"}
-        if int(rec.get("closed", 0)):
-            return {"ok": False, "reason": "closed"}
+        if event_id is not None and identity:
+            eid, ident = int(event_id), identity
+        else:
+            try:
+                rec = await self.get_session(sid)
+            except ServiceUnavailableError:
+                raise
+            if not rec:
+                return {"ok": False, "reason": "missing"}
+            if int(rec.get("closed", 0)):
+                return {"ok": False, "reason": "closed"}
+            eid, ident = int(rec["event_id"]), rec["identity"]
         script = """
         local key = KEYS[1]
         local idkey = KEYS[2]
@@ -1062,7 +1072,7 @@ class PresenceStore:
         """
         try:
             res = await r.eval(
-                script, 2, self._sess_key(sid), self._id_key(rec["event_id"], rec["identity"]),
+                script, 2, self._sess_key(sid), self._id_key(eid, ident),
                 int(received_seq), int(applied_seq), int(stunt_id or 0), 1 if applied else 0,
                 now, settings.PRESENCE_SESSION_TTL_SECONDS, settings.PRESENCE_IDENTITY_TTL_SECONDS,
                 mode, 1 if cache_ok else 0,
@@ -1283,20 +1293,23 @@ async def request_pulse(event_id: int, now: int | None = None) -> None:
 
 async def record_pong(
     sid: str, nonce: str, *, visibility: str, mode: str, cache_ok: bool,
-    now: int | None = None,
+    now: int | None = None, event_id: int | None = None, identity: str | None = None,
 ) -> dict:
     return await store.record_pong(
         sid, nonce, visibility=visibility, mode=mode, cache_ok=cache_ok, now=now,
+        event_id=event_id, identity=identity,
     )
 
 
 async def record_cue_ack(
     sid: str, *, received_seq: int, applied_seq: int, stunt_id: int | None,
     applied: bool, mode: str, cache_ok: bool, now: int | None = None,
+    event_id: int | None = None, identity: str | None = None,
 ) -> dict:
     return await store.record_cue_ack(
         sid, received_seq=received_seq, applied_seq=applied_seq, stunt_id=stunt_id,
         applied=applied, mode=mode, cache_ok=cache_ok, now=now,
+        event_id=event_id, identity=identity,
     )
 
 

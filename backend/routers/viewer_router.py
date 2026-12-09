@@ -309,10 +309,11 @@ async def presence_pong(slug: str, req: PresencePongRequest):
     """ACK ของ server-issued probe (HTTP) — วัด RTT ด้วย server issued time เท่านั้น."""
     if not settings.PRESENCE_ENABLED:
         raise HTTPException(status_code=404, detail="presence disabled")
-    await _presence_session(req.sid, slug, req.ptoken)
+    sess = await _presence_session(req.sid, slug, req.ptoken)
     try:
         result = await presence.record_pong(
             req.sid, req.n, visibility=req.visibility, mode=req.mode, cache_ok=req.cache_ok,
+            event_id=int(sess["event_id"]), identity=sess["identity"],
         )
     except ServiceUnavailableError as e:
         raise HTTPException(status_code=503, detail=str(e)) from e
@@ -376,6 +377,7 @@ async def cue_ack(
         result = await presence.record_cue_ack(
             req.sid, received_seq=req.received_seq, applied_seq=req.applied_seq,
             stunt_id=req.stunt_id, applied=req.applied, mode=req.mode, cache_ok=req.cache_ok,
+            event_id=int(sess["event_id"]), identity=sess["identity"],
         )
     except ServiceUnavailableError as e:
         raise HTTPException(status_code=503, detail=str(e)) from e
