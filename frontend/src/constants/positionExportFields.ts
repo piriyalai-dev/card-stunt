@@ -23,6 +23,10 @@ const POSITION_FIELDS: ExportField[] = [
   { id: 'positions_summary', label: 'ตำแหน่ง/ฝ่าย' },
 ]
 
+const SHIRT_FIELDS: ExportField[] = [
+  { id: 'shirt_size', label: 'ไซส์เสื้อ' },
+]
+
 const SEAT_FIELDS: ExportField[] = [
   { id: 'seat_label', label: 'เลขที่นั่ง' },
 ]
@@ -32,6 +36,7 @@ export function buildPositionExportCategories(): ExportCategory[] {
   return [
     { id: 'student', name: 'ข้อมูลนักเรียน', icon: 'bi-person-badge-fill', fields: STUDENT_FIELDS },
     { id: 'positions', name: 'ตำแหน่ง/ฝ่าย', icon: 'bi-tags-fill', fields: POSITION_FIELDS },
+    { id: 'shirt', name: 'ไซส์เสื้อ', icon: 'bi-rulers', fields: SHIRT_FIELDS },
     { id: 'seat', name: 'ที่นั่ง', icon: 'bi-person-check-fill', fields: SEAT_FIELDS },
   ]
 }
@@ -41,6 +46,7 @@ export const DEFAULT_EXPORT_FIELD_IDS = [
   'student_no',
   'full_name',
   'nickname',
+  'shirt_size',
   'positions_summary',
   'seat_label',
 ]

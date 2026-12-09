@@ -13,6 +13,7 @@ import AppTabs from '@/components/ui/AppTabs.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import RoomPositionTab from '@/components/roster/RoomPositionTab.vue'
 import RosterImportTab from '@/components/roster/RosterImportTab.vue'
+import ShirtSizeSummaryTab from '@/components/roster/ShirtSizeSummaryTab.vue'
 import StandSeatTab from '@/components/roster/StandSeatTab.vue'
 import type { AppTabOption } from '@/components/ui/types'
 import { useEventContext } from '@/composables/eventContext'
@@ -21,7 +22,7 @@ import * as standsService from '@/services/stands'
 import { useAuthStore } from '@/stores/auth'
 import type { StandOut } from '@/types/domain'
 
-type RosterTab = 'seats' | 'rooms' | 'import'
+type RosterTab = 'seats' | 'rooms' | 'sizes' | 'import'
 
 const route = useRoute()
 const router = useRouter()
@@ -42,6 +43,7 @@ const tabs = computed<AppTabOption[]>(() => {
   const list: AppTabOption[] = [
     { key: 'seats', label: 'จัดที่นั่งแสตน' },
     { key: 'rooms', label: 'ตำแหน่ง/ฝ่ายรายห้อง' },
+    { key: 'sizes', label: 'สรุปไซส์เสื้อ' },
   ]
   if (canEdit.value) {
     list.push({ key: 'import', label: 'นำเข้าไฟล์' })
@@ -51,6 +53,7 @@ const tabs = computed<AppTabOption[]>(() => {
 
 function resolveTab(raw: unknown): RosterTab {
   if (raw === 'rooms') return 'rooms'
+  if (raw === 'sizes') return 'sizes'
   if (raw === 'import' && canEdit.value) return 'import'
   return 'seats'
 }
@@ -139,6 +142,11 @@ onMounted(loadStands)
         :event-id="event.id"
         :can-edit="canEdit"
         @changed="onRoomsChanged"
+      />
+
+      <ShirtSizeSummaryTab
+        v-else-if="activeTab === 'sizes'"
+        :event-id="event.id"
       />
 
       <RosterImportTab

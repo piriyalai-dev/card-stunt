@@ -35,6 +35,7 @@ _PUBLIC_TABLES = (
     "event_members", "sections", "props", "actions",
     "frames", "action_tracks", "action_clips", "lyric_clips", "cheering_live",
     "positions", "position_assignments",
+    "shirt_size_sets", "shirt_sizes", "event_shirt_settings", "student_shirt_sizes",
 )
 
 # 🎭 stand tables อยู่ใน schema แยก (สร้างโดย migrations 023–026)

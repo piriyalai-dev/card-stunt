@@ -19,6 +19,13 @@ import {
   resolveSeat,
   togglePosition,
 } from '@/lib/positions'
+import {
+  buildShirtSizeIndex,
+  countFilledSizes,
+  formatSizeLabel,
+  matchesSeatedFilter,
+  resolveShirtSize,
+} from '@/lib/shirtSizes'
 import { listGrade, listLevels } from '@/services/pirivoiceUsers'
 import {
   fetchPositionState,
@@ -27,13 +34,22 @@ import {
   setStudentPositions,
   swapReserveSeated,
 } from '@/services/positions'
+import {
+  fetchEventShirtSizes,
+  listShirtSizeSets,
+  setStudentShirtSize,
+  updateEventShirtSizeSettings,
+} from '@/services/shirtSizes'
 import { useAuthStore } from '@/stores/auth'
 import type {
+  EventShirtSizeState,
   PirivoiceGrade,
   PirivoiceRosterStudent,
   PositionMemberOut,
   PositionOut,
   PositionStateOut,
+  ShirtSizeEntry,
+  ShirtSizeSetOut,
 } from '@/types/domain'
 
 const props = defineProps<{
@@ -57,7 +73,15 @@ const positions = ref<PositionOut[]>([])
 const state = ref<PositionStateOut>({ assignments: [], seated: [] })
 const stateEventId = ref<number | null>(null)
 
+const shirtState = ref<EventShirtSizeState>({ set: null, entries: [] })
+const shirtEventId = ref<number | null>(null)
+const shirtSets = ref<ShirtSizeSetOut[]>([])
+const shirtError = ref('')
+const sizeSavingKey = ref<string | null>(null)
+const switchingSet = ref(false)
+
 const search = ref('')
+const onlyOnStand = ref(false)
 const loading = ref(true)
 const gradeLoading = ref(false)
 const stateLoading = ref(false)
@@ -86,6 +110,16 @@ const reservePosition = computed(
 )
 const assignIndex = computed(() => buildAssignmentIndex(state.value.assignments))
 const seatedIndex = computed(() => buildSeatedIndex(state.value.seated))
+const shirtSizeIndex = computed(() => buildShirtSizeIndex(shirtState.value.entries))
+const shirtSizes = computed(() => shirtState.value.set?.sizes ?? [])
+const shirtReady = computed(() => shirtEventId.value === props.eventId)
+const selectedShirtSetId = computed(() => shirtState.value.set?.id ?? null)
+const shirtSetOptions = computed(() => {
+  const list = [...shirtSets.value]
+  const active = shirtState.value.set
+  if (active && !list.some((set) => set.id === active.id)) list.unshift(active)
+  return list
+})
 
 const sortedLevels = computed(() => naturalSortBy(levels.value, (l) => l))
 const sortedRooms = computed(() =>
@@ -95,11 +129,18 @@ const currentRoom = computed(
   () => sortedRooms.value.find((r) => r.room_code === selectedRoomCode.value) ?? null,
 )
 const students = computed(() => currentRoom.value?.students ?? [])
+const filledSizeCount = computed(
+  () => countFilledSizes(students.value, shirtSizeIndex.value),
+)
 
 const filteredStudents = computed(() => {
   const q = search.value.trim().toLowerCase()
-  if (!q) return students.value
-  return students.value.filter((s) =>
+  let list = students.value
+  if (onlyOnStand.value) {
+    list = list.filter((s) => matchesSeatedFilter(studentSeat(s), true))
+  }
+  if (!q) return list
+  return list.filter((s) =>
     [s.full_name, s.nickname, s.student_id, s.student_no, s.room_code]
       .join(' ')
       .toLowerCase()
@@ -141,17 +182,155 @@ function canToggle(student: PirivoiceRosterStudent): boolean {
   )
 }
 
+function sizeForStudent(student: PirivoiceRosterStudent): number | null {
+  return resolveShirtSize(student, shirtSizeIndex.value)
+}
+
+function sizeLabelFor(student: PirivoiceRosterStudent): string {
+  const sizeId = sizeForStudent(student)
+  if (sizeId === null) return ''
+  const size = shirtSizes.value.find((item) => item.id === sizeId)
+  return size ? formatSizeLabel(size) : ''
+}
+
+function studentKey(student: PirivoiceRosterStudent): string {
+  return String(student.pirivoice_user_id ?? student.student_id ?? '')
+}
+
+function canEditSize(student: PirivoiceRosterStudent): boolean {
+  return (
+    props.canEdit &&
+    shirtReady.value &&
+    shirtState.value.set !== null &&
+    (student.pirivoice_user_id !== null || !!student.student_id)
+  )
+}
+
+function sameShirtStudent(
+  entry: ShirtSizeEntry,
+  student: PirivoiceRosterStudent,
+): boolean {
+  if (entry.pirivoice_user_id !== null && student.pirivoice_user_id !== null) {
+    return entry.pirivoice_user_id === student.pirivoice_user_id
+  }
+  return (
+    !!entry.student_code
+    && entry.student_code === String(student.student_id ?? '')
+  )
+}
+
+async function onSizeChange(
+  student: PirivoiceRosterStudent,
+  domEvent: Event,
+): Promise<void> {
+  if (!canEditSize(student)) return
+  const raw = (domEvent.target as HTMLSelectElement).value
+  const sizeId = raw ? Number(raw) : null
+  const key = studentKey(student)
+
+  const previous = shirtState.value.entries.map((entry) => ({ ...entry }))
+  const next = shirtState.value.entries.filter(
+    (entry) => !sameShirtStudent(entry, student),
+  )
+  if (sizeId !== null) {
+    next.push({
+      pirivoice_user_id: student.pirivoice_user_id,
+      student_code: student.student_id,
+      student_name: student.full_name || student.student_id || '—',
+      classroom: student.room_code ?? null,
+      size_id: sizeId,
+    })
+  }
+  shirtState.value = { ...shirtState.value, entries: next }
+
+  sizeSavingKey.value = key
+  actionError.value = ''
+  try {
+    await setStudentShirtSize(props.eventId, {
+      pirivoice_user_id: student.pirivoice_user_id,
+      student_code: student.student_id,
+      student_name: student.full_name || student.student_id || '—',
+      classroom: student.room_code ?? null,
+      size_id: sizeId,
+    })
+    message.value = `อัปเดตไซส์เสื้อของ ${student.full_name || 'นักเรียน'} แล้ว`
+  } catch (e) {
+    shirtState.value = { ...shirtState.value, entries: previous }
+    const restored = previous.find((entry) => sameShirtStudent(entry, student))
+    ;(domEvent.target as HTMLSelectElement).value = restored
+      ? String(restored.size_id)
+      : ''
+    actionError.value = errorMessage(e)
+  } finally {
+    sizeSavingKey.value = null
+  }
+}
+
+async function onChangeSet(domEvent: Event): Promise<void> {
+  const select = domEvent.target as HTMLSelectElement
+  const nextId = Number(select.value)
+  const previousId = selectedShirtSetId.value
+  if (!nextId || nextId === previousId) return
+
+  const entryCount = shirtState.value.entries.length
+  if (entryCount > 0) {
+    const ok = window.confirm(
+      `เปลี่ยนชุดไซส์จะล้างไซส์ที่กรอกไว้ ${entryCount} รายการ ต้องการหรือไม่?`,
+    )
+    if (!ok) {
+      select.value = previousId === null ? '' : String(previousId)
+      return
+    }
+  }
+
+  switchingSet.value = true
+  actionError.value = ''
+  try {
+    shirtState.value = await updateEventShirtSizeSettings(
+      props.eventId, nextId, entryCount > 0,
+    )
+    message.value = 'เปลี่ยนชุดไซส์แล้ว'
+    await loadShirtSets()
+  } catch (e) {
+    select.value = previousId === null ? '' : String(previousId)
+    actionError.value = errorMessage(e)
+  } finally {
+    switchingSet.value = false
+  }
+}
+
+async function loadShirtSets(): Promise<void> {
+  try {
+    shirtSets.value = await listShirtSizeSets()
+  } catch {
+    // ใช้ชุดที่ event ใช้งานจาก state แทน — ไม่บล็อกหน้ารายชื่อ
+    shirtSets.value = []
+  }
+}
+
 async function loadPositionsAndState(): Promise<void> {
   const eventId = props.eventId
   stateLoading.value = true
   stateEventId.value = null
+  shirtEventId.value = null
   state.value = { assignments: [], seated: [] }
+  shirtState.value = { set: null, entries: [] }
+  shirtError.value = ''
   try {
-    const [posR, stR] = await Promise.allSettled([
+    const [posR, stR, shirtR] = await Promise.allSettled([
       listEventPositions(eventId),
       fetchPositionState(eventId),
+      fetchEventShirtSizes(eventId),
     ])
     if (props.eventId !== eventId) return
+
+    if (shirtR.status === 'fulfilled') {
+      shirtState.value = shirtR.value
+      shirtEventId.value = eventId
+    } else {
+      shirtError.value = errorMessage(shirtR.reason)
+    }
+
     if (posR.status === 'fulfilled') positions.value = posR.value
     if (posR.status === 'rejected') throw posR.reason
     if (stR.status === 'rejected') throw stR.reason
@@ -197,7 +376,11 @@ async function init(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    const [, lvls] = await Promise.all([loadPositionsAndState(), listLevels()])
+    const [, lvls] = await Promise.all([
+      loadPositionsAndState(),
+      listLevels(),
+      loadShirtSets(),
+    ])
     levels.value = lvls
     const first = naturalSortBy(lvls, (l) => l)[0] ?? null
     selectedLevel.value = first
@@ -289,6 +472,18 @@ function goExportPositions(): void {
   })
 }
 
+function goBadges(): void {
+  if (!selectedLevel.value) return
+  void router.push({
+    name: 'event-exports',
+    params: { eventId: props.eventId },
+    query: {
+      level: selectedLevel.value,
+      ...(currentRoom.value?.room_code ? { room: currentRoom.value.room_code } : {}),
+    },
+  })
+}
+
 watch(() => props.eventId, () => {
   void loadPositionsAndState()
 })
@@ -300,6 +495,7 @@ onMounted(init)
   <div class="space-y-4">
     <p v-if="error" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">{{ error }}</p>
     <p v-if="actionError" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">{{ actionError }}</p>
+    <p v-if="shirtError" class="rounded-control border border-warn/30 bg-warn-soft px-3 py-2 text-caption text-warn">{{ shirtError }}</p>
     <p v-if="message" class="rounded-control border border-ok-line bg-ok-soft px-3 py-2 text-caption font-semibold text-ok-strong">{{ message }}</p>
 
     <div v-if="loading" class="h-44 rounded-card border border-line bg-surface skeleton-shimmer" />
@@ -321,15 +517,26 @@ onMounted(init)
             </button>
           </div>
 
-          <AppButton
-            v-if="canExport && selectedLevel"
-            size="sm"
-            variant="secondary"
-            @click="goExportPositions"
-          >
-            <template #icon><i class="bi bi-file-earmark-excel" aria-hidden="true" /></template>
-            Export Excel ตำแหน่ง
-          </AppButton>
+          <div class="flex flex-wrap items-center gap-2">
+            <AppButton
+              v-if="canExport && selectedLevel"
+              size="sm"
+              variant="secondary"
+              @click="goExportPositions"
+            >
+              <template #icon><i class="bi bi-file-earmark-excel" aria-hidden="true" /></template>
+              Export Excel ตำแหน่ง
+            </AppButton>
+            <AppButton
+              v-if="canExport && selectedLevel && currentRoom"
+              size="sm"
+              variant="secondary"
+              @click="goBadges"
+            >
+              <template #icon><i class="bi bi-person-vcard" aria-hidden="true" /></template>
+              ป้ายชื่อห้องนี้
+            </AppButton>
+          </div>
         </div>
 
         <div v-if="sortedRooms.length > 0" class="grid grid-cols-3 gap-1.5 sm:grid-cols-5 lg:grid-cols-7">
@@ -362,31 +569,73 @@ onMounted(init)
         <!-- หัวตาราง: ชื่อห้อง + Progress Bar กะทัดรัด + ช่องค้นหา -->
         <div class="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <h3 class="font-display text-title-m font-bold text-ink-1">ห้อง {{ currentRoom?.room_code }}</h3>
               <span class="text-caption text-ink-2 tabular-nums">
                 ขึ้นนั่ง {{ seatedCount }} / {{ students.length }} คน
+              </span>
+              <span class="text-caption text-ink-2 tabular-nums">
+                กรอกไซส์ {{ filledSizeCount }} / {{ students.length }} คน
               </span>
               <span v-if="stateLoading" class="text-caption text-ink-3">(กำลังโหลดสถานะ…)</span>
             </div>
             <div class="mt-1.5 h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-canvas">
               <div class="h-full rounded-full bg-brand transition-all" :style="{ width: `${seatedPct}%` }" />
             </div>
+            <p v-if="canEdit && shirtReady && !shirtState.set" class="mt-1.5 text-caption text-warn">
+              ยังไม่มีชุดไซส์ —
+              <RouterLink :to="{ name: 'admin-shirt-sizes' }" class="font-semibold underline">
+                ตั้งค่าชุดไซส์
+              </RouterLink>
+            </p>
           </div>
 
-          <div class="relative sm:w-64">
-            <i class="bi bi-search pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" aria-hidden="true" />
-            <input
-              v-model="search"
-              type="search"
-              placeholder="ค้นหาชื่อ / ชื่อเล่น / รหัส / เลขที่"
-              class="field !h-10 !pl-9 !py-1.5 text-sm"
-            />
+          <div class="flex flex-col gap-2 sm:items-end">
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                class="flex min-h-10 items-center gap-1.5 rounded-control border px-3 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+                :class="onlyOnStand
+                  ? 'border-brand bg-brand-tint text-brand'
+                  : 'border-line bg-surface text-ink-2 hover:border-brand/50'"
+                :aria-pressed="onlyOnStand"
+                :disabled="!stateReady"
+                @click="onlyOnStand = !onlyOnStand"
+              >
+                <i :class="onlyOnStand ? 'bi bi-check-circle-fill' : 'bi bi-circle'" aria-hidden="true" />
+                เฉพาะคนที่ขึ้นแสตน
+              </button>
+              <select
+                v-if="canEdit && shirtSetOptions.length > 0"
+                class="field !h-10 !w-auto min-w-[9rem] !py-1.5 text-sm"
+                :value="selectedShirtSetId ?? ''"
+                :disabled="switchingSet"
+                aria-label="ชุดไซส์ที่ใช้"
+                @change="onChangeSet"
+              >
+                <option v-for="set in shirtSetOptions" :key="set.id" :value="set.id">
+                  {{ set.name }}
+                </option>
+              </select>
+            </div>
+            <div class="relative w-full sm:w-64">
+              <i class="bi bi-search pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" aria-hidden="true" />
+              <input
+                v-model="search"
+                type="search"
+                placeholder="ค้นหาชื่อ / ชื่อเล่น / รหัส / เลขที่"
+                class="field !h-10 !pl-9 !py-1.5 text-sm"
+              />
+            </div>
           </div>
         </div>
 
         <div v-if="filteredStudents.length === 0" class="py-10 text-center text-sm text-ink-3">
-          {{ search ? 'ไม่พบนักเรียนที่ค้นหา' : 'ห้องนี้ยังไม่มีนักเรียน' }}
+          {{ search
+            ? 'ไม่พบนักเรียนที่ค้นหา'
+            : onlyOnStand
+              ? 'ไม่มีนักเรียนที่ขึ้นแสตนในห้องนี้'
+              : 'ห้องนี้ยังไม่มีนักเรียน' }}
         </div>
 
         <template v-else>
@@ -398,6 +647,7 @@ onMounted(init)
                   <th class="py-2 pr-3 font-semibold">เลขที่</th>
                   <th class="py-2 pr-3 font-semibold">ชื่อ</th>
                   <th class="py-2 pr-3 font-semibold">ขึ้นนั่ง</th>
+                  <th class="py-2 pr-3 font-semibold">ไซส์เสื้อ</th>
                   <th class="py-2 pr-3 font-semibold">ตำแหน่ง/ฝ่าย</th>
                   <th class="py-2" />
                 </tr>
@@ -420,6 +670,22 @@ onMounted(init)
                       ขึ้นนั่ง · {{ studentSeat(s) }}
                     </span>
                     <span v-else class="text-caption text-ink-3">—</span>
+                  </td>
+                  <td class="py-3 pr-3">
+                    <select
+                      v-if="canEditSize(s)"
+                      class="field !h-9 !w-32 !py-1 text-sm"
+                      :value="sizeForStudent(s) ?? ''"
+                      :disabled="sizeSavingKey === studentKey(s)"
+                      :aria-label="`ไซส์เสื้อของ ${s.full_name || 'นักเรียน'}`"
+                      @change="onSizeChange(s, $event)"
+                    >
+                      <option value="">— ไม่ระบุ</option>
+                      <option v-for="size in shirtSizes" :key="size.id" :value="size.id">
+                        {{ formatSizeLabel(size) }}
+                      </option>
+                    </select>
+                    <span v-else class="text-sm text-ink-2">{{ sizeLabelFor(s) || '—' }}</span>
                   </td>
                   <td class="py-3 pr-3">
                     <div class="flex flex-wrap gap-1.5">
@@ -504,6 +770,23 @@ onMounted(init)
                   />
                   {{ p.name }}
                 </label>
+              </div>
+              <div class="mt-2 flex items-center gap-2">
+                <span class="shrink-0 text-caption text-ink-2">ไซส์เสื้อ</span>
+                <select
+                  v-if="canEditSize(s)"
+                  class="field !h-9 min-w-0 flex-1 !py-1 text-sm"
+                  :value="sizeForStudent(s) ?? ''"
+                  :disabled="sizeSavingKey === studentKey(s)"
+                  :aria-label="`ไซส์เสื้อของ ${s.full_name || 'นักเรียน'}`"
+                  @change="onSizeChange(s, $event)"
+                >
+                  <option value="">— ไม่ระบุ</option>
+                  <option v-for="size in shirtSizes" :key="`m-${size.id}`" :value="size.id">
+                    {{ formatSizeLabel(size) }}
+                  </option>
+                </select>
+                <span v-else class="text-sm text-ink-2">{{ sizeLabelFor(s) || '—' }}</span>
               </div>
               <div v-if="studentSeat(s) && canEdit && reservePosition && s.pirivoice_user_id !== null" class="mt-2">
                 <AppButton block size="sm" variant="secondary" @click="openSwap(s)">

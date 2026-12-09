@@ -78,6 +78,13 @@ const router = createRouter({
           meta: { requiresAuth: true, requiresPermission: 'VIEW_ROSTERS' },
         },
         {
+          // 👕 ชุดไซส์เสื้อ (หลายชุดตามร้าน)
+          path: 'shirt-sizes',
+          name: 'admin-shirt-sizes',
+          component: () => import('@/views/admin/ShirtSizeManager.vue'),
+          meta: { requiresAuth: true, requiresPermission: 'VIEW_ROSTERS' },
+        },
+        {
           // 📝 ลงชื่อที่นั่ง — หน้าเต็ม (แทน popup)
           path: 'staff-seats/assign/:eventId/:standId/:rowIndex/:colIndex',
           name: 'staff-seat-assign',

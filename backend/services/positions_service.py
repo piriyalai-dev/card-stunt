@@ -14,7 +14,7 @@ from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.logger import AuditLogger
 from core.rbac import require_event_permission, require_permission
 from core.seed_positions import ensure_system_positions
-from services import pirivoice_client, position_export, sso_service
+from services import pirivoice_client, position_export, shirt_sizes_service, sso_service
 
 POSITION_COLS = "id, name, system_key, color, sort_order, note, created_at, updated_at"
 SEATED_KEY = "seated"
@@ -624,6 +624,9 @@ async def export_positions(
                 " FROM seat_rosters WHERE event_id = $1 AND deleted_at IS NULL",
                 event_id,
             )
+            _shirt_set, shirt_sizes, shirt_entries = (
+                await shirt_sizes_service.load_event_shirt_data(conn, event_id)
+            )
 
     # validate คอลัมน์ก่อนยิง PIRIvoice (fail-fast 400)
     resolved_fields = position_export.resolve_fields(fields)
@@ -643,6 +646,18 @@ async def export_positions(
         if r["student_code"]:
             seated_by_code[str(r["student_code"])] = label
 
+    known_size_ids = {int(r["id"]) for r in shirt_sizes}
+    sizes_by_user: dict[int, int] = {}
+    sizes_by_code: dict[str, int] = {}
+    for r in shirt_entries:
+        sid = int(r["size_id"])
+        if sid not in known_size_ids:
+            continue
+        if r["pirivoice_user_id"] is not None:
+            sizes_by_user[int(r["pirivoice_user_id"])] = sid
+        if r["student_code"]:
+            sizes_by_code[str(r["student_code"])] = sid
+
     content = position_export.build_positions_xlsx(
         event=dict(event),
         level=level,
@@ -652,6 +667,9 @@ async def export_positions(
         seated_by_user=seated_by_user,
         seated_by_code=seated_by_code,
         fields=resolved_fields,
+        shirt_sizes=[dict(r) for r in shirt_sizes],
+        sizes_by_user=sizes_by_user,
+        sizes_by_code=sizes_by_code,
     )
 
     now = datetime.now(ZoneInfo("Asia/Bangkok"))

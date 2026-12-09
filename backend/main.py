@@ -21,6 +21,7 @@ from routers import (
     stunts_router, rosters_router, exports_router, live_router,
     audit_router, version_router, media_router, queue_router, viewer_router,
     pirivoice_users_router, positions_router, presence_router,
+    shirt_sizes_router, badges_router,
 )
 from routers.stand import stand_router
 
@@ -227,6 +228,12 @@ app.include_router(version_router.router, prefix="/api/v1")
 app.include_router(positions_router.router, prefix="/api/v1")
 app.include_router(positions_router.event_router, prefix="/api/v1")
 app.include_router(positions_router.student_router, prefix="/api/v1")
+# 👕 ไซส์เสื้อ — ชุดไซส์/ไซส์ + ไซส์รายคนราย event + สรุป
+app.include_router(shirt_sizes_router.router, prefix="/api/v1")
+app.include_router(shirt_sizes_router.size_router, prefix="/api/v1")
+app.include_router(shirt_sizes_router.event_router, prefix="/api/v1")
+# 🏷️ ป้ายชื่อ PDF (A4 แนวนอน)
+app.include_router(badges_router.router, prefix="/api/v1")
 # 🎭 ระบบแสตนเชียร์ — module แยก namespace `/api/v1/stand` (ADR-009)
 app.include_router(stand_router, prefix="/api/v1")
 

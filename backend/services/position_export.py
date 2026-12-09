@@ -37,6 +37,7 @@ STATIC_EXPORT_FIELDS: dict[str, dict] = {
     "room_code": {"label": "ห้อง", "width": 12, "center": True},
     "level": {"label": "ระดับชั้น", "width": 12, "center": True},
     "positions_summary": {"label": "ตำแหน่ง/ฝ่าย", "width": 36, "wrap": True},
+    "shirt_size": {"label": "ไซส์เสื้อ", "width": 14, "center": True},
     "seat_label": {"label": "เลขที่นั่ง", "width": 14, "center": True},
 }
 
@@ -133,6 +134,34 @@ def _student_positions(student: dict, assignments_by_user: dict) -> set[int]:
     return assignments_by_user.get(int(uid), set())
 
 
+def _student_size_id(
+    student: dict, sizes_by_user: dict, sizes_by_code: dict,
+) -> int | None:
+    """ไซส์ของนักเรียน — ใช้ user id ก่อน fallback student_code."""
+    uid = student.get("pirivoice_user_id")
+    if uid is not None:
+        size_id = sizes_by_user.get(int(uid))
+        if size_id is not None:
+            return int(size_id)
+    code = str(student.get("student_id") or "").strip()
+    if code:
+        size_id = sizes_by_code.get(code)
+        if size_id is not None:
+            return int(size_id)
+    return None
+
+
+def _size_label(size_id: int | None, sizes_by_id: dict) -> str:
+    if size_id is None:
+        return ""
+    row = sizes_by_id.get(int(size_id))
+    if not row:
+        return ""
+    label = str(row.get("label") or "")
+    value = str(row.get("size_value") or "").strip()
+    return f"{label} ({value})" if value else label
+
+
 def _position_summary(
     seat: str | None,
     pos_ids: set[int],
@@ -149,6 +178,7 @@ def _field_value(
     student: dict,
     seat: str | None,
     summary: str,
+    size_label: str = "",
 ) -> object:
     key = field["key"]
     if key == "student_no":
@@ -165,6 +195,8 @@ def _field_value(
         return student.get("level") or ""
     if key == "positions_summary":
         return summary
+    if key == "shirt_size":
+        return size_label
     if key == "seat_label":
         return seat or ""
     return ""
@@ -201,6 +233,50 @@ def _kv(ws, row: int, label: str, value, *, highlight: bool = False) -> None:
         value_cell.font = Font(bold=True, size=12)
 
 
+def _size_summary_table(
+    ws,
+    row: int,
+    sizes: list[dict],
+    counts: dict[int, int],
+    unspecified: int,
+    total: int,
+) -> int:
+    """ตารางสรุปไซส์ (ไซส์ | ขนาด | จำนวน) + ไม่ระบุ + รวม — คืนแถวถัดไป"""
+    _table_header(ws, row, ["ไซส์", "ขนาด", "จำนวน (คน)"])
+    row += 1
+
+    for idx, size in enumerate(sizes):
+        sid = int(size["id"])
+        values = [
+            size.get("label") or "",
+            size.get("size_value") or "—",
+            counts.get(sid, 0),
+        ]
+        for col, value in enumerate(values, start=1):
+            cell = ws.cell(row=row, column=col, value=_safe(value))
+            cell.border = CELL_BORDER
+            cell.alignment = Alignment(
+                horizontal="left" if col == 1 else "center",
+            )
+            if idx % 2 == 1:
+                cell.fill = STRIPE_FILL
+        row += 1
+
+    for col, value in enumerate(["ไม่ระบุ", "—", unspecified], start=1):
+        cell = ws.cell(row=row, column=col, value=_safe(value))
+        cell.border = CELL_BORDER
+        cell.alignment = Alignment(horizontal="left" if col == 1 else "center")
+    row += 1
+
+    for col, value in enumerate(["รวม", "", total], start=1):
+        cell = ws.cell(row=row, column=col, value=_safe(value))
+        cell.fill = TOTAL_FILL
+        cell.font = BOLD
+        cell.border = CELL_BORDER
+        cell.alignment = Alignment(horizontal="left" if col == 1 else "center")
+    return row + 1
+
+
 # ── workbook builder ────────────────────────────────────────────────
 
 def build_positions_xlsx(
@@ -213,10 +289,17 @@ def build_positions_xlsx(
     seated_by_user: dict[int, str],
     seated_by_code: dict[str, str],
     fields: list[dict],
+    shirt_sizes: list[dict] | None = None,
+    sizes_by_user: dict[int, int] | None = None,
+    sizes_by_code: dict[str, int] | None = None,
     generated_at: datetime | None = None,
 ) -> bytes:
     """สร้าง workbook: สรุป + 1 ชีตต่อห้อง (คอลัมน์ตาม fields)"""
     generated_at = generated_at or datetime.now(THAI_TZ)
+    shirt_sizes = shirt_sizes or []
+    sizes_by_id = {int(size["id"]): size for size in shirt_sizes}
+    sizes_by_user = sizes_by_user or {}
+    sizes_by_code = sizes_by_code or {}
     rooms = sorted(
         grade.get("rooms", []),
         key=lambda r: natural_key(str(r.get("room_code") or "")),
@@ -231,9 +314,17 @@ def build_positions_xlsx(
     vacant_total = 0
     pos_counts: dict[int, int] = {pid: 0 for pid, _ in positions_in_order}
     room_stats: list[dict] = []
+    total_size_counts: dict[int, int] = {
+        int(size["id"]): 0 for size in shirt_sizes
+    }
+    total_unspecified = 0
 
     for room in rooms:
         r_total = r_seated = r_vacant = 0
+        r_size_counts: dict[int, int] = {
+            int(size["id"]): 0 for size in shirt_sizes
+        }
+        r_unspecified = 0
         for student in room.get("students", []):
             total += 1
             r_total += 1
@@ -247,11 +338,23 @@ def build_positions_xlsx(
             if not seat and not assigned:
                 vacant_total += 1
                 r_vacant += 1
+
+            if shirt_sizes:
+                sid = _student_size_id(student, sizes_by_user, sizes_by_code)
+                if sid is not None and sid in r_size_counts:
+                    r_size_counts[sid] += 1
+                    total_size_counts[sid] += 1
+                else:
+                    r_unspecified += 1
+                    total_unspecified += 1
+
         room_stats.append({
             "room_code": room.get("room_code") or "ห้อง",
             "total": r_total,
             "seated": r_seated,
             "vacant": r_vacant,
+            "sizes": r_size_counts,
+            "unspecified": r_unspecified,
         })
 
     wb = Workbook()
@@ -350,6 +453,15 @@ def build_positions_xlsx(
         placeholder.font = MUTED_FONT
         row += 1
 
+    if shirt_sizes:
+        row += 1
+        _section(ws, row, f"สรุปไซส์เสื้อ — {level}", last_col)
+        row += 1
+        row = _size_summary_table(
+            ws, row, shirt_sizes, total_size_counts,
+            total_unspecified, total,
+        )
+
     row += 1
     ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=last_col)
     note = ws.cell(
@@ -361,7 +473,7 @@ def build_positions_xlsx(
 
     # ── per-room sheets ──
     used_titles: set[str] = {"สรุป"}
-    for room in rooms:
+    for room_idx, room in enumerate(rooms):
         room_code = room.get("room_code") or "ห้อง"
         ws_room = wb.create_sheet(_sheet_title(room_code, used_titles))
         ws_room.sheet_view.showGridLines = False
@@ -384,8 +496,12 @@ def build_positions_xlsx(
             seat = _student_seat(student, seated_by_user, seated_by_code)
             pos_ids = _student_positions(student, assignments_by_user)
             summary = _position_summary(seat, pos_ids, positions_in_order)
+            size_label = _size_label(
+                _student_size_id(student, sizes_by_user, sizes_by_code),
+                sizes_by_id,
+            )
             for c_idx, field in enumerate(fields, start=1):
-                value = _field_value(field, student, seat, summary)
+                value = _field_value(field, student, seat, summary, size_label)
                 cell = ws_room.cell(row=r_idx, column=c_idx, value=_safe(value))
                 if field["center"]:
                     cell.alignment = Alignment(horizontal="center")
@@ -396,6 +512,19 @@ def build_positions_xlsx(
 
         last_col_room = get_column_letter(len(fields))
         ws_room.auto_filter.ref = f"A1:{last_col_room}{len(students) + 1}"
+
+        if shirt_sizes:
+            stat = room_stats[room_idx]
+            summary_row = len(students) + 3
+            _section(
+                ws_room, summary_row,
+                f"สรุปไซส์เสื้อ — ห้อง {room_code}",
+                max(len(fields), 3),
+            )
+            _size_summary_table(
+                ws_room, summary_row + 1, shirt_sizes,
+                stat["sizes"], stat["unspecified"], stat["total"],
+            )
 
     out = io.BytesIO()
     wb.save(out)

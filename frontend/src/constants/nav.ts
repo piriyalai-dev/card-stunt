@@ -37,6 +37,13 @@ export const NAV_GROUPS: NavGroup[] = [
         permission: 'VIEW_ROSTERS',
       },
       {
+        key: 'shirt-sizes',
+        label: 'ชุดไซส์เสื้อ',
+        icon: 'bi-rulers',
+        to: { name: 'admin-shirt-sizes' },
+        permission: 'VIEW_ROSTERS',
+      },
+      {
         key: 'users',
         label: 'จัดการผู้ใช้',
         icon: 'bi-people',
@@ -61,6 +68,7 @@ export const routeTitles: Record<string, string> = {
   'staff-seat-assign': 'ลงชื่อที่นั่ง',
   'admin-students': 'ทะเบียนนักเรียนรายห้อง',
   'admin-positions': 'ตำแหน่ง & ทะเบียนนักเรียน',
+  'admin-shirt-sizes': 'ชุดไซส์เสื้อ',
   'admin-positions-export': 'Export ตำแหน่ง',
   'event-overview': 'ภาพรวมงาน',
   'event-stands': 'ตั้งค่าแสตน',

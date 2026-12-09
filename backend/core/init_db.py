@@ -462,6 +462,92 @@ async def init_db(pool: asyncpg.Pool):
                     ON position_assignments (event_id, classroom) WHERE deleted_at IS NULL;
             """)
 
+            # ── 19. shirt_size_sets (ชุดไซส์เสื้อ — global หลายชุดตามร้าน) ──
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS shirt_size_sets (
+                    id SERIAL PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    note TEXT,
+                    sort_order INT NOT NULL DEFAULT 0,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    deleted_at TIMESTAMPTZ
+                );
+            """)
+            await conn.execute("""
+                CREATE UNIQUE INDEX IF NOT EXISTS uq_shirt_size_sets_name_active
+                    ON shirt_size_sets (lower(name))
+                    WHERE deleted_at IS NULL;
+            """)
+
+            # ── 20. shirt_sizes (ไซส์ในแต่ละชุด: label + เบอร์) ─────
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS shirt_sizes (
+                    id SERIAL PRIMARY KEY,
+                    set_id INT NOT NULL REFERENCES shirt_size_sets(id),
+                    label TEXT NOT NULL,
+                    size_value TEXT,
+                    sort_order INT NOT NULL DEFAULT 0,
+                    note TEXT,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    deleted_at TIMESTAMPTZ
+                );
+            """)
+            await conn.execute("""
+                CREATE UNIQUE INDEX IF NOT EXISTS uq_shirt_sizes_label_active
+                    ON shirt_sizes (set_id, lower(label))
+                    WHERE deleted_at IS NULL;
+            """)
+            await conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_shirt_sizes_set
+                    ON shirt_sizes (set_id) WHERE deleted_at IS NULL;
+            """)
+
+            # ── 21. event_shirt_settings (ชุดไซส์ที่ event เลือกใช้) ──
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS event_shirt_settings (
+                    event_id INT PRIMARY KEY REFERENCES events(id) ON DELETE CASCADE,
+                    set_id INT NOT NULL REFERENCES shirt_size_sets(id),
+                    updated_by INT REFERENCES users(id) ON DELETE SET NULL,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+            """)
+
+            # ── 22. student_shirt_sizes (ไซส์รายคนราย event) ────────
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS student_shirt_sizes (
+                    id SERIAL PRIMARY KEY,
+                    event_id INT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+                    pirivoice_user_id INT,
+                    student_code TEXT,
+                    student_name TEXT NOT NULL,
+                    classroom TEXT,
+                    size_id INT NOT NULL REFERENCES shirt_sizes(id),
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    deleted_at TIMESTAMPTZ,
+                    CHECK (
+                        pirivoice_user_id IS NOT NULL
+                        OR (student_code IS NOT NULL AND student_code <> '')
+                    )
+                );
+            """)
+            await conn.execute("""
+                CREATE UNIQUE INDEX IF NOT EXISTS uq_student_shirt_size_user
+                    ON student_shirt_sizes (event_id, pirivoice_user_id)
+                    WHERE deleted_at IS NULL AND pirivoice_user_id IS NOT NULL;
+            """)
+            await conn.execute("""
+                CREATE UNIQUE INDEX IF NOT EXISTS uq_student_shirt_size_code
+                    ON student_shirt_sizes (event_id, student_code)
+                    WHERE deleted_at IS NULL AND student_code IS NOT NULL;
+            """)
+            await conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_student_shirt_size_event
+                    ON student_shirt_sizes (event_id) WHERE deleted_at IS NULL;
+            """)
+
     # รัน migration (สร้าง schema_migrations + ใช้ NNN_*.py)
     from core.migrations import run_migrations
     await run_migrations(pool)
