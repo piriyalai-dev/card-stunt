@@ -455,6 +455,17 @@ onUnmounted(() => {
     </AppCard>
 
     <template v-else-if="seat && viewerMeta">
+      <AppButton
+        v-if="view === 'list'"
+        block
+        class="mb-3"
+        :disabled="seat.stunts.length === 0"
+        @click="openFocus(0)"
+      >
+        <template #icon><i class="bi bi-arrows-fullscreen" aria-hidden="true" /></template>
+        เปิดโหมดโฟกัส
+      </AppButton>
+
       <CueList
         v-if="view === 'list'"
         :meta="viewerMeta"

@@ -16,7 +16,7 @@ async def get_live_state_for_control(pool: asyncpg.Pool, actor_id: int, event_id
 async def get_live_state(pool: asyncpg.Pool, event_id: int) -> dict:
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
-            "SELECT id, slug, live_stunt_id, live_is_active, live_updated_at, published_version FROM events"
+            "SELECT id, slug, live_stunt_id, live_is_active, live_updated_at, published_version, live_seq FROM events"
             " WHERE id = $1 AND deleted_at IS NULL", event_id,
         )
         if not row:
@@ -32,6 +32,7 @@ def _viewer_payload(s: dict) -> dict:
         "total": s["total"],
         "published_version": s["published_version"],
         "is_active": s["is_active"],
+        "live_seq": s.get("live_seq", 0),
     }
 
 
@@ -59,6 +60,7 @@ async def _state(conn, event_row) -> dict:
         "total": len(ids),
         "published_version": event_row["published_version"],
         "is_active": event_row["live_is_active"],
+        "live_seq": event_row["live_seq"],
         "stunt_ids": ids,
     }
 
@@ -108,7 +110,7 @@ async def advance(pool: asyncpg.Pool, actor_id: int, event_id: int, action: str,
                 new_values={"action": action, "to_stunt": nxt},
             )
             fresh = await conn.fetchrow(
-                "SELECT id, slug, live_stunt_id, live_is_active, live_updated_at, published_version FROM events"
+                "SELECT id, slug, live_stunt_id, live_is_active, live_updated_at, published_version, live_seq FROM events"
                 " WHERE id = $1", event_id,
             )
             state = await _state(conn, fresh)

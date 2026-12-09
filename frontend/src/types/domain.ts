@@ -290,6 +290,7 @@ export interface LiveAdminState {
   total: number
   published_version: number
   is_active: boolean
+  live_seq?: number
   stunt_ids: number[]
 }
 

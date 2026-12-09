@@ -5,7 +5,7 @@
  * ใช้ CSS grid ไม่ใช่ canvas เพราะเพลทเล็ก (≤16×16) — canvas มีไว้สำหรับกริดเต็มใน Studio
  */
 import { computed } from 'vue'
-import { isWhitePlateColor } from '@/lib/color'
+import { autoTextColor, isWhitePlateColor } from '@/lib/color'
 import type { Plate, PublicColor } from '@/types/public'
 
 const props = withDefaults(
@@ -30,7 +30,9 @@ function cellStyle(id: number | null) {
   const color = colorOf(id)
   return {
     backgroundColor: color?.hex ?? '#E5E7EB',
-    color: color?.text_color ?? '#94A3B8',
+    // บนจอแสดงผลใช้ดำ/ขาวที่ contrast ดีที่สุดกับพื้นหลังเสมอ —
+    // ไม่ใช้ `text_color` จาก palette เพราะค่าที่นำเข้าอาจเท่ากับสีพื้น (โค้ดกลืนหาย)
+    color: color ? autoTextColor(color.hex) : '#94A3B8',
     boxShadow: isWhitePlateColor(color?.hex) ? 'inset 0 0 0 1px var(--pixel-white-cell-line)' : undefined,
   }
 }

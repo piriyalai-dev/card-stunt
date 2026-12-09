@@ -73,6 +73,7 @@ async def init_db(pool: asyncpg.Pool):
                     palette_b_id INT,
                     live_stunt_id INT,
                     live_is_active BOOLEAN NOT NULL DEFAULT FALSE,
+                    live_seq BIGINT NOT NULL DEFAULT 0,
                     live_updated_at TIMESTAMPTZ,
                     live_updated_by INT REFERENCES users(id) ON DELETE SET NULL,
                     created_by INT REFERENCES users(id) ON DELETE SET NULL,

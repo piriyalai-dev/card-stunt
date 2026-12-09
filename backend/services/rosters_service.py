@@ -13,6 +13,23 @@ from core.rbac import require_event_permission
 from services import pirivoice_client, sso_service
 
 ROSTER_COLS = "id, event_id, stand_id, row_index, col_index, row_label, seat_label, student_code, student_name, note, created_at, updated_at"
+# readiness ต้องใช้ pirivoice_user_id เพื่อจับคู่ presence identity — ROSTER_COLS ไม่มีฟิลด์นี้
+ROSTER_IDENTITY_COLS = (
+    "id, stand_id, row_index, col_index, row_label, seat_label,"
+    " student_code, student_name, pirivoice_user_id"
+)
+
+
+async def list_roster_identities(pool: asyncpg.Pool, event_id: int) -> list:
+    """แถว roster ที่มีข้อมูล identity สำหรับ map presence (ไม่เปลี่ยนสัญญา RosterOut)."""
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            f"SELECT {ROSTER_IDENTITY_COLS} FROM seat_rosters"
+            " WHERE event_id = $1 AND deleted_at IS NULL"
+            " ORDER BY stand_id, row_index, col_index, id",
+            event_id,
+        )
+    return [dict(r) for r in rows]
 
 
 async def get_roster(pool: asyncpg.Pool, roster_id: int) -> dict:

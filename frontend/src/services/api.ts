@@ -66,7 +66,7 @@ api.interceptors.request.use(
 
     const method = (config.method ?? 'get').toLowerCase();
     const responseType = config.responseType ?? 'json';
-    if (method === 'get' && !config.noCache && responseType === 'json' && config.url) {
+    if (method === 'get' && !config.noCache && !config.rawResponse && responseType === 'json' && config.url) {
       const key = buildCacheKey(config.url, config.params, token);
       config.__cacheKey = key;
       const entry = getCacheEntry(key);
@@ -120,6 +120,9 @@ function scheduleRevalidate(config: InternalAxiosRequestConfig, key: string): vo
  */
 function handleSuccess(response: AxiosResponse): unknown {
   const config = response.config;
+
+  // opt-in: service ต้องเห็น status/headers เอง (เช่น readiness ETag/304)
+  if (config.rawResponse) return response as unknown as typeof response;
 
   if (config.__fromCache && config.__cacheKey) {
     scheduleRevalidate(config, config.__cacheKey);

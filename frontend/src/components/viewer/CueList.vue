@@ -3,7 +3,6 @@
  * 📋 My Cue List — ทุกฉากเรียงตามลำดับ พร้อมเพลท 5×5 ของที่นั่งเรา
  */
 import { computed } from 'vue'
-import AppButton from '@/components/ui/AppButton.vue'
 import PlateGrid from './PlateGrid.vue'
 import { colorIndex, cueView } from '@/lib/seatView'
 import type { ViewerMeta, PublicSeat } from '@/types/public'
@@ -41,7 +40,7 @@ function savedAtText(ts: number | null): string {
     class="mx-auto w-full max-w-2xl"
     :class="embedded ? 'pb-4 pt-2' : 'px-4 pb-8 pt-5'"
   >
-    <!-- หัว: ของฉัน + ปุ่มเปิดโหมดโฟกัสอยู่ด้านบน กดได้ทันทีโดยไม่ต้องไถผ่านทุกฉาก -->
+    <!-- หัว: ของฉัน + สถานะ (แตะแถวเพื่อเข้าโฟกัสแบบ manual) -->
     <header class="rounded-card border border-line bg-surface p-4">
       <div class="flex items-start justify-between gap-3">
         <div class="min-w-0">
@@ -65,13 +64,6 @@ function savedAtText(ts: number | null): string {
             <div v-else class="mt-0.5 text-[11px] font-semibold text-warn">ไม่ได้รับคิวสด</div>
           </template>
         </div>
-      </div>
-
-      <div class="mt-3 border-t border-line pt-3">
-        <AppButton block :disabled="cues.length === 0" @click="emit('focus', 0)">
-          <template #icon><i class="bi bi-arrows-fullscreen" aria-hidden="true" /></template>
-          เปิดโหมดโฟกัส
-        </AppButton>
       </div>
     </header>
 

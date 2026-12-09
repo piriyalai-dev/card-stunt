@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 
 import asyncpg
 
+from core import presence
+from core.config import settings
 from core.exceptions import ForbiddenError, NotFoundError, ValidationError
 from core.grid import StandGeometry, is_blocked, seat_labels, extract_plate
 from core.logger import AuditLogger
@@ -37,18 +39,7 @@ def _match_condition():
     )
 
 
-async def _assert_in_roster(conn, event_id, pvid, sc) -> None:
-    ok = await conn.fetchval(
-        f"SELECT 1 FROM seat_rosters r WHERE r.event_id = $3 AND r.deleted_at IS NULL"
-        f" AND {_match_condition()} LIMIT 1",
-        pvid, sc, event_id,
-    )
-    if not ok:
-        raise ForbiddenError("NOT_IN_ROSTER")
-
-
 # ── helpers (ย้ายจาก public_service เดิม) ───────────────────────────
-
 async def _get_public_event(conn: asyncpg.Connection, slug: str):
     row = await conn.fetchrow(
         "SELECT * FROM events"
@@ -223,7 +214,8 @@ async def my_seat(pool: asyncpg.Pool, user_id: int, slug: str):
         ev = await _get_public_event(conn, slug)
         await assert_viewer_window(conn, ev, user_id)
         roster = await conn.fetchrow(
-            f"SELECT stand_id, row_index, col_index, student_code, student_name FROM seat_rosters r"
+            f"SELECT stand_id, row_index, col_index, student_code, student_name, pirivoice_user_id"
+            f" FROM seat_rosters r"
             f" WHERE r.event_id = $3 AND r.deleted_at IS NULL AND {_match_condition()}"
             f" ORDER BY r.id LIMIT 1",
             pvid, sc, ev["id"],
@@ -245,6 +237,13 @@ async def my_seat(pool: asyncpg.Pool, user_id: int, slug: str):
         seat = await _build_seat(conn, ev, stand, g, r0, c0, roster)
         seat["watermark"] = _watermark_payload(ev, seat["row_label"], seat["seat_label"], roster)
         await _audit_view(conn, "VIEW_SEAT", user_id, ev["id"])
+        if settings.PRESENCE_ENABLED:
+            ident = presence.identity_key(roster["pirivoice_user_id"], roster["student_code"])
+            if ident:
+                try:
+                    await presence.touch_http(ev["id"], ident)
+                except Exception:  # noqa: BLE001 — evidence เป็นของเสริม
+                    pass
         return seat, ev["published_version"]
 
 
@@ -254,7 +253,21 @@ async def version(pool: asyncpg.Pool, user_id: int, slug: str) -> dict:
         pvid, sc = await _user_identity(conn, user_id)
         ev = await _get_public_event(conn, slug)
         await assert_viewer_window(conn, ev, user_id, audit=False)
-        await _assert_in_roster(conn, ev["id"], pvid, sc)
+        roster = await conn.fetchrow(
+            f"SELECT r.pirivoice_user_id, r.student_code FROM seat_rosters r"
+            f" WHERE r.event_id = $3 AND r.deleted_at IS NULL AND {_match_condition()}"
+            f" ORDER BY r.id LIMIT 1",
+            pvid, sc, ev["id"],
+        )
+        if not roster:
+            raise ForbiddenError("NOT_IN_ROSTER")
+        if settings.PRESENCE_ENABLED:
+            ident = presence.identity_key(roster["pirivoice_user_id"], roster["student_code"])
+            if ident:
+                try:
+                    await presence.touch_http(ev["id"], ident)
+                except Exception:  # noqa: BLE001 — evidence เป็นของเสริม
+                    pass
         return {
             "published_version": ev["published_version"],
             "updated_at": ev["updated_at"].isoformat(),
@@ -263,12 +276,42 @@ async def version(pool: asyncpg.Pool, user_id: int, slug: str) -> dict:
 
 async def event_id_for_member(pool: asyncpg.Pool, user_id: int, slug: str) -> int:
     """event_id ถ้า user อยู่ใน roster ของงาน — ใช้เป็น gate ของ SSE live."""
+    ctx = await live_presence_context(pool, user_id, slug)
+    return int(ctx["event_id"])
+
+
+async def live_presence_context(pool: asyncpg.Pool, user_id: int, slug: str) -> dict:
+    """ข้อมูลระบุตัวตนสำหรับ SSE presence — event + identity + seat ปัจจุบัน.
+
+    ใช้ gate เดียวกับ SSE เดิม (public/window/roster) แต่คืนแถว roster ด้วย
+    เพื่อให้ session ผูกกับ identity (ไม่ผูกกับที่นั่ง — ย้ายที่นั่งแล้วตามได้)
+    """
     async with pool.acquire() as conn:
         pvid, sc = await _user_identity(conn, user_id)
         ev = await _get_public_event(conn, slug)
         await assert_viewer_window(conn, ev, user_id)
-        await _assert_in_roster(conn, ev["id"], pvid, sc)
-        return ev["id"]
+        roster = await conn.fetchrow(
+            f"SELECT r.id, r.stand_id, r.row_index, r.col_index,"
+            f" r.student_code, r.pirivoice_user_id"
+            f" FROM seat_rosters r"
+            f" WHERE r.event_id = $3 AND r.deleted_at IS NULL AND {_match_condition()}"
+            f" ORDER BY r.id LIMIT 1",
+            pvid, sc, ev["id"],
+        )
+        if not roster:
+            raise ForbiddenError("NOT_IN_ROSTER")
+        ident = presence.identity_key(roster["pirivoice_user_id"], roster["student_code"])
+        if not ident:
+            raise ForbiddenError("NOT_IN_ROSTER")
+        return {
+            "event_id": int(ev["id"]),
+            "slug": ev["slug"],
+            "user_id": int(user_id),
+            "identity": ident,
+            "stand_id": roster["stand_id"],
+            "row_index": roster["row_index"],
+            "col_index": roster["col_index"],
+        }
 
 
 async def admin_seat_view(

@@ -10,8 +10,11 @@ import { accessToken } from './token'
 import {
   cacheKeys,
   readCache,
+  readSeatManifest,
   removeCache,
+  seatCacheComplete,
   writeCache,
+  writeSeatManifest,
 } from './publicCache'
 
 export class PublicApiError extends Error {
@@ -137,6 +140,8 @@ export interface LoadResult<T> {
   data: T
   offline: boolean
   saved_at: number
+  /** ข้อมูลออฟไลน์ครบทุกฉากและตรง published_version หรือไม่ (ออนไลน์ = true) */
+  cache_complete: boolean
 }
 
 export async function loadMySeat(slug: string, signal?: AbortSignal): Promise<LoadResult<PublicSeat>> {
@@ -145,16 +150,26 @@ export async function loadMySeat(slug: string, signal?: AbortSignal): Promise<Lo
     const data = await fetchMySeat(slug, signal)
     if (signal?.aborted) throw signal.reason
     const entry = writeCache(key, data)
-    return { data, offline: false, saved_at: entry.saved_at }
+    // manifest ต้องเขียนคู่กับ seat เสมอ — ใช้ตัดสิน completeness ตอนเปิดออฟไลน์
+    writeSeatManifest(slug, data)
+    return { data, offline: false, saved_at: entry.saved_at, cache_complete: true }
   } catch (error) {
     if (signal?.aborted) throw error
-    // เมื่อ API ไม่อนุญาตหรือหาโพยไม่พบ ให้ล้างแคชของกิจกรรมทันที
+    // เมื่อ API ไม่อนุญาตหรือหาโพยไม่พบ ให้ล้างแคชของกิจกรรมทันที (รวม manifest)
     if (error instanceof PublicApiError && (error.status === 403 || error.status === 404)) {
       removeCache(key)
+      removeCache(cacheKeys.meta(slug))
       throw error
     }
     const cached = readCache<PublicSeat>(key)
-    if (cached) return { data: cached.data, offline: true, saved_at: cached.saved_at }
+    if (cached) {
+      return {
+        data: cached.data,
+        offline: true,
+        saved_at: cached.saved_at,
+        cache_complete: seatCacheComplete(cached.data, readSeatManifest(slug)),
+      }
+    }
     throw error
   }
 }
@@ -171,25 +186,96 @@ export async function checkVersion(slug: string): Promise<number | null> {
 
 // ── live sync (SSE — authenticated fetch + backoff/jitter) ─────────
 
-export interface LiveHandlers {
-  onState: (state: LiveState) => void
-  onOpen?: () => void
-  onError?: () => void
+export interface PresenceHello {
+  sid: string
+  ptoken: string
+  ptoken_exp_ms?: number
+  interval_ms: number
+  probe_interval_ms?: number
+  warn_after_ms?: number
+  offline_after_ms?: number
+  ack_enabled: boolean
+  ack_min_interval_ms?: number
+  sync_seconds: number
 }
 
-function parseSseFrame(frame: string, handlers: LiveHandlers): void {
+export interface PresenceProbe {
+  sid: string
+  n: string
+  issued_ms: number
+  expires_ms: number
+  ptoken: string
+  ptoken_exp_ms?: number
+  interval_ms: number
+  probe_interval_ms?: number
+  warn_after_ms?: number
+  offline_after_ms?: number
+  live: LiveState
+}
+
+export interface PresenceSync {
+  live: LiveState
+}
+
+export type LiveStateKind = 'snapshot' | 'live' | 'sync'
+
+export interface LiveHandlers {
+  onState: (state: LiveState, kind?: LiveStateKind) => void
+  onOpen?: () => void
+  onError?: () => void
+  onHello?: (hello: PresenceHello) => void
+  onProbe?: (probe: PresenceProbe) => void
+  onSync?: (sync: PresenceSync) => void
+}
+
+function parseJson<T>(raw: string): T | null {
+  try {
+    return JSON.parse(raw) as T
+  } catch {
+    return null
+  }
+}
+
+function parseComment(line: string, handlers: LiveHandlers): void {
+  // `: hello {...}` / `: probe {...}` / `: sync {...}` / `: keepalive`
+  const body = line.slice(1).trimStart()
+  if (body.startsWith('hello ')) {
+    const parsed = parseJson<PresenceHello>(body.slice(6))
+    if (parsed) handlers.onHello?.(parsed)
+    return
+  }
+  if (body.startsWith('probe ')) {
+    const parsed = parseJson<PresenceProbe>(body.slice(6))
+    if (parsed) handlers.onProbe?.(parsed)
+    return
+  }
+  if (body.startsWith('sync ')) {
+    const parsed = parseJson<PresenceSync>(body.slice(5))
+    if (parsed) handlers.onSync?.(parsed)
+  }
+}
+
+export function parseSseFrame(frame: string, handlers: LiveHandlers): void {
   const dataLines: string[] = []
+  let eventName = 'message'
   for (const raw of frame.split('\n')) {
     const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw
-    if (line.startsWith(':')) continue // comment / keepalive
+    if (line.startsWith(':')) {
+      parseComment(line, handlers)
+      continue
+    }
+    if (line.startsWith('event:')) {
+      eventName = line.slice(6).trim()
+      continue
+    }
     if (line.startsWith('data:')) dataLines.push(line.slice(5).replace(/^ /, ''))
   }
   if (!dataLines.length) return
-  try {
-    handlers.onState(JSON.parse(dataLines.join('\n')) as LiveState)
-  } catch {
-    /* payload เพี้ยน — ข้าม */
-  }
+  const state = parseJson<LiveState>(dataLines.join('\n'))
+  if (!state) return
+  const kind: LiveStateKind =
+    eventName === 'snapshot' ? 'snapshot' : eventName === 'sync' ? 'sync' : 'live'
+  handlers.onState(state, kind)
 }
 
 const BACKOFF_MIN = 3000
@@ -279,4 +365,76 @@ export function subscribeLive(slug: string, handlers: LiveHandlers): () => void 
     if (timer) window.clearTimeout(timer)
     controller.abort()
   }
+}
+
+// ── presence pong / cue ack (fire-and-forget; ห้าม block ลูปอ่าน SSE) ──
+
+export interface PresencePongPayload {
+  sid: string
+  ptoken: string
+  n: string
+  visibility: 'visible' | 'hidden'
+  mode: 'focus' | 'list'
+  cache_ok: boolean
+}
+
+export interface CueAckPayload {
+  sid: string
+  ptoken: string
+  received_seq: number
+  applied_seq: number
+  stunt_id: number | null
+  applied: boolean
+  mode: 'focus' | 'list'
+  cache_ok: boolean
+}
+
+export interface TelemetryResult {
+  ok: boolean
+  retryAfterMs: number
+}
+
+async function postViewerTelemetryResult(path: string, body: unknown): Promise<TelemetryResult> {
+  try {
+    const res = await fetch(`${apiBase()}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify(body),
+      keepalive: true,
+      cache: 'no-store',
+    })
+    // 204 = บันทึกแล้ว · 409/422 = validation ไม่ผ่าน (อย่า retry)
+    if (res.ok || res.status === 409 || res.status === 422) {
+      return { ok: true, retryAfterMs: 0 }
+    }
+    // 429 = event ACK budget หมด — ไม่ได้บันทึก ให้ client เก็บ pending ไว้ retry
+    if (res.status === 429) {
+      const raw = Number(res.headers.get('Retry-After'))
+      const retryAfterMs = Number.isFinite(raw) && raw > 0 ? raw * 1000 : 1000
+      return { ok: false, retryAfterMs }
+    }
+    // 401/503/network = ยังไม่บันทึก → ให้รอบ probe/cue ถัดไปลองใหม่
+    return { ok: false, retryAfterMs: 0 }
+  } catch {
+    /* telemetry ห้ามทำให้ผู้ชมพัง — รอบถัดไปค่อยวัดใหม่ */
+    return { ok: false, retryAfterMs: 0 }
+  }
+}
+
+async function postViewerTelemetry(path: string, body: unknown): Promise<boolean> {
+  return (await postViewerTelemetryResult(path, body)).ok
+}
+
+export function sendPresencePong(slug: string, payload: PresencePongPayload): Promise<boolean> {
+  return postViewerTelemetry(
+    `/api/v1/viewer/events/${encodeURIComponent(slug)}/presence/pong`,
+    payload,
+  )
+}
+
+export function sendCueAck(slug: string, payload: CueAckPayload): Promise<TelemetryResult> {
+  return postViewerTelemetryResult(
+    `/api/v1/viewer/events/${encodeURIComponent(slug)}/cue-ack`,
+    payload,
+  )
 }

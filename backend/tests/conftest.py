@@ -125,6 +125,16 @@ async def clean_database(db_pool):
         ratelimit.reset()
     except Exception:
         pass
+    try:
+        from core.live_state_cache import live_state_cache
+        live_state_cache.reset()
+    except Exception:
+        pass
+    try:
+        from core import presence
+        presence.reset()
+    except Exception:
+        pass
     yield
 
 

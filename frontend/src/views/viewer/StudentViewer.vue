@@ -19,10 +19,28 @@ import { PIRIVOICE_WEB_ORIGIN } from '@/constants/pirivoice'
 import { roleLabel } from '@/constants/roles'
 import { errorMessage } from '@/lib/format'
 import { sendToParent } from '@/services/hostBridge'
-import { setLastSlug, cacheKeys } from '@/services/publicCache'
-import { checkVersion, loadMySeat, subscribeLive, fetchMyEvents, PublicApiError } from '@/services/publicApi'
+import { setLastSlug, getLastSlug, cacheKeys } from '@/services/publicCache'
+import {
+  checkVersion,
+  loadMySeat,
+  subscribeLive,
+  fetchMyEvents,
+  PublicApiError,
+  sendCueAck,
+  sendPresencePong,
+} from '@/services/publicApi'
+import type { LiveStateKind, PresenceHello, PresenceProbe, PresenceSync } from '@/services/publicApi'
+import type { CueAckPayload } from '@/services/publicApi'
+import {
+  FINAL_ACK_DELAY_MS,
+  computeCueAck,
+  cueAckKey,
+  nextReceivedSeq,
+  shouldApplyLiveState,
+  shouldSendFinalAck,
+} from '@/lib/liveSync'
 import { useAuthStore } from '@/stores/auth'
-import type { MyEvent, PublicSeat, ViewerMeta } from '@/types/public'
+import type { LiveState, MyEvent, PublicSeat, ViewerMeta } from '@/types/public'
 
 const route = useRoute()
 const router = useRouter()
@@ -44,9 +62,43 @@ const focusIndex = ref(0)
 const liveStuntId = ref<number | null>(null)
 const liveActive = ref(false)
 const liveConnected = ref(false)
+const liveSeq = ref(0)
+const receivedSeq = ref(0)
+const appliedSeq = ref(0)
+const lastAppliedLiveSeq = ref(0)
+const presence = ref<{
+  sid: string
+  ptoken: string
+  ackEnabled: boolean
+  ackMinIntervalMs: number
+} | null>(null)
 const notice = ref('')
 const followLive = ref(true)
-const followingLive = computed(() => followLive.value && liveActive.value && liveStuntId.value !== null)
+/** ปิดโฟกัสเองแล้ว = อยู่โหมด manual จนกว่าจะกด "กลับโหมดแข่งขัน" */
+const autoFocusDismissed = ref(false)
+/** SSE ขาดแต่ยังไม่รู้สถานะ live ล่าสุด — คงฉากเดิมและบอกผู้ใช้ */
+const streamDropped = ref(false)
+/** ข้อมูลที่นั่ง/ฉากครบพอใช้ยืนยันความพร้อมหรือไม่ (ออนไลน์ = true) */
+const cacheComplete = ref(false)
+const pageVisibility = ref<'visible' | 'hidden'>(
+  typeof document !== 'undefined' && document.visibilityState === 'visible' ? 'visible' : 'hidden',
+)
+const landingFailed = ref(false)
+const lastSlug = ref<string | null>(null)
+const offlineIncomplete = computed(() => offline.value && !cacheComplete.value)
+const canResumeCompetition = computed(
+  () =>
+    view.value === 'list'
+    && autoFocusDismissed.value
+    && !!seat.value
+    && seat.value.stunts.length > 0,
+)
+const connectionState = computed<'live' | 'dropped' | 'offline'>(() =>
+  offline.value ? 'offline' : streamDropped.value ? 'dropped' : 'live',
+)
+const displayedStuntId = computed(() =>
+  view.value === 'focus' ? (seat.value?.stunts[focusIndex.value]?.id ?? null) : null,
+)
 
 // 🏠 Smart Landing — เมื่อไม่มี slug (next=/ จาก PIRIvoice) ให้เลือกงานจาก my-events
 const myEvents = ref<MyEvent[] | null>(null)
@@ -55,9 +107,16 @@ let closeLive: (() => void) | null = null
 let versionTimer: number | null = null
 let noticeTimer: number | null = null
 let onlineHandler: (() => void) | null = null
+let visibilityHandler: (() => void) | null = null
 let liveGeneration = 0
 let contextGeneration = 0
 let seatLoad: AbortController | null = null
+let ackTimer: number | null = null
+let pendingAck: CueAckPayload | null = null
+let lastAckKey = ''
+let settleAckTimer: number | null = null
+let settleAckKey = ''
+let settleAckPayload: CueAckPayload | null = null
 
 const hasEvent = computed(() => !!slug.value)
 const accountName = computed(() => authStore.user?.username || '—')
@@ -134,15 +193,20 @@ async function loadSeat(): Promise<void> {
     seat.value = result.data
     offline.value = result.offline
     savedAt.value = result.saved_at
+    cacheComplete.value = result.cache_complete
     if (view.value === 'focus') {
       const nextIndex = result.data.stunts.findIndex((scene) => scene.id === selected)
       if (nextIndex < 0) closeFocus()
       else focusIndex.value = nextIndex
+    } else {
+      // เปิดหน้าครั้งแรก = เข้าโหมดแข่งขันทันที (เว้นแต่ผู้ใช้เพิ่งปิดโฟกัสเอง)
+      maybeAutoEnterFocus()
     }
   } catch (e) {
     if (controller.signal.aborted || currentSlug !== slug.value) return
     if (e instanceof PublicApiError && (e.status === 403 || e.status === 404)) {
       seat.value = null
+      cacheComplete.value = false
       stopLive()
       closeFocus()
     }
@@ -157,44 +221,269 @@ function openFocus(index: number): void {
 
 function closeFocus(): void {
   view.value = 'list'
+  // ห้ามกระชากกลับเข้าโฟกัสเองหลังผู้ใช้ปิด — ต้องกด "กลับโหมดแข่งขัน"
+  autoFocusDismissed.value = true
 }
 
-function stopLive(): void {
+function liveFocusIndex(): number {
+  if (liveStuntId.value !== null && seat.value) {
+    const found = seat.value.stunts.findIndex((scene) => scene.id === liveStuntId.value)
+    if (found >= 0) return found
+  }
+  const max = (seat.value?.stunts.length ?? 1) - 1
+  return Math.min(Math.max(0, focusIndex.value), Math.max(0, max))
+}
+
+/** เปิดหน้าครั้งแรก → โหมดแข่งขันทันที; ไม่แตะถ้าผู้ใช้อยู่ในโฟกัสหรือปิดไปแล้ว */
+function maybeAutoEnterFocus(): void {
+  if (view.value !== 'list' || autoFocusDismissed.value || !seat.value) return
+  if (seat.value.stunts.length === 0) return
+  openFocus(liveFocusIndex())
+}
+
+/** ปุ่มใน list หลังปิดโฟกัสเอง — กลับเข้าโหมดแข่งขันที่ฉากสด (ถ้ามี) */
+function resumeCompetition(): void {
+  autoFocusDismissed.value = false
+  if (!seat.value) return
+  openFocus(liveFocusIndex())
+}
+
+/** ตัด connection เท่านั้น — เก็บ seq/live state ไว้ให้ reconnect ต่อได้ */
+function stopStream(): void {
   liveGeneration += 1
   closeLive?.()
   closeLive = null
   liveConnected.value = false
+}
+
+/** teardown เต็ม (เปลี่ยน slug/ออกจากหน้า/สิทธิ์หาย) — reset ทุกอย่างรวม seq */
+function stopLive(): void {
+  stopStream()
   liveActive.value = false
   liveStuntId.value = null
+  streamDropped.value = false
+  presence.value = null
+  pendingAck = null
+  lastAckKey = ''
+  // session ใหม่ = ACK/seq เริ่มนับใหม่ (กัน event ใหม่ที่มี seq ต่ำกว่าถูก ignore)
+  liveSeq.value = 0
+  receivedSeq.value = 0
+  appliedSeq.value = 0
+  lastAppliedLiveSeq.value = 0
+  if (ackTimer) {
+    window.clearTimeout(ackTimer)
+    ackTimer = null
+  }
+  clearSettleAck()
+}
+
+/** ใช้ state จาก snapshot/live/sync/probe โดยรักษาลำดับ live_seq */
+function applyLiveState(state: LiveState, kind: LiveStateKind = 'live'): void {
+  const seq = Number(state.live_seq ?? 0)
+  receivedSeq.value = nextReceivedSeq(receivedSeq.value, seq)
+  if (!shouldApplyLiveState(kind, seq, lastAppliedLiveSeq.value)) {
+    scheduleAck()
+    return
+  }
+  if (seq > 0) lastAppliedLiveSeq.value = seq
+  liveSeq.value = seq
+  liveStuntId.value = state.current_stunt_id
+  liveActive.value = state.is_active
+  scheduleAck()
+}
+
+function ackPayloadKey(payload: CueAckPayload): string {
+  return `${payload.received_seq}:${payload.applied_seq}:${payload.applied ? 1 : 0}:${payload.stunt_id ?? 0}`
+}
+
+function clearSettleAck(): void {
+  if (settleAckTimer) {
+    window.clearTimeout(settleAckTimer)
+    settleAckTimer = null
+  }
+  settleAckKey = ''
+  settleAckPayload = null
+}
+
+function scheduleFlush(delayMs: number): void {
+  if (ackTimer) return
+  ackTimer = window.setTimeout(() => {
+    ackTimer = null
+    flushAck()
+  }, Math.max(250, delayMs))
+}
+
+/** ส่ง ACK ที่ค้างอยู่ (coalesced) — server ยืนยันแล้วเท่านั้นจึง mark `lastAckKey` */
+function flushAck(): void {
+  const payload = pendingAck
+  pendingAck = null
+  if (!payload) return
+  const sentKey = ackPayloadKey(payload)
+  if (sentKey === lastAckKey) return
+  const sentSlug = slug.value
+  if (!sentSlug) return
+  void sendCueAck(sentSlug, payload).then((result) => {
+    if (result.ok) {
+      lastAckKey = sentKey
+      return
+    }
+    // event ACK budget หมด (429) — เก็บไว้ retry ตาม Retry-After (cap 2 วิ)
+    if (result.retryAfterMs > 0) {
+      if (!pendingAck) pendingAck = payload
+      scheduleFlush(Math.min(result.retryAfterMs, 2000))
+    }
+  })
+}
+
+/** ส่ง ACK แบบ coalesce (≤1 ครั้ง/interval) + final ACK หลังฉากนิ่ง 500ms */
+function scheduleAck(): void {
+  const currentPresence = presence.value
+  if (!currentPresence?.ackEnabled || !slug.value) return
+  const ack = computeCueAck({
+    receivedSeq: receivedSeq.value,
+    liveSeq: liveSeq.value,
+    liveStuntId: liveStuntId.value,
+    liveActive: liveActive.value,
+    displayedStuntId: displayedStuntId.value,
+    view: view.value,
+    lastAppliedSeq: appliedSeq.value,
+  })
+  if (!ack) {
+    clearSettleAck()
+    return
+  }
+  if (ack.applied) appliedSeq.value = ack.applied_seq
+  const key = cueAckKey(ack)
+  if (key === lastAckKey && !pendingAck) {
+    clearSettleAck()
+    return
+  }
+  const payload: CueAckPayload = {
+    sid: currentPresence.sid,
+    ptoken: currentPresence.ptoken,
+    received_seq: ack.received_seq,
+    applied_seq: ack.applied_seq,
+    stunt_id: ack.stunt_id,
+    applied: ack.applied,
+    mode: view.value === 'focus' ? 'focus' : 'list',
+    cache_ok: cacheComplete.value,
+  }
+  pendingAck = payload
+
+  if (ack.applied) {
+    // final ACK: ฉากนิ่งครบ 500ms ค่อยยืนยัน "กำลังแสดงจริง"
+    settleAckKey = key
+    settleAckPayload = payload
+    if (settleAckTimer) window.clearTimeout(settleAckTimer)
+    settleAckTimer = window.setTimeout(() => {
+      settleAckTimer = null
+      const finalPayload = settleAckPayload
+      const finalKey = settleAckKey
+      settleAckPayload = null
+      settleAckKey = ''
+      if (!finalPayload || !shouldSendFinalAck(finalKey, lastAckKey)) return
+      const sentSlug = slug.value
+      if (!sentSlug) return
+      void sendCueAck(sentSlug, finalPayload).then((result) => {
+        if (result.ok) {
+          lastAckKey = finalKey
+          if (pendingAck && ackPayloadKey(pendingAck) === finalKey) pendingAck = null
+          return
+        }
+        if (result.retryAfterMs > 0 && !pendingAck) {
+          pendingAck = finalPayload
+          scheduleFlush(Math.min(result.retryAfterMs, 2000))
+        }
+      })
+    }, FINAL_ACK_DELAY_MS)
+  } else {
+    clearSettleAck()
+  }
+  scheduleFlush(currentPresence.ackMinIntervalMs)
+}
+
+function handleHello(hello: PresenceHello): void {
+  presence.value = {
+    sid: hello.sid,
+    ptoken: hello.ptoken,
+    ackEnabled: Boolean(hello.ack_enabled),
+    ackMinIntervalMs: Math.max(250, Number(hello.ack_min_interval_ms) || 1000),
+  }
+  scheduleAck()
+}
+
+function handleProbe(probe: PresenceProbe): void {
+  if (probe.sid && probe.ptoken) {
+    presence.value = {
+      sid: probe.sid,
+      ptoken: probe.ptoken,
+      ackEnabled: presence.value?.ackEnabled ?? false,
+      ackMinIntervalMs: presence.value?.ackMinIntervalMs ?? 1000,
+    }
+  }
+  liveConnected.value = true
+  streamDropped.value = false
+  applyLiveState(probe.live, 'sync')
+  const p = presence.value
+  if (!p) return
+  void sendPresencePong(slug.value, {
+    sid: p.sid,
+    ptoken: p.ptoken,
+    n: probe.n,
+    visibility: pageVisibility.value,
+    mode: view.value === 'focus' ? 'focus' : 'list',
+    cache_ok: cacheComplete.value,
+  })
+}
+
+function handleSync(payload: PresenceSync): void {
+  liveConnected.value = true
+  streamDropped.value = false
+  applyLiveState(payload.live, 'sync')
 }
 
 function startLive(): void {
-  stopLive()
-  if (!slug.value || !followLive.value || !seat.value) return
+  stopStream()
+  if (!slug.value || !seat.value) return
   const generation = liveGeneration
   closeLive = subscribeLive(slug.value, {
-    onState(state) {
-      if (generation !== liveGeneration || !followLive.value) return
+    onState(state, kind) {
+      if (generation !== liveGeneration) return
       liveConnected.value = true
-      liveStuntId.value = state.current_stunt_id
-      liveActive.value = state.is_active
+      streamDropped.value = false
+      applyLiveState(state, kind ?? 'live')
+    },
+    onHello(hello) {
+      if (generation === liveGeneration) handleHello(hello)
+    },
+    onProbe(probe) {
+      if (generation !== liveGeneration) return
+      handleProbe(probe)
+    },
+    onSync(payload) {
+      if (generation === liveGeneration) handleSync(payload)
     },
     onOpen() {
-      if (generation === liveGeneration) liveConnected.value = true
+      if (generation !== liveGeneration) return
+      liveConnected.value = true
+      streamDropped.value = false
     },
     onError() {
       if (generation !== liveGeneration) return
+      // คง liveStuntId/liveActive/seq ไว้ — reconnect snapshot (>=) จะกู้ state เอง
       liveConnected.value = false
-      liveActive.value = false
-      liveStuntId.value = null
+      streamDropped.value = true
     },
   })
 }
 
 function toggleFollowLive(): void {
   followLive.value = !followLive.value
-  if (followLive.value) startLive()
-  else stopLive()
+  if (followLive.value) {
+    // เปิด follow = กลับสู่โหมดแข่งขันอย่างชัดเจน
+    autoFocusDismissed.value = false
+    if (!closeLive && seat.value && !seatError.value) startLive()
+  }
   try {
     localStorage.setItem(cacheKeys.followLive(), followLive.value ? '1' : '0')
   } catch {
@@ -203,13 +492,17 @@ function toggleFollowLive(): void {
 }
 
 watch(
-  [followingLive, liveStuntId, seat],
-  ([following, stuntId, currentSeat]) => {
-    if (!following || stuntId === null || !currentSeat) return
-    const found = currentSeat.stunts.findIndex((s) => s.id === stuntId)
+  [followLive, liveActive, liveStuntId, seat, autoFocusDismissed],
+  () => {
+    if (view.value !== 'list' || autoFocusDismissed.value) return
+    if (!followLive.value || !liveActive.value || liveStuntId.value === null || !seat.value) return
+    const found = seat.value.stunts.findIndex((s) => s.id === liveStuntId.value)
     if (found >= 0) openFocus(found)
   },
 )
+
+// ACK เมื่อง "ฉากที่กำลังแสดง"เปลี่ยน (manual/auto/live-seq) — ไม่ ACK ต่อ animation frame
+watch([displayedStuntId, liveStuntId, liveActive, liveSeq, view, followLive], () => scheduleAck())
 
 async function refreshData(reason?: string): Promise<void> {
   if (!slug.value) return
@@ -218,7 +511,7 @@ async function refreshData(reason?: string): Promise<void> {
     const previousVersion = seat.value?.published_version ?? 0
     await loadContent()
     if (generation !== contextGeneration) return
-    if (!closeLive && followLive.value && seat.value && !seatError.value) startLive()
+    if (!closeLive && seat.value && !seatError.value) startLive()
     const newVersion = seat.value?.published_version ?? 0
     if (reason) showNotice(reason)
     else if (newVersion > previousVersion && previousVersion > 0) {
@@ -252,11 +545,23 @@ async function init(): Promise<void> {
 async function loadLanding(): Promise<void> {
   const generation = contextGeneration
   loading.value = true
+  landingFailed.value = false
+  lastSlug.value = getLastSlug()
   try {
     const events = await fetchMyEvents()
-    if (generation === contextGeneration) myEvents.value = events
+    if (generation === contextGeneration) {
+      myEvents.value = events
+      // มีงานเดียวทั้งหมดและเปิดให้ดู = ไม่ต้องให้เด็กเลือกซ้ำ → เข้าโฟกัสทันที
+      const [only] = events
+      if (events.length === 1 && only?.is_open) {
+        void router.replace(`/e/${only.slug}`)
+      }
+    }
   } catch {
-    if (generation === contextGeneration) myEvents.value = []
+    if (generation === contextGeneration) {
+      myEvents.value = []
+      landingFailed.value = true
+    }
   } finally {
     if (generation === contextGeneration) loading.value = false
   }
@@ -265,6 +570,11 @@ async function loadLanding(): Promise<void> {
 function openMyEvent(ev: MyEvent): void {
   if (!ev.is_open) return
   void router.replace(`/e/${ev.slug}`)
+}
+
+/** ออฟไลน์/open หน้าไม่ได้ — เปิดงานล่าสุดจาก localStorage (ถ้ามี) */
+function openLastSlug(): void {
+  if (lastSlug.value) void router.replace(`/e/${lastSlug.value}`)
 }
 
 /** ออกจาก Pixel กลับ PIRIvoice — เหมือนฝั่ง admin: ใน iframe ส่ง postMessage ให้ parent ไปเอง */
@@ -299,10 +609,14 @@ watch(slug, () => {
   seat.value = null
   offline.value = false
   savedAt.value = null
+  cacheComplete.value = false
   focusIndex.value = 0
   seatError.value = ''
   myEvents.value = null
   view.value = 'list'
+  autoFocusDismissed.value = false
+  streamDropped.value = false
+  landingFailed.value = false
   void init()
 })
 
@@ -312,10 +626,18 @@ onMounted(() => {
   } catch {
     /* ignore */
   }
+  lastSlug.value = getLastSlug()
   void init()
   versionTimer = window.setInterval(() => void tickVersion(), 60_000)
   onlineHandler = () => void refreshData('กลับมาออนไลน์แล้ว — อัปเดตข้อมูลล่าสุด')
   window.addEventListener('online', onlineHandler)
+  visibilityHandler = () => {
+    const hidden = document.visibilityState !== 'visible'
+    pageVisibility.value = hidden ? 'hidden' : 'visible'
+    // เบราว์เซอร์อาจระงับ stream ตอนซ่อน — กลับมาเห็นแล้วกู้ทันที (seq ไม่ถูกรีเซ็ต)
+    if (!hidden && !closeLive && seat.value && !seatError.value) startLive()
+  }
+  document.addEventListener('visibilitychange', visibilityHandler)
 })
 
 onUnmounted(() => {
@@ -325,6 +647,7 @@ onUnmounted(() => {
   if (versionTimer) window.clearInterval(versionTimer)
   if (noticeTimer) window.clearTimeout(noticeTimer)
   if (onlineHandler) window.removeEventListener('online', onlineHandler)
+  if (visibilityHandler) document.removeEventListener('visibilitychange', visibilityHandler)
   document.body.style.overflow = ''
 })
 </script>
@@ -406,6 +729,14 @@ onUnmounted(() => {
           บัญชีที่ลงชื่ออยู่: <b>@{{ accountName }}</b><span v-if="accountRole"> · {{ accountRole }}</span>
         </p>
         <button
+          v-if="landingFailed && lastSlug"
+          type="button"
+          class="mt-3 h-11 w-full rounded-control bg-brand text-sm font-bold text-white"
+          @click="openLastSlug"
+        >
+          เปิดงานล่าสุดจากเครื่องนี้
+        </button>
+        <button
           type="button"
           class="mt-3 h-11 w-full rounded-control border border-line text-sm font-semibold text-ink-2 hover:border-brand"
           @click="loadLanding"
@@ -442,13 +773,13 @@ onUnmounted(() => {
       <!-- แบนเนอร์สถานะ -->
       <div v-if="showOfflineBanner" class="sticky top-0 z-30 bg-warn-soft px-4 py-2 text-center text-caption font-semibold text-warn">
         กำลังใช้ข้อมูลออฟไลน์{{ savedAt ? ` (บันทึก ${savedAtText(savedAt)})` : '' }} —
-        ข้อมูลอาจไม่ใช่เวอร์ชันล่าสุด
+        ข้อมูลอาจไม่ใช่เวอร์ชันล่าสุด<span v-if="offlineIncomplete"> · ข้อมูลออฟไลน์ไม่ครบ (อาจขาดบางฉาก)</span>
       </div>
       <div v-if="notice" class="sticky top-0 z-30 bg-ok-soft px-4 py-2 text-center text-caption font-semibold text-ok-strong">
         {{ notice }}
       </div>
 
-      <!-- สวิตช์ปิด Live Sync ชั่วคราว -->
+      <!-- สวิตช์สลับฉากอัตโนมัติ — ไม่ปิด SSE; ปิดแล้วยังรับคิวสดและส่ง ACK -->
       <div class="mx-auto flex max-w-2xl items-center justify-end px-4 pt-3">
         <button
           type="button"
@@ -456,10 +787,27 @@ onUnmounted(() => {
           :aria-pressed="followLive"
           @click="toggleFollowLive"
         >
-          <span class="text-caption text-ink-3">ติดตามคิวสด</span>
+          <span class="text-caption text-ink-3">สลับฉากอัตโนมัติ</span>
           <span class="relative h-6 w-11 rounded-full transition-colors" :class="followLive ? 'bg-brand' : 'bg-line'">
             <span class="absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all" :class="followLive ? 'left-[22px]' : 'left-0.5'" />
           </span>
+        </button>
+      </div>
+
+      <div v-if="view === 'list'" class="mx-auto max-w-2xl px-4">
+        <div
+          v-if="streamDropped"
+          class="mb-2 rounded-control bg-warn-soft px-3 py-2 text-center text-caption font-semibold text-warn"
+        >
+          ขาดการเชื่อมต่อ — แสดงฉากล่าสุด
+        </div>
+        <button
+          v-if="canResumeCompetition"
+          type="button"
+          class="mb-2 h-11 w-full rounded-control bg-brand text-sm font-bold text-white"
+          @click="resumeCompetition"
+        >
+          กลับโหมดแข่งขัน
         </button>
       </div>
 
@@ -479,8 +827,9 @@ onUnmounted(() => {
         :seat="seat"
         :start-index="focusIndex"
         :live-stunt-id="liveStuntId"
-        :live-active="followingLive"
+        :live-active="liveActive"
         :follow-live="followLive"
+        :connection="connectionState"
         @update:index="focusIndex = $event"
         @toggle-follow="toggleFollowLive"
         @close="closeFocus"

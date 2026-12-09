@@ -27,12 +27,26 @@ const props = withDefaults(
     disabled?: boolean
     /** เลื่อนผัง (ไม่มาร์ก) — สำหรับมือถือที่อยากเลื่อนดูผังโดยไม่เผลอมาร์กช่อง */
     panMode?: boolean
+    /** สถานะต่อช่อง key `"row,col"` (logical seat coords) — readiness overlay */
+    statuses?: Record<string, string>
+    /** สีของสถานะ (และ blocked) — canvas ใช้ค่า hex จาก constants ของหน้า */
+    statusColors?: Record<string, string>
+    /** cue delivery ต่อช่อง key `"row,col"` — วาดจุดมุมขวาบน */
+    cueStates?: Record<string, string>
+    cueColors?: Record<string, string>
+    selected?: { row: number; col: number } | null
+    /** แสดงผลอย่างเดียว (ไม่ dim ทั้งผังเหมือน disabled) */
+    readonly?: boolean
+    /** แตะช่องเพื่อ emit seat-click โดยไม่มาร์ก blocked */
+    inspect?: boolean
+    hint?: string
   }>(),
-  { disabled: false, panMode: false },
+  { disabled: false, panMode: false, readonly: false, inspect: false },
 )
 
 const emit = defineEmits<{
   'update:blocked': [value: Array<{ row: number; col: number }>]
+  'seat-click': [seat: { row: number; col: number }]
 }>()
 
 const CELL = 16
@@ -86,6 +100,12 @@ watch(
   draw,
 )
 
+watch(
+  () => [props.statuses, props.cueStates, props.statusColors, props.cueColors, props.selected],
+  draw,
+  { deep: true },
+)
+
 function draw() {
   const el = canvas.value
   if (!el) return
@@ -123,12 +143,16 @@ function draw() {
       const { seatRow, seatCol } = visualToSeat(vRow, vCol)
       const x = GUTTER_L + vCol * CELL
       const y = GUTTER_T + vRow * CELL
-      const isBlocked = blockedSet.has(`${seatRow},${seatCol}`)
+      const key = `${seatRow},${seatCol}`
+      const isBlocked = blockedSet.has(key)
       const isHover =
         hover.value?.seatRow === seatRow && hover.value?.seatCol === seatCol
+      const status = props.statuses?.[key]
+      const isSelected =
+        props.selected?.row === seatRow && props.selected?.col === seatCol
 
       if (isBlocked) {
-        ctx.fillStyle = '#6B6F76'
+        ctx.fillStyle = props.statusColors?.blocked ?? '#6B6F76'
         ctx.fillRect(x + 1, y + 1, CELL - 2, CELL - 2)
         ctx.strokeStyle = 'rgba(255,255,255,.7)'
         ctx.lineWidth = 1
@@ -137,12 +161,19 @@ function draw() {
         ctx.lineTo(x + CELL - 2, y + 2)
         ctx.stroke()
       } else {
-        ctx.fillStyle = '#FFFFFF'
+        ctx.fillStyle = (status && props.statusColors?.[status]) || '#FFFFFF'
         ctx.fillRect(x + 1, y + 1, CELL - 2, CELL - 2)
+        const cue = props.cueStates?.[key]
+        if (cue && cue !== 'none') {
+          ctx.fillStyle = props.cueColors?.[cue] ?? '#FFFFFF'
+          ctx.beginPath()
+          ctx.arc(x + CELL - 4, y + 4, 2.5, 0, Math.PI * 2)
+          ctx.fill()
+        }
       }
 
-      ctx.strokeStyle = isHover ? '#B91C1C' : '#E7E7EA'
-      ctx.lineWidth = isHover ? 2 : 1
+      ctx.strokeStyle = isSelected ? '#2563EB' : isHover ? '#B91C1C' : '#E7E7EA'
+      ctx.lineWidth = isSelected ? 3 : isHover ? 2 : 1
       ctx.strokeRect(x + 1.5, y + 1.5, CELL - 3, CELL - 3)
     }
   }
@@ -182,8 +213,15 @@ function emitBlocked() {
   draw()
 }
 
+let press: { x: number; y: number; seat: { seatRow: number; seatCol: number } } | null = null
+
 function onPointerDown(event: PointerEvent) {
-  if (props.disabled || props.panMode) return
+  if (props.inspect) {
+    const seat = cellAt(event)
+    press = seat ? { x: event.clientX, y: event.clientY, seat } : null
+    return
+  }
+  if (props.disabled || props.panMode || props.readonly) return
   const seat = cellAt(event)
   if (!seat) return
   const isBlocked = blockedSet.has(`${seat.seatRow},${seat.seatCol}`)
@@ -204,11 +242,20 @@ function onPointerMove(event: PointerEvent) {
   if (painting) applyAt(seat)
 }
 
-function onPointerUp() {
+function onPointerUp(event?: PointerEvent) {
+  if (props.inspect) {
+    const pending = press
+    press = null
+    if (pending && event && Math.hypot(event.clientX - pending.x, event.clientY - pending.y) <= 8) {
+      emit('seat-click', { row: pending.seat.seatRow, col: pending.seat.seatCol })
+    }
+    return
+  }
   painting = null
 }
 
 function onPointerLeave() {
+  press = null
   if (!painting) hover.value = null
 }
 
@@ -237,7 +284,7 @@ const hoverBlocked = computed(() =>
           · {{ hoverBlocked ? 'ช่องถูกบล็อก' : 'ว่าง' }}
         </span>
       </span>
-      <span v-else>คลิก/ลากบนผังเพื่อมาร์กช่องบันไดหรือทางเดิน</span>
+      <span v-else>{{ hint ?? (readonly ? 'แตะที่นั่งเพื่อดูรายละเอียด' : 'คลิก/ลากบนผังเพื่อมาร์กช่องบันไดหรือทางเดิน') }}</span>
       <span class="ml-auto text-ink-3">ช่องที่บล็อก {{ blocked.length }}</span>
     </div>
 
@@ -245,8 +292,18 @@ const hoverBlocked = computed(() =>
       <canvas
         ref="canvas"
         class="block select-none"
-        :style="panMode ? { touchAction: 'pan-x pan-y' } : { touchAction: 'none' }"
-        :class="disabled ? 'cursor-not-allowed opacity-60' : panMode ? 'cursor-grab' : 'cursor-crosshair'"
+        :style="panMode || inspect ? { touchAction: 'pan-x pan-y' } : { touchAction: 'none' }"
+        :class="disabled
+          ? 'cursor-not-allowed opacity-60'
+          : inspect
+            ? 'cursor-pointer'
+            : panMode
+              ? 'cursor-grab'
+              : readonly
+                ? 'cursor-default'
+                : 'cursor-crosshair'"
+        :aria-label="inspect ? 'ผังตรวจความพร้อมนักเรียน' : undefined"
+        :data-testid="inspect ? 'readiness-map' : undefined"
         @pointerdown="onPointerDown"
         @pointermove="onPointerMove"
         @pointerleave="onPointerLeave"

@@ -60,16 +60,12 @@ test('iframe route memory: จำ route ล่าสุดเมื่อรี�
   await expect(frame.getByRole('heading', { name: 'คิวสดวันแข่ง' })).toBeVisible()
 })
 
-test('mobile 390×844 viewer: หน้าดูโพย + ปุ่มเปิดโหมดโฟกัสเดี่ยวไม่บังคิว', async ({ page }) => {
+test('mobile 390×844 viewer: เปิดหน้าเข้าโฟกัสอัตโนมัติ ไม่มีปุ่มเปิดโฟกัสซ้ำ', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await mockPublicApi(page)
 
   await page.goto('/e/sport69')
-  const focusBtn = page.getByRole('button', { name: 'เปิดโหมดโฟกัส' })
-  await expect(focusBtn).toHaveCount(1)
-  await expect(focusBtn).toBeVisible()
-  await expect(page.getByText('เปิดตัว')).toBeVisible()
-
-  await focusBtn.click()
   await expect(page.getByRole('button', { name: 'ปิดโหมดโฟกัส' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'เปิดโหมดโฟกัส' })).toHaveCount(0)
+  await expect(page.getByTestId('focus-code')).toHaveText('ด้าน A')
 })

@@ -249,6 +249,8 @@ declare module 'axios' {
   interface AxiosRequestConfig {
     /** ปิด cache สำหรับคำขอนี้ (polling, ฟอร์มแก้ไข, ค่าที่ต้องสด) */
     noCache?: boolean;
+    /** คืน AxiosResponse ดิบ (status/headers) — ใช้กับ ETag/304 ของ readiness */
+    rawResponse?: boolean;
   }
   interface InternalAxiosRequestConfig {
     /** true = response นี้มาจาก cache (adapter ถูกแทน) */
