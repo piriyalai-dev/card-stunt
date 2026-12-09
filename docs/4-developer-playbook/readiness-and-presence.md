@@ -131,19 +131,30 @@ Load harness วัด advance→applied / pong / ACK / readiness p50-p95-p99 �
 เป้า CPU <20%/replica ยังไม่ผ่านช่วง ACK burst (แต่ total ~1 core) และ ACK latency
 ยังเป็น client-observed upper bound
 
-## Production rollout (prepared 2026-12-09 — ยังไม่รัน)
+## Production rollout (executed 2026-12-09)
 
-สถานะ production ก่อน deploy (ตรวจแล้ว):
-- `piriyalai-prod:~/pixel/prod` = `main @ 1fa8cd9`, backend 2/2, frontend 2/2, worker 1/1
-- DB production ~15 MB · `schema_migrations` ล่าสุด **031** (ยังไม่มี 032)
-- `.env` production **ไม่มี** `PRESENCE_ENABLED/LIVE_SYNC_ENABLED/LIVE_ACK_ENABLED`
-  ⇒ ค่า default = false (ปิด presence); `PRESENCE_EVENT_CONGESTION` default true แต่ไม่มีผลเมื่อ presence ปิด
-- image สำหรับ rollback: `1fa8cd9` (backend/frontend) มีอยู่บน host
+สถานะที่รันจริง (ยืนยันหลัง deploy):
+- PR **#43** merged → `main @ e8e0a0e`
+- `piriyalai-prod:~/pixel/prod` = `main @ e8e0a0e`
+- backend **4/4**, frontend 2/2, worker 1/1
+- flags: `PRESENCE_ENABLED=true`, `LIVE_SYNC_ENABLED=true`, `LIVE_ACK_ENABLED=true`
+  · `BACKEND_REPLICAS=4`
+- health = `{"status":"ok","database":"connected"}` · frontend 200 · Redis PONG
+  · ไม่พบ backend error ใน 5 นาทีแรกหลัง deploy
+- `schema_migrations` มี **032_events_live_seq** และ `events.live_seq` ถูกสร้างแล้ว
+  (ค่าเริ่ม 0; trigger จะ bump เมื่อ live state/queue เปลี่ยน)
+- backup: `.env.bak.20261209-075735`, `.env.bak.flags.<timestamp>`,
+  `/tmp/pixel_prod_before_presence_20261209-075735.sql.gz`
+- image สำหรับ rollback: `1fa8cd9`
+- authenticated smoke test ด้วยบัญชีนักเรียนจริง: **รอเจ้าของยืนยัน**
+  (ไม่ได้ใช้ข้อมูล/บัญชีนักเรียนจริงโดยไม่ได้รับอนุญาต)
 
-### 1. รวม branch (ต้องได้รับการอนุมัติก่อน push main)
+ขั้นตอนด้านล่างเก็บไว้เป็น runbook สำหรับ redeploy/rollback
 
-`main` มี 5 commit ที่ branch ยังไม่มี (positions/export) — dry-run merge แล้ว **ไม่มี conflict**
-(`git merge-tree --write-tree origin/main feat/viewer-readiness` สำเร็จ)
+### 1. รวม branch (ทำแล้วผ่าน PR #43)
+
+`main` มี 5 commit ที่ branch ยังไม่มี (positions/export) — merge ผ่าน PR #43
+โดย CI ทั้ง 4 checks เขียว (backend, frontend, e2e, version-manifest) และไม่มี conflict
 
 ```bash
 git checkout main && git pull --ff-only
@@ -152,7 +163,7 @@ git merge --no-ff feat/viewer-readiness
 git push origin main
 ```
 
-### 2. Backup ก่อน deploy
+### 2. Backup ก่อน deploy (ทำแล้ว)
 
 ```bash
 cd ~/pixel/prod
@@ -164,7 +175,7 @@ docker exec "$DB" pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" | gzip \
 docker image ls pixelstand-pixelstand_production-backend --format '{{.Tag}}' | head -3
 ```
 
-### 3. Deploy (backend + frontend พร้อมกัน, start-first)
+### 3. Deploy (ทำแล้ว — backend + frontend พร้อมกัน, start-first)
 
 ```bash
 cd ~/pixel/prod
@@ -176,7 +187,7 @@ Migration `032_events_live_seq` จะรันเองตอน backend startu
 `ADD COLUMN IF NOT EXISTS live_seq`, trigger สำหรับ events live fields + live_queue)
 — replica เก่า/ใหม่ coexist ได้
 
-### 4. Verify หลัง deploy (flags ยังปิด)
+### 4. Verify หลัง deploy (ทำแล้วทั้ง flags ปิดและเปิด)
 
 ```bash
 set -a; . ./.env; set +a
@@ -190,11 +201,12 @@ docker exec "$DB" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
 curl -s -o /dev/null -w '%{http_code}\n' https://pixel.pirivoice.com/
 ```
 
-- presence ปิด: `POST /api/v1/events/{id}/presence/pulse` = **404**
-- readiness ยังคืน 200 + ผัง static (ไม่ error) เมื่อ auth ผ่าน; ไม่ auth = 401
+- ก่อนเปิด flags: `POST /api/v1/events/{id}/presence/pulse` = **404**;
+  readiness ยังคืน 200 + ผัง static เมื่อ auth ผ่าน
+- หลังเปิด flags: pulse = 204 (auth), readiness คืนข้อมูล presence; ไม่ auth = 401
 - viewer/live เดิมต้องทำงานเหมือนก่อน deploy
 
-### 5. เปิด flags (แยกขั้น หลังเจ้าของอนุมัติ)
+### 5. เปิด flags (ทำแล้ว — เจ้าของอนุมัติ)
 
 เพิ่มใน `~/pixel/prod/.env` แล้ว redeploy:
 
@@ -202,11 +214,12 @@ curl -s -o /dev/null -w '%{http_code}\n' https://pixel.pirivoice.com/
 PRESENCE_ENABLED=true
 LIVE_SYNC_ENABLED=true
 LIVE_ACK_ENABLED=true
-# event congestion เปิดด้วย default true ของโค้ด; ใส่ true ชัดเจนได้
-# BACKEND_REPLICAS=4  # แนะนำสำหรับวันงาน (staging tuning); ปกติ 2
+BACKEND_REPLICAS=4
 ```
 
-หลังเปิด: ทดสอบด้วยบัญชีนักเรียนจริง 1–2 คน → readiness เขียว, cue ACK, pulse "ตรวจซ้ำ"
+ตั้งค่าเหล่านี้บน production แล้วและ redeploy (`e8e0a0e`) — backend 4/4, health/frontend/Redis ผ่าน
+เหลือ authenticated smoke test ด้วยบัญชีนักเรียนจริง 1–2 คน → readiness เขียว, cue ACK,
+ปุ่ม "ตรวจซ้ำ" (pulse) ทำงาน
 
 ### 6. Rollback
 
