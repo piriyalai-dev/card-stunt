@@ -17,6 +17,27 @@ const positions = [
 
 const eventTwo = { ...eventAdmin, id: 2, slug: 'sport70', name: 'กีฬาสี 70 — โซนเหนือ' }
 
+const shirtSet = {
+  id: 9,
+  name: 'ร้าน A',
+  note: null,
+  sort_order: 0,
+  sizes: [
+    {
+      id: 91, set_id: 9, label: 'M', size_value: '38', sort_order: 0,
+      note: null, created_at: now, updated_at: now,
+    },
+    {
+      id: 92, set_id: 9, label: 'L', size_value: '40', sort_order: 1,
+      note: null, created_at: now, updated_at: now,
+    },
+  ],
+  event_count: 1,
+  size_count: 2,
+  created_at: now,
+  updated_at: now,
+}
+
 const student = (uid: number, no: number, name: string, nickname: string) => ({
   pirivoice_user_id: uid,
   has_account: true,
@@ -58,6 +79,13 @@ async function json(route: Route, data: unknown, status = 200): Promise<void> {
 
 async function mockPositionsApi(page: Page): Promise<void> {
   let assignments: { pirivoice_user_id: number; position_id: number }[] = []
+  let shirtEntries: {
+    pirivoice_user_id: number | null
+    student_code: string | null
+    student_name: string
+    classroom: string | null
+    size_id: number
+  }[] = []
 
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request()
@@ -116,6 +144,67 @@ async function mockPositionsApi(page: Page): Promise<void> {
         status: 200,
         contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         body: 'PK-mock-xlsx',
+      })
+    }
+    if (method === 'GET' && path === '/api/v1/shirt-size-sets') {
+      return json(route, [shirtSet])
+    }
+    if (
+      method === 'GET'
+      && (path === '/api/v1/events/1/shirt-sizes' || path === '/api/v1/events/2/shirt-sizes')
+    ) {
+      return json(route, {
+        set: shirtSet,
+        entries: path === '/api/v1/events/1/shirt-sizes' ? shirtEntries : [],
+      })
+    }
+    if (method === 'PUT' && path === '/api/v1/events/1/shirt-sizes/entry') {
+      const body = request.postDataJSON() as {
+        pirivoice_user_id: number | null
+        student_code: string | null
+        student_name: string
+        classroom: string | null
+        size_id: number | null
+      }
+      shirtEntries = shirtEntries.filter((entry) => (
+        body.pirivoice_user_id !== null
+          ? entry.pirivoice_user_id !== body.pirivoice_user_id
+          : entry.student_code !== body.student_code
+      ))
+      if (body.size_id !== null) {
+        shirtEntries.push({
+          pirivoice_user_id: body.pirivoice_user_id,
+          student_code: body.student_code,
+          student_name: body.student_name,
+          classroom: body.classroom,
+          size_id: body.size_id,
+        })
+      }
+      return json(route, body)
+    }
+    if (method === 'GET' && path === '/api/v1/events/1/shirt-sizes/summary') {
+      return json(route, {
+        level: 'ม.4',
+        set: shirtSet,
+        sizes: shirtSet.sizes,
+        totals: {
+          counts: [{ size_id: 91, count: 1 }, { size_id: 92, count: 0 }],
+          unspecified: 1,
+          total: 2,
+        },
+        rooms: [{
+          room_code: 'ม.4/1',
+          counts: [{ size_id: 91, count: 1 }, { size_id: 92, count: 0 }],
+          unspecified: 1,
+          total: 2,
+        }],
+      })
+    }
+    if (method === 'POST' && path === '/api/v1/events/1/badges/pdf') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/pdf',
+        body: '%PDF-1.4 mock badges',
       })
     }
     return json(route, { detail: `not mocked: ${method} ${path}` }, 404)
@@ -196,4 +285,62 @@ test('positions: นิยามตำแหน่ง Global + ทะเบี�
   await page.getByRole('tab', { name: /ทะเบียนนักเรียน/ }).click()
   await expect(page.getByText('สมชาย ใจดี').filter({ visible: true })).toBeVisible()
   await expect(page.getByText('สมหญิง รักเรียน').filter({ visible: true })).toBeVisible()
+})
+
+test('shirt sizes: กรองเฉพาะคนขึ้นแสตน + เลือกไซส์ + แท็บสรุป', async ({ page }) => {
+  await mockPositionsApi(page)
+  await page.goto('/admin/events/1/roster?tab=rooms')
+
+  await expect(page.getByText('สมชาย ใจดี').filter({ visible: true })).toBeVisible()
+  await expect(page.getByText('สมหญิง รักเรียน').filter({ visible: true })).toBeVisible()
+
+  // ปุ่มกรองเฉพาะคนที่ขึ้นแสตน
+  await page.getByRole('button', { name: 'เฉพาะคนที่ขึ้นแสตน' }).click()
+  await expect(page.getByText('สมชาย ใจดี').filter({ visible: true })).toBeVisible()
+  await expect(page.getByText('สมหญิง รักเรียน').filter({ visible: true })).toHaveCount(0)
+
+  // เลือกไซส์ L ให้ 1001 → PUT /shirt-sizes/entry
+  const sizeSelect = page
+    .getByLabel('ไซส์เสื้อของ สมชาย ใจดี')
+    .filter({ visible: true })
+    .first()
+  const putReq = page.waitForRequest(
+    (r) => r.method() === 'PUT' && r.url().includes('/shirt-sizes/entry'),
+  )
+  await sizeSelect.selectOption('92')
+  const body = (await putReq).postDataJSON() as { size_id: number }
+  expect(body.size_id).toBe(92)
+  await expect(page.getByText(/อัปเดตไซส์เสื้อของ สมชาย ใจดี แล้ว/)).toBeVisible()
+
+  // แท็บสรุปภาพรวม
+  await page.getByRole('tab', { name: 'สรุปไซส์เสื้อ' }).click()
+  await expect(page.getByText('สรุปไซส์เสื้อ — ม.4')).toBeVisible()
+  await expect(page.getByText('ไม่ระบุ 1 คน')).toBeVisible()
+})
+
+test('badges: สร้าง PDF ป้ายชื่อ A4 แนวนอนจาก ExportCenter', async ({ page }) => {
+  await mockPositionsApi(page)
+  await page.goto('/admin/events/1/exports?level=ม.4&room=ม.4/1')
+
+  await expect(page.getByRole('heading', { name: 'ป้ายชื่อ (A4 แนวนอน)' })).toBeVisible()
+  const exportButton = page.getByRole('button', { name: /สร้าง PDF ป้ายชื่อ/ })
+  await expect(exportButton).toBeEnabled()
+
+  const req = page.waitForRequest(
+    (r) => r.method() === 'POST' && r.url().endsWith('/badges/pdf'),
+  )
+  const downloadPromise = page.waitForEvent('download')
+  await exportButton.click()
+
+  const reqBody = (await req).postDataJSON() as {
+    level: string
+    room_codes: string[]
+    position_ids: number[]
+  }
+  expect(reqBody.level).toBe('ม.4')
+  expect(reqBody.room_codes).toEqual(['ม.4/1'])
+  expect(reqBody.position_ids).toEqual([1, 2])
+
+  const download = await downloadPromise
+  expect(download.suggestedFilename()).toContain('badges')
 })

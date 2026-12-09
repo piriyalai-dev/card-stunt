@@ -462,3 +462,96 @@ export interface PositionSwapResult {
   seated_user_id: number
   reserve_user_id: number
 }
+
+// ── Shirt sizes (ชุดไซส์ + ไซส์รายคนราย event) ─────────────────────
+
+export interface ShirtSizeOut {
+  id: number
+  set_id: number
+  label: string
+  size_value: string | null
+  sort_order: number
+  note: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface ShirtSizeSetOut {
+  id: number
+  name: string
+  note: string | null
+  sort_order: number
+  sizes: ShirtSizeOut[]
+  event_count: number
+  size_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface ShirtSizeSetCreate {
+  name: string
+  note?: string | null
+  sort_order?: number
+}
+
+export type ShirtSizeSetUpdate = Partial<ShirtSizeSetCreate>
+
+export interface ShirtSizeCreate {
+  label: string
+  size_value?: string | null
+  sort_order?: number
+  note?: string | null
+}
+
+export type ShirtSizeUpdate = Partial<ShirtSizeCreate>
+
+export interface ShirtSizeEntry {
+  pirivoice_user_id: number | null
+  student_code: string | null
+  student_name: string
+  classroom: string | null
+  size_id: number
+}
+
+export interface EventShirtSizeState {
+  set: ShirtSizeSetOut | null
+  entries: ShirtSizeEntry[]
+}
+
+export interface ShirtSizeCount {
+  size_id: number
+  count: number
+}
+
+export interface ShirtSizeRoomSummary {
+  room_code: string
+  counts: ShirtSizeCount[]
+  unspecified: number
+  total: number
+}
+
+export interface ShirtSizeSummary {
+  level: string
+  set: ShirtSizeSetOut | null
+  sizes: ShirtSizeOut[]
+  totals: {
+    counts: ShirtSizeCount[]
+    unspecified: number
+    total: number
+  }
+  rooms: ShirtSizeRoomSummary[]
+}
+
+export interface StudentShirtSizeUpdate {
+  pirivoice_user_id?: number | null
+  student_code?: string | null
+  student_name: string
+  classroom?: string | null
+  size_id: number | null
+}
+
+export interface BadgeExportRequest {
+  level: string
+  room_codes?: string[]
+  position_ids?: number[]
+}

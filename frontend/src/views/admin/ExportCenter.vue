@@ -6,7 +6,7 @@
  * 2. ส่งออก Excel ตำแหน่ง/ฝ่าย (รวมจาก PositionExportView เดิม — ผูก eventId อัตโนมัติ)
  * 3. ประวัติการส่งออก (poll อัตโนมัติจนเสร็จ พร้อมดาวน์โหลด/ลองใหม่)
  */
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
@@ -20,14 +20,16 @@ import {
   type ExportField,
 } from '@/constants/positionExportFields'
 import { errorMessage, formatDateTime, naturalSortBy } from '@/lib/format'
+import { exportBadgesPdf } from '@/services/badges'
 import * as exportsService from '@/services/exports'
-import { listLevels } from '@/services/pirivoiceUsers'
-import { exportPositionsXlsx } from '@/services/positions'
+import { listGrade, listLevels } from '@/services/pirivoiceUsers'
+import { exportPositionsXlsx, listEventPositions } from '@/services/positions'
 import * as standsService from '@/services/stands'
 import type {
   ExportFormat,
   ExportJob,
   ExportStatus,
+  PositionOut,
   StandOut,
 } from '@/types/domain'
 
@@ -53,6 +55,17 @@ const selectedFields = ref<string[]>([...DEFAULT_EXPORT_FIELD_IDS])
 const posLoading = ref(false)
 const posError = ref('')
 const exportingXlsx = ref(false)
+
+// ── badge PDF (ป้ายชื่อ A4 แนวนอน) ────────────────────────────────
+const badgePositions = ref<PositionOut[]>([])
+const badgeRooms = ref<string[]>([])
+const badgeRoom = ref('')
+const badgeSelectedPositions = ref<number[]>([])
+const badgeLoading = ref(false)
+const badgeRoomsLoading = ref(false)
+const badgeExporting = ref(false)
+const badgeError = ref('')
+let badgePrefilled = false
 
 const STATUS_META: Record<ExportStatus, { label: string; className: string }> = {
   queued: { label: 'รอคิว', className: 'bg-canvas text-ink-2 border-line' },
@@ -262,9 +275,93 @@ async function handleExportPositions(): Promise<void> {
   }
 }
 
+// ── badge PDF helpers ───────────────────────────────────────────────
+function toggleBadgePosition(id: number): void {
+  badgeSelectedPositions.value = badgeSelectedPositions.value.includes(id)
+    ? badgeSelectedPositions.value.filter((item) => item !== id)
+    : [...badgeSelectedPositions.value, id]
+}
+
+async function loadBadgePositions(): Promise<void> {
+  if (!event?.value) return
+  badgeLoading.value = true
+  badgeError.value = ''
+  try {
+    const positions = await listEventPositions(event.value.id)
+    badgePositions.value = positions
+    const seated = positions.find((position) => position.system_key === 'seated')
+    const reserve = positions.find((position) => position.system_key === 'reserve')
+    badgeSelectedPositions.value = [seated?.id, reserve?.id].filter(
+      (id): id is number => typeof id === 'number',
+    )
+  } catch (e) {
+    badgeError.value = errorMessage(e)
+  } finally {
+    badgeLoading.value = false
+  }
+}
+
+async function loadBadgeRooms(level: string): Promise<void> {
+  badgeRoomsLoading.value = true
+  try {
+    const grade = await listGrade(level)
+    badgeRooms.value = naturalSortBy(grade.rooms, (room) => room.room_code)
+      .map((room) => room.room_code)
+
+    const wanted = typeof route.query.room === 'string' ? route.query.room : ''
+    if (!badgePrefilled && wanted && badgeRooms.value.includes(wanted)) {
+      badgeRoom.value = wanted
+    }
+    if (badgeRoom.value && !badgeRooms.value.includes(badgeRoom.value)) {
+      badgeRoom.value = ''
+    }
+    badgePrefilled = true
+  } catch {
+    badgeRooms.value = []
+  } finally {
+    badgeRoomsLoading.value = false
+  }
+}
+
+async function handleBadgeExport(): Promise<void> {
+  if (!event?.value || !selectedLevel.value) {
+    badgeError.value = 'กรุณาเลือกระดับชั้น'
+    return
+  }
+  badgeExporting.value = true
+  badgeError.value = ''
+  try {
+    const blob = await exportBadgesPdf(event.value.id, {
+      level: selectedLevel.value,
+      room_codes: badgeRoom.value ? [badgeRoom.value] : [],
+      position_ids: badgeSelectedPositions.value,
+    })
+    const safeEvent = (event.value.slug || `event-${event.value.id}`)
+      .replace(/[/\\:*?"<>|]/g, '-')
+    const safeLevel = selectedLevel.value.replace(/[/\\:*?"<>|]/g, '-')
+    const safeRoom = badgeRoom.value
+      ? `-${badgeRoom.value.replace(/[/\\:*?"<>|]/g, '-')}`
+      : ''
+    exportsService.saveBlob(
+      blob,
+      `badges-${safeEvent}-${safeLevel}${safeRoom}-${localDateStamp()}.pdf`,
+    )
+    message.value = 'สร้าง PDF ป้ายชื่อแล้ว'
+  } catch (e) {
+    badgeError.value = errorMessage(e)
+  } finally {
+    badgeExporting.value = false
+  }
+}
+
+watch(selectedLevel, (level) => {
+  if (level) void loadBadgeRooms(level)
+})
+
 onMounted(() => {
   void load()
   void loadPositionExportData()
+  void loadBadgePositions()
 })
 onUnmounted(stopPolling)
 </script>
@@ -522,6 +619,90 @@ onUnmounted(stopPolling)
               </button>
             </li>
           </ol>
+        </div>
+      </div>
+    </AppCard>
+
+    <!-- 4) ป้ายชื่อ A4 แนวนอน -->
+    <AppCard :padded="true">
+      <div class="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
+        <div>
+          <h3 class="font-display text-title-m font-bold">ป้ายชื่อ (A4 แนวนอน)</h3>
+          <p class="mt-0.5 text-caption text-ink-2">
+            1 ป้าย = 1 หน้า · เลขที่นั่ง/ตำแหน่งตัวใหญ่ · ชื่อ ชั้น เลขที่จาก PIRIvoice
+          </p>
+        </div>
+        <AppButton
+          size="sm"
+          :loading="badgeExporting"
+          :disabled="!selectedLevel"
+          @click="handleBadgeExport"
+        >
+          <template #icon><i class="bi bi-file-earmark-person-fill" aria-hidden="true" /></template>
+          สร้าง PDF ป้ายชื่อ
+        </AppButton>
+      </div>
+
+      <p v-if="badgeError" class="mt-3 rounded-control bg-danger-soft px-3 py-2 text-caption text-danger">
+        {{ badgeError }}
+      </p>
+
+      <div class="mt-4 space-y-4">
+        <div class="flex flex-wrap items-end gap-3">
+          <label class="w-full sm:w-56">
+            <span class="mb-1 block text-caption font-semibold text-ink-2">ห้อง</span>
+            <select
+              v-model="badgeRoom"
+              class="field !h-10 !py-1.5 text-sm"
+              :disabled="badgeRoomsLoading"
+            >
+              <option value="">ทุกห้องในระดับ {{ selectedLevel || '—' }}</option>
+              <option v-for="room in badgeRooms" :key="room" :value="room">{{ room }}</option>
+            </select>
+          </label>
+          <p class="pb-2 text-caption text-ink-3">
+            {{ badgeRoomsLoading ? 'กำลังโหลดห้อง…' : `${badgeRooms.length} ห้อง` }}
+          </p>
+        </div>
+
+        <div>
+          <div class="mb-2 flex flex-wrap items-center gap-2">
+            <span class="text-caption font-semibold text-ink-2">ตำแหน่งที่ออกป้าย</span>
+            <button
+              type="button"
+              class="rounded-control px-2 py-1 text-caption font-semibold text-brand hover:bg-brand-tint"
+              @click="badgeSelectedPositions = []"
+            >
+              ทุกคน
+            </button>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button
+              v-for="position in badgePositions"
+              :key="position.id"
+              type="button"
+              class="flex min-h-10 items-center gap-1.5 rounded-control border px-3 py-1.5 text-xs font-semibold transition-colors"
+              :class="badgeSelectedPositions.includes(position.id)
+                ? 'border-brand bg-brand-tint text-brand'
+                : 'border-line bg-surface text-ink-2 hover:border-brand'"
+              :aria-pressed="badgeSelectedPositions.includes(position.id)"
+              @click="toggleBadgePosition(position.id)"
+            >
+              <i
+                :class="badgeSelectedPositions.includes(position.id)
+                  ? 'bi bi-check-circle-fill'
+                  : 'bi bi-circle'"
+                aria-hidden="true"
+              />
+              {{ position.name }}
+              <span class="text-[11px] font-normal opacity-70">
+                {{ position.member_count ?? 0 }}
+              </span>
+            </button>
+          </div>
+          <p class="mt-1.5 text-caption text-ink-3">
+            ไม่เลือกตำแหน่ง = ออกป้ายทุกคน · เลือกหลายตำแหน่งได้ (คนที่ตรงอย่างน้อยหนึ่งตำแหน่ง)
+          </p>
         </div>
       </div>
     </AppCard>

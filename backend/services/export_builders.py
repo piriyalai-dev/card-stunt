@@ -38,6 +38,8 @@ ACCENT = (25, 55, 84)
 
 # A4 ที่ 150 DPI — Pillow PDF plugin ใช้ `resolution` แปลง px → pt
 PAGE_W, PAGE_H = 1240, 1754
+# ป้ายชื่อ A4 แนวนอน (841.92 x 595.2 pt ที่ 150 DPI)
+BADGE_W, BADGE_H = 1754, 1240
 DPI = 150
 MARGIN = 60
 BODY_TOP = 242
@@ -503,6 +505,106 @@ def build_pdf(event: dict, records: list[dict], palettes: list[dict],
         pdf.close()
         if qr is not None:
             qr.close()
+        if tile is not None:
+            tile.close()
+
+
+# ── badge PDF (A4 landscape, 1 badge/page) ──────────────────────────
+
+def _badge_largest_font(
+    text: str, max_width: int, max_height: int,
+    max_size: int = 460, min_size: int = 72,
+):
+    """หา font ใหญ่สุดที่ข้อความยังพอดีทั้งกว้างและสูง (กัน 'สำรอง' ทะลุจอ)."""
+    text = text or ""
+    size = max_size
+    while size > min_size:
+        font = _font(size)
+        bbox = font.getbbox(text)
+        width = bbox[2] - bbox[0]
+        height = bbox[3] - bbox[1]
+        if width <= max_width and height <= max_height:
+            return font
+        size -= 8
+    return _font(min_size)
+
+
+def _draw_badge_page(draw: ImageDraw.ImageDraw, event: dict, badge: dict) -> None:
+    margin = 40
+    draw.rectangle(
+        [margin, margin, BADGE_W - margin, BADGE_H - margin],
+        outline=LINE, width=3,
+    )
+
+    header = " · ".join(
+        str(part) for part in (
+            event.get("name"), badge.get("level"), badge.get("room_code"),
+        ) if part
+    )
+    draw.text(
+        (BADGE_W // 2, 105), _single_line(header),
+        font=_font(38), fill=MUTED, anchor="mm",
+    )
+
+    # ── ข้อความใหญ่ที่สุด: เลขที่นั่ง / 'สำรอง' / ชื่อฝ่าย ─────────
+    max_w = BADGE_W - 2 * 120
+    big = _single_line(str(badge.get("big_label") or "—"))
+    big_font = _badge_largest_font(big, max_w, 430, max_size=460, min_size=80)
+    if big_font.getlength(big) > max_w:
+        big = _fit_text(draw, big, big_font, max_w)
+    draw.text(
+        (BADGE_W // 2, 500), big, font=big_font, fill=INK, anchor="mm",
+    )
+
+    # ── ชื่อ-นามสกุล ───────────────────────────────────────────────
+    name = _single_line(str(badge.get("name") or "—"))
+    name_font = _badge_largest_font(name, max_w, 130, max_size=96, min_size=48)
+    if name_font.getlength(name) > max_w:
+        name = _fit_text(draw, name, name_font, max_w)
+    draw.text(
+        (BADGE_W // 2, 830), name, font=name_font, fill=INK, anchor="mm",
+    )
+
+    # ── ชั้น · เลขที่ ──────────────────────────────────────────────
+    parts = []
+    if badge.get("room_code"):
+        parts.append(f"ชั้น {badge['room_code']}")
+    if badge.get("student_no") not in (None, ""):
+        parts.append(f"เลขที่ {badge['student_no']}")
+    details = " · ".join(parts) or "—"
+    details_font = _badge_largest_font(details, max_w, 90, max_size=64, min_size=40)
+    if details_font.getlength(details) > max_w:
+        details = _fit_text(draw, details, details_font, max_w)
+    draw.text(
+        (BADGE_W // 2, 960), details, font=details_font, fill=INK, anchor="mm",
+    )
+
+
+def build_badge_pdf(
+    event: dict, badges: list[dict], *, watermark: str | None = None,
+) -> bytes:
+    """สร้าง PDF ป้ายชื่อ A4 แนวนอน — 1 ป้าย = 1 หน้า (pure function)."""
+    ordered = badges or []
+    tile = _watermark_tile(_single_line(watermark)) if watermark else None
+
+    out = io.BytesIO()
+    pdf = PdfParser.PdfParser(f=out, mode="w+b")
+    try:
+        pdf.start_writing()
+        pdf.write_header()
+        pdf.pages = [pdf.next_object_id(0) for _ in ordered]
+        pdf.write_catalog()
+        for index, badge in enumerate(ordered):
+            with Image.new("RGB", (BADGE_W, BADGE_H), WHITE) as page:
+                draw = ImageDraw.Draw(page)
+                _draw_badge_page(draw, event, badge)
+                if tile is not None:
+                    _apply_watermark(page, tile)
+                _write_pdf_page(pdf, index, page)
+        pdf.write_xref_and_trailer()
+        return out.getvalue()
+    finally:
+        pdf.close()
         if tile is not None:
             tile.close()
 
