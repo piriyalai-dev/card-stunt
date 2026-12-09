@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { liveState, mockPublicApi } from './fixtures'
+import { liveState, mockPublicApi, myEvents } from './fixtures'
 
 test.beforeEach(async ({ page }) => {
   await mockPublicApi(page)
@@ -17,6 +17,22 @@ test('ผู้ชม: /e แสดงทุกงานของตัวเอ
   await page.getByRole('button', { name: /กีฬาสี 69 — โซนกลาง/ }).click()
   await expect(page).toHaveURL(/\/e\/sport69/)
   await expect(page.getByTestId('focus-code')).toHaveText('ด้าน A')
+})
+
+test('ผู้ชม: มีงานเดียวที่เปิดให้ดู → เข้าโฟกัสอัตโนมัติทันที', async ({ page }) => {
+  // override ก่อน goto — route ที่ลงทะเบียนทีหลังชนะ mockPublicApi
+  await page.route('**/api/v1/viewer/my-events', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([myEvents[0]]),
+    }),
+  )
+  await page.goto('/e')
+
+  await expect(page).toHaveURL(/\/e\/sport69$/)
+  await expect(page.getByTestId('focus-code')).toHaveText('ด้าน A')
+  await expect(page.getByRole('button', { name: 'เปิดโหมดโฟกัส' })).toHaveCount(0)
 })
 
 test('ผู้ชม: เปิดหน้าเข้าสู่โฟกัสอัตโนมัติ แล้วเลือกฉากเองได้', async ({ page }) => {

@@ -471,7 +471,14 @@ async function loadLanding(): Promise<void> {
   lastSlug.value = getLastSlug()
   try {
     const events = await fetchMyEvents()
-    if (generation === contextGeneration) myEvents.value = events
+    if (generation === contextGeneration) {
+      myEvents.value = events
+      // มีงานเดียวทั้งหมดและเปิดให้ดู = ไม่ต้องให้เด็กเลือกซ้ำ → เข้าโฟกัสทันที
+      const [only] = events
+      if (events.length === 1 && only?.is_open) {
+        void router.replace(`/e/${only.slug}`)
+      }
+    }
   } catch {
     if (generation === contextGeneration) {
       myEvents.value = []
