@@ -402,6 +402,29 @@ async def test_cue_ack_api(
 
 
 @pytest.mark.asyncio
+async def test_my_seat_with_presence_enabled(
+    monkeypatch, client, admin, student, event_row, stand_row, palette_row,
+):
+    """regression: my-seat ต้องมี pirivoice_user_id ในแถว roster เมื่อเปิด presence.
+
+    เดิม query ของ my_seat ไม่ select คอลัมน์นี้ ⇒ KeyError → 500 ทุกครั้งที่นักเรียนเปิดหน้า
+    หลังเปิด PRESENCE_ENABLED=true บน staging (2026-12-09).
+    """
+    _enable(monkeypatch)
+    await _publish(client, admin, event_row, stand_row, palette_row, count=1)
+    _roster(client, admin, event_row, stand_row, student)
+
+    res = client.get(
+        f"/api/v1/viewer/events/{event_row['slug']}/my-seat",
+        headers={"Authorization": f"Bearer {student['token']}"},
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["row_label"] == "A"
+    # HTTP evidence ถูกบันทึก (ไม่ทำให้ request ล้ม)
+    assert (event_row["id"], f"sc:{student['student_code']}") in presence.store._act
+
+
+@pytest.mark.asyncio
 async def test_features_disabled_by_default(client, admin, student, event_row):
     """flag off = endpoint 404 และ SSE ไม่มี hello/probe (behavior เดิม)."""
     assert settings.PRESENCE_ENABLED is False

@@ -214,7 +214,8 @@ async def my_seat(pool: asyncpg.Pool, user_id: int, slug: str):
         ev = await _get_public_event(conn, slug)
         await assert_viewer_window(conn, ev, user_id)
         roster = await conn.fetchrow(
-            f"SELECT stand_id, row_index, col_index, student_code, student_name FROM seat_rosters r"
+            f"SELECT stand_id, row_index, col_index, student_code, student_name, pirivoice_user_id"
+            f" FROM seat_rosters r"
             f" WHERE r.event_id = $3 AND r.deleted_at IS NULL AND {_match_condition()}"
             f" ORDER BY r.id LIMIT 1",
             pvid, sc, ev["id"],
