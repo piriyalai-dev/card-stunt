@@ -29,6 +29,10 @@ python ops/loadtest/load_presence.py \
 ตัวเลือกอื่น:
 - `--connect-window 10` กระจายการเชื่อมต่อช่วงเปิดหน้า
 - `--warmup 15` รอ connection/probe ก่อนเริ่ม advance
+- `--drain 3` ให้เวลารับ advance รอบสุดท้ายก่อนตัด connection
+- `--no-pong` ไม่ตอบ probe — จำลอง timeout/event-wide congestion
+- `--host-header pixel-api-test.pirivoice.com` ใช้กับ `--base-url http://127.0.0.1`
+  เพื่อทดสอบผ่าน Traefik ตรง ๆ (ตัด tunnel/อินเทอร์เน็ตออกจากตัวเลข)
 - `--reconnect-every N` เปิดทดสอบ reconnect (ปิดเป็นค่าเริ่มต้น)
 
 ## อ่านผล

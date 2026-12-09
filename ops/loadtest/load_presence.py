@@ -217,6 +217,8 @@ class Client:
         self.stats.probes += 1
         if probe.get("live"):
             await self._on_state(probe["live"], "probe")
+        if self.args.no_pong:
+            return
         if not (self.sid and self.ptoken and probe.get("n")):
             return
         body = {
@@ -441,6 +443,8 @@ def main() -> int:
     parser.add_argument("--warmup", type=float, default=15.0)
     parser.add_argument("--drain", type=float, default=3.0)
     parser.add_argument("--reconnect-every", type=float, default=0.0)
+    parser.add_argument("--no-pong", action="store_true",
+                        help="ไม่ตอบ probe — จำลอง congestion/timeout")
     parser.add_argument("--json-out", default="")
     args = parser.parse_args()
     try:

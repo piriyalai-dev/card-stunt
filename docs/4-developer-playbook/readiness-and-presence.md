@@ -87,6 +87,37 @@ python ops/loadtest/load_presence.py --help
 Load harness วัด advance→applied / pong / ACK / readiness p50-p95-p99 และ delivery success;
 รายละเอียดและเป้าหมายอยู่ใน `ops/loadtest/README.md` และแผน §9.3
 
+## Staging acceptance (2026-12-09, build 5f36f99)
+
+- `piriyalai-prod:~/pixel/test` = `feat/viewer-readiness @ 5f36f99`
+- services: backend 2/2, frontend 2/2, worker 1/1
+- `/health` = `{"status":"ok","database":"connected"}`; frontend 200
+- `GET /events/1/readiness` = 200 (admin) / 401 (no auth)
+- `POST /events/1/presence/pulse` = 204 (admin) / 401 (no auth)
+- SSE idle 130 วิ ผ่าน Traefik: 6 keepalives, connection ไม่หลุด
+- Traefik args: ไม่ตั้ง `respondingTimeouts` → `readTimeout` default 0; ไม่มี buffering middleware
+
+## Load test results (staging, 2026-12-09, build 5f36f99)
+
+รันบน `piriyalai-prod` ผ่าน local Traefik (`http://127.0.0.1` + Host header) เพื่อตัด tunnel
+ออกจากตัวเลข; 300 clients ใช้ 5 access tokens (identity แชร์กัน — ดูข้อจำกัดด้านล่าง)
+
+| Scenario | advance→applied p50/p95/p99 | delivery | ACK p50/p95/p99 | pong p50/p95/p99 |
+|---|---|---|---|---|
+| normal (56 advances / 120 วิ) | **167 / 418 / 819 ms** | **100%** | 537 / 983 / 1525 ms | 16 / 260 / 446 ms |
+| congested (`--no-pong`, 90 วิ) | **200 / 435 / 703 ms** | **100%** | 589 / 1016 / 1382 ms | — |
+
+- readiness idle (20 requests): p50 **88 ms**, p95 **163 ms** → ผ่านเป้า idle
+- readiness ระหว่าง load: p50 ~266 ms, p95 ~1.35 s — CPU/queue contention
+- backend ระหว่าง normal load: CPU ~24–53% ของ 1 core ต่อ replica · RAM ~92 MB
+  (เป้า RAM <150 MB ผ่าน; CPU เกินเป้า <20% ในช่วง ACK burst พร้อมกัน)
+- ACK ไม่โดน 429 (อัตรา ~145/s ต่ำกว่า budget 200/s)
+- `presence_mode` = `congested` ยืนยันได้จาก readiness ใน congested run
+
+ข้อจำกัด: latency ของ ACK/pong/readiness เป็น **client-observed RTT** (รวม client event-loop
+ของ harness ที่รัน 300 tasks ใน process เดียว) จึงเป็น upper bound; ตัวเลข server ล้วนต่ำกว่านี้
+และยังไม่ได้ทดสอบ 297 identity แยก (ใช้ 5 tokens) — session-level Redis ยังทดสอบครบ 300 sessions
+
 ## Operational checks
 
 - `/health` = `{"status":"ok","database":"connected"}`
