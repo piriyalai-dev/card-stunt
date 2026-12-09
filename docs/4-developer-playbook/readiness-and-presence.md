@@ -118,6 +118,19 @@ Load harness วัด advance→applied / pong / ACK / readiness p50-p95-p99 �
 ของ harness ที่รัน 300 tasks ใน process เดียว) จึงเป็น upper bound; ตัวเลข server ล้วนต่ำกว่านี้
 และยังไม่ได้ทดสอบ 297 identity แยก (ใช้ 5 tokens) — session-level Redis ยังทดสอบครบ 300 sessions
 
+### Performance tuning: จำนวน backend replicas (300 clients, normal run)
+
+| BACKEND_REPLICAS | ACK p50/p95/p99 | readiness p50/p95/p99 | pong p50/p95 | CPU active p50 |
+|---|---|---|---|---|
+| 2 | 537 / 983 / 1525 ms | 266 / 1355 / 1513 ms | 16 / 260 ms | ~25–53% |
+| **4 (ใช้จริงบน staging)** | **250 / 528 / 755 ms** | **105 / 440 / 451 ms** | **14 / 108 ms** | **~25%** |
+| 6 | 206 / 492 / 840 ms | 154 / 649 / 769 ms | 13 / 102 ms | ~22% |
+
+สรุป: **4 replicas** เป็นจุดสมดุลบน host 6 cores — ACK p99/readiness ดีกว่า 6 replicas
+และยังเหลือ CPU ให้ Traefik/Redis; ตั้งใน staging `.env` (`BACKEND_REPLICAS=4`)
+เป้า CPU <20%/replica ยังไม่ผ่านช่วง ACK burst (แต่ total ~1 core) และ ACK latency
+ยังเป็น client-observed upper bound
+
 ## Operational checks
 
 - `/health` = `{"status":"ok","database":"connected"}`
