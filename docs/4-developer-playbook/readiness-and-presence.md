@@ -131,6 +131,90 @@ Load harness วัด advance→applied / pong / ACK / readiness p50-p95-p99 �
 เป้า CPU <20%/replica ยังไม่ผ่านช่วง ACK burst (แต่ total ~1 core) และ ACK latency
 ยังเป็น client-observed upper bound
 
+## Production rollout (prepared 2026-12-09 — ยังไม่รัน)
+
+สถานะ production ก่อน deploy (ตรวจแล้ว):
+- `piriyalai-prod:~/pixel/prod` = `main @ 1fa8cd9`, backend 2/2, frontend 2/2, worker 1/1
+- DB production ~15 MB · `schema_migrations` ล่าสุด **031** (ยังไม่มี 032)
+- `.env` production **ไม่มี** `PRESENCE_ENABLED/LIVE_SYNC_ENABLED/LIVE_ACK_ENABLED`
+  ⇒ ค่า default = false (ปิด presence); `PRESENCE_EVENT_CONGESTION` default true แต่ไม่มีผลเมื่อ presence ปิด
+- image สำหรับ rollback: `1fa8cd9` (backend/frontend) มีอยู่บน host
+
+### 1. รวม branch (ต้องได้รับการอนุมัติก่อน push main)
+
+`main` มี 5 commit ที่ branch ยังไม่มี (positions/export) — dry-run merge แล้ว **ไม่มี conflict**
+(`git merge-tree --write-tree origin/main feat/viewer-readiness` สำเร็จ)
+
+```bash
+git checkout main && git pull --ff-only
+git merge --no-ff feat/viewer-readiness
+# รัน full tests + frontend gates on merged tree
+git push origin main
+```
+
+### 2. Backup ก่อน deploy
+
+```bash
+cd ~/pixel/prod
+cp .env .env.bak.$(date +%Y%m%d-%H%M%S)
+DB=$(docker ps --filter "name=pixelstand_production_infra_db" --format '{{.ID}}' | head -1)
+set -a; . ./.env; set +a
+docker exec "$DB" pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" | gzip \
+  > /tmp/pixel_prod_before_presence_$(date +%Y%m%d-%H%M%S).sql.gz
+docker image ls pixelstand-pixelstand_production-backend --format '{{.Tag}}' | head -3
+```
+
+### 3. Deploy (backend + frontend พร้อมกัน, start-first)
+
+```bash
+cd ~/pixel/prod
+git fetch origin && git reset --hard origin/main
+./pull_all.sh
+```
+
+Migration `032_events_live_seq` จะรันเองตอน backend startup (advisory lock, additive:
+`ADD COLUMN IF NOT EXISTS live_seq`, trigger สำหรับ events live fields + live_queue)
+— replica เก่า/ใหม่ coexist ได้
+
+### 4. Verify หลัง deploy (flags ยังปิด)
+
+```bash
+set -a; . ./.env; set +a
+docker stack services "${ENV_NAME}_app" --format '{{.Name}} {{.Replicas}} {{.Image}}'
+curl -sS "https://${API_DOMAIN}/health"
+DB=$(docker ps --filter "name=${ENV_NAME}_infra_db" --format '{{.ID}}' | head -1)
+docker exec "$DB" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+  -c "SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 2;"   # ต้องมี 032
+docker exec "$DB" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+  -c "SELECT column_name FROM information_schema.columns WHERE table_name='events' AND column_name='live_seq';"
+curl -s -o /dev/null -w '%{http_code}\n' https://pixel.pirivoice.com/
+```
+
+- presence ปิด: `POST /api/v1/events/{id}/presence/pulse` = **404**
+- readiness ยังคืน 200 + ผัง static (ไม่ error) เมื่อ auth ผ่าน; ไม่ auth = 401
+- viewer/live เดิมต้องทำงานเหมือนก่อน deploy
+
+### 5. เปิด flags (แยกขั้น หลังเจ้าของอนุมัติ)
+
+เพิ่มใน `~/pixel/prod/.env` แล้ว redeploy:
+
+```
+PRESENCE_ENABLED=true
+LIVE_SYNC_ENABLED=true
+LIVE_ACK_ENABLED=true
+# event congestion เปิดด้วย default true ของโค้ด; ใส่ true ชัดเจนได้
+# BACKEND_REPLICAS=4  # แนะนำสำหรับวันงาน (staging tuning); ปกติ 2
+```
+
+หลังเปิด: ทดสอบด้วยบัญชีนักเรียนจริง 1–2 คน → readiness เขียว, cue ACK, pulse "ตรวจซ้ำ"
+
+### 6. Rollback
+
+1. presence มีปัญหา → ปิด flags แล้ว redeploy (endpoints ยัง harmless)
+2. ปัญหาอื่น → `./rollback.sh --list` แล้ว `./rollback.sh 1fa8cd9 --dry-run`
+   ก่อน `./rollback.sh 1fa8cd9 --yes`
+3. **ไม่ drop `live_seq`/trigger** — additive และปลอดภัยกับ image เก่า
+
 ## Operational checks
 
 - `/health` = `{"status":"ok","database":"connected"}`
