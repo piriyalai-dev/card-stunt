@@ -54,6 +54,8 @@ interface EventNavItem {
   label: string
   icon: string
   permission: string | null
+  /** ผ่านถ้ามีสิทธิ์ใดก็ได้ในรายการ (ใช้กับ readiness ที่รับ CONTROL_LIVE หรือ VIEW_ROSTERS) */
+  permissionAny?: string[]
 }
 
 interface EventNavGroup {
@@ -81,6 +83,13 @@ const NAV_GROUPS: EventNavGroup[] = [
     items: [
       { name: 'event-stunts', label: 'ฉากแปรอักษร', icon: 'bi-easel2', permission: 'MANAGE_STUNTS' },
       { name: 'event-live', label: 'ควบคุมคิวสด', icon: 'bi-broadcast', permission: 'CONTROL_LIVE' },
+      {
+        name: 'event-readiness',
+        label: 'ตรวจความพร้อมนักเรียน',
+        icon: 'bi-clipboard2-pulse',
+        permission: null,
+        permissionAny: ['CONTROL_LIVE', 'VIEW_ROSTERS'],
+      },
       { name: 'event-seat-viewer', label: 'ตรวจป้ายรายที่นั่ง', icon: 'bi-eye', permission: 'VIEW_STUNTS' },
       { name: 'event-stadium', label: 'มุมมองสนาม 3D', icon: 'bi-badge-3d', permission: 'VIEW_STUNTS' },
     ],
@@ -98,7 +107,10 @@ const navGroups = computed(() =>
   NAV_GROUPS.map((group) => ({
     label: group.label,
     items: group.items.filter(
-      (item) => !item.permission || authStore.hasPermission(item.permission),
+      (item) =>
+        (!item.permission || authStore.hasPermission(item.permission))
+        && (!item.permissionAny?.length
+          || item.permissionAny.some((permission) => authStore.hasPermission(permission))),
     ),
   })).filter((group) => group.items.length > 0),
 )
@@ -178,6 +190,13 @@ const menuItems = computed<DropdownItem[]>(() => {
       label: 'ชุดสี',
       icon: 'bi-palette',
       to: { name: 'event-palettes', params: { eventId: eventId.value } },
+    })
+  }
+  if (authStore.hasPermission('CONTROL_LIVE') || authStore.hasPermission('VIEW_ROSTERS')) {
+    items.push({
+      label: 'ตรวจความพร้อมนักเรียน',
+      icon: 'bi-clipboard2-pulse',
+      to: { name: 'event-readiness', params: { eventId: eventId.value } },
     })
   }
   if (authStore.hasPermission('VIEW_STUNTS')) {

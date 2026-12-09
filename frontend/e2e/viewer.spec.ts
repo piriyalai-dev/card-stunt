@@ -15,20 +15,25 @@ test('ผู้ชม: /e แสดงทุกงานของตัวเอ
   await expect(page.getByRole('button', { name: 'ออกจาก Pixel' })).toBeVisible()
 
   await page.getByRole('button', { name: /กีฬาสี 69 — โซนกลาง/ }).click()
-  await expect(page.getByRole('heading', { name: 'แถว A · ที่นั่ง 1' })).toBeVisible()
   await expect(page).toHaveURL(/\/e\/sport69/)
+  await expect(page.getByTestId('focus-code')).toHaveText('ด้าน A')
 })
 
-test('ผู้ชม: โพย → โฟกัส → ฉากถัดไป', async ({ page }) => {
+test('ผู้ชม: เปิดหน้าเข้าสู่โฟกัสอัตโนมัติ แล้วเลือกฉากเองได้', async ({ page }) => {
   await page.goto('/e/sport69')
 
-  // ตรงเข้าโพยที่นั่งตัวเอง (ไม่ต้องใส่รหัสล็อกอินแล้ว — ผูกกับบัญชีผ่าน SSO)
+  // เปิดหน้าของตัวเอง = โหมดแข่งขันทันที ไม่ต้องกดปุ่ม
+  await expect(page.getByTestId('focus-code')).toHaveText('ด้าน A')
+  await expect(page.getByRole('button', { name: 'เปิดโหมดโฟกัส' })).toHaveCount(0)
+
+  // ปิดโฟกัส → list (manual fallback)
+  await page.getByRole('button', { name: 'ปิดโหมดโฟกัส' }).click()
   await expect(page.getByRole('heading', { name: 'แถว A · ที่นั่ง 1' })).toBeVisible()
   await expect(page.getByText('นาย ตัวอย่าง')).toBeVisible()
   await expect(page.getByText('เปิดตัว').first()).toBeVisible()
 
-  await page.getByRole('button', { name: 'เปิดโหมดโฟกัส' }).click()
-
+  // แตะแถวฉาก = กลับเข้าโฟกัส
+  await page.getByRole('button', { name: /เปิดตัว/ }).first().click()
   await expect(page.getByTestId('focus-code')).toHaveText('ด้าน A')
   await expect(page.getByTestId('next-cue')).toContainText('02 (ขาว)')
 
@@ -38,7 +43,7 @@ test('ผู้ชม: โพย → โฟกัส → ฉากถัดไ�
   await expect(page.getByTestId('next-cue')).toContainText('01 (แดงสด)')
 })
 
-test('viewer follows fresh live cues and keeps the manual scene when follow is off or the show stops', async ({ page }) => {
+test('viewer follows fresh live cues and keeps SSE + manual scene when auto-switch is off', async ({ page }) => {
   await page.addInitScript(() => {
     const fetchOriginal = window.fetch.bind(window)
     window.fetch = async (input, init) => {
@@ -67,21 +72,23 @@ test('viewer follows fresh live cues and keeps the manual scene when follow is o
   await expect.poll(connections).toBe(1)
   await sendState(102)
   await expect(page.getByTestId('focus-code')).toHaveText('ด้าน B')
-  await expect(page.getByTitle('กำลังตามคิวสด')).toBeVisible()
-  const follow = page.getByRole('button', { name: 'ติดตามคิวสด', exact: true }).last()
+  await expect(page.getByTitle('มีคิวสด')).toBeVisible()
+  const follow = page.getByRole('button', { name: 'สลับฉากอัตโนมัติ', exact: true }).last()
   await follow.click()
   await page.getByRole('button', { name: 'ฉากก่อนหน้า' }).click()
   await sendState(102)
   await expect(page.getByTestId('focus-code')).toHaveText('ด้าน A')
-  await expect(page.getByTitle('กำลังตามคิวสด')).toHaveCount(0)
+  // ปิดสลับฉากอัตโนมัติแล้ว แต่ SSE ยังเปิดและยังเห็นว่ามีคิวสด
+  await expect(page.getByTitle('มีคิวสด')).toBeVisible()
+  await expect.poll(connections).toBe(1)
   await page.evaluate(() => window.dispatchEvent(new Event('online')))
   await expect(page.getByTestId('focus-code')).toHaveText('ด้าน A')
   await follow.click()
-  await expect.poll(connections).toBe(2)
-  await sendState(102)
+  // เปิดกลับมา = snap ไปฉากสดทันที โดยไม่สร้าง connection ใหม่
   await expect(page.getByTestId('focus-code')).toHaveText('ด้าน B')
+  await expect.poll(connections).toBe(1)
   await sendState(null)
-  await expect(page.getByTitle('กำลังตามคิวสด')).toHaveCount(0)
+  await expect(page.getByTitle('มีคิวสด')).toHaveCount(0)
   await expect(page.getByTestId('focus-code')).toHaveText('ด้าน B')
   await expect(follow).toHaveAttribute('aria-pressed', 'true')
 })
@@ -109,14 +116,34 @@ test('ผู้ชม: งานยังไม่เผยแพร่ (404) �
 
 test('ผู้ชม: ออฟไลน์แล้วยังเปิดโพยจาก cache ได้', async ({ page }) => {
   await page.goto('/e/sport69')
-  await expect(page.getByRole('heading', { name: 'แถว A · ที่นั่ง 1' })).toBeVisible()
+  await expect(page.getByTestId('focus-code')).toHaveText('ด้าน A')
+  await page.waitForFunction(() => !!localStorage.getItem('pixelstand:v2:event:sport69:meta'))
 
   // ตัด API ทั้งหมด (refresh + my-seat + meta) แล้ว reload — ต้องมาจาก localStorage cache
   await page.unroute('**/api/v1/**')
   await page.route('**/api/v1/**', (route) => route.abort())
   await page.reload()
 
+  // โฟกัสอัตโนมัติพร้อมแบนเนอร์ใน FocusMode (banner หลักถูก overlay บัง)
+  await expect(page.getByText('ออฟไลน์ — ใช้ข้อมูลที่บันทึกไว้')).toBeVisible()
+  await expect(page.getByTestId('focus-code')).toHaveText('ด้าน A')
+
+  await page.getByRole('button', { name: 'ปิดโหมดโฟกัส' }).click()
   await expect(page.getByText(/กำลังใช้ข้อมูลออฟไลน์/)).toBeVisible()
   await expect(page.getByRole('heading', { name: 'แถว A · ที่นั่ง 1' })).toBeVisible()
+  await expect(page.getByText('เปิดตัว').first()).toBeVisible()
+})
+
+test('ผู้ชม: cache ออฟไลน์ไม่ครบ → เตือนชัดเจนแต่ยังแสดงเท่าที่มี', async ({ page }) => {
+  await page.goto('/e/sport69')
+  await page.waitForFunction(() => !!localStorage.getItem('pixelstand:v2:event:sport69:meta'))
+  // ทำ manifest หาย = cache เก่า/ไม่ครบตามสัญญา
+  await page.evaluate(() => localStorage.removeItem('pixelstand:v2:event:sport69:meta'))
+  await page.unroute('**/api/v1/**')
+  await page.route('**/api/v1/**', (route) => route.abort())
+  await page.reload()
+
+  await page.getByRole('button', { name: 'ปิดโหมดโฟกัส' }).click()
+  await expect(page.getByText(/ข้อมูลออฟไลน์ไม่ครบ/)).toBeVisible()
   await expect(page.getByText('เปิดตัว').first()).toBeVisible()
 })

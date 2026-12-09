@@ -74,6 +74,29 @@ async def require_event_permission(
     return True
 
 
+async def require_event_any_permission(
+    conn: asyncpg.Connection, user_id: int, event_id: int,
+    required_permissions: tuple[str, ...],
+):
+    """เหมือน `require_event_permission` แต่ผ่านถ้ามีสิทธิ์ใดก็ได้ใน `required_permissions`."""
+    if settings.SUPER_ADMIN_ID and int(user_id) == int(settings.SUPER_ADMIN_ID):
+        return True
+
+    role = await get_user_role(conn, user_id)
+    if role is None:
+        raise ForbiddenError("Access Denied: ไม่พบผู้ใช้")
+    info = get_role_info(role)
+    if info["is_admin"]:
+        return True
+    if role == "student":
+        raise ForbiddenError("Access Denied: นักเรียนเข้าถึงส่วนจัดการไม่ได้")
+
+    if not any(perm in info["permissions"] for perm in required_permissions):
+        joined = " หรือ ".join(f"'{perm}'" for perm in required_permissions)
+        raise ForbiddenError(f"Access Denied: คุณไม่มีสิทธิ์ {joined}")
+    return True
+
+
 # แคช roles (อ่าน config/roles.json ครั้งเดียว)
 _ROLE_CACHE = None
 

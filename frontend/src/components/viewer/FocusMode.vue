@@ -19,6 +19,7 @@ const props = defineProps<{
   liveStuntId: number | null
   liveActive: boolean
   followLive?: boolean
+  connection?: 'live' | 'dropped' | 'offline'
 }>()
 
 const emit = defineEmits<{ close: []; 'update:index': [index: number]; 'toggle-follow': [] }>()
@@ -70,10 +71,11 @@ function onSelectChange(event: Event): void {
   jump(Number((event.target as HTMLSelectElement).value))
 }
 
-// ── ตามคิวสดเมื่อได้รับสถานะใหม่ ─────────────────────────────────────
+// ── ตามคิวสดเมื่อได้รับสถานะใหม่ (เฉพาะเมื่อเปิด "สลับฉากอัตโนมัติ") ──
 watch(
   () => props.liveStuntId,
   (stuntId) => {
+    if (props.followLive === false) return
     if (!props.liveActive || stuntId === null) return
     const found = props.seat.stunts.findIndex((s) => s.id === stuntId)
     if (found >= 0) index.value = found
@@ -83,6 +85,7 @@ watch(
 watch(
   () => props.liveActive,
   (active) => {
+    if (props.followLive === false) return
     if (!active) return
     if (props.liveStuntId !== null) {
       const found = props.seat.stunts.findIndex((s) => s.id === props.liveStuntId)
@@ -90,6 +93,31 @@ watch(
     }
   },
 )
+
+// เปิด "สลับฉากอัตโนมัติ" กลับมา = snap ไปฉากสดทันที (ไม่ต้องรอ state เปลี่ยน)
+watch(
+  () => props.followLive,
+  (on) => {
+    if (!on || !props.liveActive || props.liveStuntId === null) return
+    const found = props.seat.stunts.findIndex((s) => s.id === props.liveStuntId)
+    if (found >= 0) index.value = found
+  },
+)
+
+// ── wake lock fallback ────────────────────────────────────────────
+const wakeNeedsGesture = computed(
+  () => wake.supported && wake.wanted.value && !wake.active.value,
+)
+
+const connectionNotice = computed(() => {
+  if (props.connection === 'offline') return 'ออฟไลน์ — ใช้ข้อมูลที่บันทึกไว้'
+  if (props.connection === 'dropped') return 'ขาดการเชื่อมต่อ — แสดงฉากล่าสุด'
+  return ''
+})
+
+function enableWake(): void {
+  void wake.enable()
+}
 
 // ── swipe + keyboard ──────────────────────────────────────────────
 let startX = 0
@@ -157,7 +185,7 @@ onUnmounted(() => {
       <span
         v-if="liveActive"
         class="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold bg-brand-tint text-brand"
-        title="กำลังตามคิวสด"
+        title="มีคิวสด"
       >
         <i class="bi bi-broadcast" aria-hidden="true" />
         คิวสด
@@ -169,10 +197,19 @@ onUnmounted(() => {
         class="min-h-11 rounded-control border border-line px-2 text-caption font-semibold"
         :aria-pressed="followLive"
         @click="emit('toggle-follow')"
-      >ติดตามคิวสด</button>
+      >สลับฉากอัตโนมัติ</button>
 
       <button
-        v-if="wake.supported"
+        v-if="wakeNeedsGesture"
+        type="button"
+        class="inline-flex h-11 items-center gap-1.5 rounded-control bg-warn-soft px-2 text-[12px] font-semibold text-warn"
+        @click="enableWake"
+      >
+        <i class="bi bi-lightbulb" aria-hidden="true" />
+        แตะเพื่อเปิดจอติด
+      </button>
+      <button
+        v-else-if="wake.supported"
         type="button"
         class="inline-flex h-11 items-center gap-1.5 rounded-control px-2 text-[12px] font-semibold"
         :class="wake.wanted.value ? 'bg-ok-soft text-ok-strong' : 'text-ink-3 hover:bg-canvas'"
@@ -183,6 +220,13 @@ onUnmounted(() => {
         จอติด
       </button>
     </header>
+
+    <div
+      v-if="connectionNotice"
+      class="shrink-0 bg-warn-soft px-3 py-2 text-center text-caption font-semibold text-warn"
+    >
+      {{ connectionNotice }}
+    </div>
 
     <!-- current cue -->
     <main

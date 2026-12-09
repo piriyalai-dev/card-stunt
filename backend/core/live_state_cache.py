@@ -38,6 +38,13 @@ class LiveStateCache:
         entry = self._states.get(int(event_id))
         return entry[1] if entry else None
 
+    def age_ms(self, event_id: int) -> int | None:
+        """อายุของ cache (ms) — readiness ใช้แสดง data_age_ms (ไม่ใช้ตัดสิน 304)."""
+        entry = self._states.get(int(event_id))
+        if entry is None:
+            return None
+        return max(0, int((time.monotonic() - entry[0]) * 1000))
+
     async def get(self, pool, event_id: int, *, max_age: float = 30.0) -> dict:
         """คืน viewer live state — cache ถ้าสดพอ ไม่งั้น query DB (single-flight)."""
         event_id = int(event_id)

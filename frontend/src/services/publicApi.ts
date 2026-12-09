@@ -10,8 +10,11 @@ import { accessToken } from './token'
 import {
   cacheKeys,
   readCache,
+  readSeatManifest,
   removeCache,
+  seatCacheComplete,
   writeCache,
+  writeSeatManifest,
 } from './publicCache'
 
 export class PublicApiError extends Error {
@@ -137,6 +140,8 @@ export interface LoadResult<T> {
   data: T
   offline: boolean
   saved_at: number
+  /** ข้อมูลออฟไลน์ครบทุกฉากและตรง published_version หรือไม่ (ออนไลน์ = true) */
+  cache_complete: boolean
 }
 
 export async function loadMySeat(slug: string, signal?: AbortSignal): Promise<LoadResult<PublicSeat>> {
@@ -145,16 +150,26 @@ export async function loadMySeat(slug: string, signal?: AbortSignal): Promise<Lo
     const data = await fetchMySeat(slug, signal)
     if (signal?.aborted) throw signal.reason
     const entry = writeCache(key, data)
-    return { data, offline: false, saved_at: entry.saved_at }
+    // manifest ต้องเขียนคู่กับ seat เสมอ — ใช้ตัดสิน completeness ตอนเปิดออฟไลน์
+    writeSeatManifest(slug, data)
+    return { data, offline: false, saved_at: entry.saved_at, cache_complete: true }
   } catch (error) {
     if (signal?.aborted) throw error
-    // เมื่อ API ไม่อนุญาตหรือหาโพยไม่พบ ให้ล้างแคชของกิจกรรมทันที
+    // เมื่อ API ไม่อนุญาตหรือหาโพยไม่พบ ให้ล้างแคชของกิจกรรมทันที (รวม manifest)
     if (error instanceof PublicApiError && (error.status === 403 || error.status === 404)) {
       removeCache(key)
+      removeCache(cacheKeys.meta(slug))
       throw error
     }
     const cached = readCache<PublicSeat>(key)
-    if (cached) return { data: cached.data, offline: true, saved_at: cached.saved_at }
+    if (cached) {
+      return {
+        data: cached.data,
+        offline: true,
+        saved_at: cached.saved_at,
+        cache_complete: seatCacheComplete(cached.data, readSeatManifest(slug)),
+      }
+    }
     throw error
   }
 }

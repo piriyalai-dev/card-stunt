@@ -99,14 +99,23 @@ def select_primary_session(sessions: list[dict], now: int, *, grace_ms: int = 50
     pool = verified or candidates
     if not pool:
         return None
-    best = max(pool, key=lambda s: int(s.get("last_verified_ms", 0)))
+    # tie-break: verified ใหม่สุด → ตัวที่กำลังแสดง live → session ที่เปิดใหม่กว่า
+    # (สองแท็บ pong ใน ms เดียวกันไม่ควรเลือกแท็บที่ไม่ได้ ACK)
+    def freshness(s: dict) -> tuple[int, int, int]:
+        return (
+            int(s.get("last_verified_ms", 0) or 0),
+            int(s.get("live_displayed", 0) or 0),
+            int(s.get("opened_ms", 0) or 0),
+        )
+
+    best = max(pool, key=freshness)
     visible = [
         s for s in pool
         if (s.get("visibility") or "visible") == "visible"
         and int(s.get("last_verified_ms", 0)) > 0
     ]
     if visible:
-        vbest = max(visible, key=lambda s: int(s.get("last_verified_ms", 0)))
+        vbest = max(visible, key=freshness)
         if int(best.get("last_verified_ms", 0)) - int(vbest.get("last_verified_ms", 0)) <= grace_ms:
             return vbest
     return best
@@ -726,27 +735,40 @@ class PresenceStore:
             r = self._need_redis()
             try:
                 sids = await r.smembers(self._set_key(event_id))
-                for sid in sids:
-                    raw = await r.hgetall(self._sess_key(sid))
-                    if raw:
-                        sessions.append(self._parse_session(raw))
-                # identity keys: ใช้ SCAN แบบจำกัด (297 คน) — เก็บไว้สำหรับ Phase 4
+                if sids:
+                    pipe = r.pipeline()
+                    for sid in sids:
+                        pipe.hgetall(self._sess_key(sid))
+                    for raw in await pipe.execute():
+                        if raw:
+                            sessions.append(self._parse_session(raw))
                 cursor = 0
                 prefix = f"{PREFIX}:id:{int(event_id)}:"
+                keys: list[str] = []
                 while True:
-                    cursor, keys = await r.scan(cursor=cursor, match=prefix + "*", count=200)
-                    for key in keys:
-                        raw = await r.hgetall(key)
-                        if raw:
-                            identities.append(self._parse_identity(raw, key[len(prefix):], event_id))
+                    cursor, batch = await r.scan(cursor=cursor, match=prefix + "*", count=200)
+                    keys.extend(batch)
                     if cursor == 0:
                         break
+                if keys:
+                    pipe = r.pipeline()
+                    for key in keys:
+                        pipe.hgetall(key)
+                    for key, raw in zip(keys, await pipe.execute()):
+                        if raw:
+                            identities.append(self._parse_identity(raw, key[len(prefix):], event_id))
             except Exception as e:  # noqa: BLE001
                 raise ServiceUnavailableError("presence store ไม่พร้อม (Redis)") from e
 
         by_identity: dict[str, list[dict]] = {}
         for s in sessions:
             by_identity.setdefault(s.get("identity", ""), []).append(s)
+        # HTTP evidence ที่ไม่เคยเปิด SSE: memory mode ไม่มี identity record
+        # (Redis มี hset ใน touch_http) ⇒ union `_act` ให้พฤติกรรมเท่ากัน
+        if self.memory_mode:
+            for (eid, ident) in self._act:
+                if eid == int(event_id):
+                    by_identity.setdefault(ident, [])
         id_by_identity = {i.get("identity"): i for i in identities}
         # identity ที่ session ถูก GC ไปแล้วต้องยังอยู่ใน snapshot (ever_connected/last_seen)
         for ident in id_by_identity:

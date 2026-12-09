@@ -165,6 +165,15 @@ const router = createRouter({
           meta: { requiresAuth: true, requiresPermission: 'CONTROL_LIVE' },
         },
         {
+          path: 'readiness',
+          name: 'event-readiness',
+          component: () => import('@/views/admin/StudentReadiness.vue'),
+          meta: {
+            requiresAuth: true,
+            requiresPermissionAny: ['CONTROL_LIVE', 'VIEW_ROSTERS'],
+          },
+        },
+        {
           path: 'seat-viewer',
           name: 'event-seat-viewer',
           component: () => import('@/views/admin/AdminSeatViewer.vue'),
@@ -355,7 +364,14 @@ router.beforeEach(async (to, from) => {
   }
 
   const needPermission = to.meta.requiresPermission as string | undefined
-  if (needPermission && authStore.isAuthenticated && !authStore.hasPermission(needPermission)) {
+  const needAny = to.meta.requiresPermissionAny as string[] | undefined
+  const missingPermission =
+    !!needPermission && authStore.isAuthenticated && !authStore.hasPermission(needPermission)
+  const missingAny =
+    !!needAny?.length
+    && authStore.isAuthenticated
+    && !needAny.some((permission) => authStore.hasPermission(permission))
+  if (missingPermission || missingAny) {
     clearSavedRoute()
     if (to.path.startsWith('/admin/')) return { name: 'admin-home' }
     return getHomeRoute()
