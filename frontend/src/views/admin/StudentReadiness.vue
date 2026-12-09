@@ -12,6 +12,7 @@ import {
   STATUS_LABELS,
 } from '@/constants/readiness'
 import { findSeat, formatAgeMs } from '@/lib/readiness'
+import { pulseReadiness } from '@/services/readiness'
 import type {
   ReadinessCueState,
   ReadinessSeat,
@@ -32,6 +33,23 @@ const eventId = computed<number | null>(() => {
 const {
   data, loading, error, fatal, stale, dataAgeMs, refresh,
 } = useReadinessPoll(() => eventId.value)
+
+const pulsing = ref(false)
+
+async function checkAgain(): Promise<void> {
+  const id = eventId.value
+  if (!id || pulsing.value) return
+  pulsing.value = true
+  try {
+    // ให้ generator ส่ง probe รอบถัดไป (budget-guarded) แล้วค่อย poll ข้อมูลใหม่
+    await pulseReadiness(id)
+  } catch {
+    /* pulse ล้มเหลวไม่ควรทำให้หน้าพัง — poll ปกติยังทำงาน */
+  } finally {
+    pulsing.value = false
+  }
+  refresh()
+}
 
 const statusFilter = ref<'all' | ReadinessSeatState>('all')
 const cueFilter = ref<'all' | ReadinessCueState>('all')
@@ -143,10 +161,11 @@ function seatLabel(seat: ReadinessSeat): string {
       <template #actions>
         <button
           type="button"
-          class="h-11 rounded-control border border-line px-4 text-sm font-semibold text-ink-2 hover:border-brand hover:text-brand"
-          @click="refresh"
+          class="h-11 rounded-control border border-line px-4 text-sm font-semibold text-ink-2 hover:border-brand hover:text-brand disabled:opacity-50"
+          :disabled="pulsing"
+          @click="checkAgain"
         >
-          ตรวจซ้ำ
+          {{ pulsing ? 'กำลังตรวจ…' : 'ตรวจซ้ำ' }}
         </button>
       </template>
     </PageHeader>

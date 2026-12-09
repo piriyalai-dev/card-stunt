@@ -99,7 +99,10 @@ def test_classification_precedence():
         [_session(now)], now,
     )
     assert healthy["state"] == "healthy"
-    assert healthy["next_state_at_ms"] == now - 1000 + settings.PRESENCE_OFFLINE_AFTER_SECONDS * 1000
+    # Phase 5: offline ผูกกับ interval (20 วิ) → max(55, 3×20+8) = 68 วิ
+    assert healthy["next_state_at_ms"] == now - 1000 + presence.thresholds_for(
+        settings.PRESENCE_PING_SECONDS, "normal",
+    )["offline_after_ms"]
     # hidden → yellow even if network metrics are fine
     hidden = presence.classify_identity(
         {"ever_connected": 1, "good_streak": 2, "bad_streak": 0},
@@ -109,7 +112,7 @@ def test_classification_precedence():
     # stale beyond offline → red; previously connected must not become unknown
     stale = presence.classify_identity(
         {"ever_connected": 1, "good_streak": 2},
-        [_session(now - 60_000, last_verified_ms=now - 60_000)], now,
+        [_session(now - 70_000, last_verified_ms=now - 70_000)], now,
     )
     assert stale["state"] == "unreachable"
     # even if the session was GC'd, identity history keeps it red (not unknown)

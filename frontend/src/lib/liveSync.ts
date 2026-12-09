@@ -59,3 +59,10 @@ export function computeCueAck(input: CueAckInput): CueAckState | null {
 export function cueAckKey(ack: CueAckState): string {
   return `${ack.received_seq}:${ack.applied_seq}:${ack.applied ? 1 : 0}:${ack.stunt_id ?? 0}`
 }
+
+/** Final ACK หลังฉากนิ่ง — แยกจาก coalescer `ack_min_interval_ms` */
+export const FINAL_ACK_DELAY_MS = 500
+
+export function shouldSendFinalAck(key: string, lastAckKey: string): boolean {
+  return Boolean(key) && key !== lastAckKey
+}

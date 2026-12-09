@@ -56,6 +56,46 @@ def jitter_next(old: float, sample: float, last: float) -> float:
     return float(old) + (d - float(old)) / 16.0
 
 
+_THRESHOLD_FLOORS = {
+    "normal": ("PRESENCE_WARN_AFTER_SECONDS", "PRESENCE_OFFLINE_AFTER_SECONDS"),
+    "degraded": ("PRESENCE_DEGRADED_WARN_SECONDS", "PRESENCE_DEGRADED_OFFLINE_SECONDS"),
+    "hidden": ("PRESENCE_HIDDEN_WARN_SECONDS", "PRESENCE_HIDDEN_OFFLINE_SECONDS"),
+    "congested": ("PRESENCE_CONGESTED_WARN_SECONDS", "PRESENCE_CONGESTED_OFFLINE_SECONDS"),
+}
+
+
+def thresholds_for(interval_s: float, mode: str = "normal") -> dict:
+    """warn/offline ที่ผูกกับ interval ปัจจุบัน (แผน §4.7) — pure, ใช้ทั้ง server/readiness."""
+    warn_key, offline_key = _THRESHOLD_FLOORS.get(mode, _THRESHOLD_FLOORS["normal"])
+    interval_s = max(1.0, float(interval_s))
+    warn_floor = float(getattr(settings, warn_key))
+    offline_floor = float(getattr(settings, offline_key))
+    offline_s = max(offline_floor, 3.0 * interval_s + settings.PRESENCE_PROBE_TIMEOUT_SECONDS)
+    return {
+        "probe_interval_ms": int(interval_s * 1000),
+        "warn_after_ms": int(warn_floor * 1000),
+        "offline_after_ms": int(offline_s * 1000),
+        "threshold_mode": mode,
+    }
+
+
+def session_probe_interval(session: dict | None, event_mode: str = "normal") -> tuple[float, str]:
+    """interval/mode ที่ใช้กับ session นี้: degraded 12 / hidden 40 / congested ≥30."""
+    interval = max(1.0, float(settings.PRESENCE_PING_SECONDS))
+    mode = "normal"
+    if session:
+        if (session.get("visibility") or "visible") == "hidden":
+            interval = max(1.0, float(settings.PRESENCE_HIDDEN_PING_SECONDS))
+            mode = "hidden"
+        elif (session.get("probe_mode") or "normal") == "degraded":
+            interval = max(1.0, float(settings.PRESENCE_DEGRADED_PING_SECONDS))
+            mode = "degraded"
+    if event_mode == "congested" and interval < float(settings.PRESENCE_CONGESTED_PING_SECONDS):
+        interval = max(1.0, float(settings.PRESENCE_CONGESTED_PING_SECONDS))
+        mode = "congested"
+    return interval, mode
+
+
 # ── scoped presence token (HMAC; no DB / no Redis needed) ──────────
 
 def _secret() -> bytes:
@@ -121,15 +161,20 @@ def select_primary_session(sessions: list[dict], now: int, *, grace_ms: int = 50
     return best
 
 
-def classify_identity(identity: dict, sessions: list[dict], now: int) -> dict:
+def classify_identity(
+    identity: dict, sessions: list[dict], now: int, *, event_mode: str = "normal",
+) -> dict:
     """จัดสถานะ network ตาม precedence ที่กำหนดใน Revision 3 (finding 3)."""
     open_sessions = [s for s in sessions if not int(s.get("closed", 0))]
     verified = [s for s in sessions if int(s.get("last_verified_ms", 0)) > 0]
     last_verified = max((int(s.get("last_verified_ms", 0)) for s in verified), default=0)
     ever = bool(identity.get("ever_connected")) or bool(verified)
     last_http = int(identity.get("last_http_ms", 0))
-    warn_ms = max(1, int(settings.PRESENCE_WARN_AFTER_SECONDS * 1000))
-    offline_ms = max(warn_ms + 1, int(settings.PRESENCE_OFFLINE_AFTER_SECONDS * 1000))
+    primary = select_primary_session(sessions, now)
+    interval_s, threshold_mode = session_probe_interval(primary, event_mode)
+    thresholds = thresholds_for(interval_s, threshold_mode)
+    warn_ms = max(1, thresholds["warn_after_ms"])
+    offline_ms = max(warn_ms + 1, thresholds["offline_after_ms"])
 
     if not ever:
         if open_sessions:
@@ -140,7 +185,6 @@ def classify_identity(identity: dict, sessions: list[dict], now: int) -> dict:
             state, reason = "unknown", None
         next_at = None
     else:
-        primary = select_primary_session(sessions, now)
         age = now - last_verified if last_verified else 10**18
         all_closed = bool(sessions) and not open_sessions
         if all_closed:
@@ -183,7 +227,11 @@ def classify_identity(identity: dict, sessions: list[dict], now: int) -> dict:
         "last_verified_ms": last_verified,
         "last_http_ms": last_http,
         "next_state_at_ms": next_at,
-        "primary_sid": (select_primary_session(sessions, now) or {}).get("sid"),
+        "primary_sid": (primary or {}).get("sid"),
+        "probe_interval_ms": thresholds["probe_interval_ms"],
+        "warn_after_ms": thresholds["warn_after_ms"],
+        "offline_after_ms": thresholds["offline_after_ms"],
+        "threshold_mode": thresholds["threshold_mode"],
     }
 
 
@@ -197,6 +245,12 @@ class PresenceStore:
         self._identities: dict[tuple[int, str], dict] = {}
         self._event_sessions: dict[int, set[str]] = {}
         self._act: dict[tuple[int, str], int] = {}
+        # Phase 5 — event-level state (memory parity สำหรับ ENV=test)
+        self._event_stats: dict[int, dict] = {}
+        self._event_modes: dict[int, tuple[str, int]] = {}
+        self._event_budgets: dict[int, dict] = {}
+        self._event_ack_budgets: dict[int, dict] = {}
+        self._event_pulses: dict[int, int] = {}
 
     # -- mode / redis -------------------------------------------------
     @property
@@ -232,6 +286,177 @@ class PresenceStore:
     def _act_key(event_id: int) -> str:
         return f"{PREFIX}:act:{int(event_id)}"
 
+    @staticmethod
+    def _stats_key(event_id: int) -> str:
+        return f"{PREFIX}:stats:{int(event_id)}"
+
+    @staticmethod
+    def _mode_key(event_id: int) -> str:
+        return f"{PREFIX}:mode:{int(event_id)}"
+
+    @staticmethod
+    def _budget_key(event_id: int) -> str:
+        return f"{PREFIX}:budget:{int(event_id)}"
+
+    @staticmethod
+    def _ack_budget_key(event_id: int) -> str:
+        return f"{PREFIX}:ackbudget:{int(event_id)}"
+
+    @staticmethod
+    def _pulse_key(event_id: int) -> str:
+        return f"{PREFIX}:pulse:{int(event_id)}"
+
+    # -- event-wide stats / mode / budget / pulse ----------------------
+    def _stats_bucket(self, event_id: int, now: int) -> dict:
+        key = int(event_id)
+        window_ms = max(1000, int(settings.PRESENCE_STATS_WINDOW_SECONDS * 1000))
+        bucket = self._event_stats.get(key)
+        if bucket is None or now - int(bucket.get("start_ms", 0)) >= window_ms:
+            bucket = {
+                "start_ms": now, "probes": 0, "pongs": 0,
+                "late": 0, "timeouts": 0, "degraded": 0,
+            }
+            self._event_stats[key] = bucket
+        return bucket
+
+    def _bump_stats(self, event_id: int, now: int, **fields: int) -> None:
+        bucket = self._stats_bucket(event_id, now)
+        for field, value in fields.items():
+            bucket[field] = int(bucket.get(field, 0)) + int(value)
+
+    def _congested_from_counts(self, probes: int, pongs: int, timeouts: int, degraded: int) -> bool:
+        timeout_rate = timeouts / max(1, probes)
+        degraded_fraction = degraded / max(1, pongs + timeouts)
+        return (
+            timeout_rate > 0.25
+            or degraded_fraction > 0.30
+        )
+
+    async def event_state(self, event_id: int, now: int | None = None) -> str:
+        """`normal` | `congested` — cache congested 20 วิ, normal คำนวณสด (ตรวจจับไว)."""
+        if not settings.PRESENCE_EVENT_CONGESTION:
+            return "normal"
+        now = now or now_ms()
+        if self.memory_mode:
+            cached = self._event_modes.get(int(event_id))
+            if cached and cached[0] == "congested" and now < cached[1]:
+                return "congested"
+            bucket = self._event_stats.get(int(event_id))
+            window_ms = max(1000, int(settings.PRESENCE_STATS_WINDOW_SECONDS * 1000))
+            if bucket and now - int(bucket.get("start_ms", 0)) < window_ms:
+                if self._congested_from_counts(
+                    int(bucket.get("probes", 0)), int(bucket.get("pongs", 0)),
+                    int(bucket.get("timeouts", 0)), int(bucket.get("degraded", 0)),
+                ):
+                    self._event_modes[int(event_id)] = (
+                        "congested", now + settings.PRESENCE_MODE_TTL_SECONDS * 1000,
+                    )
+                    return "congested"
+            return "normal"
+
+        r = self._need_redis()
+        script = """
+        if redis.call('GET', KEYS[2]) == 'congested' then return 'congested' end
+        local start = tonumber(redis.call('HGET', KEYS[1], 'start_ms') or '0')
+        if start == 0 or tonumber(ARGV[1]) - start >= tonumber(ARGV[2]) then
+            return 'normal'
+        end
+        local probes = tonumber(redis.call('HGET', KEYS[1], 'probes') or '0')
+        local pongs = tonumber(redis.call('HGET', KEYS[1], 'pongs') or '0')
+        local timeouts = tonumber(redis.call('HGET', KEYS[1], 'timeouts') or '0')
+        local degraded = tonumber(redis.call('HGET', KEYS[1], 'degraded') or '0')
+        local timeout_rate = timeouts / math.max(1, probes)
+        local degraded_fraction = degraded / math.max(1, pongs + timeouts)
+        if timeout_rate > 0.25 or degraded_fraction > 0.30 then
+            redis.call('SET', KEYS[2], 'congested', 'PX', tonumber(ARGV[3]))
+            return 'congested'
+        end
+        return 'normal'
+        """
+        try:
+            res = await r.eval(
+                script, 2, self._stats_key(event_id), self._mode_key(event_id),
+                now, int(settings.PRESENCE_STATS_WINDOW_SECONDS * 1000),
+                int(settings.PRESENCE_MODE_TTL_SECONDS * 1000),
+            )
+            return res.decode() if isinstance(res, bytes) else str(res)
+        except Exception as e:  # noqa: BLE001
+            raise ServiceUnavailableError("presence store ไม่พร้อม (Redis)") from e
+
+    @staticmethod
+    def _consume_bucket(
+        buckets: dict[int, dict], event_id: int, rate: float, burst: float, now: int,
+    ) -> bool:
+        key = int(event_id)
+        bucket = buckets.get(key)
+        if bucket is None:
+            bucket = {"tokens": float(burst), "ts_ms": now}
+        elapsed = max(0, now - int(bucket.get("ts_ms", now)))
+        tokens = min(float(burst), float(bucket.get("tokens", burst)) + elapsed / 1000.0 * rate)
+        allowed = tokens >= 1.0
+        if allowed:
+            tokens -= 1.0
+        buckets[key] = {"tokens": tokens, "ts_ms": now}
+        return allowed
+
+    async def consume_ack_budget(self, event_id: int, now: int | None = None) -> bool:
+        """Event-wide ACK token bucket; ปิด flag → ไม่จำกัด."""
+        if not settings.PRESENCE_EVENT_CONGESTION:
+            return True
+        now = now or now_ms()
+        if self.memory_mode:
+            return self._consume_bucket(
+                self._event_ack_budgets, event_id,
+                settings.PRESENCE_ACK_BUDGET_PER_SECOND,
+                settings.PRESENCE_ACK_BUDGET_BURST, now,
+            )
+        r = self._need_redis()
+        script = """
+        local tokens = tonumber(redis.call('HGET', KEYS[1], 'tokens'))
+        local ts = tonumber(redis.call('HGET', KEYS[1], 'ts_ms'))
+        local now = tonumber(ARGV[1])
+        local rate = tonumber(ARGV[2])
+        local burst = tonumber(ARGV[3])
+        local ttl = tonumber(ARGV[4])
+        if not tokens then tokens = burst; ts = now end
+        tokens = math.min(burst, tokens + math.max(0, now - ts) / 1000.0 * rate)
+        local allowed = 0
+        if tokens >= 1.0 then tokens = tokens - 1.0; allowed = 1 end
+        redis.call('HSET', KEYS[1], 'tokens', tostring(tokens), 'ts_ms', now)
+        redis.call('EXPIRE', KEYS[1], ttl)
+        return allowed
+        """
+        try:
+            res = await r.eval(
+                script, 1, self._ack_budget_key(event_id), now,
+                settings.PRESENCE_ACK_BUDGET_PER_SECOND,
+                settings.PRESENCE_ACK_BUDGET_BURST,
+                settings.PRESENCE_BUDGET_TTL_SECONDS,
+            )
+            return int(res) == 1
+        except Exception as e:  # noqa: BLE001
+            raise ServiceUnavailableError("presence store ไม่พร้อม (Redis)") from e
+
+    async def request_pulse(self, event_id: int, now: int | None = None) -> None:
+        now = now or now_ms()
+        if self.memory_mode:
+            self._event_pulses[int(event_id)] = now + settings.PRESENCE_PULSE_TTL_SECONDS * 1000
+            return
+        r = self._need_redis()
+        try:
+            await r.set(
+                self._pulse_key(event_id), "1", px=max(1000, settings.PRESENCE_PULSE_TTL_SECONDS * 1000),
+            )
+        except Exception as e:  # noqa: BLE001
+            raise ServiceUnavailableError("presence store ไม่พร้อม (Redis)") from e
+
+    def _pulse_active(self, event_id: int, now: int) -> bool:
+        exp = self._event_pulses.get(int(event_id), 0)
+        return exp > now
+
+    def _consume_pulse(self, event_id: int) -> None:
+        self._event_pulses.pop(int(event_id), None)
+
     # -- sessions -----------------------------------------------------
     async def open_session(
         self, *, event_id: int, slug: str, user_id: int, identity: str, now: int | None = None,
@@ -247,6 +472,7 @@ class PresenceStore:
             "closed": 0, "visibility": "visible", "mode": "list", "cache_ok": 0,
             "srtt": 0, "last_rtt": 0, "jitter": 0.0,
             "probes_sent": 0, "pongs_ok": 0, "pongs_late": 0, "timeouts": 0,
+            "probe_mode": "normal", "degraded_probes": 0, "last_timeout_ms": 0,
             "pending_n": "", "pending_issued_ms": 0, "pending_expires_ms": 0,
             "received_seq": 0, "applied_seq": 0, "live_displayed": 0,
             "ack_stunt_id": 0, "ack_received_ms": 0, "ack_applied_ms": 0,
@@ -350,6 +576,7 @@ class PresenceStore:
             "closed": 0, "visibility": "visible", "mode": "list", "cache_ok": 0,
             "srtt": 0, "last_rtt": 0, "jitter": 0.0,
             "probes_sent": 0, "pongs_ok": 0, "pongs_late": 0, "timeouts": 0,
+            "probe_mode": "normal", "degraded_probes": 0, "last_timeout_ms": 0,
             "pending_n": "", "pending_issued_ms": 0, "pending_expires_ms": 0,
             "received_seq": 0, "applied_seq": 0, "live_displayed": 0,
             "ack_stunt_id": 0, "ack_received_ms": 0, "ack_applied_ms": 0,
@@ -371,66 +598,191 @@ class PresenceStore:
 
     # -- probe / pong --------------------------------------------------
     async def issue_probe(
-        self, sid: str, interval_ms: int, *, force: bool = False, now: int | None = None,
+        self, sid: str, interval_ms: int, *, force: bool = False,
+        event_id: int | None = None, now: int | None = None,
     ) -> dict | None:
         now = now or now_ms()
         nonce = secrets.token_urlsafe(9)
         nonce_ttl = settings.PRESENCE_NONCE_TTL_SECONDS
+        use_event = bool(settings.PRESENCE_EVENT_CONGESTION)
         ptoken = None
         if self.memory_mode:
             rec = self._sessions.get(sid)
             if not rec or int(rec.get("closed", 0)):
                 return None
+            eid = int(event_id or rec.get("event_id") or 0) or None
             pending = rec.get("pending_n") or ""
             if pending:
                 if now <= int(rec.get("pending_expires_ms", 0)):
                     return None
+                # นับ timeout ครั้งเดียวแล้วล้าง pending (กัน double-count รอบ fresh)
+                rec["pending_n"] = ""
+                rec["pending_issued_ms"] = 0
+                rec["pending_expires_ms"] = 0
                 rec["timeouts"] = int(rec.get("timeouts", 0)) + 1
+                if (rec.get("probe_mode") or "normal") != "degraded":
+                    rec["degraded_probes"] = 0
+                rec["probe_mode"] = "degraded"
+                rec["last_timeout_ms"] = now
+                if use_event and eid is not None:
+                    self._bump_stats(eid, now, timeouts=1, degraded=1)
+            pulse = bool(eid is not None and self._pulse_active(eid, now))
             lv = int(rec.get("last_verified_ms", 0))
-            if not force and lv > 0 and (now - lv) < int(interval_ms * 0.8):
+            if not force and not pulse and lv > 0 and (now - lv) < int(interval_ms * 0.8):
                 return None
+            hint_s, _ = session_probe_interval(rec, "normal")
+            if use_event and eid is not None and not self._consume_bucket(
+                self._event_budgets, eid,
+                settings.PRESENCE_PROBE_BUDGET_PER_SECOND,
+                settings.PRESENCE_PROBE_BUDGET_BURST, now,
+            ):
+                return {
+                    "ok": False, "reason": "budget", "pulse": pulse,
+                    "interval_ms": int(hint_s * 1000),
+                }
             rec.update({
                 "pending_n": nonce, "pending_issued_ms": now,
                 "pending_expires_ms": now + nonce_ttl * 1000,
                 "probes_sent": int(rec.get("probes_sent", 0)) + 1,
             })
+            if use_event and eid is not None:
+                self._bump_stats(eid, now, probes=1)
+            if pulse and eid is not None:
+                self._consume_pulse(eid)
+            if (rec.get("probe_mode") or "normal") == "degraded":
+                rec["degraded_probes"] = int(rec.get("degraded_probes", 0)) + 1
+                # 12 วิได้ไม่เกิน `rounds` ครั้ง แล้วกลับ 20 วิ
+                if rec["degraded_probes"] > settings.PRESENCE_DEGRADED_ROUNDS:
+                    rec["probe_mode"] = "normal"
+                    rec["degraded_probes"] = 0
+            hidden = (rec.get("visibility") or "visible") == "hidden"
+            degraded = (rec.get("probe_mode") or "normal") == "degraded"
+            hint_s, _ = session_probe_interval(rec, "normal")
+            hint_ms = int(hint_s * 1000)
         else:
             r = self._need_redis()
+            eid = int(event_id) if event_id is not None else None
+            stats_key = self._stats_key(eid) if eid is not None else f"{PREFIX}:off"
+            budget_key = self._budget_key(eid) if eid is not None else f"{PREFIX}:off"
+            pulse_key = self._pulse_key(eid) if eid is not None else f"{PREFIX}:off"
             script = """
             local key = KEYS[1]
+            local stats_key = KEYS[2]
+            local budget_key = KEYS[3]
+            local pulse_key = KEYS[4]
             local n = ARGV[1]
             local now = tonumber(ARGV[2])
             local interval = tonumber(ARGV[3])
             local force = tonumber(ARGV[4])
             local nonce_ttl = tonumber(ARGV[5])
             local ttl = tonumber(ARGV[6])
+            local use_event = tonumber(ARGV[7])
+            local rate = tonumber(ARGV[8])
+            local burst = tonumber(ARGV[9])
+            local budget_ttl = tonumber(ARGV[10])
+            local window = tonumber(ARGV[11])
+            local stats_ttl = tonumber(ARGV[12])
+            local rounds = tonumber(ARGV[13])
+            local use_pulse = tonumber(ARGV[14])
+            local function bump(field)
+                local start = tonumber(redis.call('HGET', stats_key, 'start_ms') or '0')
+                if start == 0 or now - start >= window then
+                    redis.call('DEL', stats_key)
+                    redis.call('HSET', stats_key, 'start_ms', now, 'probes', 0,
+                               'pongs', 0, 'late', 0, 'timeouts', 0, 'degraded', 0)
+                end
+                redis.call('HINCRBY', stats_key, field, 1)
+                redis.call('EXPIRE', stats_key, stats_ttl)
+            end
             if redis.call('EXISTS', key) == 0 then return {0, 'missing'} end
             if tonumber(redis.call('HGET', key, 'closed') or '0') == 1 then return {0, 'closed'} end
             local pending = redis.call('HGET', key, 'pending_n')
             if pending and pending ~= '' then
                 local exp = tonumber(redis.call('HGET', key, 'pending_expires_ms') or '0')
                 if now <= exp then return {0, 'pending'} end
+                redis.call('HDEL', key, 'pending_n', 'pending_issued_ms', 'pending_expires_ms')
                 redis.call('HINCRBY', key, 'timeouts', 1)
+                local pm0 = redis.call('HGET', key, 'probe_mode') or 'normal'
+                if pm0 ~= 'degraded' then redis.call('HSET', key, 'degraded_probes', 0) end
+                redis.call('HSET', key, 'probe_mode', 'degraded', 'last_timeout_ms', now)
+                if use_event == 1 then bump('timeouts'); bump('degraded') end
             end
+            local pulse = 0
+            if use_pulse == 1 and redis.call('EXISTS', pulse_key) == 1 then pulse = 1 end
+            local force_eff = force
+            if pulse == 1 then force_eff = 1 end
             local lv = tonumber(redis.call('HGET', key, 'last_verified_ms') or '0')
-            if force == 0 and lv > 0 and (now - lv) < math.floor(interval * 0.8) then
-                return {0, 'fresh'}
+            if force_eff == 0 and lv > 0 and (now - lv) < math.floor(interval * 0.8) then
+                return {0, 'fresh', tostring(pulse)}
+            end
+            if use_event == 1 then
+                local tokens = tonumber(redis.call('HGET', budget_key, 'tokens'))
+                local ts = tonumber(redis.call('HGET', budget_key, 'ts_ms'))
+                if not tokens then tokens = burst; ts = now end
+                tokens = math.min(burst, tokens + math.max(0, now - ts) / 1000.0 * rate)
+                if tokens < 1.0 then
+                    redis.call('HSET', budget_key, 'tokens', tostring(tokens), 'ts_ms', now)
+                    redis.call('EXPIRE', budget_key, budget_ttl)
+                    return {0, 'budget', tostring(pulse)}
+                end
+                tokens = tokens - 1.0
+                redis.call('HSET', budget_key, 'tokens', tostring(tokens), 'ts_ms', now)
+                redis.call('EXPIRE', budget_key, budget_ttl)
             end
             redis.call('HSET', key, 'pending_n', n, 'pending_issued_ms', now,
                        'pending_expires_ms', now + nonce_ttl)
             redis.call('HINCRBY', key, 'probes_sent', 1)
             redis.call('EXPIRE', key, ttl)
-            return {1, n, now}
+            if use_event == 1 then bump('probes') end
+            if pulse == 1 then redis.call('DEL', pulse_key) end
+            local pm = redis.call('HGET', key, 'probe_mode') or 'normal'
+            local degraded = 0
+            if pm == 'degraded' then
+                local dp = tonumber(redis.call('HGET', key, 'degraded_probes') or '0') + 1
+                if dp > rounds then
+                    redis.call('HSET', key, 'probe_mode', 'normal', 'degraded_probes', 0)
+                else
+                    redis.call('HSET', key, 'degraded_probes', dp)
+                    degraded = 1
+                end
+            end
+            local visibility = redis.call('HGET', key, 'visibility') or 'visible'
+            return {1, n, now, tostring(pulse), visibility, tostring(degraded)}
             """
             try:
                 res = await r.eval(
-                    script, 1, self._sess_key(sid), nonce, now, int(interval_ms),
-                    1 if force else 0, nonce_ttl * 1000, settings.PRESENCE_SESSION_TTL_SECONDS,
+                    script, 4, self._sess_key(sid), stats_key, budget_key, pulse_key,
+                    nonce, now, int(interval_ms), 1 if force else 0,
+                    nonce_ttl * 1000, settings.PRESENCE_SESSION_TTL_SECONDS,
+                    1 if (use_event and eid is not None) else 0,
+                    settings.PRESENCE_PROBE_BUDGET_PER_SECOND,
+                    settings.PRESENCE_PROBE_BUDGET_BURST,
+                    settings.PRESENCE_BUDGET_TTL_SECONDS,
+                    int(settings.PRESENCE_STATS_WINDOW_SECONDS * 1000),
+                    int(settings.PRESENCE_STATS_WINDOW_SECONDS * 1000) + 30_000,
+                    settings.PRESENCE_DEGRADED_ROUNDS,
+                    1 if eid is not None else 0,
                 )
             except Exception as e:  # noqa: BLE001
                 raise ServiceUnavailableError("presence store ไม่พร้อม (Redis)") from e
             if not res or int(res[0]) != 1:
+                reason = str(res[1]) if len(res) > 1 else "skip"
+                if reason == "budget":
+                    return {
+                        "ok": False, "reason": "budget",
+                        "pulse": bool(int(res[2])) if len(res) > 2 else False,
+                        "interval_ms": int(interval_ms),
+                    }
                 return None
+            pulse = bool(int(res[3])) if len(res) > 3 else False
+            hidden = (res[4].decode() if isinstance(res[4], bytes) else str(res[4])) == "hidden"
+            degraded = bool(int(res[5])) if len(res) > 5 else False
+            hint_s = (
+                settings.PRESENCE_HIDDEN_PING_SECONDS if hidden
+                else settings.PRESENCE_DEGRADED_PING_SECONDS if degraded
+                else settings.PRESENCE_PING_SECONDS
+            )
+            hint_ms = int(max(1.0, hint_s) * 1000)
         # token ใหม่ทุก probe — กันหมดอายุระหว่างงาน
         exp = now + settings.PRESENCE_TOKEN_TTL_SECONDS * 1000
         rec = self._sessions.get(sid) if self.memory_mode else None
@@ -442,6 +794,8 @@ class PresenceStore:
         return {
             "n": nonce, "issued_ms": now, "expires_ms": now + nonce_ttl * 1000,
             "ptoken": ptoken, "ptoken_exp_ms": exp if ptoken else None,
+            "interval_ms": hint_ms, "hidden": hidden, "degraded": degraded,
+            "pulse": pulse,
         }
 
     async def record_pong(
@@ -462,7 +816,15 @@ class PresenceStore:
             issued = int(rec.get("pending_issued_ms", 0))
             rec["pending_n"] = ""
             if now > expires:
+                rec["pending_issued_ms"] = 0
+                rec["pending_expires_ms"] = 0
                 rec["timeouts"] = int(rec.get("timeouts", 0)) + 1
+                if (rec.get("probe_mode") or "normal") != "degraded":
+                    rec["degraded_probes"] = 0
+                rec["probe_mode"] = "degraded"
+                rec["last_timeout_ms"] = now
+                if settings.PRESENCE_EVENT_CONGESTION:
+                    self._bump_stats(int(rec["event_id"]), now, timeouts=1, degraded=1)
                 return {"ok": False, "reason": "expired"}
             rtt = max(0, now - issued)
             rtt = min(rtt, settings.PRESENCE_MAX_RTT_MS)
@@ -475,7 +837,19 @@ class PresenceStore:
             rec["visibility"] = visibility
             rec["mode"] = mode
             rec["cache_ok"] = 1 if cache_ok else 0
+            rec["probe_mode"] = "normal"
+            rec["degraded_probes"] = 0
             rec["pongs_late" if late else "pongs_ok"] = int(rec.get("pongs_late" if late else "pongs_ok", 0)) + 1
+            if settings.PRESENCE_EVENT_CONGESTION:
+                bad = (
+                    late
+                    or int(rec["srtt"]) > settings.PRESENCE_RTT_WARN_MS
+                    or float(rec["jitter"]) > settings.PRESENCE_JITTER_WARN_MS
+                )
+                self._bump_stats(
+                    int(rec["event_id"]), now, pongs=1, late=1 if late else 0,
+                    degraded=1 if bad else 0,
+                )
             ident = self._identities.get((int(rec["event_id"]), rec["identity"]))
             if ident is not None:
                 self._touch_identity_pong(ident, rec, now)
@@ -497,6 +871,7 @@ class PresenceStore:
         script = """
         local key = KEYS[1]
         local idkey = KEYS[2]
+        local stats_key = KEYS[3]
         local n = ARGV[1]
         local now = tonumber(ARGV[2])
         local visibility = ARGV[3]
@@ -509,6 +884,19 @@ class PresenceStore:
         local jitter_warn = tonumber(ARGV[10])
         local alpha = tonumber(ARGV[11])
         local max_rtt = tonumber(ARGV[12])
+        local use_event = tonumber(ARGV[13])
+        local window = tonumber(ARGV[14])
+        local stats_ttl = tonumber(ARGV[15])
+        local function bump(field)
+            local start = tonumber(redis.call('HGET', stats_key, 'start_ms') or '0')
+            if start == 0 or now - start >= window then
+                redis.call('DEL', stats_key)
+                redis.call('HSET', stats_key, 'start_ms', now, 'probes', 0,
+                           'pongs', 0, 'late', 0, 'timeouts', 0, 'degraded', 0)
+            end
+            redis.call('HINCRBY', stats_key, field, 1)
+            redis.call('EXPIRE', stats_key, stats_ttl)
+        end
         if redis.call('EXISTS', key) == 0 then return {0, 'missing'} end
         local pending = redis.call('HGET', key, 'pending_n')
         if not pending or pending ~= n then return {0, 'invalid_nonce'} end
@@ -517,7 +905,11 @@ class PresenceStore:
         redis.call('HDEL', key, 'pending_n', 'pending_issued_ms', 'pending_expires_ms')
         if now > expires then
             redis.call('HINCRBY', key, 'timeouts', 1)
+            local pm0 = redis.call('HGET', key, 'probe_mode') or 'normal'
+            if pm0 ~= 'degraded' then redis.call('HSET', key, 'degraded_probes', 0) end
+            redis.call('HSET', key, 'probe_mode', 'degraded', 'last_timeout_ms', now)
             redis.call('EXPIRE', key, ttl)
+            if use_event == 1 then bump('timeouts'); bump('degraded') end
             return {0, 'expired'}
         end
         local rtt = math.max(0, now - issued)
@@ -535,9 +927,14 @@ class PresenceStore:
         end
         redis.call('HSET', key, 'last_rtt', rtt, 'srtt', srtt, 'jitter', jit,
                    'last_verified_ms', now, 'visibility', visibility, 'mode', mode,
-                   'cache_ok', cache_ok)
+                   'cache_ok', cache_ok, 'probe_mode', 'normal', 'degraded_probes', 0)
         redis.call('HINCRBY', key, late == 1 and 'pongs_late' or 'pongs_ok', 1)
         redis.call('EXPIRE', key, ttl)
+        if use_event == 1 then
+            bump('pongs')
+            if late == 1 then bump('late') end
+            if late == 1 or srtt > rtt_warn or jit > jitter_warn then bump('degraded') end
+        end
         local ever = tonumber(redis.call('HGET', idkey, 'ever_connected') or '0')
         local first = tonumber(redis.call('HGET', idkey, 'first_seen_ms') or '0')
         if first == 0 then first = now end
@@ -554,11 +951,15 @@ class PresenceStore:
         """
         try:
             res = await r.eval(
-                script, 2, self._sess_key(sid), self._id_key(rec["event_id"], rec["identity"]),
+                script, 3, self._sess_key(sid), self._id_key(rec["event_id"], rec["identity"]),
+                self._stats_key(rec["event_id"]),
                 nonce, now, visibility, mode, 1 if cache_ok else 0, timeout_ms,
                 settings.PRESENCE_SESSION_TTL_SECONDS, settings.PRESENCE_IDENTITY_TTL_SECONDS,
                 settings.PRESENCE_RTT_WARN_MS, settings.PRESENCE_JITTER_WARN_MS,
                 settings.PRESENCE_RTT_EWMA_ALPHA, settings.PRESENCE_MAX_RTT_MS,
+                1 if settings.PRESENCE_EVENT_CONGESTION else 0,
+                int(settings.PRESENCE_STATS_WINDOW_SECONDS * 1000),
+                int(settings.PRESENCE_STATS_WINDOW_SECONDS * 1000) + 30_000,
             )
         except Exception as e:  # noqa: BLE001
             raise ServiceUnavailableError("presence store ไม่พร้อม (Redis)") from e
@@ -721,7 +1122,9 @@ class PresenceStore:
             logger.debug("presence touch_http ล้มเหลว", exc_info=True)
 
     # -- snapshot (สำหรับ test/readiness ในอนาคต) ----------------------
-    async def snapshot(self, event_id: int, now: int | None = None) -> dict:
+    async def snapshot(
+        self, event_id: int, now: int | None = None, *, event_mode: str = "normal",
+    ) -> dict:
         now = now or now_ms()
         sessions: list[dict] = []
         identities: list[dict] = []
@@ -788,7 +1191,7 @@ class PresenceStore:
                     int(id_rec.get("last_http_ms", 0)),
                     int(self._act.get((int(event_id), ident), 0)),
                 )
-            cls = classify_identity(id_rec, group, now)
+            cls = classify_identity(id_rec, group, now, event_mode=event_mode)
             primary = select_primary_session(group, now)
             out.append({
                 **cls,
@@ -816,13 +1219,14 @@ class PresenceStore:
             "closed", "cache_ok", "srtt", "last_rtt", "probes_sent", "pongs_ok",
             "pongs_late", "timeouts", "pending_issued_ms", "pending_expires_ms",
             "received_seq", "applied_seq", "live_displayed", "ack_stunt_id",
-            "ack_received_ms", "ack_applied_ms",
+            "ack_received_ms", "ack_applied_ms", "degraded_probes", "last_timeout_ms",
         )
         rec = {k: (v.decode() if isinstance(v, bytes) else v) for k, v in raw.items()}
         for k in ints:
             rec[k] = cls._parse_int(rec.get(k, 0))
         rec["jitter"] = float(rec.get("jitter", 0) or 0)
         rec["pending_n"] = rec.get("pending_n", "") or ""
+        rec["probe_mode"] = rec.get("probe_mode") or "normal"
         return rec
 
     @classmethod
@@ -859,8 +1263,22 @@ async def ensure_session(context: dict, sid: str) -> bool:
     return await store.ensure_session(context, sid)
 
 
-async def issue_probe(sid: str, interval_ms: int, *, force: bool = False) -> dict | None:
-    return await store.issue_probe(sid, interval_ms, force=force)
+async def issue_probe(
+    sid: str, interval_ms: int, *, force: bool = False, event_id: int | None = None,
+) -> dict | None:
+    return await store.issue_probe(sid, interval_ms, force=force, event_id=event_id)
+
+
+async def event_state(event_id: int, now: int | None = None) -> str:
+    return await store.event_state(event_id, now)
+
+
+async def consume_ack_budget(event_id: int, now: int | None = None) -> bool:
+    return await store.consume_ack_budget(event_id, now)
+
+
+async def request_pulse(event_id: int, now: int | None = None) -> None:
+    await store.request_pulse(event_id, now)
 
 
 async def record_pong(
@@ -886,8 +1304,10 @@ async def touch_http(event_id: int, identity: str) -> None:
     await store.touch_http(event_id, identity)
 
 
-async def snapshot(event_id: int, now: int | None = None) -> dict:
-    return await store.snapshot(event_id, now)
+async def snapshot(
+    event_id: int, now: int | None = None, *, event_mode: str = "normal",
+) -> dict:
+    return await store.snapshot(event_id, now, event_mode=event_mode)
 
 
 def verify_session_token(token: str | None, session: dict) -> bool:
@@ -905,3 +1325,8 @@ def reset() -> None:
     store._identities.clear()
     store._event_sessions.clear()
     store._act.clear()
+    store._event_stats.clear()
+    store._event_modes.clear()
+    store._event_budgets.clear()
+    store._event_ack_budgets.clear()
+    store._event_pulses.clear()

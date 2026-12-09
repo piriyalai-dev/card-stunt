@@ -164,6 +164,7 @@ def _canonical(body: dict) -> dict:
         "slug": body["slug"],
         "presence_enabled": body["presence_enabled"],
         "presence_available": body["presence_available"],
+        "presence_mode": body.get("presence_mode", "normal"),
         "cue_ack_enabled": body["cue_ack_enabled"],
         "live": body["live"],
         "summary": body["summary"],
@@ -192,10 +193,15 @@ async def event_readiness(
 
     presence_enabled = bool(settings.PRESENCE_ENABLED)
     presence_available = False
+    presence_mode = "normal"
     identities: dict[str, dict] = {}
     if presence_enabled:
         try:
-            snap = await presence.snapshot(event_id, now)
+            presence_mode = await presence.event_state(event_id)
+        except ServiceUnavailableError:
+            presence_mode = "normal"
+        try:
+            snap = await presence.snapshot(event_id, now, event_mode=presence_mode)
             identities = {item["identity"]: item for item in snap["identities"]}
             presence_available = True
         except ServiceUnavailableError:
@@ -280,6 +286,9 @@ async def event_readiness(
             last_verified = int(item.get("last_verified_ms", 0) or 0) or None
             last_http = int(item.get("last_http_ms", 0) or 0) or None
             next_at = item.get("next_state_at_ms")
+            probe_interval_ms = item.get("probe_interval_ms")
+            warn_after_ms = item.get("warn_after_ms")
+            offline_after_ms = item.get("offline_after_ms")
         else:
             primary = None
             primary_sid = None
@@ -288,6 +297,13 @@ async def event_readiness(
             last_verified = None
             last_http = None
             next_at = None
+            default_interval, default_mode = presence.session_probe_interval(
+                None, presence_mode,
+            )
+            thresholds = presence.thresholds_for(default_interval, default_mode)
+            probe_interval_ms = thresholds["probe_interval_ms"]
+            warn_after_ms = thresholds["warn_after_ms"]
+            offline_after_ms = thresholds["offline_after_ms"]
             if not presence_enabled:
                 state, reason = "unknown", "presence_disabled"
             elif not presence_available:
@@ -308,6 +324,9 @@ async def event_readiness(
             "last_verified_ms": last_verified,
             "last_http_ms": last_http,
             "next_state_at_ms": int(next_at) if next_at else None,
+            "probe_interval_ms": int(probe_interval_ms or 0) or None,
+            "warn_after_ms": int(warn_after_ms or 0) or None,
+            "offline_after_ms": int(offline_after_ms or 0) or None,
             "cue": _cue_state(
                 primary, live_seq, current_stunt_id, ack_enabled, now,
             ),
@@ -357,6 +376,7 @@ async def event_readiness(
         "data_age_ms": live_state_cache.age_ms(event_id) or 0,
         "presence_enabled": presence_enabled,
         "presence_available": presence_available,
+        "presence_mode": presence_mode,
         "cue_ack_enabled": ack_enabled,
         "live": {
             "live_seq": live_seq,

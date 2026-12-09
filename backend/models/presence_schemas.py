@@ -69,6 +69,9 @@ class ReadinessSeat(BaseModel):
     last_verified_ms: Optional[int] = None
     last_http_ms: Optional[int] = None
     next_state_at_ms: Optional[int] = None
+    probe_interval_ms: Optional[int] = None
+    warn_after_ms: Optional[int] = None
+    offline_after_ms: Optional[int] = None
     cue: ReadinessCue
     network: ReadinessNetwork
     sessions: list[ReadinessSession]
@@ -133,6 +136,7 @@ class EventReadinessOut(BaseModel):
     data_age_ms: int
     presence_enabled: bool
     presence_available: bool
+    presence_mode: Literal["normal", "congested"] = "normal"
     cue_ack_enabled: bool
     live: ReadinessLive
     summary: ReadinessSummary

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { computeCueAck, cueAckKey, nextReceivedSeq, shouldApplyLiveState } from '@/lib/liveSync'
+import {
+  FINAL_ACK_DELAY_MS,
+  computeCueAck,
+  cueAckKey,
+  nextReceivedSeq,
+  shouldApplyLiveState,
+  shouldSendFinalAck,
+} from '@/lib/liveSync'
 
 describe('shouldApplyLiveState', () => {
   it('snapshot is authoritative when seq >= last applied', () => {
@@ -68,5 +75,15 @@ describe('computeCueAck', () => {
 
   it('returns null for legacy backend without live_seq', () => {
     expect(computeCueAck({ ...base, liveSeq: 0 })).toBeNull()
+  })
+})
+
+describe('final ACK', () => {
+  it('settles after 500ms and skips keys already acknowledged', () => {
+    expect(FINAL_ACK_DELAY_MS).toBe(500)
+    expect(shouldSendFinalAck('5:5:1:7', '')).toBe(true)
+    expect(shouldSendFinalAck('5:5:1:7', '4:4:1:6')).toBe(true)
+    expect(shouldSendFinalAck('5:5:1:7', '5:5:1:7')).toBe(false)
+    expect(shouldSendFinalAck('', '')).toBe(false)
   })
 })

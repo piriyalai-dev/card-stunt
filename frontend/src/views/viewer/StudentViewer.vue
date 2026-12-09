@@ -31,7 +31,14 @@ import {
 } from '@/services/publicApi'
 import type { LiveStateKind, PresenceHello, PresenceProbe, PresenceSync } from '@/services/publicApi'
 import type { CueAckPayload } from '@/services/publicApi'
-import { computeCueAck, cueAckKey, nextReceivedSeq, shouldApplyLiveState } from '@/lib/liveSync'
+import {
+  FINAL_ACK_DELAY_MS,
+  computeCueAck,
+  cueAckKey,
+  nextReceivedSeq,
+  shouldApplyLiveState,
+  shouldSendFinalAck,
+} from '@/lib/liveSync'
 import { useAuthStore } from '@/stores/auth'
 import type { LiveState, MyEvent, PublicSeat, ViewerMeta } from '@/types/public'
 
@@ -107,6 +114,9 @@ let seatLoad: AbortController | null = null
 let ackTimer: number | null = null
 let pendingAck: CueAckPayload | null = null
 let lastAckKey = ''
+let settleAckTimer: number | null = null
+let settleAckKey = ''
+let settleAckPayload: CueAckPayload | null = null
 
 const hasEvent = computed(() => !!slug.value)
 const accountName = computed(() => authStore.user?.username || '—')
@@ -264,6 +274,7 @@ function stopLive(): void {
     window.clearTimeout(ackTimer)
     ackTimer = null
   }
+  clearSettleAck()
 }
 
 /** ใช้ state จาก snapshot/live/sync/probe โดยรักษาลำดับ live_seq */
@@ -281,7 +292,50 @@ function applyLiveState(state: LiveState, kind: LiveStateKind = 'live'): void {
   scheduleAck()
 }
 
-/** ส่ง ACK แบบ coalesce (≤1 ครั้ง/วินาที) จาก "ฉากที่กำลังแสดงจริง" */
+function ackPayloadKey(payload: CueAckPayload): string {
+  return `${payload.received_seq}:${payload.applied_seq}:${payload.applied ? 1 : 0}:${payload.stunt_id ?? 0}`
+}
+
+function clearSettleAck(): void {
+  if (settleAckTimer) {
+    window.clearTimeout(settleAckTimer)
+    settleAckTimer = null
+  }
+  settleAckKey = ''
+  settleAckPayload = null
+}
+
+function scheduleFlush(delayMs: number): void {
+  if (ackTimer) return
+  ackTimer = window.setTimeout(() => {
+    ackTimer = null
+    flushAck()
+  }, Math.max(250, delayMs))
+}
+
+/** ส่ง ACK ที่ค้างอยู่ (coalesced) — server ยืนยันแล้วเท่านั้นจึง mark `lastAckKey` */
+function flushAck(): void {
+  const payload = pendingAck
+  pendingAck = null
+  if (!payload) return
+  const sentKey = ackPayloadKey(payload)
+  if (sentKey === lastAckKey) return
+  const sentSlug = slug.value
+  if (!sentSlug) return
+  void sendCueAck(sentSlug, payload).then((result) => {
+    if (result.ok) {
+      lastAckKey = sentKey
+      return
+    }
+    // event ACK budget หมด (429) — เก็บไว้ retry ตาม Retry-After (cap 2 วิ)
+    if (result.retryAfterMs > 0) {
+      if (!pendingAck) pendingAck = payload
+      scheduleFlush(Math.min(result.retryAfterMs, 2000))
+    }
+  })
+}
+
+/** ส่ง ACK แบบ coalesce (≤1 ครั้ง/interval) + final ACK หลังฉากนิ่ง 500ms */
 function scheduleAck(): void {
   const currentPresence = presence.value
   if (!currentPresence?.ackEnabled || !slug.value) return
@@ -294,11 +348,17 @@ function scheduleAck(): void {
     view: view.value,
     lastAppliedSeq: appliedSeq.value,
   })
-  if (!ack) return
+  if (!ack) {
+    clearSettleAck()
+    return
+  }
   if (ack.applied) appliedSeq.value = ack.applied_seq
   const key = cueAckKey(ack)
-  if (key === lastAckKey && !pendingAck) return
-  pendingAck = {
+  if (key === lastAckKey && !pendingAck) {
+    clearSettleAck()
+    return
+  }
+  const payload: CueAckPayload = {
     sid: currentPresence.sid,
     ptoken: currentPresence.ptoken,
     received_seq: ack.received_seq,
@@ -308,20 +368,38 @@ function scheduleAck(): void {
     mode: view.value === 'focus' ? 'focus' : 'list',
     cache_ok: cacheComplete.value,
   }
-  if (ackTimer) return
-  ackTimer = window.setTimeout(() => {
-    ackTimer = null
-    const payload = pendingAck
-    pendingAck = null
-    if (!payload) return
-    const sentSlug = slug.value
-    if (!sentSlug) return
-    const sentKey = `${payload.received_seq}:${payload.applied_seq}:${payload.applied ? 1 : 0}:${payload.stunt_id ?? 0}`
-    void sendCueAck(sentSlug, payload).then((ok) => {
-      // mark ว่า sync แล้วเฉพาะเมื่อ server ยืนยัน — ไม่งั้นรอบ probe/cue ถัดไปลองใหม่
-      if (ok) lastAckKey = sentKey
-    })
-  }, currentPresence.ackMinIntervalMs)
+  pendingAck = payload
+
+  if (ack.applied) {
+    // final ACK: ฉากนิ่งครบ 500ms ค่อยยืนยัน "กำลังแสดงจริง"
+    settleAckKey = key
+    settleAckPayload = payload
+    if (settleAckTimer) window.clearTimeout(settleAckTimer)
+    settleAckTimer = window.setTimeout(() => {
+      settleAckTimer = null
+      const finalPayload = settleAckPayload
+      const finalKey = settleAckKey
+      settleAckPayload = null
+      settleAckKey = ''
+      if (!finalPayload || !shouldSendFinalAck(finalKey, lastAckKey)) return
+      const sentSlug = slug.value
+      if (!sentSlug) return
+      void sendCueAck(sentSlug, finalPayload).then((result) => {
+        if (result.ok) {
+          lastAckKey = finalKey
+          if (pendingAck && ackPayloadKey(pendingAck) === finalKey) pendingAck = null
+          return
+        }
+        if (result.retryAfterMs > 0 && !pendingAck) {
+          pendingAck = finalPayload
+          scheduleFlush(Math.min(result.retryAfterMs, 2000))
+        }
+      })
+    }, FINAL_ACK_DELAY_MS)
+  } else {
+    clearSettleAck()
+  }
+  scheduleFlush(currentPresence.ackMinIntervalMs)
 }
 
 function handleHello(hello: PresenceHello): void {

@@ -63,6 +63,7 @@ def _comment(name: str, payload: dict) -> str:
 
 def _probe_payload(
     sid: str, session_ctx: dict, probe: dict, live: dict, interval_ms: int,
+    threshold_mode: str = "normal",
 ) -> dict:
     ptoken = probe.get("ptoken")
     if not ptoken:
@@ -71,6 +72,7 @@ def _probe_payload(
             sid, session_ctx["event_id"], session_ctx["user_id"], session_ctx["identity"], exp,
         )
         probe["ptoken_exp_ms"] = exp
+    thresholds = presence.thresholds_for(interval_ms / 1000.0, threshold_mode)
     return {
         "sid": sid,
         "n": probe["n"],
@@ -79,8 +81,17 @@ def _probe_payload(
         "ptoken": ptoken,
         "ptoken_exp_ms": probe.get("ptoken_exp_ms"),
         "interval_ms": interval_ms,
+        "probe_interval_ms": thresholds["probe_interval_ms"],
+        "warn_after_ms": thresholds["warn_after_ms"],
+        "offline_after_ms": thresholds["offline_after_ms"],
         "live": live,
     }
+
+
+def _effective_interval(interval: float, event_mode: str) -> float:
+    if event_mode == "congested":
+        return max(interval, settings.PRESENCE_CONGESTED_PING_SECONDS)
+    return interval
 
 
 async def _presence_session(sid: str, slug: str, ptoken: str | None) -> dict:
@@ -146,11 +157,15 @@ async def live(
 
             if session is not None:
                 interval_ms = max(1000, int(settings.PRESENCE_PING_SECONDS * 1000))
+                thresholds = presence.thresholds_for(interval_ms / 1000.0, "normal")
                 yield _comment("hello", {
                     "sid": sid,
                     "ptoken": session["ptoken"],
                     "ptoken_exp_ms": session["ptoken_exp_ms"],
                     "interval_ms": interval_ms,
+                    "probe_interval_ms": thresholds["probe_interval_ms"],
+                    "warn_after_ms": thresholds["warn_after_ms"],
+                    "offline_after_ms": thresholds["offline_after_ms"],
                     "ack_enabled": bool(settings.LIVE_ACK_ENABLED),
                     "ack_min_interval_ms": settings.PRESENCE_ACK_MIN_INTERVAL_MS,
                     "sync_seconds": settings.PRESENCE_SYNC_SECONDS if settings.LIVE_SYNC_ENABLED else 0,
@@ -191,6 +206,13 @@ async def live(
                 now = loop.time()
 
                 if session is not None and now >= next_probe:
+                    event_mode = "normal"
+                    if settings.PRESENCE_EVENT_CONGESTION:
+                        try:
+                            event_mode = await presence.event_state(event_id)
+                        except ServiceUnavailableError:
+                            logger.warning("event_state ล้มเหลว — ใช้ normal", exc_info=True)
+                    effective = _effective_interval(interval, event_mode)
                     try:
                         # ใช้ max_age สั้นเท่า sync — probe ปกติพา authoritative state ที่กู้
                         # missed pub/sub ได้ภายในรอบเดียว
@@ -207,17 +229,45 @@ async def live(
                             if session_ctx is not None:
                                 await presence.ensure_session(session_ctx, sid)
                             probe = await presence.issue_probe(
-                                sid or "", interval_ms, force=first_probe,
+                                sid or "", int(effective * 1000),
+                                force=first_probe, event_id=event_id,
                             )
                         except ServiceUnavailableError:
                             logger.warning("presence probe ล้มเหลว — ข้ามรอบนี้", exc_info=True)
                         first_probe = False
-                        if probe is not None and session_ctx is not None:
+                        if isinstance(probe, dict) and probe.get("ok") is False:
+                            # token bucket หมด — ส่ง sync/keepalive แทน (ไม่เร่งโหลดทั้งงาน)
+                            pulse_pending = bool(probe.get("pulse"))
+                            if settings.LIVE_SYNC_ENABLED:
+                                yield _comment("sync", {"live": live})
+                            else:
+                                yield ": keepalive\n\n"
+                            wait = 1.0 if pulse_pending else effective
+                            next_probe = now + wait * random.uniform(0.8, 1.2)
+                        elif probe is not None and session_ctx is not None:
+                            threshold_mode = (
+                                "hidden" if probe.get("hidden")
+                                else "congested" if event_mode == "congested"
+                                else "degraded" if probe.get("degraded")
+                                else "normal"
+                            )
+                            probe_interval = _effective_interval(
+                                float(probe.get("interval_ms") or effective * 1000) / 1000.0,
+                                event_mode,
+                            )
                             yield _comment("probe", _probe_payload(
-                                sid or "", session_ctx, probe, live, interval_ms,
+                                sid or "", session_ctx, probe, live,
+                                int(probe_interval * 1000),
+                                threshold_mode,
                             ))
-                    # jitter ±20% — กัน probe พร้อมกันทั้งงาน
-                    next_probe = now + interval * random.uniform(0.8, 1.2)
+                            interval = max(1.0, float(probe.get("interval_ms") or effective * 1000) / 1000.0)
+                            next_probe = now + _effective_interval(
+                                interval, event_mode,
+                            ) * random.uniform(0.8, 1.2)
+                        else:
+                            next_probe = now + effective * random.uniform(0.8, 1.2)
+                    else:
+                        next_probe = now + effective * random.uniform(0.8, 1.2)
                     probe_defer_until = next_probe + max_defer
 
                 if settings.LIVE_SYNC_ENABLED and now >= next_sync:
@@ -281,6 +331,17 @@ async def cue_ack(
     if not settings.LIVE_ACK_ENABLED:
         raise HTTPException(status_code=404, detail="ack disabled")
     sess = await _presence_session(req.sid, slug, req.ptoken)
+    if settings.PRESENCE_EVENT_CONGESTION:
+        try:
+            allowed = await presence.consume_ack_budget(int(sess["event_id"]))
+        except ServiceUnavailableError as e:
+            raise HTTPException(status_code=503, detail=str(e)) from e
+        if not allowed:
+            # ไม่บันทึก = ไม่ตอบ 204; client เก็บ pending ACK ไว้ retry
+            raise HTTPException(
+                status_code=429, detail="ACK budget exhausted",
+                headers={"Retry-After": "1"},
+            )
 
     async def _live_state(max_age: float) -> dict:
         try:

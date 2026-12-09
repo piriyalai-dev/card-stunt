@@ -41,6 +41,11 @@ export interface ReadinessSnapshot {
   receivedAt: number
 }
 
+/** On-demand pulse — ให้ generator ส่ง probe รอบถัดไป (ไม่ bypass budget) */
+export async function pulseReadiness(eventId: number): Promise<void> {
+  await api.post(`/api/v1/events/${eventId}/presence/pulse`)
+}
+
 /** 304 = คงข้อมูลเดิม แต่ถือว่า poll สำเร็จ (freshness ของ dashboard ไม่ตก) */
 export function mergeReadiness(
   previous: ReadinessSnapshot,

@@ -191,6 +191,9 @@ export interface PresenceHello {
   ptoken: string
   ptoken_exp_ms?: number
   interval_ms: number
+  probe_interval_ms?: number
+  warn_after_ms?: number
+  offline_after_ms?: number
   ack_enabled: boolean
   ack_min_interval_ms?: number
   sync_seconds: number
@@ -204,6 +207,9 @@ export interface PresenceProbe {
   ptoken: string
   ptoken_exp_ms?: number
   interval_ms: number
+  probe_interval_ms?: number
+  warn_after_ms?: number
+  offline_after_ms?: number
   live: LiveState
 }
 
@@ -383,7 +389,12 @@ export interface CueAckPayload {
   cache_ok: boolean
 }
 
-async function postViewerTelemetry(path: string, body: unknown): Promise<boolean> {
+export interface TelemetryResult {
+  ok: boolean
+  retryAfterMs: number
+}
+
+async function postViewerTelemetryResult(path: string, body: unknown): Promise<TelemetryResult> {
   try {
     const res = await fetch(`${apiBase()}${path}`, {
       method: 'POST',
@@ -393,12 +404,25 @@ async function postViewerTelemetry(path: string, body: unknown): Promise<boolean
       cache: 'no-store',
     })
     // 204 = บันทึกแล้ว · 409/422 = validation ไม่ผ่าน (อย่า retry)
+    if (res.ok || res.status === 409 || res.status === 422) {
+      return { ok: true, retryAfterMs: 0 }
+    }
+    // 429 = event ACK budget หมด — ไม่ได้บันทึก ให้ client เก็บ pending ไว้ retry
+    if (res.status === 429) {
+      const raw = Number(res.headers.get('Retry-After'))
+      const retryAfterMs = Number.isFinite(raw) && raw > 0 ? raw * 1000 : 1000
+      return { ok: false, retryAfterMs }
+    }
     // 401/503/network = ยังไม่บันทึก → ให้รอบ probe/cue ถัดไปลองใหม่
-    return res.ok || res.status === 409 || res.status === 422
+    return { ok: false, retryAfterMs: 0 }
   } catch {
     /* telemetry ห้ามทำให้ผู้ชมพัง — รอบถัดไปค่อยวัดใหม่ */
-    return false
+    return { ok: false, retryAfterMs: 0 }
   }
+}
+
+async function postViewerTelemetry(path: string, body: unknown): Promise<boolean> {
+  return (await postViewerTelemetryResult(path, body)).ok
 }
 
 export function sendPresencePong(slug: string, payload: PresencePongPayload): Promise<boolean> {
@@ -408,8 +432,8 @@ export function sendPresencePong(slug: string, payload: PresencePongPayload): Pr
   )
 }
 
-export function sendCueAck(slug: string, payload: CueAckPayload): Promise<boolean> {
-  return postViewerTelemetry(
+export function sendCueAck(slug: string, payload: CueAckPayload): Promise<TelemetryResult> {
+  return postViewerTelemetryResult(
     `/api/v1/viewer/events/${encodeURIComponent(slug)}/cue-ack`,
     payload,
   )

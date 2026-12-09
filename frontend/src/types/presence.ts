@@ -44,6 +44,9 @@ export interface ReadinessSeat {
   last_verified_ms: number | null
   last_http_ms: number | null
   next_state_at_ms: number | null
+  probe_interval_ms?: number | null
+  warn_after_ms?: number | null
+  offline_after_ms?: number | null
   cue: ReadinessCue
   network: ReadinessNetwork
   sessions: ReadinessSession[]
@@ -103,6 +106,7 @@ export interface EventReadiness {
   data_age_ms: number
   presence_enabled: boolean
   presence_available: boolean
+  presence_mode?: 'normal' | 'congested'
   cue_ack_enabled: boolean
   live: ReadinessLive
   summary: ReadinessSummary
