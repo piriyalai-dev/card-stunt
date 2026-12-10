@@ -2,6 +2,17 @@
 
 ## [Unreleased] — ยังไม่ตัดเวอร์ชัน
 
+### Feat — ป้ายชื่อ Pixel Crew ดีไซน์สีเต็ม (A4 แนวนอน)
+
+- เปลี่ยนหน้าตาป้ายชื่อที่ export เป็น PDF ให้ตรงแบบ Pixel Crew ฉบับสีเต็ม: ฉาก pixel art
+  (ท้องฟ้า/อาคารพิริยาลัย/สนามกีฬา/ลู่วิ่ง), กรอบมุมหมากรุก, ริบบิ้น PIXEL CREW + ช่อมะกอก,
+  กรอบชื่อนักเรียน, แถบชั้น/เลขที่ และรหัสที่นั่งไล่เฉดขาว→แดง
+- เพิ่ม `services/badge_art.py` — pixel engine + งานศิลป์ static (พอร์ตจาก HTML ต้นแบบ)
+  · งานศิลป์ทุกชิ้นฝังเป็น CSS background data URI **ครั้งเดียวต่อเอกสาร** ไม่ซ้ำทุกหน้า
+- ฟอนต์ **Prompt** + **Chakra Petch** (OFL) ฝัง base64 ใน PDF แทน Noto Sans Thai (ยังเก็บเป็น fallback)
+- ไม่แสดงเส้นไกด์รูเจาะบนป้ายที่พิมพ์แล้ว
+- ชื่อนักเรียน/ชื่อฝ่ายยาวถูกย่อฟอนต์อัตโนมัติ ไม่ล้นกรอบ
+
 ### Feat — แผ่นโค้ด A4 4×3 + เลือก/จัดลำดับโค้ดตอน export
 
 - เปลี่ยน layout แผ่นโค้ดจาก 4×4 (16 ช่อง) → **4×3 = 12 โค้ด/หน้า** · เกิน 12 ขึ้นหน้าใหม่ต่อเนื่อง
@@ -18,9 +29,6 @@
 
 - เปลี่ยนการเรนเดอร์ป้ายจาก Pillow raster → **HTML → PDF ผ่าน Gotenberg**
   (`services/badge_render.py`) · 1 ป้าย = 1 หน้า A4 แนวนอน
-- ดีไซน์ตาม template: มุมพิกเซล 4 มุม, ช่องเจาะบัตร, แบรนด์ PIRIYALAI, แถบหมากฮอส,
-  รหัสที่นั่งเป็น pixel glyph, โหมด **RESERVE MEMBER** (bitmap "สำรอง"), กรอบชื่องาน/ห้อง/เลขที่
-- ข้อความไทยใช้ Noto Sans Thai (variable) ฝังใน HTML เป็น base64
 - badge payload เพิ่ม `kind` (`seat` / `reserve` / `position` / `none`)
 - ⚠️ backend ต้องมี `GOTENBERG_URL` (ตั้งใน `docker-compose.app.yml` แล้ว) ·
   ถ้า Gotenberg ไม่พร้อม ผู้ใช้ได้ HTTP 503
