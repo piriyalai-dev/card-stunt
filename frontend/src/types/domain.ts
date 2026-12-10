@@ -278,6 +278,8 @@ export interface ExportJob {
   file_path: string | null
   error: string | null
   requested_by: number | null
+  /** เฉพาะ format="sheet" — id โค้ดตามลำดับที่พิมพ์ (null = ใช้ค่าเริ่มต้น is_main) */
+  sheet_stunt_ids?: number[] | null
   created_at: string
   completed_at: string | null
 }

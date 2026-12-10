@@ -2,6 +2,18 @@
 
 ## [Unreleased] — ยังไม่ตัดเวอร์ชัน
 
+### Feat — แผ่นโค้ด A4 4×3 + เลือก/จัดลำดับโค้ดตอน export
+
+- เปลี่ยน layout แผ่นโค้ดจาก 4×4 (16 ช่อง) → **4×3 = 12 โค้ด/หน้า** · เกิน 12 ขึ้นหน้าใหม่ต่อเนื่อง
+- เพิ่มการ์ด **"แผ่นโค้ด A4 (4×3)"** ใน `ExportCenter`: เลือกโค้ด, ลากจัดลำดับ (มีปุ่มขึ้น/ลง),
+  ค้นหา/เลือกทั้งหมด/ล้าง · ค่าเริ่มต้น = โค้ดหลัก (`is_main`) หรือลำดับจาก export ครั้งล่าสุด
+- `POST /events/{id}/exports` รับ `stunt_ids` (เรียงตามลำดับ) เฉพาะ `format="sheet"`;
+  เก็บใน `export_jobs.sheet_stunt_ids` · job เก่าที่ยังไม่มีค่าใช้ fallback `is_main` + published
+- เลือกโค้ดที่ยัง `draft`/`ready` ได้ และถูกพิมพ์จริง (worker ไม่กรอง published เมื่อระบุ `stunt_ids`)
+- หัวแผ่น + QR แสดงทุกหน้า (แผ่นหน้า 2+ แจกให้ทุกคนเช่นกัน)
+
+**Migration:** `034_export_sheet_selection`
+
 ### Feat — ป้ายชื่อ Pixel Crew (A4 แนวนอน)
 
 - เปลี่ยนการเรนเดอร์ป้ายจาก Pillow raster → **HTML → PDF ผ่าน Gotenberg**

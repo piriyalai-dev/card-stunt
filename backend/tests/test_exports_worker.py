@@ -218,12 +218,38 @@ def test_sheet_builder_filters_main_stunts_and_embeds_qr():
     assert "data:image/png;base64," in html  # thumbnail กริด
 
 
-def test_sheet_builder_empty_when_no_main_stunts():
+def test_sheet_builder_empty_when_nothing_selected():
     event, stands, palettes, stunts = _sheet_fixture()
     for s in stunts:
         s["is_main"] = False
     html = export_sheet.build_sheet_html(event, stands, palettes, stunts, "https://x.example/e/sport69")
-    assert "ยังไม่มีโค้ดหลัก" in html
+    assert "ยังไม่ได้เลือกโค้ด" in html
+
+
+def test_sheet_builder_uses_selected_order_and_allows_non_main():
+    event, stands, palettes, stunts = _sheet_fixture()
+    html = export_sheet.build_sheet_html(
+        event, stands, palettes, stunts, "https://x.example/e/sport69",
+        stunt_ids=[2, 1],
+    )
+    # ฉากด่วน (id 2) ถูกเลือกและต้องมาก่อนฉากหลัก (id 1) ตามลำดับที่ส่ง
+    assert "ฉากด่วน" in html and "ฉากหลัก" in html
+    assert html.index("ฉากด่วน") < html.index("ฉากหลัก")
+
+
+def test_sheet_builder_paginates_twelve_per_page():
+    event, stands, palettes, fixture_stunts = _sheet_fixture()
+    template = fixture_stunts[0]
+    stunts = [
+        dict(template, id=i, code=f"C{i:02d}", title=f"โค้ด {i}", is_main=True)
+        for i in range(1, 14)
+    ]
+    html = export_sheet.build_sheet_html(event, stands, palettes, stunts, "https://x.example/e/sport69")
+
+    assert html.count('class="cell"') == 13
+    assert html.count('class="page"') == 2
+    assert "หน้า 1/2" in html and "หน้า 2/2" in html
+    assert "grid-template-rows: repeat(3, 1fr)" in html
 
 
 @pytest.mark.asyncio
@@ -231,9 +257,75 @@ async def test_sheet_export_dispatch_uses_gotenberg(client, admin, db_pool, even
     """dispatch sheet → export_sheet.build_sheet (แทน Gotenberg จริงในเทสต์)."""
     _prepare_published(client, admin, event_row, stand_row, palette_row)
 
-    async def fake_build_sheet(event, stands, palettes, stunts, watermark=None):
+    async def fake_build_sheet(event, stands, palettes, stunts, watermark=None, stunt_ids=None):
         return b"%PDF-1.4 fake sheet"
 
     monkeypatch.setattr(export_sheet, "build_sheet", fake_build_sheet)
     _, content = await _run(client, admin, db_pool, event_row, "sheet")
     assert content[:4] == b"%PDF"
+
+
+@pytest.mark.asyncio
+async def test_create_sheet_export_persists_ordered_selection(client, admin, event_row, stand_row):
+    headers = AUTH(admin["token"])
+    base = f"/api/v1/events/{event_row['id']}"
+    first = client.post(
+        f"{base}/stunts",
+        json={"code": "1A", "title": "โค้ดหนึ่ง", "stand_id": stand_row["id"], "order_index": 1},
+        headers=headers,
+    ).json()
+    second = client.post(
+        f"{base}/stunts",
+        json={"code": "2B", "title": "โค้ดสอง", "stand_id": stand_row["id"], "order_index": 2},
+        headers=headers,
+    ).json()
+
+    r = client.post(
+        f"{base}/exports",
+        json={"format": "sheet", "stunt_ids": [second["id"], first["id"]]},
+        headers=headers,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["sheet_stunt_ids"] == [second["id"], first["id"]]
+
+
+@pytest.mark.asyncio
+async def test_create_sheet_export_rejects_invalid_selection(client, admin, event_row):
+    headers = AUTH(admin["token"])
+    base = f"/api/v1/events/{event_row['id']}"
+
+    empty = client.post(f"{base}/exports", json={"format": "sheet", "stunt_ids": []}, headers=headers)
+    assert empty.status_code == 400, empty.text
+
+    missing = client.post(f"{base}/exports", json={"format": "sheet", "stunt_ids": [999999]}, headers=headers)
+    assert missing.status_code == 400, missing.text
+
+    wrong_format = client.post(f"{base}/exports", json={"format": "pdf", "stunt_ids": [1]}, headers=headers)
+    assert wrong_format.status_code == 400, wrong_format.text
+
+
+@pytest.mark.asyncio
+async def test_sheet_export_includes_selected_draft(client, admin, db_pool, event_row, stand_row, palette_row, monkeypatch):
+    _prepare_published(client, admin, event_row, stand_row, palette_row)
+    headers = AUTH(admin["token"])
+    base = f"/api/v1/events/{event_row['id']}"
+    draft = client.post(
+        f"{base}/stunts",
+        json={"code": "D1", "title": "ฉากดราฟต์", "stand_id": stand_row["id"]},
+        headers=headers,
+    ).json()
+    assert draft["status"] == "draft"
+
+    captured: dict = {}
+
+    async def fake_build_sheet(event, stands, palettes, stunts, watermark=None, stunt_ids=None):
+        captured["stunts"] = stunts
+        captured["ids"] = stunt_ids
+        return b"%PDF-1.4 fake sheet"
+
+    monkeypatch.setattr(export_sheet, "build_sheet", fake_build_sheet)
+    _, content = await _run(client, admin, db_pool, event_row, "sheet", stunt_ids=[draft["id"]])
+
+    assert content[:4] == b"%PDF"
+    assert [s["id"] for s in captured["stunts"]] == [draft["id"]]
+    assert captured["ids"] == [draft["id"]]

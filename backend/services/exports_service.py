@@ -26,7 +26,7 @@ logger = logging.getLogger("EXPORTS")
 
 EXPORT_COLS = (
     "id, event_id, stand_id, format, scope, status, file_path, error,"
-    " requested_by, created_at, completed_at, viewer_origin"
+    " requested_by, created_at, completed_at, viewer_origin, sheet_stunt_ids"
 )
 
 _MEDIA_TYPES = {
@@ -83,15 +83,44 @@ async def create_export(pool: asyncpg.Pool, actor_id: int, event_id: int, data: 
                     raise ValidationError("โดเมนของลิงก์แจกผู้ชมต้องเป็น HTTP หรือ HTTPS")
                 if viewer_origin is None:
                     viewer_origin = _viewer_origin(settings.PUBLIC_WEB_ORIGIN)
+
+            # 🖨️ แผ่นโค้ด: เก็บ id ตามลำดับที่ผู้ใช้จัด — NULL = job เก่า/ไม่ได้ระบุ (fallback is_main)
+            sheet_stunt_ids: list[int] | None = None
+            requested_ids = data.get("stunt_ids")
+            if requested_ids is not None:
+                if data["format"] != "sheet":
+                    raise ValidationError("stunt_ids ใช้ได้เฉพาะ export แผ่นโค้ด (sheet)")
+                sheet_stunt_ids = list(dict.fromkeys(int(sid) for sid in requested_ids))
+                if not sheet_stunt_ids:
+                    raise ValidationError("เลือกอย่างน้อย 1 โค้ด")
+                params: list = [event_id, sheet_stunt_ids]
+                stand_filter = ""
+                if data.get("stand_id"):
+                    stand_filter = " AND stand_id = $3"
+                    params.append(data["stand_id"])
+                found = await conn.fetch(
+                    "SELECT id FROM stunts WHERE event_id = $1"
+                    " AND deleted_at IS NULL AND id = ANY($2::int[])" + stand_filter,
+                    *params,
+                )
+                if len(found) != len(sheet_stunt_ids):
+                    raise ValidationError("มีโค้ดที่เลือกไม่อยู่ในงาน/แสตนนี้ หรือถูกลบไปแล้ว")
+
             jid = await conn.fetchval(
-                "INSERT INTO export_jobs (event_id, stand_id, format, scope, requested_by, viewer_origin)"
-                " VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
-                event_id, data.get("stand_id"), data["format"], data.get("scope", "event"), actor_id, viewer_origin,
+                "INSERT INTO export_jobs"
+                " (event_id, stand_id, format, scope, requested_by, viewer_origin, sheet_stunt_ids)"
+                " VALUES ($1,$2,$3,$4,$5,$6,$7::int[]) RETURNING id",
+                event_id, data.get("stand_id"), data["format"], data.get("scope", "event"),
+                actor_id, viewer_origin, sheet_stunt_ids,
             )
             await AuditLogger("exports").log(
                 conn, "CREATE_EXPORT", str(actor_id), "web",
                 user_id=actor_id, entity_type="export_job", entity_id=str(jid),
-                new_values={"format": data["format"], "scope": data.get("scope", "event")},
+                new_values={
+                    "format": data["format"],
+                    "scope": data.get("scope", "event"),
+                    "sheet_code_count": len(sheet_stunt_ids) if sheet_stunt_ids else 0,
+                },
             )
             row = dict(await conn.fetchrow(f"SELECT {EXPORT_COLS} FROM export_jobs WHERE id = $1", jid))
 
@@ -319,7 +348,10 @@ async def _render(job: dict, data: dict) -> tuple[bytes, str]:
         viewer_url = f"{origin}/e/{event['slug']}" if origin else None
         return export_builders.build_pdf(event, records, palettes, watermark, viewer_url=viewer_url), "pdf"
     if job["format"] == "sheet":
-        return await export_sheet.build_sheet(event, stands, palettes, stunts, watermark), "pdf"
+        return await export_sheet.build_sheet(
+            event, stands, palettes, stunts, watermark,
+            stunt_ids=job.get("sheet_stunt_ids"),
+        ), "pdf"
 
     records = export_builders.seat_records(event, stands, palettes, stunts, rosters)
     if job["format"] == "csv":
@@ -359,19 +391,38 @@ async def _load_data(pool: asyncpg.Pool, job: dict) -> dict:
             )
         stands = [dict(r) for r in stand_rows]
 
-        if job.get("stand_id"):
+        # 🖨️ แผ่นโค้ดที่เลือกโค้ดเอง: โหลดตาม id โดยไม่กรอง status (รวม draft ที่เลือก)
+        #    NULL = job เก่า/ไม่ได้ระบุ → คงพฤติกรรมเดิม (published + order_index)
+        selected_ids = job.get("sheet_stunt_ids") if job["format"] == "sheet" else None
+        if selected_ids is not None:
+            if job.get("stand_id"):
+                stunt_rows = await conn.fetch(
+                    "SELECT * FROM stunts WHERE event_id = $1 AND stand_id = $2"
+                    " AND deleted_at IS NULL AND id = ANY($3::int[])",
+                    event["id"], job["stand_id"], selected_ids,
+                )
+            else:
+                stunt_rows = await conn.fetch(
+                    "SELECT * FROM stunts WHERE event_id = $1"
+                    " AND deleted_at IS NULL AND id = ANY($2::int[])",
+                    event["id"], selected_ids,
+                )
+            by_id = {int(r["id"]): dict(r) for r in stunt_rows}
+            stunts = [by_id[int(sid)] for sid in selected_ids if int(sid) in by_id]
+        elif job.get("stand_id"):
             stunt_rows = await conn.fetch(
                 "SELECT * FROM stunts WHERE event_id = $1 AND stand_id = $2"
                 " AND deleted_at IS NULL AND status = 'published' ORDER BY order_index, id",
                 event["id"], job["stand_id"],
             )
+            stunts = [dict(r) for r in stunt_rows]
         else:
             stunt_rows = await conn.fetch(
                 "SELECT * FROM stunts WHERE event_id = $1 AND deleted_at IS NULL"
                 " AND status = 'published' ORDER BY order_index, id",
                 event["id"],
             )
-        stunts = [dict(r) for r in stunt_rows]
+            stunts = [dict(r) for r in stunt_rows]
 
         ev = await conn.fetchrow(
             "SELECT palette_a_id, palette_b_id FROM events WHERE id = $1", event["id"],
