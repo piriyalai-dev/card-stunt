@@ -3,7 +3,7 @@ import pytest
 
 from core.exceptions import ServiceUnavailableError
 from core.grid import StandGeometry
-from services import badge_render, pirivoice_client
+from services import badge_art, badge_render, pirivoice_client
 from services.badge_service import (
     format_seat_label,
     matches_position_filter,
@@ -110,16 +110,49 @@ def test_build_badges_html_modes_and_escaping():
     assert "&lt;b&gt;เด็ก&lt;/b&gt; &amp; หนึ่ง" in html
     assert "&lt;b&gt;กรีฑา&lt;/b&gt; &amp; 2569" in html
     assert "ฝ่าย&lt;ดนตรี&gt;" in html
-    # รหัสที่นั่ง 3 ตัวอักษร = pixel glyph (3 * 14 - 2 = 40)
-    assert 'viewBox="0 0 40 16"' in html
-    # โหมดสำรองใช้ bitmap คำ "สำรอง" แทนรหัส และไม่มี .code
+    # รหัสที่นั่ง 3 ตัวอักษร = pixel glyph (aria-label ตามรหัส)
+    assert 'class="code-svg"' in html
+    assert 'aria-label="B13"' in html
+    # โหมดสำรองใช้ bitmap คำ "สำรอง" แทนรหัส และไม่มี .code-svg ของป้ายนั้น
     assert 'aria-label="สำรอง"' in html
-    # meta: ห้อง + เลขที่ / เฉพาะห้องเมื่อไม่มีเลขที่
-    assert "ม.4/1 • เลขที่ 2" in html
-    assert "ม.4/2</span>" in html
+    # meta: ห้อง + เลขที่ (คั่นด้วย diamond) / เฉพาะห้องเมื่อไม่มีเลขที่
+    assert "<span>ม.4/1</span>" in html
+    assert '<span class="meta-diamond">' in html
+    assert "<span>เลขที่ 2</span>" in html
+    assert "<span>ม.4/2</span>" in html
+    # ภาพฉาก/งานศิลป์ static ถูกฝังครั้งเดียวต่อเอกสาร — ไม่ซ้ำทุกหน้า
+    assert html.count(badge_art.scene_uri()) == 1
+    # ฟอนต์ที่ใช้ในดีไซน์ถูกฝังในไฟล์
+    assert "font-family:'Prompt'" in html
+    assert "font-family:'Chakra Petch'" in html
     # หน้า A4 แนวนอน 1 ป้าย/หน้า
     assert "@page{size:A4 landscape;margin:0}" in html
     assert html.count('class="sheet"') == 3
+
+
+def test_build_badges_html_name_sizing_and_reserve_header():
+    event = {"name": "กรีฑา"}
+    long_name = "นางสาว " + "ก" * 40
+    badges = [
+        {
+            "big_label": "A1", "kind": "seat", "name": long_name,
+            "room_code": "", "student_no": None,
+        },
+        {
+            "big_label": "สำรอง", "kind": "reserve", "name": "เด็ก หนึ่ง",
+            "room_code": "ม.1/1", "student_no": 1,
+        },
+    ]
+
+    html = badge_render.build_badges_html(event, badges)
+
+    # ชื่อยาวได้ class xlong (ย่อฟอนต์ไม่ให้ล้นกรอบ)
+    assert 'class="student-name xlong"' in html
+    # โหมดสำรองเปลี่ยนหัวข้อเป็น RESERVE / ตำแหน่งสำรอง
+    assert ">RESERVE<" in html
+    assert "ตำแหน่งสำรอง" in html
+    # ไม่มีห้อง/เลขที่ → meta แสดง "—"
+    assert '<div class="meta-text">—</div>' in html
 
 
 @pytest.mark.asyncio

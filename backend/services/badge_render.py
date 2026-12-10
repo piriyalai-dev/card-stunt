@@ -1,215 +1,126 @@
 """🏷️ ป้ายชื่อ Pixel Crew — HTML → PDF ผ่าน Gotenberg (A4 แนวนอน 1 ป้าย/หน้า)
 
-ดีไซน์ตาม template ที่ผู้ใช้ให้ (มุมพิกเซล, ช่องเจาะบัตร, แบรนด์ PIRIYALAI,
-รหัสตำแหน่งเป็น pixel glyph, หัวข้อ POSITION / ตำแหน่ง, โหมด RESERVE)
+ดีไซน์สีเต็มตาม template ที่ผู้ใช้ให้: ฉาก pixel art (ท้องฟ้า/อาคารพิริยาลัย/สนามกีฬา),
+กรอบมุมหมากรุก, ริบบิ้น PIXEL CREW, กรอบชื่อนักเรียน, POSITION / ตำแหน่ง และรหัสที่นั่ง
+ตัวใหญ่ไล่เฉดขาว→แดง (หรือคำ "สำรอง" ในโหมด RESERVE)
 
 - `build_badges_html` เป็น **pure function**: รับ event + badge dict ธรรมดา คืน HTML
 - `build_badge_pdf` ส่ง HTML ให้ Gotenberg (ตัวเดียวกับ export "แผ่นโค้ด")
-- glyph map / bitmap คำ "สำรอง" ถูกคัดมาจาก template โดยตรง — เวลาดีไซน์เปลี่ยน
-  ให้แก้ที่ไฟล์นี้ไฟล์เดียว
+- งานศิลป์ static ทุกชิ้นถูกฝังเป็น CSS background **ครั้งเดียว** ต่อเอกสาร
+  (ดู `services/badge_art.py`) → PDF 5,000 หน้าไม่ต้องแบกภาพซ้ำทุกหน้า
+- glyph map / bitmap คำ "สำรอง" อยู่ใน `badge_art.py` — แก้ดีไซน์ที่ไฟล์นั้น
 """
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from pathlib import Path
 
+from services import badge_art
 from services.export_sheet import _esc, _font_data_uri, html_to_pdf
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
-BADGE_FONT_PATH = BACKEND_ROOT / "assets" / "fonts" / "NotoSansThai.ttf"
+FONT_DIR = BACKEND_ROOT / "assets" / "fonts"
 
 # A4 แนวนอน (นิ้ว) — 297 × 210 มม.
 A4_LANDSCAPE = ("11.69", "8.27")
 
 _PIXEL_CHARS = re.compile(r"^[A-Z0-9]{1,8}$")
 
-# glyph 12×16 ต่ออักขระ (A–Z, 0–9) — คัดจาก template
-_PIXEL_GLYPHS: dict[str, tuple[str, ...]] = {
-    "A": ("000011110000", "000011110000", "000011110000", "000111111000", "000111111000", "000111011000", "000110011100", "001110011100", "001110011100", "001110011100", "011111111110", "011111111110", "011111111110", "011100001110", "111000000111", "111000000111"),
-    "B": ("111111111000", "111111111100", "111111111110", "111100011110", "111100001110", "111100011110", "111111111110", "111111111100", "111111111110", "111100011111", "111100001111", "111100001111", "111100001111", "111111111110", "111111111110", "111111111000"),
-    "C": ("000011111110", "000111111111", "001111111111", "011111000001", "011110000000", "111100000000", "111100000000", "111100000000", "111100000000", "111100000000", "111100000000", "011110000000", "011111000001", "001111111111", "000111111111", "000011111110"),
-    "D": ("111111110000", "111111111000", "111111111100", "111000111110", "111000001110", "111000001111", "111000001111", "111000000111", "111000000111", "111000001111", "111000001111", "111000001110", "111000111110", "111111111100", "111111111000", "111111110000"),
-    "E": ("111111111111", "111111111111", "111111111111", "111100000000", "111100000000", "111100000000", "111111111110", "111111111110", "111111111110", "111110000000", "111100000000", "111100000000", "111100000000", "111111111111", "111111111111", "111111111111"),
-    "F": ("111111111111", "111111111111", "111111111111", "111110000000", "111100000000", "111100000000", "111111111111", "111111111111", "111111111111", "111110000000", "111100000000", "111110000000", "111100000000", "111100000000", "111100000000", "111100000000"),
-    "G": ("000011111100", "001111111111", "001111111111", "011110000011", "111100000000", "111100000000", "111000000000", "111000011111", "111000011111", "111000011111", "111100000111", "111100000111", "011110000111", "001111111111", "001111111111", "000011111100"),
-    "H": ("111000001111", "111000001111", "111000001111", "111000001111", "111000001111", "111000001111", "111111111111", "111111111111", "111111111111", "111100001111", "111000001111", "111000001111", "111000001111", "111000001111", "111000001111", "111000001111"),
-    "I": ("111111111111", "111111111111", "111111111111", "000011110000", "000011110000", "000011110000", "000011110000", "000011110000", "000011110000", "000011110000", "000011110000", "000011110000", "000011110000", "111111111111", "111111111111", "111111111111"),
-    "J": ("000001111111", "000001111111", "000001111111", "000001111111", "000001111111", "000001111111", "000001111111", "000001111111", "000001111111", "000001111111", "000001111111", "000001111111", "000001111111", "001111111110", "111111111100", "111111110000"),
-    "K": ("111000011110", "111000111100", "111000111000", "111001111000", "111011110000", "111111100000", "111111000000", "111111000000", "111111000000", "111111100000", "111011110000", "111001111000", "111001111000", "111000111100", "111000011110", "111000001111"),
-    "L": ("111100000000", "111100000000", "111100000000", "111100000000", "111100000000", "111100000000", "111100000000", "111100000000", "111100000000", "111100000000", "111100000000", "111100000000", "111100000000", "111111111111", "111111111111", "111111111111"),
-    "M": ("111100001111", "111100001111", "111100001111", "111110011111", "111110011111", "111110011111", "111110011111", "111011110111", "111011110111", "111011110111", "111011110111", "111001100111", "111001100111", "111000000111", "111000000111", "111000000111"),
-    "N": ("111100000111", "111110000111", "111110000111", "111110000111", "111111000111", "111111000111", "111011100111", "111011100111", "111001110111", "111001110111", "111000111111", "111000111111", "111000011111", "111000011111", "111000011111", "111000001111"),
-    "O": ("000011111000", "001111111100", "011111111110", "011100001110", "011100001111", "111000000111", "111000000111", "111000000111", "111000000111", "111000000111", "111000000111", "011100001111", "011100001110", "011111111110", "001111111100", "000011111000"),
-    "P": ("111111111000", "111111111100", "111111111110", "111100011111", "111100001111", "111100001111", "111100001111", "111100011111", "111111111110", "111111111100", "111111100000", "111100000000", "111100000000", "111100000000", "111100000000", "111100000000"),
-    "Q": ("000111111000", "001111111100", "011110011110", "011100001111", "111100000111", "111000000111", "111000000111", "111000000111", "111000000111", "111100001111", "011100001110", "001111111110", "000111111100", "000000111000", "000000011100", "000000001110"),
-    "R": ("111111110000", "111111111000", "111111111100", "111000111100", "111000011100", "111000011100", "111100111100", "111111111000", "111111110000", "111111111000", "111000111100", "111000111100", "111000011110", "111000011110", "111000001110", "111000001111"),
-    "S": ("000111111100", "011111111110", "111111111110", "111100000010", "111100000000", "111100000000", "111111110000", "011111111100", "001111111110", "000001111111", "000000001111", "000000001111", "110000001111", "111111111110", "111111111110", "001111111000"),
-    "T": ("111111111111", "111111111111", "111111111111", "000011110000", "000011110000", "000011110000", "000011110000", "000011110000", "000011110000", "000011110000", "000011110000", "000011110000", "000011110000", "000011110000", "000011110000", "000011110000"),
-    "U": ("111100001111", "111100001111", "111100001111", "111100001111", "111100001111", "111100001111", "111100001111", "111100001111", "111100001111", "111100001111", "111100001111", "111100001111", "111110011110", "011111111110", "001111111100", "000111111000"),
-    "V": ("111000000111", "111000000111", "011100001110", "011100001110", "011100001110", "011100001110", "001110011100", "001110011100", "001110011100", "000110011100", "000111111000", "000111111000", "000111111000", "000011110000", "000011110000", "000011110000"),
-    "W": ("110001100011", "110001100011", "110001100011", "111011100111", "011011110110", "011011110110", "011011110110", "011010110110", "011010010110", "011110011110", "011110011110", "011110011110", "001110011100", "001110011100", "001110011100", "001110011100"),
-    "X": ("111100001111", "011100001110", "001110011100", "001110011100", "000111111000", "000111111000", "000111111000", "000011110000", "000011110000", "000111111000", "000111111000", "001110011100", "001110011100", "011110011110", "011100001110", "111100001111"),
-    "Y": ("111100001111", "011100001110", "011100011110", "001110011100", "001110011100", "000111111000", "000111111000", "000011110000", "000011110000", "000011100000", "000011100000", "000011100000", "000011100000", "000011100000", "000011100000", "000011100000"),
-    "Z": ("111111111111", "111111111111", "111111111111", "000000011110", "000000111100", "000000111100", "000001111000", "000011110000", "000011100000", "000111100000", "001111000000", "011110000000", "011110000000", "111111111111", "111111111111", "111111111111"),
-    "0": ("000011111000", "001111111100", "011111111110", "011110011110", "011100001111", "111100001111", "111100001111", "111100001111", "111100001111", "111100001111", "111100001111", "011100001111", "011110011110", "011111111110", "001111111100", "000011111000"),
-    "1": ("000001110000", "000111110000", "001111110000", "011101110000", "000001110000", "000001110000", "000001110000", "000001110000", "000001110000", "000001110000", "000001110000", "000001110000", "000001110000", "001111111100", "001111111100", "001111111100"),
-    "2": ("011111111000", "111111111110", "111111111110", "110000011111", "000000001111", "000000001111", "000000011111", "000000111110", "000001111100", "000011111000", "000111110000", "001111100000", "011111000000", "111111111111", "111111111111", "111111111111"),
-    "3": ("011111111000", "011111111110", "011111111110", "000000011111", "000000001111", "000000011110", "000111111100", "000111111100", "000111111110", "000000011111", "000000001111", "000000001111", "100000011111", "111111111110", "111111111110", "011111111000"),
-    "4": ("000001111100", "000001111100", "000011111100", "000011111100", "000111111100", "001110111100", "001110111100", "011100111100", "011000111100", "111000111100", "111111111111", "111111111111", "111111111111", "000000111100", "000000111100", "000000111100"),
-    "5": ("011111111110", "011111111110", "011111111110", "011100000000", "011100000000", "011111110000", "011111111100", "011111111110", "010000011111", "000000001111", "000000001111", "000000001111", "110000011111", "111111111110", "111111111100", "001111111000"),
-    "6": ("000011111100", "000111111110", "001111111110", "011110000000", "011100000000", "111100110000", "111111111100", "111111111110", "111110011111", "111100001111", "111100001111", "111100001111", "011110001111", "011111111110", "001111111100", "000111111000"),
-    "7": ("111111111111", "111111111111", "111111111111", "000000011110", "000000011110", "000000011110", "000000111100", "000000111100", "000001111000", "000001111000", "000011110000", "000011110000", "000111100000", "000111100000", "000111100000", "001111000000"),
-    "8": ("000111111000", "011111111110", "011111111110", "111100001111", "111100001111", "011110011110", "011111111100", "001111111100", "011111111110", "111100001111", "111100001111", "111100001111", "111100001111", "111111111110", "011111111110", "000111111000"),
-    "9": ("000111110000", "001111111100", "011111111110", "111100011110", "111100001110", "111100001111", "111100001111", "111110011111", "011111111111", "001111111111", "000011001111", "000000001110", "000000011110", "011111111100", "011111111000", "001111110000"),
-}
-
-# bitmap คำ "สำรอง" 30 แถว — คัดจาก template
-_RESERVE_ROWS: tuple[str, ...] = (
-    "00000000000011111100000000000000000000000000000000000000000000000000000000000000000000000000000000000",
-    "00000000000111111110000000000000000000000000000000000000000000000000000000000000000000000000000000000",
-    "00000000001111001111000000000000000000000000000000000000000000000000000000000000000000000000000000000",
-    "00000000001111000111000000000000000000000000000000000000000000000000000000000000000000000000000000000",
-    "00000000001111001111000000000000000000000000000000000000000000000000000000000000000000000000000000000",
-    "00000000000111111110000000000000000000000000000000000000000000000000000000000000000000000000000000000",
-    "00000000000011111100000000000000000000000000000000000000000000000000000000000000000000000000000000000",
-    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
-    "00000000000000001111100000000000000000000000000000000000000000000000000000000000000000000000000000000",
-    "00000011111111011111100011111111000000000000111111111000000000001111111110000000011111100011111100000",
-    "00011111111111111111000111111111110000000011111111111110000001111111111111100000001111100011111111000",
-    "00111111111111111111000111111111111000000111111111111110000001111111111111110000001111110011111111100",
-    "00111111111111111110000111111111111000001111111111111110000001111111111111111000001111110011111111110",
-    "00111111111111111100000111111111111100001111111111111110000001111111111111111100001111110001111111110",
-    "00110000000001111110000100000011111100001111110000000010000001000000000111111100000111111000001111111",
-    "00000000000001111110000000000011111100001111110000000000000000000000000011111100000111111000000111111",
-    "00000000000001111110000000000011111100001111111000000000000000000000000011111110000111111000000111111",
-    "00000000011111111110000000000011111100001111111111000000000011111111100001111110000011111000000111111",
-    "00000111111111111110000000000011111100000111111111111000000011111111100001111110000011111100000111111",
-    "00011111111111111110000000000011111100000011111111111100000011111111100001111110000011111100000111111",
-    "00111111111111111110000000000011111100000000111111111110000011111111100001111110000011111100000111111",
-    "01111111110001111110000000000011111100000000000111111111000011111000000001111110000001111100000111111",
-    "01111110000001111110000000000011111100000000000000111111000011111100000001111110000001111110000111111",
-    "11111100000001111110000000000011111100000000000000111111000011111100000011111100000001111110001111110",
-    "11111100000001111110000000000011111100000110000000111111000011111100000011111100000000111110001111110",
-    "01111110000001111110000000000011111100001111111111111111000001111111111111111100000000111111111111100",
-    "01111111111001111110000000000011111100001111111111111111000001111111111111111000000000111111111111100",
-    "01111111111001111110000000000011111100011111111111111110000000111111111111110000000000111111111111000",
-    "00111111111001111110000000000011111100001111111111111100000000011111111111100000000000011111111110000",
-    "00001111111001111110000000000011111100000001111111110000000000000111111110000000000000011111111000000",
-)
-
-_CORNER_PATH = "M0 0H100V12H80V24H64V40H48V56H32V72H16V88H0Z"
-_OUTLINE_PATH = "M12 2H188V7H194V12H198V18H194V23H188V28H12V23H6V18H2V12H6V7H12Z"
-
-# CSS ฉบับ effective สุดท้ายของ template (เลย์เอาต์ A4 แนวนอน) —
-# แก้เพิ่มเฉพาะ `.position .label` สำหรับฝ่ายกำหนดเอง/ไม่มีตำแหน่ง (template ไม่มี)
 _CSS = """
-@font-face{font-family:'Noto Sans Thai';src:url(__FONT_URI__) format('truetype');font-weight:100 900}
+@font-face{font-family:'Prompt';src:url(__PROMPT__) format('truetype');font-weight:700;font-display:block}
+@font-face{font-family:'Chakra Petch';src:url(__CHAKRA__) format('truetype');font-weight:700;font-display:block}
+@font-face{font-family:'NotoSansThai';src:url(__NOTO__) format('truetype');font-weight:100 900;font-display:block}
 *{box-sizing:border-box}
-html,body{margin:0;padding:0;background:#fff;color:#000;font-family:'Noto Sans Thai',Tahoma,sans-serif}
+html,body{margin:0;padding:0;background:#fff;color:#231416;font-family:'Prompt','NotoSansThai',Tahoma,sans-serif;-webkit-font-smoothing:antialiased}
 @page{size:A4 landscape;margin:0}
-.sheet{width:297mm;height:210mm;display:flex;align-items:center;justify-content:center;break-after:page;break-inside:avoid;overflow:hidden;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+.sheet{width:297mm;height:210mm;display:flex;align-items:center;justify-content:center;break-after:page;break-inside:avoid;overflow:hidden}
 .sheet:last-child{break-after:auto}
-.badge{container-type:inline-size;width:282.86mm;height:200mm;background:#fff;position:relative;border:0.7mm solid #000;display:block;padding:0;overflow:hidden}
-.corner{position:absolute;width:8%;height:auto;aspect-ratio:1;fill:#000;top:0;left:0}
-.corner.tr{left:auto;right:0;transform:rotate(90deg)}
-.corner.br{left:auto;right:0;top:auto;bottom:0;transform:rotate(180deg)}
-.corner.bl{top:auto;bottom:0;transform:rotate(270deg)}
-.hole-zone{position:absolute;top:0;left:0;height:8%;width:100%;display:flex;justify-content:center;align-items:center}
-.hole-zone span{width:2.2cqw;height:2.2cqw;border:1px dashed #999;border-radius:50%;display:block}
-.identity{position:absolute;left:5%;top:17%;width:34%;display:flex;flex-direction:column;align-items:center}
-.brand{display:flex;align-items:center;justify-content:center;gap:1cqw;width:100%}
-.brand svg{width:3.5cqw;height:2.5cqw;flex-shrink:0}
-.brand .schoolPixel{width:25cqw;height:4.5cqw;flex-shrink:1}
-.crew{font-weight:700;font-size:2.25cqw;letter-spacing:.42cqw;margin:1.1cqw 0 1.7cqw}
-.event,.classbox{position:relative;display:grid;place-items:center;font-weight:700;isolation:isolate}
-.event{width:94%;height:5.5cqw;font-size:2.55cqw}
-.event span,.classbox span{position:relative;z-index:1;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.outline{position:absolute;inset:0;width:100%;height:100%;z-index:0}
-.position{position:absolute;left:42%;right:5%;top:15%;bottom:12%;display:flex;align-items:center;justify-content:center}
-.position:before{content:'POSITION / ตำแหน่ง';position:absolute;top:0;left:0;width:100%;text-align:center;font-size:1.6cqw;font-weight:700;letter-spacing:.15cqw}
-.badge.is-reserve .position:before{content:'RESERVE MEMBER'}
-.position .code{width:100%;height:85%;margin-top:2cqw;overflow:hidden}
-.position .label{font-size:9cqw;font-weight:700;text-align:center;line-height:1.15;padding:2cqw;overflow-wrap:anywhere}
-.position .label.small{font-size:6.5cqw}
-.position .label.xsmall{font-size:4.5cqw}
-.person{position:absolute;left:5%;width:34%;bottom:15%;display:flex;flex-direction:column;align-items:center}
-.checker{width:90%;height:1.5cqw;flex-shrink:0}
-.name{font-size:3.1cqw;font-weight:700;line-height:1.25;min-height:8cqw;width:100%;display:grid;place-items:center;text-align:center;margin:1.5cqw 0;overflow-wrap:anywhere}
-.name.long{font-size:2.7cqw}
-.name.xlong{font-size:2.35cqw}
-.classbox{width:94%;height:5.8cqw;font-size:2.5cqw}
-.reserve{width:100%;display:flex;flex-direction:column;align-items:center;gap:3cqw}
-.reserve .thai-pixel{width:100%;height:auto;max-height:24cqw}
-.reserveCheck{width:45%;height:1.5cqw}
+.badge{container-type:inline-size;width:285mm;height:200mm;position:relative;overflow:hidden;background:#fdfaf5 url(__SCENE__) center/100% 100% no-repeat;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+.v-divider{position:absolute;left:54.6%;top:19.5%;bottom:19%;width:0.36cqw;background:#5c0d18}
+.left-col{position:absolute;left:3.6%;width:49.5%;top:33.8%;bottom:17%;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:0.2cqw 0}
+.school-row{width:100%;display:flex;align-items:center;justify-content:center;gap:1.4cqw}
+.cross-spark{display:block;width:2.8cqw;height:2.8cqw;flex:none;background:url(__SPARK__) center/100% 100% no-repeat}
+.school-title{display:block;width:79%;height:6.1cqw;background:url(__SCHOOL__) center/contain no-repeat}
+.crew-event-block{position:relative;width:96%;display:flex;flex-direction:column;align-items:center;gap:0.55cqw}
+.laurel-side{position:absolute;top:0.2cqw;width:7.4cqw;aspect-ratio:24/28;background:url(__LAUREL__) center/100% 100% no-repeat;pointer-events:none}
+.laurel-left{left:0.2cqw}
+.laurel-right{right:0.2cqw;transform:scaleX(-1)}
+.ribbon-box{position:relative;width:76%;height:4.9cqw;display:flex;align-items:center;justify-content:center;background:url(__RIBBON__) center/100% 100% no-repeat}
+.crew-word{display:block;width:63%;height:2.4cqw;background:url(__CREW__) center/contain no-repeat;transform:translateY(-0.22cqw)}
+.event-row{display:flex;align-items:center;justify-content:center;gap:1.1cqw;width:100%;margin-top:0.1cqw}
+.pixel-dash{display:block;width:2.8cqw;height:0.48cqw;background:#5c0d18;flex:none}
+.event-text{font-family:'Chakra Petch','Prompt','NotoSansThai',sans-serif;font-size:2.48cqw;font-weight:700;color:#5c0d18;letter-spacing:0.05cqw;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.checker-left{display:block;width:88%;height:1.65cqw;background:url(__CHECK_L__) center/100% 100% no-repeat}
+.name-card{position:relative;width:94%;min-height:6.9cqw;display:flex;align-items:center;justify-content:center;padding:0.55cqw 3.4cqw;background:url(__NAMECARD__) center/100% 100% no-repeat}
+.name-gem{position:absolute;top:50%;transform:translateY(-50%);width:1.25cqw;height:1.25cqw;background:url(__GEM__) center/100% 100% no-repeat}
+.name-gem.left{left:1.6cqw}
+.name-gem.right{right:1.6cqw}
+.student-name{position:relative;z-index:1;font-family:'Prompt','NotoSansThai',sans-serif;font-size:3.1cqw;font-weight:700;color:#4a0a13;text-align:center;line-height:1.15;letter-spacing:0.01cqw;overflow-wrap:anywhere}
+.student-name.long{font-size:2.65cqw}
+.student-name.xlong{font-size:2.2cqw}
+.meta-pill{position:relative;width:65%;height:5.2cqw;display:flex;align-items:center;justify-content:center;padding:0 2cqw;background:url(__METAPILL__) center/100% 100% no-repeat}
+.meta-text{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;gap:1.15cqw;font-family:'Prompt','Chakra Petch','NotoSansThai',sans-serif;font-size:2.35cqw;font-weight:700;color:#fff;white-space:nowrap;line-height:1}
+.meta-diamond{display:block;width:1.05cqw;height:1.05cqw;flex:none;background:url(__DIA_W__) center/100% 100% no-repeat}
+.right-col{position:absolute;left:56.2%;right:3.8%;top:19.8%;bottom:17.5%;display:flex;flex-direction:column;align-items:center;justify-content:space-between}
+.pos-header-row{width:96%;display:flex;align-items:center;justify-content:center;gap:1cqw}
+.diamond-cluster{display:block;width:2.8cqw;height:2.8cqw;flex:none;background:url(__DIA_L__) center/100% 100% no-repeat}
+.diamond-cluster.flip{background-image:url(__DIA_R__)}
+.pos-pill{position:relative;flex:1;max-width:78%;height:5.2cqw;display:flex;align-items:center;justify-content:center;background:url(__POSPILL__) center/100% 100% no-repeat}
+.pos-pill-text{position:relative;z-index:1;display:inline-flex;align-items:baseline;gap:0.6cqw;color:#fff;white-space:nowrap;line-height:1}
+.pos-en{font-family:'Chakra Petch','NotoSansThai',sans-serif;font-size:2.3cqw;font-weight:700;letter-spacing:0.08cqw}
+.pos-sep{font-family:'Chakra Petch','NotoSansThai',sans-serif;font-size:2.1cqw;font-weight:700;opacity:0.85}
+.pos-th{font-family:'Prompt','NotoSansThai',sans-serif;font-size:2.15cqw;font-weight:700;letter-spacing:0.02cqw}
+.badge.is-reserve .pos-en{font-size:2.05cqw}
+.badge.is-reserve .pos-th{font-size:1.95cqw}
+.code-area{position:relative;width:100%;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:1cqw 0.6cqw 0.4cqw}
+.code-svg{width:95%;height:100%;max-height:28cqw;overflow:visible;display:block}
+.reserve-svg{width:96%;height:auto;max-height:22cqw;overflow:visible;display:block}
+.label{font-family:'Prompt','NotoSansThai',sans-serif;font-size:9cqw;font-weight:700;text-align:center;line-height:1.15;padding:2cqw;overflow-wrap:anywhere;color:#5c0d18}
+.label.small{font-size:6.5cqw}
+.label.xsmall{font-size:4.5cqw}
+.spark-tr{position:absolute;top:0.2cqw;right:0.1cqw;width:2.5cqw;height:2.5cqw;background:url(__STAR__) center/100% 100% no-repeat}
+.right-foot{width:96%;display:flex;align-items:center;justify-content:space-between;gap:1.4cqw;padding-bottom:0.2cqw}
+.spark-foot{display:block;width:2.4cqw;height:2.4cqw;flex:none;background:url(__STAR__) center/100% 100% no-repeat}
+.checker-right{display:block;flex:1;max-width:72%;height:1.65cqw;background:url(__CHECK_R__) center/100% 100% no-repeat}
 """
 
 
-def _pixel_svg(word: str, class_name: str, label: str) -> str:
-    """SVG pixel glyph ของ `word` — คืนสตริงว่างถ้ามีอักขระนอก A–Z/0–9."""
-    if not word or any(char not in _PIXEL_GLYPHS for char in word):
-        return ""
-    rects = "".join(
-        f'<rect x="{index * 14 + x}" y="{y}" width="1" height="1"/>'
-        for index, char in enumerate(word)
-        for y, row in enumerate(_PIXEL_GLYPHS[char])
-        for x, bit in enumerate(row)
-        if bit == "1"
-    )
+@lru_cache(maxsize=1)
+def _css() -> str:
     return (
-        f'<svg class="{class_name}" viewBox="0 0 {max(1, len(word) * 14 - 2)} 16"'
-        f' shape-rendering="crispEdges" role="img" aria-label="{_esc(label)}">'
-        f"{rects}</svg>"
+        _CSS
+        .replace("__PROMPT__", _font_data_uri(FONT_DIR / "Prompt-Bold.ttf"))
+        .replace("__CHAKRA__", _font_data_uri(FONT_DIR / "ChakraPetch-Bold.ttf"))
+        .replace("__NOTO__", _font_data_uri(FONT_DIR / "NotoSansThai.ttf"))
+        .replace("__SCENE__", badge_art.scene_uri())
+        .replace("__SPARK__", badge_art.spark_uri())
+        .replace("__SCHOOL__", badge_art.school_word_uri())
+        .replace("__LAUREL__", badge_art.laurel_uri())
+        .replace("__RIBBON__", badge_art.ribbon_uri())
+        .replace("__CREW__", badge_art.crew_word_uri())
+        .replace("__CHECK_L__", badge_art.checker_left_uri())
+        .replace("__CHECK_R__", badge_art.checker_right_uri())
+        .replace("__NAMECARD__", badge_art.name_card_uri())
+        .replace("__GEM__", badge_art.gem_uri())
+        .replace("__METAPILL__", badge_art.meta_pill_uri())
+        .replace("__DIA_W__", badge_art.meta_diamond_uri())
+        .replace("__DIA_L__", badge_art.diamond_left_uri())
+        .replace("__DIA_R__", badge_art.diamond_right_uri())
+        .replace("__POSPILL__", badge_art.pos_pill_uri())
+        .replace("__STAR__", badge_art.star_uri())
     )
 
 
-def _checker_svg(width: int, height: int, class_name: str, *, stretch: bool = False) -> str:
-    """แถบหมากฮอส — rect 1×1 เฉพาะช่อง (x+y) เป็นเลขคู่."""
-    rects = "".join(
-        f'<rect x="{x}" y="{y}" width="1" height="1"/>'
-        for y in range(height)
-        for x in range(width)
-        if (x + y) % 2 == 0
-    )
-    preserve = ' preserveAspectRatio="none"' if stretch else ""
-    return f'<svg class="{class_name}" viewBox="0 0 {width} {height}"{preserve}>{rects}</svg>'
-
-
-def _reserve_svg() -> str:
-    rects = "".join(
-        f'<rect x="{x}" y="{y}" width="1" height="1"/>'
-        for y, row in enumerate(_RESERVE_ROWS)
-        for x, bit in enumerate(row)
-        if bit == "1"
-    )
-    width = len(_RESERVE_ROWS[0])
-    height = len(_RESERVE_ROWS)
-    return (
-        f'<svg class="thai-pixel" viewBox="0 0 {width} {height}"'
-        f' shape-rendering="crispEdges" role="img" aria-label="สำรอง">{rects}</svg>'
-    )
-
-
-def _corner(class_name: str) -> str:
-    return (
-        f'<svg class="corner {class_name}" viewBox="0 0 100 100">'
-        f'<path d="{_CORNER_PATH}"/></svg>'
-    )
-
-
-def _outline() -> str:
-    return (
-        '<svg class="outline" viewBox="0 0 200 30" preserveAspectRatio="none">'
-        f'<path d="{_OUTLINE_PATH}" fill="white" stroke="black" stroke-width="2"/></svg>'
-    )
-
-
-def _meta_text(badge: dict) -> str:
-    parts = []
+def _meta_html(badge: dict) -> str:
+    parts: list[str] = []
     if badge.get("room_code"):
-        parts.append(str(badge["room_code"]))
+        parts.append(f'<span>{_esc(badge["room_code"])}</span>')
     if badge.get("student_no") not in (None, ""):
-        parts.append(f"เลขที่ {badge['student_no']}")
-    return " • ".join(parts) or "—"
+        if parts:
+            parts.append('<span class="meta-diamond"></span>')
+        parts.append(f'<span>เลขที่ {_esc(badge["student_no"])}</span>')
+    return "".join(parts) or "—"
 
 
 def _position_html(badge: dict) -> str:
@@ -217,43 +128,87 @@ def _position_html(badge: dict) -> str:
     label = str(badge.get("big_label") or "—").strip()
     kind = badge.get("kind") or "none"
     if kind == "reserve":
-        return (
-            '<div class="reserve">'
-            f"{_reserve_svg()}"
-            f'{_checker_svg(32, 2, "reserveCheck", stretch=True)}'
-            "</div>"
-        )
-    code = _pixel_svg(label.upper(), "code", label) if _PIXEL_CHARS.match(label.upper()) else ""
-    if kind == "seat" and code:
-        return code
-    label_class = "label xsmall" if len(label) > 32 else "label small" if len(label) > 18 else "label"
+        return badge_art.reserve_svg()
+    if kind == "seat" and _PIXEL_CHARS.match(label.upper()):
+        code = badge_art.code_glyph_svg(label)
+        if code:
+            return code
+    label_class = (
+        "label xsmall" if len(label) > 32
+        else "label small" if len(label) > 18
+        else "label"
+    )
     return f'<div class="{label_class}">{_esc(label)}</div>'
 
 
 def _badge_html(event: dict, badge: dict) -> str:
     name = str(badge.get("name") or "—")
-    name_class = "name xlong" if len(name) > 32 else "name long" if len(name) > 25 else "name"
-    reserve = (badge.get("kind") == "reserve")
+    if len(name) > 34:
+        name_class = "student-name xlong"
+    elif len(name) > 26:
+        name_class = "student-name long"
+    else:
+        name_class = "student-name"
+
+    reserve = badge.get("kind") == "reserve"
     badge_class = "badge is-reserve" if reserve else "badge"
+    event_name = _esc(event.get("name") or "—")
+    pos_en = "RESERVE" if reserve else "POSITION"
+    pos_th = "ตำแหน่งสำรอง" if reserve else "ตำแหน่ง"
+
     return (
         '<div class="sheet">'
         f'<main class="{badge_class}">'
-        f"{_corner('')}{_corner('tr')}{_corner('br')}{_corner('bl')}"
-        '<div class="hole-zone" aria-hidden="true"><span></span></div>'
-        '<section class="identity">'
-        '<div class="brand">'
-        f'{_checker_svg(5, 3, "check")}'
-        f'{_pixel_svg("PIRIYALAI", "schoolPixel", "PIRIYALAI")}'
-        f'{_checker_svg(5, 3, "check")}'
+        '<div class="v-divider" aria-hidden="true"></div>'
+        '<section class="left-col">'
+        '<div class="school-row">'
+        '<span class="cross-spark" aria-hidden="true"></span>'
+        '<span class="school-title" role="img" aria-label="PIRIYALAI"></span>'
+        '<span class="cross-spark" aria-hidden="true"></span>'
         "</div>"
-        '<div class="crew">— PIXEL CREW —</div>'
-        f'<div class="event">{_outline()}<span>{_esc(event.get("name"))}</span></div>'
-        "</section>"
-        f'<div class="position">{_position_html(badge)}</div>'
-        '<section class="person">'
-        f'{_checker_svg(44, 2, "checker", stretch=True)}'
+        '<div class="crew-event-block">'
+        '<span class="laurel-side laurel-left" aria-hidden="true"></span>'
+        '<span class="laurel-side laurel-right" aria-hidden="true"></span>'
+        '<div class="ribbon-box">'
+        '<span class="crew-word" role="img" aria-label="PIXEL CREW"></span>'
+        "</div>"
+        '<div class="event-row">'
+        '<span class="pixel-dash" aria-hidden="true"></span>'
+        f'<div class="event-text">{event_name}</div>'
+        '<span class="pixel-dash" aria-hidden="true"></span>'
+        "</div>"
+        "</div>"
+        '<div class="checker-left" aria-hidden="true"></div>'
+        '<div class="name-card">'
+        '<span class="name-gem left" aria-hidden="true"></span>'
         f'<div class="{name_class}">{_esc(name)}</div>'
-        f'<div class="classbox">{_outline()}<span>{_esc(_meta_text(badge))}</span></div>'
+        '<span class="name-gem right" aria-hidden="true"></span>'
+        "</div>"
+        '<div class="meta-pill">'
+        f'<div class="meta-text">{_meta_html(badge)}</div>'
+        "</div>"
+        "</section>"
+        '<section class="right-col">'
+        '<div class="pos-header-row">'
+        '<span class="diamond-cluster" aria-hidden="true"></span>'
+        '<div class="pos-pill">'
+        '<span class="pos-pill-text">'
+        f'<span class="pos-en">{pos_en}</span>'
+        '<span class="pos-sep">/</span>'
+        f'<span class="pos-th">{pos_th}</span>'
+        "</span>"
+        "</div>"
+        '<span class="diamond-cluster flip" aria-hidden="true"></span>'
+        "</div>"
+        '<div class="code-area">'
+        '<span class="spark-tr" aria-hidden="true"></span>'
+        f"{_position_html(badge)}"
+        "</div>"
+        '<div class="right-foot">'
+        '<span class="spark-foot" aria-hidden="true"></span>'
+        '<div class="checker-right" aria-hidden="true"></div>'
+        '<span class="spark-foot" aria-hidden="true"></span>'
+        "</div>"
         "</section>"
         "</main>"
         "</div>"
@@ -262,12 +217,11 @@ def _badge_html(event: dict, badge: dict) -> str:
 
 def build_badges_html(event: dict, badges: list[dict]) -> str:
     """สร้าง HTML เอกสารเดียว — 1 `<div class="sheet">` = 1 หน้า A4 แนวนอน."""
-    css = _CSS.replace("__FONT_URI__", _font_data_uri(BADGE_FONT_PATH))
     sheets = "".join(_badge_html(event, badge) for badge in badges or [])
     title = _esc(f"ป้ายชื่อ — {event.get('name') or ''}")
     return (
         '<!doctype html><html lang="th"><head><meta charset="utf-8">'
-        f"<title>{title}</title><style>{css}</style></head>"
+        f"<title>{title}</title><style>{_css()}</style></head>"
         f"<body>{sheets}</body></html>"
     )
 
