@@ -55,7 +55,7 @@ Every existing user-facing capability verified in `frontend/src/views/admin/`, `
 | Fullscreen 3D WebGL preview (`StadiumPreview.vue`) | `มุมมองสนาม 3D` | **Keep & Restyle** | Aligns topbar/controls with Clean Workspace Charcoal tokens |
 | 3-tab Roster Hub (`EventRosterHub.vue`) + `SeatAssignPage.vue` | `จัดที่นั่งและห้องเรียน` (with inline seat-assign drawer) | **Consolidate** | Keeps user inside `EventWorkspaceLayout` (`BUG-PX-02`) |
 | Live Control & Queue (`LiveControl.vue`) + Staff Seat Viewer (`AdminSeatViewer.vue`) | `ควบคุมคิวสด` & `ตรวจป้ายรายที่นั่ง` | **Keep & Restyle** | Preserves explicit safe `แสดง` trigger and unpublished toggle |
-| Async ARQ Exports + Classroom Excel (`ExportCenter.vue`) | `ส่งออกเอกสาร` | **Keep & Clarify** | Explains `ใบป้ายประจำที่นั่ง PDF` vs `แผ่นรวมโค้ด 4×4 + QR` |
+| Async ARQ Exports + Classroom Excel (`ExportCenter.vue`) | `ส่งออกเอกสาร` | **Keep & Clarify** | Explains `ใบป้ายประจำที่นั่ง PDF` vs `แผ่นโค้ด A4 4×3 (เลือก/จัดลำดับโค้ดได้)` |
 | Event Settings, Watermark, Kill-Switch (`EventSettingsView.vue`) | `ตั้งค่ากิจกรรม` | **Keep & Clean** | Removes leftover cheer-stand text (`แกลเลอรีหลังจบงาน`) |
 | Student Mobile Viewer (`StudentViewer.vue`, `CueList`, `FocusMode`, `PlateGrid`) | `หน้าจอมือถือนักเรียน (/e/:slug)` | **Keep & Fix** | Adds `#C2C9D2` white-cell inset borders & fixes sticky `liveActive` toggle (`BUG-PX-04`) |
 | Unrouted dead files (`StudentRoomManager`, `PositionExportView`, `StaffSeatManager`) | *(Flagged for removal in Phase 5+)* | **Archive/Remove Later** | Untouched in Phase 1–2 |

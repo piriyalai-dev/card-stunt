@@ -9,7 +9,13 @@ export async function listExports(eventId: number): Promise<ExportJob[]> {
 
 export async function createExport(
   eventId: number,
-  body: { format: ExportFormat; stand_id?: number | null; scope?: 'event' | 'stand' },
+  body: {
+    format: ExportFormat
+    stand_id?: number | null
+    scope?: 'event' | 'stand'
+    /** เฉพาะ format="sheet" — โค้ดตามลำดับที่ต้องพิมพ์ */
+    stunt_ids?: number[]
+  },
 ): Promise<ExportJob> {
   const payload = body.format === 'pdf' ? { ...body, viewer_origin: window.location.origin } : body
   return (await api.post(`${BASE}/events/${eventId}/exports`, payload)) as unknown as ExportJob

@@ -60,6 +60,32 @@ test('staff: ศูนย์ส่งออกไฟล์ + สั่ง export
   await expect(page.getByRole('button', { name: 'ดาวน์โหลด' }).filter({ visible: true })).toHaveCount(2)
 })
 
+test('staff: แผ่นโค้ด A4 เลือกและจัดลำดับโค้ดก่อน export', async ({ page }) => {
+  await mockAdminApi(page)
+  await page.goto('/admin/events/1/exports')
+
+  await expect(page.getByRole('heading', { name: 'แผ่นโค้ด A4 (4×3)' })).toBeVisible()
+  // ค่าเริ่มต้น = โค้ดหลักทั้งสอง (01, 02) เรียงตาม order_index
+  await expect(page.getByText('ลำดับบนแผ่น (2)')).toBeVisible()
+
+  const requestPromise = page.waitForRequest(
+    (request) =>
+      request.method() === 'POST' &&
+      new URL(request.url()).pathname === '/api/v1/events/1/exports',
+  )
+
+  // ลาก/เลื่อนโค้ด 02 ขึ้นก่อน 01 แล้วค่อยสร้างแผ่น
+  await page.getByRole('button', { name: 'เลื่อนขึ้น 02' }).click()
+  await page.getByRole('button', { name: 'สร้างแผ่นโค้ด PDF' }).click()
+
+  const payload = (await requestPromise).postDataJSON() as {
+    format: string
+    stunt_ids: number[]
+  }
+  expect(payload.format).toBe('sheet')
+  expect(payload.stunt_ids).toEqual([102, 101])
+})
+
 test('staff: คุมคิวสดแยกโหมดกับจัดลำดับคิว และปุ่มถัดไปเปลี่ยนฉาก', async ({ page }) => {
   await mockAdminApi(page)
   await page.goto('/admin/events/1/live')

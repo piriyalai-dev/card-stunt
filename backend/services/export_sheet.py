@@ -1,12 +1,13 @@
 """
-🖨️ Export "แผ่นโค้ดสี" (sheet) — A4 4×4 = 16 ช่อง/หน้า + QR ตัวเดียวบนหัวแผ่น
+🖨️ Export "แผ่นโค้ดสี" (sheet) — A4 4×3 = 12 ช่อง/หน้า + QR บนหัวทุกแผ่น
 
 เรนเดอร์เป็น **HTML → PDF ผ่าน Gotenberg (headless Chromium)** (แบบเดียวกับ
 classroom-management) ไม่ใช้ Pillow `build_pdf` เดิม เพราะ:
 - ฟอนต์ไทยซ้อนสระ/วรรณยุกต์ต้องอาศัย OpenType shaping (harfbuzz) ที่ Chromium มีในตัว
-- จัด layout 4×4 + QR + รูปย่อกริดเป็น HTML/CSS ง่ายและคมกว่า
+- จัด layout 4×3 + QR + รูปย่อกริดเป็น HTML/CSS ง่ายและคมกว่า
 
-แต่ละช่อง = ฉาก (stunt) ที่ถูกติ๊ก "โค้ดหลัก" (`is_main=TRUE`) เท่านั้น:
+แต่ละช่อง = ฉาก (stunt) ที่ผู้ใช้เลือกตอน export (`stunt_ids` ตามลำดับ) หรือ
+fallback เป็นฉากที่ติ๊ก "โค้ดหลัก" (`is_main=TRUE`) สำหรับ job เก่า:
 รหัสฉาก + ชื่อ + รูปย่อกริดสีเต็ม (PNG data URI จาก `export_builders._render_grid_png`)
 
 QR ชี้ไปที่ viewer ของ event: `{PUBLIC_WEB_ORIGIN}/e/{slug}`
@@ -36,8 +37,9 @@ _PAPER = {"paperWidth": "8.27", "paperHeight": "11.69"}  # A4 (นิ้ว)
 _MARGINS = {"marginTop": "0", "marginBottom": "0", "marginLeft": "0", "marginRight": "0"}
 _OPTS = {"printBackground": "true", "preferCssPageSize": "false"}
 
-CELLS_PER_PAGE = 16  # 4 คอลัมน์ × 4 แถว
 COLS = 4
+ROWS = 3
+CELLS_PER_PAGE = COLS * ROWS  # 12 ช่อง/หน้า (frontend ใช้ตัวเลขเดียวกันใน ExportCenter)
 
 
 class PdfRenderError(Exception):
@@ -59,13 +61,21 @@ def _esc(text) -> str:
 
 
 def _thumb_scale(grid_width: int) -> int:
-    """scale ของ thumbnail — ขนาด ≤ ~240px กว้าง กัน PNG โตเกิน"""
-    return max(1, min(6, 240 // max(1, grid_width)))
+    """scale ของ thumbnail — เป้า ~300px กว้าง (4×3 มีพื้นที่ต่อช่องมากขึ้น) แต่ไม่โตเกิน"""
+    return max(2, min(20, 300 // max(1, grid_width)))
 
 
 def _chunks(items: list, size: int):
     for i in range(0, len(items), size):
         yield items[i:i + size]
+
+
+def _selected_stunts(stunts: list[dict], stunt_ids: list[int] | None) -> list[dict]:
+    """โค้ดที่จะพิมพ์ — ตามลำดับ id ที่ผู้ใช้จัด หรือ fallback is_main สำหรับ job เก่า."""
+    if stunt_ids is None:
+        return [s for s in stunts if s.get("is_main")]
+    by_id = {int(s["id"]): s for s in stunts}
+    return [by_id[int(sid)] for sid in stunt_ids if int(sid) in by_id]
 
 
 def _viewer_url(slug: str) -> str:
@@ -123,7 +133,7 @@ body {{
   flex: 1;
   display: grid;
   grid-template-columns: repeat({COLS}, 1fr);
-  grid-template-rows: repeat({COLS}, 1fr);
+  grid-template-rows: repeat({ROWS}, 1fr);
   gap: 3mm;
 }}
 .cell {{
@@ -160,12 +170,13 @@ def _watermark_html(text: str) -> str:
 
 
 def build_sheet_html(event: dict, stands: list[dict], palettes: list[dict],
-                     stunts: list[dict], base_url: str, watermark: str | None = None) -> str:
+                     stunts: list[dict], base_url: str, watermark: str | None = None,
+                     stunt_ids: list[int] | None = None) -> str:
     """เรนเดอร์แผ่นโค้ดเป็น HTML ไฟล์เดียว (pure — เทสต์ได้โดยไม่ต้องมี Gotenberg)."""
     colors = _color_map(palettes)
     geom_by_stand = {int(s["id"]): _geometry(s) for s in stands}
 
-    main_stunts = [s for s in stunts if s.get("is_main")]
+    selected_stunts = _selected_stunts(stunts, stunt_ids)
 
     qr = segno.make_qr(base_url, error="m").svg_inline(scale=6)
 
@@ -175,25 +186,28 @@ def build_sheet_html(event: dict, stands: list[dict], palettes: list[dict],
         f'<div class="qr">{qr}</div>'
         '<div class="titles">'
         f'<h1>{_esc(title)}</h1>'
-        f'<div class="sub">แผ่นโค้ดหลัก · {len(main_stunts)} ฉาก · สแกน QR เพื่อเข้าสู่ระบบ</div>'
+        f'<div class="sub">แผ่นโค้ด · {len(selected_stunts)} โค้ด · สแกน QR เพื่อเข้าสู่ระบบ</div>'
         '</div></div>'
     )
 
     pages: list[str] = []
-    if not main_stunts:
-        body = '<div class="empty">ยังไม่มีโค้ดหลัก — ไปติ๊ก "โค้ดหลัก" ที่ฉากก่อน export</div>'
+    if not selected_stunts:
+        body = (
+            '<div class="empty">ยังไม่ได้เลือกโค้ด — '
+            'กลับไปเลือกโค้ดหรือติ๊ก "โค้ดหลัก" ที่ฉากก่อน export</div>'
+        )
         pages.append(f'<div class="page">{header}{body}</div>')
     else:
-        chunks = list(_chunks(main_stunts, CELLS_PER_PAGE))
+        chunks = list(_chunks(selected_stunts, CELLS_PER_PAGE))
         for idx, chunk in enumerate(chunks):
             cells = "".join(
                 _cell_html(s, colors, geom_by_stand.get(int(s["stand_id"])))
                 for s in chunk
                 if int(s["stand_id"]) in geom_by_stand
             )
-            page_header = header if idx == 0 else ""
+            # แผ่นทุกหน้าแจกให้ทุกคน → หัวแผ่น + QR ต้องอยู่ครบทุกหน้า
             footer = f'<div class="footer">หน้า {idx + 1}/{len(chunks)}</div>' if len(chunks) > 1 else ""
-            pages.append(f'<div class="page">{page_header}<div class="grid">{cells}</div>{footer}</div>')
+            pages.append(f'<div class="page">{header}<div class="grid">{cells}</div>{footer}</div>')
 
     return (
         "<!doctype html><html lang=\"th\"><head><meta charset=\"utf-8\">"
@@ -234,8 +248,9 @@ async def html_to_pdf(
 
 
 async def build_sheet(event: dict, stands: list[dict], palettes: list[dict],
-                      stunts: list[dict], watermark: str | None = None) -> bytes:
+                      stunts: list[dict], watermark: str | None = None,
+                      stunt_ids: list[int] | None = None) -> bytes:
     """entrypoint ที่ `exports_service._render` เรียก — คืน PDF bytes."""
     base_url = _viewer_url(event.get("slug") or "")
-    page = build_sheet_html(event, stands, palettes, stunts, base_url, watermark)
+    page = build_sheet_html(event, stands, palettes, stunts, base_url, watermark, stunt_ids)
     return await html_to_pdf(page)

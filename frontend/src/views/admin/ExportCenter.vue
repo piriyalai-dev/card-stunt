@@ -2,12 +2,14 @@
 /**
  * 📦 ส่งออกไฟล์ (Export Hub) — รวมทุกการส่งออกของงานไว้ที่เดียว
  *
- * 1. ส่งออกเอกสาร & ภาพกริด (Async Worker): PDF โพยรายที่นั่ง / แผ่นโค้ด A4 / CSV ตารางรวม / ZIP ภาพกริด
- * 2. ส่งออก Excel ตำแหน่ง/ฝ่าย (รวมจาก PositionExportView เดิม — ผูก eventId อัตโนมัติ)
- * 3. ประวัติการส่งออก (poll อัตโนมัติจนเสร็จ พร้อมดาวน์โหลด/ลองใหม่)
+ * 1. ส่งออกเอกสาร & ภาพกริด (Async Worker): PDF โพยรายที่นั่ง / CSV ตารางรวม / ZIP ภาพกริด
+ * 2. แผ่นโค้ด A4 4×3 — เลือก/ลากจัดลำดับโค้ดเอง (12 โค้ด/หน้า) แล้วค่อยส่งเข้า Worker
+ * 3. ส่งออก Excel ตำแหน่ง/ฝ่าย (รวมจาก PositionExportView เดิม — ผูก eventId อัตโนมัติ)
+ * 4. ประวัติการส่งออก (poll อัตโนมัติจนเสร็จ พร้อมดาวน์โหลด/ลองใหม่)
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import StuntThumb from '@/components/StuntThumb.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import AppEmptyState from '@/components/ui/AppEmptyState.vue'
@@ -19,18 +21,21 @@ import {
   type ExportCategory,
   type ExportField,
 } from '@/constants/positionExportFields'
+import { STUNT_STATUS } from '@/constants/status'
 import { errorMessage, formatDateTime, naturalSortBy } from '@/lib/format'
 import { exportBadgesPdf } from '@/services/badges'
 import * as exportsService from '@/services/exports'
 import { listGrade, listLevels } from '@/services/pirivoiceUsers'
 import { exportPositionsXlsx, listEventPositions } from '@/services/positions'
 import * as standsService from '@/services/stands'
+import * as stuntsService from '@/services/stunts'
 import type {
   ExportFormat,
   ExportJob,
   ExportStatus,
   PositionOut,
   StandOut,
+  StuntOut,
 } from '@/types/domain'
 
 const route = useRoute()
@@ -47,6 +52,16 @@ const message = ref('')
 // ── async exports ──────────────────────────────────────────────────
 const exportStandId = ref<number | null>(null)
 const creating = ref<ExportFormat | null>(null)
+
+// ── แผ่นโค้ด A4 4×3 (เลือก + จัดลำดับโค้ด) ─────────────────────────
+const SHEET_CODES_PER_PAGE = 12 // ต้องตรงกับ backend/services/export_sheet.py (COLS*ROWS)
+const sheetStunts = ref<StuntOut[]>([])
+const sheetSelectedIds = ref<number[]>([])
+const sheetQuery = ref('')
+const sheetLoading = ref(true)
+const sheetError = ref('')
+const sheetDraggingId = ref<number | null>(null)
+let sheetPrefilled = false
 
 // ── position Excel export ──────────────────────────────────────────
 const levels = ref<string[]>([])
@@ -100,6 +115,35 @@ const fieldLabels = computed(() => {
   return map
 })
 
+// ── แผ่นโค้ด: pool / ลำดับที่เลือก ─────────────────────────────────
+const sheetById = computed(() => new Map(sheetStunts.value.map((s) => [s.id, s])))
+
+const sheetPool = computed(() => {
+  const standIds = new Set(stands.value.map((s) => s.id))
+  return sheetStunts.value
+    .filter((s) => standIds.has(s.stand_id))
+    .filter((s) => (exportStandId.value ? s.stand_id === exportStandId.value : true))
+    .sort((a, b) => a.order_index - b.order_index || a.id - b.id)
+})
+
+const sheetFilteredPool = computed(() => {
+  const q = sheetQuery.value.trim().toLowerCase()
+  if (!q) return sheetPool.value
+  return sheetPool.value.filter(
+    (s) => s.code.toLowerCase().includes(q) || s.title.toLowerCase().includes(q),
+  )
+})
+
+const sheetSelected = computed(() =>
+  sheetSelectedIds.value
+    .map((id) => sheetById.value.get(id))
+    .filter((s): s is StuntOut => s !== undefined),
+)
+
+const sheetPageCount = computed(() =>
+  Math.ceil(sheetSelectedIds.value.length / SHEET_CODES_PER_PAGE),
+)
+
 let pollTimer: number | null = null
 
 async function load(): Promise<void> {
@@ -119,7 +163,101 @@ async function load(): Promise<void> {
     error.value = errorMessage(e)
   } finally {
     loading.value = false
+    maybePrefillSheet()
   }
+}
+
+async function loadSheetStunts(): Promise<void> {
+  if (!event?.value) {
+    sheetLoading.value = false
+    return
+  }
+  sheetLoading.value = true
+  sheetError.value = ''
+  try {
+    sheetStunts.value = await stuntsService.listStunts(event.value.id)
+  } catch (e) {
+    sheetStunts.value = []
+    sheetError.value = errorMessage(e)
+  } finally {
+    sheetLoading.value = false
+    maybePrefillSheet()
+  }
+}
+
+/** ค่าเริ่มต้น = ลำดับจาก sheet job ล่าสุด (ถ้ายังมีโค้ดอยู่) ไม่งั้น = โค้ดหลักทั้งหมด */
+function applySheetDefault(): void {
+  const poolIds = new Set(sheetPool.value.map((s) => s.id))
+  const lastSheetJob = jobs.value.find(
+    (j) => j.format === 'sheet' && (j.sheet_stunt_ids?.length ?? 0) > 0,
+  )
+  const remembered = (lastSheetJob?.sheet_stunt_ids ?? []).filter((id) => poolIds.has(id))
+  sheetSelectedIds.value = remembered.length
+    ? remembered
+    : sheetPool.value.filter((s) => s.is_main).map((s) => s.id)
+}
+
+function maybePrefillSheet(): void {
+  if (sheetPrefilled || loading.value || sheetLoading.value || sheetError.value) return
+  applySheetDefault()
+  sheetPrefilled = true
+}
+
+function toggleSheetCode(id: number): void {
+  sheetSelectedIds.value = sheetSelectedIds.value.includes(id)
+    ? sheetSelectedIds.value.filter((item) => item !== id)
+    : [...sheetSelectedIds.value, id]
+}
+
+function removeSheetCode(id: number): void {
+  sheetSelectedIds.value = sheetSelectedIds.value.filter((item) => item !== id)
+}
+
+function moveSheet(index: number, delta: number): void {
+  const next = [...sheetSelectedIds.value]
+  const target = index + delta
+  if (target < 0 || target >= next.length) return
+  const a = next[index]
+  const b = next[target]
+  if (a === undefined || b === undefined) return
+  next[index] = b
+  next[target] = a
+  sheetSelectedIds.value = next
+}
+
+function selectAllSheetCodes(): void {
+  const selected = new Set(sheetSelectedIds.value)
+  const next = [...sheetSelectedIds.value]
+  for (const stunt of sheetFilteredPool.value) {
+    if (!selected.has(stunt.id)) next.push(stunt.id)
+  }
+  sheetSelectedIds.value = next
+}
+
+function clearSheet(): void {
+  sheetSelectedIds.value = []
+}
+
+function resetSheetMain(): void {
+  sheetSelectedIds.value = sheetPool.value.filter((s) => s.is_main).map((s) => s.id)
+}
+
+function onSheetDragStart(id: number): void {
+  sheetDraggingId.value = id
+}
+
+function onSheetDrop(targetId: number): void {
+  const from = sheetDraggingId.value
+  sheetDraggingId.value = null
+  if (from === null || from === targetId) return
+  const ids = [...sheetSelectedIds.value]
+  const fromIndex = ids.indexOf(from)
+  const toIndex = ids.indexOf(targetId)
+  if (fromIndex < 0 || toIndex < 0) return
+  const [moved] = ids.splice(fromIndex, 1)
+  if (moved === undefined) return
+  ids.splice(toIndex, 0, moved)
+  sheetSelectedIds.value = ids
 }
 
 async function loadPositionExportData(): Promise<void> {
@@ -166,7 +304,10 @@ async function pollJobs(): Promise<void> {
   }
 }
 
-async function createExport(format: ExportFormat): Promise<void> {
+async function createExport(
+  format: ExportFormat,
+  extra: { stunt_ids?: number[] } = {},
+): Promise<void> {
   if (!event?.value) return
   creating.value = format
   actionError.value = ''
@@ -176,6 +317,7 @@ async function createExport(format: ExportFormat): Promise<void> {
       format,
       stand_id: exportStandId.value,
       scope: exportStandId.value ? 'stand' : 'event',
+      ...extra,
     })
     jobs.value = [job, ...jobs.value]
     message.value = `สั่งสร้าง ${FORMAT_LABEL[format]} แล้ว — รอ Worker สร้างไฟล์`
@@ -185,6 +327,14 @@ async function createExport(format: ExportFormat): Promise<void> {
   } finally {
     creating.value = null
   }
+}
+
+async function createSheetExport(): Promise<void> {
+  if (sheetSelectedIds.value.length === 0) {
+    actionError.value = 'เลือกอย่างน้อย 1 โค้ดก่อนสร้างแผ่น'
+    return
+  }
+  await createExport('sheet', { stunt_ids: [...sheetSelectedIds.value] })
 }
 
 async function retry(job: ExportJob): Promise<void> {
@@ -354,12 +504,22 @@ async function handleBadgeExport(): Promise<void> {
   }
 }
 
+watch(exportStandId, () => {
+  if (!sheetPrefilled) return
+  const poolIds = new Set(sheetPool.value.map((s) => s.id))
+  const kept = sheetSelectedIds.value.filter((id) => poolIds.has(id))
+  sheetSelectedIds.value = kept.length
+    ? kept
+    : sheetPool.value.filter((s) => s.is_main).map((s) => s.id)
+})
+
 watch(selectedLevel, (level) => {
   if (level) void loadBadgeRooms(level)
 })
 
 onMounted(() => {
   void load()
+  void loadSheetStunts()
   void loadPositionExportData()
   void loadBadgePositions()
 })
@@ -393,7 +553,7 @@ onUnmounted(stopPolling)
           </p>
           <ul class="mt-2 space-y-1 text-caption text-ink-2">
             <li><strong>ใบป้ายประจำที่นั่ง PDF</strong> · 1 ที่นั่งต่อ A4 แนะนำไม่เกิน 6 ฉากหลักที่เผยแพร่แล้วเพื่อให้อ่านง่าย จำนวนที่นั่งต่อไฟล์ขึ้นกับเพดาน PDF ของระบบ</li>
-            <li><strong>แผ่นรวมโค้ด 4×4 + QR</strong> · 16 ฉากหลักต่อหน้า ระบบขึ้นหน้าใหม่เมื่อมีฉากเพิ่ม</li>
+            <li><strong>แผ่นโค้ด A4 (4×3)</strong> · เลือกและจัดลำดับโค้ดได้ในส่วนถัดไป · 12 โค้ด/หน้า ระบบขึ้นหน้าใหม่เมื่อเกิน</li>
           </ul>
         </div>
         <label class="w-full sm:w-56">
@@ -405,9 +565,9 @@ onUnmounted(stopPolling)
         </label>
       </div>
 
-      <div class="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+      <div class="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
         <AppButton
-          v-for="format in (['pdf', 'sheet', 'csv', 'zip'] as ExportFormat[])"
+          v-for="format in (['pdf', 'csv', 'zip'] as ExportFormat[])"
           :key="format"
           variant="secondary"
           :loading="creating === format"
@@ -420,7 +580,210 @@ onUnmounted(stopPolling)
       </div>
     </AppCard>
 
-    <!-- 2) ประวัติการส่งออก (เอกสาร/กริด) -->
+    <!-- 2) แผ่นโค้ด A4 (4×3) — เลือก + จัดลำดับโค้ด -->
+    <AppCard :padded="true">
+      <div class="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
+        <div>
+          <h3 class="font-display text-title-m font-bold">แผ่นโค้ด A4 (4×3)</h3>
+          <p class="mt-0.5 text-caption text-ink-2">
+            เลือกโค้ดและลากจัดลำดับ · 12 โค้ด/หน้า A4 · เกิน 12 ระบบเพิ่มหน้าให้อัตโนมัติ
+          </p>
+        </div>
+        <AppButton
+          size="sm"
+          :loading="creating === 'sheet'"
+          :disabled="!!creating || sheetLoading || sheetSelectedIds.length === 0"
+          @click="createSheetExport"
+        >
+          <template #icon><i class="bi bi-file-earmark-pdf-fill" aria-hidden="true" /></template>
+          สร้างแผ่นโค้ด PDF
+        </AppButton>
+      </div>
+
+      <p v-if="sheetError" class="mt-3 rounded-control bg-danger-soft px-3 py-2 text-caption text-danger">
+        {{ sheetError }}
+      </p>
+      <div v-else-if="sheetLoading" class="mt-4 h-40 rounded-control bg-canvas skeleton-shimmer" />
+      <AppEmptyState
+        v-else-if="sheetPool.length === 0"
+        compact
+        icon="bi-collection"
+        title="ยังไม่มีโค้ดให้เลือก"
+        description="สร้างฉากในแสตนก่อน แล้วกลับมาเลือกโค้ดสำหรับแผ่น"
+      />
+
+      <div v-else class="mt-4 grid items-start gap-4 xl:grid-cols-2">
+        <!-- รายการโค้ดทั้งหมด -->
+        <div class="rounded-control border border-line">
+          <div class="border-b border-line p-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h4 class="text-sm font-semibold text-ink-1">โค้ดทั้งหมด ({{ sheetPool.length }})</h4>
+              <div class="flex flex-wrap gap-1">
+                <AppButton
+                  size="sm"
+                  variant="text"
+                  :disabled="sheetFilteredPool.length === 0"
+                  @click="selectAllSheetCodes"
+                >
+                  เลือกทั้งหมด
+                </AppButton>
+                <AppButton
+                  size="sm"
+                  variant="text"
+                  :disabled="sheetSelectedIds.length === 0"
+                  @click="clearSheet"
+                >
+                  ล้าง
+                </AppButton>
+              </div>
+            </div>
+            <input
+              v-model="sheetQuery"
+              type="search"
+              class="field mt-2 !h-9 !py-1.5 text-sm"
+              placeholder="ค้นหารหัสหรือชื่อโค้ด…"
+              aria-label="ค้นหาโค้ด"
+            />
+          </div>
+          <ul class="max-h-[26rem] divide-y divide-line overflow-auto">
+            <li
+              v-for="stunt in sheetFilteredPool"
+              :key="stunt.id"
+              class="flex items-center gap-2 px-3 py-2"
+            >
+              <StuntThumb
+                :code="stunt.code"
+                :preview-url="stunt.preview_url"
+                class="h-9 w-14 shrink-0 text-xs"
+              />
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="font-mono text-[13px] font-semibold text-ink-1">{{ stunt.code }}</span>
+                  <span class="rounded-full border border-line px-1.5 text-[10px] text-ink-3">
+                    ด้าน {{ stunt.side }}
+                  </span>
+                  <span
+                    class="rounded-full border px-1.5 text-[10px] font-semibold"
+                    :class="STUNT_STATUS[stunt.status].className"
+                  >
+                    {{ STUNT_STATUS[stunt.status].label }}
+                  </span>
+                  <span
+                    v-if="stunt.is_main"
+                    class="rounded-full border border-brand/30 bg-brand-tint px-1.5 text-[10px] font-semibold text-brand"
+                  >
+                    โค้ดหลัก
+                  </span>
+                </div>
+                <p class="truncate text-caption text-ink-2">{{ stunt.title }}</p>
+                <p class="truncate text-[11px] text-ink-3">{{ standName(stunt.stand_id) }}</p>
+              </div>
+              <AppButton
+                size="sm"
+                :variant="sheetSelectedIds.includes(stunt.id) ? 'secondary' : 'text'"
+                :aria-pressed="sheetSelectedIds.includes(stunt.id)"
+                :aria-label="sheetSelectedIds.includes(stunt.id) ? `ถอดโค้ด ${stunt.code}` : `เพิ่มโค้ด ${stunt.code}`"
+                @click="toggleSheetCode(stunt.id)"
+              >
+                <i
+                  :class="sheetSelectedIds.includes(stunt.id) ? 'bi bi-check-lg' : 'bi bi-plus-lg'"
+                  aria-hidden="true"
+                />
+                {{ sheetSelectedIds.includes(stunt.id) ? 'เลือกแล้ว' : 'เพิ่ม' }}
+              </AppButton>
+            </li>
+            <li
+              v-if="sheetFilteredPool.length === 0"
+              class="px-3 py-6 text-center text-caption text-ink-3"
+            >
+              ไม่พบโค้ดที่ค้นหา
+            </li>
+          </ul>
+        </div>
+
+        <!-- ลำดับโค้ดบนแผ่น -->
+        <div class="rounded-control bg-canvas p-3">
+          <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 class="text-sm font-semibold text-ink-1">
+                ลำดับบนแผ่น ({{ sheetSelectedIds.length }})
+              </h4>
+              <p class="text-caption text-ink-3">
+                {{
+                  sheetSelectedIds.length === 0
+                    ? 'ยังไม่ได้เลือกโค้ด'
+                    : `${sheetPageCount} หน้า · ${SHEET_CODES_PER_PAGE} โค้ด/หน้า`
+                }}
+              </p>
+            </div>
+            <AppButton size="sm" variant="text" @click="resetSheetMain">
+              รีเซ็ตเป็นโค้ดหลัก
+            </AppButton>
+          </div>
+
+          <div
+            v-if="sheetSelectedIds.length === 0"
+            class="py-8 text-center text-caption text-ink-3"
+          >
+            เลือกโค้ดจากรายการด้านซ้าย
+          </div>
+          <ol v-else class="max-h-[26rem] divide-y divide-line overflow-auto">
+            <li
+              v-for="(stunt, index) in sheetSelected"
+              :key="stunt.id"
+              draggable="true"
+              class="flex items-center gap-1.5 py-1.5"
+              :class="sheetDraggingId === stunt.id ? 'opacity-50' : ''"
+              @dragstart="onSheetDragStart(stunt.id)"
+              @dragend="sheetDraggingId = null"
+              @dragover.prevent
+              @drop="onSheetDrop(stunt.id)"
+            >
+              <i class="bi bi-grip-vertical shrink-0 cursor-grab text-ink-3" aria-hidden="true" />
+              <span class="w-5 shrink-0 text-center text-caption text-ink-3 tabular-nums">
+                {{ index + 1 }}
+              </span>
+              <StuntThumb
+                :code="stunt.code"
+                :preview-url="stunt.preview_url"
+                class="h-8 w-12 shrink-0 text-[10px]"
+              />
+              <span class="min-w-0 flex-1 truncate text-xs font-semibold text-ink-1">
+                <span class="font-mono">{{ stunt.code }}</span> · {{ stunt.title }}
+              </span>
+              <button
+                type="button"
+                class="flex h-8 w-8 items-center justify-center rounded-control text-ink-2 hover:bg-surface disabled:cursor-not-allowed disabled:text-ink-3"
+                :disabled="index === 0"
+                :aria-label="`เลื่อนขึ้น ${stunt.code}`"
+                @click="moveSheet(index, -1)"
+              >
+                <i class="bi bi-arrow-up" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                class="flex h-8 w-8 items-center justify-center rounded-control text-ink-2 hover:bg-surface disabled:cursor-not-allowed disabled:text-ink-3"
+                :disabled="index === sheetSelectedIds.length - 1"
+                :aria-label="`เลื่อนลง ${stunt.code}`"
+                @click="moveSheet(index, 1)"
+              >
+                <i class="bi bi-arrow-down" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                class="flex h-8 w-8 items-center justify-center rounded-control text-danger hover:bg-danger-soft"
+                :aria-label="`ถอดโค้ด ${stunt.code}`"
+                @click="removeSheetCode(stunt.id)"
+              >
+                <i class="bi bi-x-lg" aria-hidden="true" />
+              </button>
+            </li>
+          </ol>
+        </div>
+      </div>
+    </AppCard>
+
+    <!-- 3) ประวัติการส่งออก (เอกสาร/กริด) -->
     <AppCard :padded="true">
       <h3 class="font-display text-title-m font-bold">ประวัติไฟล์ที่สั่งสร้าง</h3>
       <div v-if="loading" class="mt-3 h-24 rounded-control bg-canvas skeleton-shimmer" />
@@ -493,7 +856,7 @@ onUnmounted(stopPolling)
       </template>
     </AppCard>
 
-    <!-- 3) ส่งออก Excel ตำแหน่ง/ฝ่าย (รวมจาก PositionExportView) -->
+    <!-- 4) ส่งออก Excel ตำแหน่ง/ฝ่าย (รวมจาก PositionExportView) -->
     <AppCard :padded="true">
       <div class="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
         <div>
@@ -623,7 +986,7 @@ onUnmounted(stopPolling)
       </div>
     </AppCard>
 
-    <!-- 4) ป้ายชื่อ A4 แนวนอน -->
+    <!-- 5) ป้ายชื่อ A4 แนวนอน -->
     <AppCard :padded="true">
       <div class="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
         <div>
