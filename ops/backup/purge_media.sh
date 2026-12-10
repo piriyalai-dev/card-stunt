@@ -47,6 +47,7 @@ log "🧹 purge_media $ENV_NAME ด้วย image $BACKEND_IMAGE"
 # overlay ของ Swarm ไม่ใช่ manually attachable ⇒ ใช้ netns ของ backend (เหมือน restore.sh)
 # purge_media.py import core.config ⇒ ต้องส่ง secret จาก .env ไปด้วย
 exec docker run --rm --network container:"$BACKEND_CID" \
+    -e PYTHONPATH=/app \
     -e "DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${ENV_NAME}_infra_db:5432/${POSTGRES_DB}" \
     -e MEDIA_STORAGE_DIR=/data/media \
     -e "API_KEY=${API_KEY:-}" \

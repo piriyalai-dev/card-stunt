@@ -141,6 +141,7 @@ BACKEND_IMAGE=$(docker inspect -f '{{.Config.Image}}' "$BACK_CID")
 # ใช้ env จาก .env ที่ source ไว้ข้างบน — ไม่เขียนลง log
 log "🔍 verify_media.py ด้วย image $BACKEND_IMAGE (network namespace ของ backend)"
 if ! docker run --rm --network container:"$BACK_CID" \
+        -e PYTHONPATH=/app \
         -e "DATABASE_URL=postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${ENV_NAME}_infra_db:5432/${SCRATCH_DB}" \
         -e MEDIA_STORAGE_DIR=/data/media \
         -e "API_KEY=${API_KEY:-}" \
