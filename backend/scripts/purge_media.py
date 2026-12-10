@@ -11,6 +11,7 @@ import argparse
 import asyncio
 import os
 import time
+from datetime import timedelta
 
 import asyncpg
 
@@ -27,7 +28,7 @@ async def _purge(media_dir: str, apply: bool, orphan_age_hours: int) -> dict:
             rows = await conn.fetch(
                 "SELECT id, reference_image_path, thumbnail_path FROM stunts"
                 " WHERE deleted_at IS NOT NULL AND deleted_at < NOW() - $1::interval",
-                f"{MEDIA_PURGE_AFTER_DAYS} days",
+                timedelta(days=MEDIA_PURGE_AFTER_DAYS),
             )
             to_delete_files = []
             for r in rows:
