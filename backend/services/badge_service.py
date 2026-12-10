@@ -1,22 +1,23 @@
 """🏷️ ป้ายชื่อ PDF (A4 แนวนอน) — ดึงข้อมูลจริงจาก PIRIvoice + ที่นั่ง/ตำแหน่ง
 
 - synchronous (ไม่ผ่าน ARQ) เพราะ worker เข้าไม่ถึง PIRIvoice
-- 1 ป้าย = 1 หน้า · ข้อความใหญ่ = เลขที่นั่ง หรือ 'สำรอง' หรือชื่อฝ่าย
+- 1 ป้าย = 1 หน้า · ข้อความใหญ่ = เลขที่นั่ง / 'สำรอง' / ชื่อฝ่าย (ดู `kind`)
+- เรนเดอร์ HTML → PDF ผ่าน Gotenberg ใน `services.badge_render`
 - กรองได้ทั้งระดับชั้น / ห้อง / ตำแหน่ง (ขึ้นแสตน, สำรอง, ฝ่ายอื่น)
 """
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import asyncpg
-from starlette.concurrency import run_in_threadpool
 
 from core.config import settings
-from core.exceptions import NotFoundError, ValidationError
+from core.exceptions import NotFoundError, ServiceUnavailableError, ValidationError
 from core.grid import StandGeometry, seat_labels
 from core.logger import AuditLogger
 from core.natural_sort import natural_key
 from core.rbac import require_event_permission
-from services import export_builders, pirivoice_client, sso_service
+from services import badge_render, export_builders, pirivoice_client, sso_service
+from services.export_sheet import PdfRenderError
 
 THAI_TZ = ZoneInfo("Asia/Bangkok")
 
@@ -70,7 +71,7 @@ def matches_position_filter(
     return bool(selected_ids & assigned)
 
 
-def pick_big_label(
+def resolve_big_label(
     seat: str | None,
     assigned: set[int],
     selected_ids: set[int],
@@ -78,12 +79,16 @@ def pick_big_label(
     reserve_id: int | None,
     reserve_name: str,
     positions_by_id: dict[int, dict],
-) -> str:
-    """ข้อความใหญ่: เลขที่นั่ง > 'สำรอง' > ชื่อฝ่ายที่เลือก > '—'."""
+) -> tuple[str, str]:
+    """ข้อความใหญ่ + ชนิด: เลขที่นั่ง > 'สำรอง' > ชื่อฝ่ายที่เลือก > '—'.
+
+    ชนิด (`kind`) ใช้เลือกหน้าตาใน `badge_render` — seat = pixel glyph,
+    reserve = bitmap 'สำรอง', position = ชื่อฝ่าย, none = '—'
+    """
     if selected_ids and seated_id is not None and seated_id in selected_ids and seat:
-        return seat
+        return seat, "seat"
     if selected_ids and reserve_id is not None and reserve_id in selected_ids and reserve_id in assigned:
-        return reserve_name
+        return reserve_name, "reserve"
     if selected_ids:
         custom = [
             positions_by_id[pid]
@@ -92,8 +97,12 @@ def pick_big_label(
         ]
         custom.sort(key=lambda row: (row["sort_order"], row["id"]))
         if custom:
-            return str(custom[0]["name"])
-    return seat or (reserve_name if reserve_id in assigned else "—")
+            return str(custom[0]["name"]), "position"
+    if seat:
+        return seat, "seat"
+    if reserve_id in assigned:
+        return reserve_name, "reserve"
+    return "—", "none"
 
 
 async def build_badges_pdf(
@@ -245,7 +254,7 @@ async def build_badges_pdf(
             ):
                 continue
 
-            big_label = pick_big_label(
+            big_label, big_label_kind = resolve_big_label(
                 seat, assigned, selected_ids, seated_id,
                 reserve_id, reserve_name, positions_by_id,
             )
@@ -266,6 +275,7 @@ async def build_badges_pdf(
 
             badges.append({
                 "big_label": big_label,
+                "kind": big_label_kind,
                 "name": name or "—",
                 "room_code": resolved_room,
                 "level": student.get("level") or level,
@@ -283,9 +293,12 @@ async def build_badges_pdf(
 
     badges.sort(key=_badge_sort_key)
 
-    content = await run_in_threadpool(
-        export_builders.build_badge_pdf, dict(event), badges,
-    )
+    try:
+        content = await badge_render.build_badge_pdf(dict(event), badges)
+    except PdfRenderError as exc:
+        raise ServiceUnavailableError(
+            "สร้าง PDF ป้ายชื่อไม่สำเร็จ — ตัวเรนเดอร์ PDF ไม่พร้อมใช้งาน กรุณาลองใหม่",
+        ) from exc
 
     now = datetime.now(THAI_TZ)
     date_str = now.strftime("%Y%m%d")

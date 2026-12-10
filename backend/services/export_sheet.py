@@ -44,12 +44,13 @@ class PdfRenderError(Exception):
     """เรียก Gotenberg ไม่สำเร็จ หรือเรนเดอร์ไม่ผ่าน"""
 
 
-@lru_cache(maxsize=1)
-def _font_data_uri() -> str:
-    if not FONT_PATH.is_file():
-        logger.error("ไม่พบไฟล์ฟอนต์สำหรับแผ่นโค้ด: %s", FONT_PATH)
-        raise PdfRenderError("ไม่พบฟอนต์ไทยที่ใช้เรนเดอร์แผ่นโค้ด")
-    encoded = base64.b64encode(FONT_PATH.read_bytes()).decode("ascii")
+@lru_cache(maxsize=4)
+def _font_data_uri(path: Path = FONT_PATH) -> str:
+    """base64 data URI ของฟอนต์ — ใช้ฝังใน HTML ที่ส่งให้ Gotenberg."""
+    if not path.is_file():
+        logger.error("ไม่พบไฟล์ฟอนต์สำหรับ export: %s", path)
+        raise PdfRenderError(f"ไม่พบฟอนต์ที่ใช้เรนเดอร์: {path.name}")
+    encoded = base64.b64encode(path.read_bytes()).decode("ascii")
     return f"data:font/ttf;base64,{encoded}"
 
 
@@ -201,11 +202,19 @@ def build_sheet_html(event: dict, stands: list[dict], palettes: list[dict],
     )
 
 
-async def html_to_pdf(html: str, *, timeout: float = 120.0) -> bytes:
-    """POST HTML เข้า Gotenberg → คืน bytes ของ PDF."""
+async def html_to_pdf(
+    html: str, *, timeout: float = 120.0,
+    paper: tuple[str, str] | None = None,
+) -> bytes:
+    """POST HTML เข้า Gotenberg → คืน bytes ของ PDF.
+
+    `paper` = (กว้าง, สูง) หน่วยนิ้ว · None = A4 แนวตั้ง (ค่าเดิมของแผ่นโค้ด)
+    """
     url = f"{settings.GOTENBERG_URL.rstrip('/')}{GOTENBERG_CONVERT_PATH}"
     files = {"files": ("index.html", html.encode("utf-8"), "text/html")}
     data = {**_PAPER, **_MARGINS, **_OPTS}
+    if paper is not None:
+        data["paperWidth"], data["paperHeight"] = paper
 
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:

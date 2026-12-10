@@ -2,6 +2,17 @@
 
 ## [Unreleased] — ยังไม่ตัดเวอร์ชัน
 
+### Feat — ป้ายชื่อ Pixel Crew (A4 แนวนอน)
+
+- เปลี่ยนการเรนเดอร์ป้ายจาก Pillow raster → **HTML → PDF ผ่าน Gotenberg**
+  (`services/badge_render.py`) · 1 ป้าย = 1 หน้า A4 แนวนอน
+- ดีไซน์ตาม template: มุมพิกเซล 4 มุม, ช่องเจาะบัตร, แบรนด์ PIRIYALAI, แถบหมากฮอส,
+  รหัสที่นั่งเป็น pixel glyph, โหมด **RESERVE MEMBER** (bitmap "สำรอง"), กรอบชื่องาน/ห้อง/เลขที่
+- ข้อความไทยใช้ Noto Sans Thai (variable) ฝังใน HTML เป็น base64
+- badge payload เพิ่ม `kind` (`seat` / `reserve` / `position` / `none`)
+- ⚠️ backend ต้องมี `GOTENBERG_URL` (ตั้งใน `docker-compose.app.yml` แล้ว) ·
+  ถ้า Gotenberg ไม่พร้อม ผู้ใช้ได้ HTTP 503
+
 ### Feat — จัดการนักเรียน/ตำแหน่ง/ฝ่าย + Export Excel (Pixel)
 
 - **ตำแหน่ง/ฝ่าย (global)**: `positions` + `position_assignments` (รายงาน) · 1 คนมีหลายตำแหน่งได้

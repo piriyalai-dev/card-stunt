@@ -629,7 +629,7 @@ onUnmounted(stopPolling)
         <div>
           <h3 class="font-display text-title-m font-bold">ป้ายชื่อ (A4 แนวนอน)</h3>
           <p class="mt-0.5 text-caption text-ink-2">
-            1 ป้าย = 1 หน้า · เลขที่นั่ง/ตำแหน่งตัวใหญ่ · ชื่อ ชั้น เลขที่จาก PIRIvoice
+            1 ป้าย = 1 หน้า (A4 แนวนอน) · รหัสตำแหน่งแบบ pixel · ชื่อ ชั้น เลขที่จาก PIRIvoice
           </p>
         </div>
         <AppButton
