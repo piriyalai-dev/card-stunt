@@ -54,4 +54,5 @@ exec docker run --rm --network container:"$BACKEND_CID" \
     -e "SECRET_KEY=${SECRET_KEY:-}" \
     -e "JWT_SECRET=${JWT_SECRET:-}" \
     -v "${ENV_NAME}_media_data":/data/media \
+    -v "$REPO_DIR/backend/scripts/purge_media.py":/app/scripts/purge_media.py:ro \
     "$BACKEND_IMAGE" python scripts/purge_media.py "$@"
