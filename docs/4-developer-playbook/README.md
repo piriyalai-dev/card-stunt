@@ -34,10 +34,12 @@ frontend (Vue 3 + Vite)
 - `GET /api/v1/stunts/{id}/media-urls` คืน URL ของ reference/thumbnail
 - client ต้องตั้ง `img.crossOrigin = 'anonymous'` **ก่อน** `src` ถ้าจะวาดลง canvas
 
-### 2. ARQ export worker (`workers/export_worker.py`, `services/export_builders.py`)
+### 2. ARQ export worker (`workers/export_worker.py`, `services/export_builders.py`, `services/export_sheet.py`)
 - `POST /events/{id}/exports` → insert `export_jobs` → enqueue `generate_export`
 - worker `max_jobs=1` → builder (pure functions) → เขียนไฟล์ → อัปเดต status
-- **PDF ใช้ Pillow ไม่ใช่ reportlab** เพราะต้อง text shaping ไทย (Raqm) — ฟอนต์อยู่ที่ `backend/assets/fonts/`
+- **ใบโค้ดรายคน/แผ่นรวมภาพใช้ HTML → Gotenberg (Chromium)** เพื่อ text shaping ไทย
+  · PDF ใหญ่แบ่ง chunk แล้ว merge · CSV/ZIP ใช้ pure builders ใน `export_builders.py`
+  · ฟอนต์อยู่ที่ `backend/assets/fonts/`
 - ไฟล์: `EXPORT_STORAGE_DIR/exports/<job_id>/export.<ext>` · `file_path` เก็บ relative
 - ถ้า Redis ล่ม job ค้าง `queued` → `POST /exports/{id}/retry` เพื่อ requeue
 

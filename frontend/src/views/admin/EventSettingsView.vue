@@ -198,7 +198,7 @@ async function saveSettings() {
           <label class="flex items-center justify-between gap-3 py-3 first:pt-0">
             <span>
               <span class="block text-sm font-medium">ลายน้ำไดนามิก</span>
-              <span class="block text-caption text-ink-3">รหัสที่นั่ง · ชื่อ · เวลา บนหน้าจอผู้ชมและไฟล์ export</span>
+              <span class="block text-caption text-ink-3">รหัสที่นั่ง · ชื่อ · เวลา บนหน้าจอผู้ชม</span>
             </span>
             <button
               type="button"

@@ -5,7 +5,7 @@
 ตัวใหญ่ไล่เฉดขาว→แดง (หรือคำ "สำรอง" ในโหมด RESERVE)
 
 - `build_badges_html` เป็น **pure function**: รับ event + badge dict ธรรมดา คืน HTML
-- `build_badge_pdf` ส่ง HTML ให้ Gotenberg (ตัวเดียวกับ export "แผ่นโค้ด")
+- `build_badge_pdf` ส่ง HTML ให้ Gotenberg (ตัวเดียวกับ export ใบโค้ด/แผ่นรวมภาพ)
 - งานศิลป์ static ทุกชิ้นถูกฝังเป็น CSS background **ครั้งเดียว** ต่อเอกสาร
   (ดู `services/badge_art.py`) → PDF 5,000 หน้าไม่ต้องแบกภาพซ้ำทุกหน้า
 - glyph map / bitmap คำ "สำรอง" อยู่ใน `badge_art.py` — แก้ดีไซน์ที่ไฟล์นั้น

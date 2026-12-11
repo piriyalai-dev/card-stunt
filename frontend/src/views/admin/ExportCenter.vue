@@ -3,7 +3,7 @@
  * 📦 ส่งออกไฟล์ (Export Hub) — รวมทุกการส่งออกของงานไว้ที่เดียว
  *
  * 1. ส่งออกเอกสาร & ภาพกริด (Async Worker): CSV ตารางรวม / ZIP ภาพกริด
- * 2. แผ่นโค้ด & โพยรายที่นั่ง A4 3×4 — เลือก/ลากจัดลำดับโค้ดร่วมกัน (12 โค้ด/หน้า)
+ * 2. ใบโค้ดรายคน & แผ่นรวมภาพ A4 — เลือก/ลากจัดลำดับโค้ดร่วมกัน (12 โค้ด/หน้า)
  *    แล้วค่อยส่งเข้า Worker
  * 3. ส่งออก Excel ตำแหน่ง/ฝ่าย (รวมจาก PositionExportView เดิม — ผูก eventId อัตโนมัติ)
  * 4. ส่งออก Excel ไซส์เสื้อทั้งงาน — ชีทเดียว รวมทุกแถวที่นั่ง + สรุปรายแถว/สรุปรวม
@@ -56,8 +56,8 @@ const message = ref('')
 const exportStandId = ref<number | null>(null)
 const creating = ref<ExportFormat | null>(null)
 
-// ── แผ่นโค้ด & โพยรายที่นั่ง A4 3×4 (เลือก + จัดลำดับโค้ดร่วมกัน) ─────────
-const SHEET_CODES_PER_PAGE = 12 // ต้องตรงกับ backend/core/export_layout.py (3×4)
+// ── ใบโค้ดรายคน & แผ่นรวมภาพ A4 (เลือก + จัดลำดับโค้ดร่วมกัน) ─────────
+const SHEET_CODES_PER_PAGE = 12 // ใบโค้ดรายคน 3×4 · แผ่นรวมภาพ 2×6 (12/หน้า)
 const sheetStunts = ref<StuntOut[]>([])
 const sheetSelectedIds = ref<number[]>([])
 const sheetQuery = ref('')
@@ -97,8 +97,8 @@ const STATUS_META: Record<ExportStatus, { label: string; className: string }> = 
 }
 
 const FORMAT_LABEL: Record<ExportFormat, string> = {
-  pdf: 'PDF โพยรายที่นั่ง',
-  sheet: 'แผ่นโค้ด (A4 PDF)',
+  pdf: 'ใบโค้ดรายคน (A4 PDF)',
+  sheet: 'แผ่นรวมภาพโค้ด (A4 PDF)',
   csv: 'CSV ตารางรวม',
   zip: 'ZIP ภาพกริดทุกฉาก',
 }
@@ -122,7 +122,7 @@ const fieldLabels = computed(() => {
   return map
 })
 
-// ── แผ่นโค้ด: pool / ลำดับที่เลือก ─────────────────────────────────
+// ── ใบโค้ด/แผ่นรวมภาพ: pool / ลำดับที่เลือก ────────────────────────
 const sheetById = computed(() => new Map(sheetStunts.value.map((s) => [s.id, s])))
 
 const sheetPool = computed(() => {
@@ -339,7 +339,7 @@ async function createExport(
 
 async function createSheetExport(): Promise<void> {
   if (sheetSelectedIds.value.length === 0) {
-    actionError.value = 'เลือกอย่างน้อย 1 โค้ดก่อนสร้างแผ่น'
+    actionError.value = 'เลือกอย่างน้อย 1 โค้ดก่อนสร้างแผ่นรวมภาพ'
     return
   }
   await createExport('sheet', { stunt_ids: [...sheetSelectedIds.value] })
@@ -347,7 +347,7 @@ async function createSheetExport(): Promise<void> {
 
 async function createSeatPdfExport(): Promise<void> {
   if (sheetSelectedIds.value.length === 0) {
-    actionError.value = 'เลือกอย่างน้อย 1 โค้ดก่อนสร้างโพยรายที่นั่ง'
+    actionError.value = 'เลือกอย่างน้อย 1 โค้ดก่อนสร้างใบโค้ดรายคน'
     return
   }
   await createExport('pdf', { stunt_ids: [...sheetSelectedIds.value] })
@@ -568,7 +568,7 @@ onUnmounted(stopPolling)
   <div v-if="event" class="space-y-5">
     <PageHeader
       title="ส่งออกไฟล์"
-      :description="`${event.name} — รวมไฟล์โพย แผ่นโค้ด ภาพกริด และรายชื่อตำแหน่ง/ฝ่ายไว้ที่เดียว`"
+      :description="`${event.name} — รวมไฟล์ใบโค้ด ภาพกริด และรายชื่อตำแหน่ง/ฝ่ายไว้ที่เดียว`"
     />
 
     <p v-if="error" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">
@@ -585,13 +585,13 @@ onUnmounted(stopPolling)
     <AppCard :padded="true">
       <div class="flex flex-wrap items-end justify-between gap-3">
         <div class="min-w-0 flex-1">
-          <h3 class="font-display text-title-m font-bold">เอกสารโพย & ภาพกริด</h3>
+          <h3 class="font-display text-title-m font-bold">ใบโค้ด & ภาพกริด</h3>
           <p class="mt-0.5 text-caption text-ink-2">
             เลือกแสตนหรือส่งออกทั้งกิจกรรม
           </p>
           <ul class="mt-2 space-y-1 text-caption text-ink-2">
-            <li><strong>PDF โพยรายที่นั่ง</strong> · 1 คน/แผ่นขึ้นไป · 12 โค้ด/แผ่น (3 คอลัมน์ × 4 แถว) · ใช้รายการโค้ด/ลำดับจากส่วนถัดไป · เกิน 12 ขึ้นแผ่นใหม่ของคนเดิม</li>
-            <li><strong>แผ่นโค้ด A4 (3×4)</strong> · เลือกและจัดลำดับโค้ดได้ในส่วนถัดไป · 12 โค้ด/หน้า ระบบขึ้นหน้าใหม่เมื่อเกิน</li>
+            <li><strong>ใบโค้ดรายคน</strong> · 1 คน/แผ่นขึ้นไป · 12 โค้ด/แผ่น (3 คอลัมน์ × 4 แถว) · ใช้รายการโค้ด/ลำดับจากส่วนถัดไป · เกิน 12 ขึ้นแผ่นใหม่ของคนเดิม</li>
+            <li><strong>แผ่นรวมภาพโค้ด</strong> · 12 โค้ด/หน้า (2 คอลัมน์ × 6 แถว) · พร้อมภาพอ้างอิงของแต่ละฉาก</li>
           </ul>
         </div>
         <label class="w-full sm:w-56">
@@ -618,13 +618,13 @@ onUnmounted(stopPolling)
       </div>
     </AppCard>
 
-    <!-- 2) แผ่นโค้ด & โพยรายที่นั่ง A4 (3×4) — เลือก + จัดลำดับโค้ดร่วมกัน -->
+    <!-- 2) ใบโค้ดรายคน & แผ่นรวมภาพ A4 — เลือก + จัดลำดับโค้ดร่วมกัน -->
     <AppCard :padded="true">
       <div class="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
         <div>
-          <h3 class="font-display text-title-m font-bold">แผ่นโค้ด & โพยรายที่นั่ง A4 (3 คอลัมน์ × 4 แถว)</h3>
+          <h3 class="font-display text-title-m font-bold">ใบโค้ดรายคน & แผ่นรวมภาพ A4</h3>
           <p class="mt-0.5 text-caption text-ink-2">
-            เลือกโค้ดและลากจัดลำดับ · 12 ช่อง/หน้า A4 · ใช้รายการเดียวกันทั้งแผ่นโค้ดและโพยรายที่นั่ง
+            เลือกโค้ดและลากจัดลำดับ · ใช้รายการเดียวกันทั้งใบโค้ดรายคน (3×4) และแผ่นรวมภาพ (2×6)
           </p>
         </div>
       </div>
@@ -811,7 +811,7 @@ onUnmounted(stopPolling)
 
           <div class="mt-3 border-t border-line pt-3">
             <p class="text-caption text-ink-3">
-              แผ่นโค้ด {{ sheetPageCount }} หน้า · โพยรายที่นั่ง 12 โค้ด/แผ่น ต่อคน
+              แผ่นรวมภาพ {{ sheetPageCount }} หน้า · ใบโค้ดรายคน 12 โค้ด/แผ่น ต่อคน
             </p>
             <div class="mt-2 flex flex-wrap gap-2">
               <AppButton
@@ -821,7 +821,7 @@ onUnmounted(stopPolling)
                 @click="createSheetExport"
               >
                 <template #icon><i class="bi bi-file-earmark-pdf-fill" aria-hidden="true" /></template>
-                สร้างแผ่นโค้ด PDF
+                สร้างแผ่นรวมภาพโค้ด PDF
               </AppButton>
               <AppButton
                 size="sm"
@@ -831,7 +831,7 @@ onUnmounted(stopPolling)
                 @click="createSeatPdfExport"
               >
                 <template #icon><i class="bi bi-file-earmark-person" aria-hidden="true" /></template>
-                สร้างโพยรายที่นั่ง PDF
+                สร้างใบโค้ดรายคน PDF
               </AppButton>
             </div>
           </div>
