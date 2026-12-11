@@ -230,10 +230,10 @@ body {
 }
 .meta span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .meta .muted { color: #5a6674; }
-.qr { width: 17.5mm; text-align: center; flex: none; }
+.qr { width: 23mm; text-align: center; flex: none; }
 .qrbox {
-  width: 14.5mm;
-  height: 14.5mm;
+  width: 20mm;
+  height: 20mm;
   margin: 0 auto;
   border: 0.9pt dashed #9ba6b4;
   border-radius: 1.4mm;
@@ -369,6 +369,7 @@ body {
   font-family: 'ChakraPetch', 'NotoSansThai', sans-serif;
   font-weight: 700;
   line-height: 1;
+  letter-spacing: -0.04em;
   border: 0.35pt solid rgba(0, 0, 0, 0.14);
   border-radius: 0.4mm;
   overflow: hidden;
@@ -609,7 +610,8 @@ def _matrix_html(plate, colors: dict[int, dict], rows: int, cols: int) -> str:
     max_dim = max(1, rows, cols)
     cell_mm = MATRIX_MAX_MM / max_dim
     width_mm, height_mm = cell_mm * cols, cell_mm * rows
-    font_pt = max(3.5, min(18.0, cell_mm * 1.34))
+    base_font_pt = max(3.5, min(18.0, cell_mm * 1.34))
+    inner_mm = max(1.0, cell_mm - 1.0)
     style = (
         f"width:{width_mm:.2f}mm;height:{height_mm:.2f}mm;"
         f"grid-template-columns:repeat({cols},1fr);"
@@ -625,11 +627,13 @@ def _matrix_html(plate, colors: dict[int, dict], rows: int, cols: int) -> str:
                 continue
             color = colors.get(int(value))
             fill = _css_color((color or {}).get("hex"), "#E2E8F0")
-            ink = _css_color(
-                (color or {}).get("text_color"),
-                _contrast_ink(fill),
-            )
-            label = _esc((color or {}).get("code") or value)
+            # ใช้สีตัวอักษรตามความสว่างจริงของพื้นเสมอ — กันรหัสขาวบนพื้นอ่อนจนหาย
+            ink = _contrast_ink(fill)
+            label_text = str((color or {}).get("code") or value)
+            label = _esc(label_text)
+            # ย่อฟอนต์ให้รหัสยาว ๆ พอดีช่อง ไม่ถูก overflow ตัดหาย
+            fit_pt = (inner_mm * 2.8346) / max(1.0, 0.62 * len(label_text))
+            font_pt = max(3.5, min(base_font_pt, fit_pt))
             cells.append(
                 f'<div class="cell" style="background:{fill};color:{ink};'
                 f'font-size:{font_pt:.2f}pt">{label}</div>'

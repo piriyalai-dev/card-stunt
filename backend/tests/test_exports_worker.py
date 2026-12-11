@@ -419,7 +419,7 @@ def test_individual_sheet_layout_matrix_and_no_watermark():
     assert "แถว A" in html
     assert "ตาราง 5 × 5" in html
     assert "grid-template-columns:repeat(5,1fr)" in html
-    assert "background:#00966B" in html and "color:#111111" in html
+    assert "background:#00966B" in html and "color:#000000" in html
     assert "A24" in html
     assert "<svg" in html
     assert "watermark" not in html.lower()
