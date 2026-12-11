@@ -150,11 +150,11 @@ async def test_export_shirt_sizes_one_sheet_per_seat_row(
         "A1", "A2", "A3", "B1",
     ]
     assert [ws.cell(row=5, column=c).value for c in range(1, 7)] == [
-        1, "A1", "นาย เด็ก หนึ่ง", "ม.4/1", 1, "M (38)",
+        1, "A1", "นาย เด็ก หนึ่ง", "ม.4/1", 1, "size M อก 38",
     ]
     assert ws.cell(row=7, column=6).value in (None, "")
     assert [ws.cell(row=8, column=c).value for c in range(1, 7)] == [
-        4, "B1", "นาย เด็ก ห้า", "ม.5/1", 1, "M (38)",
+        4, "B1", "นาย เด็ก ห้า", "ม.5/1", 1, "size M อก 38",
     ]
     assert "เด็ก สี่" not in [
         ws.cell(row=r, column=3).value for r in range(5, 9)

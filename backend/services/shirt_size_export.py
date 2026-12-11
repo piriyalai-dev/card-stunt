@@ -37,6 +37,20 @@ COL_WIDTHS = [8, 12, 32, 12, 8, 12]
 SHEET_TITLE = "ไซส์เสื้อ"
 
 
+def _size_cell_label(size_id, sizes_by_id: dict[int, dict]) -> str:
+    """รูปแบบในคอลัมน์ไซส์: 'size M อก 38' (ไม่มีขนาด = 'size M')"""
+    if size_id is None:
+        return ""
+    row = sizes_by_id.get(int(size_id))
+    if not row:
+        return ""
+    label = str(row.get("label") or "").strip()
+    if not label:
+        return ""
+    value = str(row.get("size_value") or "").strip()
+    return f"size {label} อก {value}" if value else f"size {label}"
+
+
 def _group_counts(
     rows: list[dict], sizes_by_id: dict[int, dict],
 ) -> tuple[dict[int, int], int]:
@@ -128,7 +142,7 @@ def _write_sheet(
                 record.get("full_name") or "",
                 record.get("room_code") or "",
                 record.get("student_no") if record.get("student_no") is not None else "",
-                _size_label(int(size_id), sizes_by_id) if size_id is not None else "",
+                _size_cell_label(size_id, sizes_by_id),
             ]
             for col, value in enumerate(values, start=1):
                 cell = ws.cell(row=row, column=col, value=_safe(value))
