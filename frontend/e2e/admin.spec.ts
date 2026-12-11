@@ -50,7 +50,18 @@ test('staff: ศูนย์ส่งออกไฟล์ + สั่ง export
   await expect(page.getByRole('heading', { name: 'ส่งออกไฟล์' })).toBeVisible()
   await expect(page.getByText('เสร็จ', { exact: true }).filter({ visible: true })).toHaveCount(1)
 
-  await page.getByRole('button', { name: /PDF โพยรายที่นั่ง/ }).click()
+  const pdfRequest = page.waitForRequest(
+    (request) =>
+      request.method() === 'POST' &&
+      new URL(request.url()).pathname === '/api/v1/events/1/exports',
+  )
+  await page.getByRole('button', { name: /สร้างโพยรายที่นั่ง PDF/ }).click()
+  const pdfPayload = (await pdfRequest).postDataJSON() as {
+    format: string
+    stunt_ids: number[]
+  }
+  expect(pdfPayload.format).toBe('pdf')
+  expect(pdfPayload.stunt_ids).toEqual([101, 102])
   await expect(page.getByText(/สั่งสร้าง PDF โพยรายที่นั่ง แล้ว/)).toBeVisible()
   await expect(page.getByText('รอคิว', { exact: true }).filter({ visible: true })).toHaveCount(1)
 
@@ -64,7 +75,7 @@ test('staff: แผ่นโค้ด A4 เลือกและจัดลำ
   await mockAdminApi(page)
   await page.goto('/admin/events/1/exports')
 
-  await expect(page.getByRole('heading', { name: 'แผ่นโค้ด A4 (4×3)' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'แผ่นโค้ด & โพยรายที่นั่ง A4 (3 คอลัมน์ × 4 แถว)' })).toBeVisible()
   // ค่าเริ่มต้น = โค้ดหลักทั้งสอง (01, 02) เรียงตาม order_index
   await expect(page.getByText('ลำดับบนแผ่น (2)')).toBeVisible()
 

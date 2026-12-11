@@ -483,7 +483,8 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
           </label>
           <p id="main-stunt-print-hint" class="mt-1 text-caption text-ink-3">
             แสตนนี้มี {{ mainSceneCount }} ฉากหลัก ·
-            แนะนำไม่เกิน 6 ฉากหลักต่อแสตนเพื่อให้ใบป้ายประจำที่นั่ง A4 อ่านง่าย แผ่นโค้ด 4×3 แบ่งหน้าละ 12 โค้ด (เลือก/จัดลำดับได้ตอน export)
+            โพยรายที่นั่งและแผ่นโค้ดใช้ 3 คอลัมน์ × 4 แถว = 12 โค้ด/แผ่น ·
+            เกิน 12 ขึ้นแผ่นใหม่ (โพยรายที่นั่งแยกตามคน) · เลือก/จัดลำดับได้ตอน export
           </p>
         </div>
         <div v-if="draft.id !== null">

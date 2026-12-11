@@ -1,10 +1,10 @@
 """
-🖨️ Export "แผ่นโค้ดสี" (sheet) — A4 4×3 = 12 ช่อง/หน้า + QR บนหัวทุกแผ่น
+🖨️ Export "แผ่นโค้ดสี" (sheet) — A4 3 คอลัมน์ × 4 แถว = 12 ช่อง/หน้า + QR บนหัวทุกแผ่น
 
 เรนเดอร์เป็น **HTML → PDF ผ่าน Gotenberg (headless Chromium)** (แบบเดียวกับ
 classroom-management) ไม่ใช้ Pillow `build_pdf` เดิม เพราะ:
 - ฟอนต์ไทยซ้อนสระ/วรรณยุกต์ต้องอาศัย OpenType shaping (harfbuzz) ที่ Chromium มีในตัว
-- จัด layout 4×3 + QR + รูปย่อกริดเป็น HTML/CSS ง่ายและคมกว่า
+- จัด layout 3×4 + QR + รูปย่อกริดเป็น HTML/CSS ง่ายและคมกว่า
 
 แต่ละช่อง = ฉาก (stunt) ที่ผู้ใช้เลือกตอน export (`stunt_ids` ตามลำดับ) หรือ
 fallback เป็นฉากที่ติ๊ก "โค้ดหลัก" (`is_main=TRUE`) สำหรับ job เก่า:
@@ -24,6 +24,7 @@ import httpx
 import segno
 
 from core.config import settings
+from core.export_layout import EXPORT_CELLS_PER_PAGE, EXPORT_COLS, EXPORT_ROWS
 from services.export_builders import _color_map, _geometry, _render_grid_png
 
 logger = logging.getLogger("EXPORT_SHEET")
@@ -37,9 +38,10 @@ _PAPER = {"paperWidth": "8.27", "paperHeight": "11.69"}  # A4 (นิ้ว)
 _MARGINS = {"marginTop": "0", "marginBottom": "0", "marginLeft": "0", "marginRight": "0"}
 _OPTS = {"printBackground": "true", "preferCssPageSize": "false"}
 
-COLS = 4
-ROWS = 3
-CELLS_PER_PAGE = COLS * ROWS  # 12 ช่อง/หน้า (frontend ใช้ตัวเลขเดียวกันใน ExportCenter)
+# alias ให้โค้ด/เทสต์เดิมอ่านง่าย — ค่าจริงอยู่ที่ core/export_layout.py
+COLS = EXPORT_COLS
+ROWS = EXPORT_ROWS
+CELLS_PER_PAGE = EXPORT_CELLS_PER_PAGE  # 12 ช่อง/หน้า (frontend ใช้ตัวเลขเดียวกันใน ExportCenter)
 
 
 class PdfRenderError(Exception):
@@ -61,8 +63,8 @@ def _esc(text) -> str:
 
 
 def _thumb_scale(grid_width: int) -> int:
-    """scale ของ thumbnail — เป้า ~300px กว้าง (4×3 มีพื้นที่ต่อช่องมากขึ้น) แต่ไม่โตเกิน"""
-    return max(2, min(20, 300 // max(1, grid_width)))
+    """scale ของ thumbnail — เป้า ~480px กว้าง (ช่อง 3 คอลัมน์กว้างขึ้น) แต่ไม่โตเกิน 32"""
+    return max(2, min(32, 480 // max(1, grid_width)))
 
 
 def _chunks(items: list, size: int):

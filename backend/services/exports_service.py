@@ -84,12 +84,15 @@ async def create_export(pool: asyncpg.Pool, actor_id: int, event_id: int, data: 
                 if viewer_origin is None:
                     viewer_origin = _viewer_origin(settings.PUBLIC_WEB_ORIGIN)
 
-            # 🖨️ แผ่นโค้ด: เก็บ id ตามลำดับที่ผู้ใช้จัด — NULL = job เก่า/ไม่ได้ระบุ (fallback is_main)
+            # 🖨️ แผ่นโค้ด/โพยรายที่นั่ง: เก็บ id ตามลำดับที่ผู้ใช้จัด
+            #    NULL = job เก่า/ไม่ได้ระบุ (fallback is_main)
             sheet_stunt_ids: list[int] | None = None
             requested_ids = data.get("stunt_ids")
             if requested_ids is not None:
-                if data["format"] != "sheet":
-                    raise ValidationError("stunt_ids ใช้ได้เฉพาะ export แผ่นโค้ด (sheet)")
+                if data["format"] not in ("sheet", "pdf"):
+                    raise ValidationError(
+                        "stunt_ids ใช้ได้เฉพาะ export แผ่นโค้ด/โพยรายที่นั่ง"
+                    )
                 sheet_stunt_ids = list(dict.fromkeys(int(sid) for sid in requested_ids))
                 if not sheet_stunt_ids:
                     raise ValidationError("เลือกอย่างน้อย 1 โค้ด")
@@ -337,8 +340,13 @@ async def _render(job: dict, data: dict) -> tuple[bytes, str]:
         watermark = f"{event.get('requester') or 'Pixel Stand'} · {stamp}"
 
     if job["format"] == "pdf":
-        main_stunts = [stunt for stunt in stunts if stunt["is_main"]]
-        records = export_builders.seat_records(event, stands, palettes, main_stunts, rosters)
+        # job ใหม่ = ใช้โค้ดที่เลือก/จัดลำดับ (โหลดมาแล้วตามลำดับ)
+        # job เก่าที่ยังไม่มี sheet_stunt_ids = fallback โค้ดหลักที่เผยแพร่
+        if job.get("sheet_stunt_ids") is None:
+            pdf_stunts = [stunt for stunt in stunts if stunt["is_main"]]
+        else:
+            pdf_stunts = stunts
+        records = export_builders.seat_records(event, stands, palettes, pdf_stunts, rosters)
         if len(records) > settings.EXPORT_MAX_SEATS_PDF:
             raise ValidationError(
                 f"ที่นั่ง {len(records)} เกินเพดาน PDF {settings.EXPORT_MAX_SEATS_PDF}"
@@ -391,9 +399,13 @@ async def _load_data(pool: asyncpg.Pool, job: dict) -> dict:
             )
         stands = [dict(r) for r in stand_rows]
 
-        # 🖨️ แผ่นโค้ดที่เลือกโค้ดเอง: โหลดตาม id โดยไม่กรอง status (รวม draft ที่เลือก)
-        #    NULL = job เก่า/ไม่ได้ระบุ → คงพฤติกรรมเดิม (published + order_index)
-        selected_ids = job.get("sheet_stunt_ids") if job["format"] == "sheet" else None
+        # 🖨️ แผ่นโค้ด/โพยรายที่นั่งที่เลือกโค้ดเอง: โหลดตาม id โดยไม่กรอง status
+        #    (รวม draft ที่เลือก) · NULL = job เก่า/ไม่ได้ระบุ → พฤติกรรมเดิม
+        selected_ids = (
+            job.get("sheet_stunt_ids")
+            if job["format"] in ("sheet", "pdf")
+            else None
+        )
         if selected_ids is not None:
             if job.get("stand_id"):
                 stunt_rows = await conn.fetch(

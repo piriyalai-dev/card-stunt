@@ -108,6 +108,79 @@ async def test_pdf_export_prints_one_page_per_seat_with_main_cues_and_viewer_qr(
 
 
 @pytest.mark.asyncio
+async def test_create_pdf_export_persists_ordered_selection(
+    client, admin, event_row, stand_row,
+):
+    headers = AUTH(admin["token"])
+    base = f"/api/v1/events/{event_row['id']}"
+    first = client.post(
+        f"{base}/stunts",
+        json={"code": "P1", "title": "โพยหนึ่ง", "stand_id": stand_row["id"]},
+        headers=headers,
+    ).json()
+    second = client.post(
+        f"{base}/stunts",
+        json={"code": "P2", "title": "โพยสอง", "stand_id": stand_row["id"]},
+        headers=headers,
+    ).json()
+
+    r = client.post(
+        f"{base}/exports",
+        json={"format": "pdf", "stunt_ids": [second["id"], first["id"]]},
+        headers=headers,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["sheet_stunt_ids"] == [second["id"], first["id"]]
+
+
+@pytest.mark.asyncio
+async def test_pdf_export_uses_selected_order_and_paginates_per_person(
+    client, admin, db_pool, event_row, palette_row, monkeypatch,
+):
+    headers = AUTH(admin["token"])
+    base = f"/api/v1/events/{event_row['id']}"
+    stand = client.post(
+        f"{base}/stands", json={"name": "โซนโพย", "rows": 1, "cols": 1},
+        headers=headers,
+    )
+    assert stand.status_code == 200, stand.text
+    s1 = _prepare_published(client, admin, event_row, stand.json(), palette_row)
+
+    extra = [
+        client.post(
+            f"{base}/stunts",
+            json={"code": f"X{i:02d}", "title": f"ฉาก {i}", "stand_id": stand.json()["id"]},
+            headers=headers,
+        ).json()
+        for i in range(1, 13)
+    ]
+    stunts = [s["id"] for s in extra]
+    # 13 โค้ด (12 ใหม่ + S1) เรียงสลับ — ต้องได้ 2 แผ่นของคนเดิม
+    selected = list(reversed(stunts)) + [s1["id"]]
+    expected_codes = ["X12", "X11", "X10", "X09", "X08", "X07", "X06",
+                      "X05", "X04", "X03", "X02", "X01", "S1"]
+
+    original = export_builders.build_pdf
+    captured: dict = {}
+
+    def check_inputs(event, records, palettes, watermark, *, viewer_url=None):
+        captured["records"] = records
+        return original(event, records, palettes, watermark, viewer_url=viewer_url)
+
+    monkeypatch.setattr(export_builders, "build_pdf", check_inputs)
+    job_id, content = await _run(
+        client, admin, db_pool, event_row, "pdf", stunt_ids=selected,
+    )
+
+    assert content[:4] == b"%PDF"
+    assert content.count(b"/Type /Page\n") == 2
+    assert await db_pool.fetchval(
+        "SELECT sheet_stunt_ids FROM export_jobs WHERE id = $1", job_id,
+    ) == selected
+    assert [cue["code"] for cue in captured["records"][0]["cues"]] == expected_codes
+
+
+@pytest.mark.asyncio
 async def test_csv_export_contains_seat_and_cue(client, admin, db_pool, event_row, stand_row, palette_row):
     _prepare_published(client, admin, event_row, stand_row, palette_row)
     _, content = await _run(client, admin, db_pool, event_row, "csv")
@@ -249,7 +322,8 @@ def test_sheet_builder_paginates_twelve_per_page():
     assert html.count('class="cell"') == 13
     assert html.count('class="page"') == 2
     assert "หน้า 1/2" in html and "หน้า 2/2" in html
-    assert "grid-template-rows: repeat(3, 1fr)" in html
+    assert "grid-template-columns: repeat(3, 1fr)" in html
+    assert "grid-template-rows: repeat(4, 1fr)" in html
 
 
 @pytest.mark.asyncio
@@ -300,7 +374,13 @@ async def test_create_sheet_export_rejects_invalid_selection(client, admin, even
     missing = client.post(f"{base}/exports", json={"format": "sheet", "stunt_ids": [999999]}, headers=headers)
     assert missing.status_code == 400, missing.text
 
-    wrong_format = client.post(f"{base}/exports", json={"format": "pdf", "stunt_ids": [1]}, headers=headers)
+    empty_pdf = client.post(f"{base}/exports", json={"format": "pdf", "stunt_ids": []}, headers=headers)
+    assert empty_pdf.status_code == 400, empty_pdf.text
+
+    missing_pdf = client.post(f"{base}/exports", json={"format": "pdf", "stunt_ids": [999999]}, headers=headers)
+    assert missing_pdf.status_code == 400, missing_pdf.text
+
+    wrong_format = client.post(f"{base}/exports", json={"format": "csv", "stunt_ids": [1]}, headers=headers)
     assert wrong_format.status_code == 400, wrong_format.text
 
 
