@@ -4,6 +4,7 @@
  * (backend นับจาก PIRIvoice + entry ของ event; 'ไม่ระบุ' = ยังไม่กรอก)
  */
 import { computed, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import AppEmptyState from '@/components/ui/AppEmptyState.vue'
@@ -16,8 +17,10 @@ import type { ShirtSizeRoomSummary, ShirtSizeSummary } from '@/types/domain'
 
 const props = defineProps<{ eventId: number }>()
 
+const router = useRouter()
 const authStore = useAuthStore()
 const canManage = computed(() => authStore.hasPermission('MANAGE_ROSTERS'))
+const canExport = computed(() => authStore.hasPermission('EXPORT'))
 
 const levels = ref<string[]>([])
 const selectedLevel = ref<string | null>(null)
@@ -82,6 +85,14 @@ watch(() => props.eventId, () => {
   void init()
 })
 
+function goExportAll(): void {
+  void router.push({
+    name: 'event-exports',
+    params: { eventId: props.eventId },
+    hash: '#shirt-sizes-export',
+  })
+}
+
 onMounted(init)
 </script>
 
@@ -105,15 +116,26 @@ onMounted(init)
             {{ level }}
           </button>
         </div>
-        <AppButton
-          v-if="canManage"
-          size="sm"
-          variant="secondary"
-          :to="{ name: 'admin-shirt-sizes' }"
-        >
-          <template #icon><i class="bi bi-rulers" aria-hidden="true" /></template>
-          จัดการชุดไซส์
-        </AppButton>
+        <div class="flex flex-wrap items-center gap-2">
+          <AppButton
+            v-if="canExport"
+            size="sm"
+            variant="secondary"
+            @click="goExportAll"
+          >
+            <template #icon><i class="bi bi-file-earmark-excel" aria-hidden="true" /></template>
+            Export ไซส์ทั้งงาน
+          </AppButton>
+          <AppButton
+            v-if="canManage"
+            size="sm"
+            variant="secondary"
+            :to="{ name: 'admin-shirt-sizes' }"
+          >
+            <template #icon><i class="bi bi-rulers" aria-hidden="true" /></template>
+            จัดการชุดไซส์
+          </AppButton>
+        </div>
       </div>
     </section>
 

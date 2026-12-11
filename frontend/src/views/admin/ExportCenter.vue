@@ -6,7 +6,8 @@
  * 2. แผ่นโค้ด & โพยรายที่นั่ง A4 3×4 — เลือก/ลากจัดลำดับโค้ดร่วมกัน (12 โค้ด/หน้า)
  *    แล้วค่อยส่งเข้า Worker
  * 3. ส่งออก Excel ตำแหน่ง/ฝ่าย (รวมจาก PositionExportView เดิม — ผูก eventId อัตโนมัติ)
- * 4. ประวัติการส่งออก (poll อัตโนมัติจนเสร็จ พร้อมดาวน์โหลด/ลองใหม่)
+ * 4. ส่งออก Excel ไซส์เสื้อทั้งงาน — ชีทเดียว รวมทุกแถวที่นั่ง + สรุปรายแถว/สรุปรวม
+ * 5. ประวัติการส่งออก (poll อัตโนมัติจนเสร็จ พร้อมดาวน์โหลด/ลองใหม่)
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -28,6 +29,7 @@ import { exportBadgesPdf } from '@/services/badges'
 import * as exportsService from '@/services/exports'
 import { listGrade, listLevels } from '@/services/pirivoiceUsers'
 import { exportPositionsXlsx, listEventPositions } from '@/services/positions'
+import { exportShirtSizesXlsx } from '@/services/shirtSizes'
 import * as standsService from '@/services/stands'
 import * as stuntsService from '@/services/stunts'
 import type {
@@ -82,6 +84,10 @@ const badgeRoomsLoading = ref(false)
 const badgeExporting = ref(false)
 const badgeError = ref('')
 let badgePrefilled = false
+
+// ── shirt size Excel export (ทั้งงาน) ──────────────────────────────
+const shirtExporting = ref(false)
+const shirtError = ref('')
 
 const STATUS_META: Record<ExportStatus, { label: string; className: string }> = {
   queued: { label: 'รอคิว', className: 'bg-canvas text-ink-2 border-line' },
@@ -432,6 +438,28 @@ async function handleExportPositions(): Promise<void> {
     actionError.value = errorMessage(e)
   } finally {
     exportingXlsx.value = false
+  }
+}
+
+// ── shirt size Excel export (ทั้งงาน) ──────────────────────────────
+async function handleExportShirtSizes(): Promise<void> {
+  if (!event?.value) return
+  shirtExporting.value = true
+  shirtError.value = ''
+  message.value = ''
+  try {
+    const blob = await exportShirtSizesXlsx(event.value.id)
+    const safeEvent = (event.value.slug || `event-${event.value.id}`)
+      .replace(/[/\\:*?"<>|]/g, '-')
+    exportsService.saveBlob(
+      blob,
+      `shirt-sizes-${safeEvent}-${localDateStamp()}.xlsx`,
+    )
+    message.value = 'สร้างไฟล์ Excel ไซส์เสื้อแล้ว'
+  } catch (e) {
+    shirtError.value = errorMessage(e)
+  } finally {
+    shirtExporting.value = false
   }
 }
 
@@ -1014,7 +1042,31 @@ onUnmounted(stopPolling)
       </div>
     </AppCard>
 
-    <!-- 5) ป้ายชื่อ A4 แนวนอน -->
+    <!-- 5) Excel ไซส์เสื้อตามแถวที่นั่ง (ทั้งงาน ทุกระดับชั้น) -->
+    <AppCard id="shirt-sizes-export" :padded="true">
+      <div class="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
+        <div>
+          <h3 class="font-display text-title-m font-bold">Excel ไซส์เสื้อตามแถวที่นั่ง</h3>
+          <p class="mt-0.5 text-caption text-ink-2">
+            ทั้งงาน ทุกระดับชั้น · ชีทเดียวรวมทุกแถว (A1→A33, B1→B33) · สรุปไซส์รายแถว + สรุปรวมท้ายชีท
+          </p>
+        </div>
+        <AppButton
+          size="sm"
+          :loading="shirtExporting"
+          @click="handleExportShirtSizes"
+        >
+          <template #icon><i class="bi bi-file-earmark-excel-fill" aria-hidden="true" /></template>
+          สร้าง Excel ไซส์เสื้อ
+        </AppButton>
+      </div>
+
+      <p v-if="shirtError" class="mt-3 rounded-control bg-danger-soft px-3 py-2 text-caption text-danger">
+        {{ shirtError }}
+      </p>
+    </AppCard>
+
+    <!-- 6) ป้ายชื่อ A4 แนวนอน -->
     <AppCard :padded="true">
       <div class="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
         <div>

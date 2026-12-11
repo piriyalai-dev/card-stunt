@@ -6,14 +6,30 @@
   · key ด้วย pirivoice_user_id ก่อน fallback student_code (รองรับคนไม่มีบัญชี)
 - 'ไม่ระบุ' = ไม่มี entry หรือ entry อ้างไซส์ของชุดอื่น (นับเป็น unspecified)
 """
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 import asyncpg
 
 from core.exceptions import ConflictError, NotFoundError, ValidationError
+from core.grid import StandGeometry, seat_labels
 from core.logger import AuditLogger
+from core.natural_sort import natural_key
 from core.rbac import require_event_permission, require_permission
-from services import pirivoice_client, sso_service
+from core.seed_positions import ensure_system_positions
+from services import (
+    export_builders,
+    pirivoice_client,
+    position_export,
+    shirt_size_export,
+    sso_service,
+)
+
+THAI_TZ = ZoneInfo("Asia/Bangkok")
 
 SET_COLS = "id, name, note, sort_order, created_at, updated_at"
 SIZE_COLS = "id, set_id, label, size_value, sort_order, note, created_at, updated_at"
@@ -646,3 +662,249 @@ async def get_summary(
         },
         "rooms": rooms_out,
     }
+
+
+# ── Excel export ตามแถวที่นั่ง (ทั้งงาน ทุกระดับชั้น) ─────────────────
+
+def _student_grade_maps(grades: list[dict]) -> tuple[dict[int, dict], dict[str, dict]]:
+    """รวมนักเรียนทุกชั้นเป็น map — ใช้ uid ก่อน fallback student_code"""
+    by_user: dict[int, dict] = {}
+    by_code: dict[str, dict] = {}
+    for grade in grades:
+        for room in grade.get("rooms", []):
+            room_code = str(room.get("room_code") or "")
+            for student in room.get("students", []):
+                item = dict(student)
+                if item.get("room_code") is None and room_code:
+                    item["room_code"] = room_code
+                uid = item.get("pirivoice_user_id")
+                if uid is not None:
+                    by_user[int(uid)] = item
+                code = sso_service.normalize_student_code(item.get("student_id"))
+                if code:
+                    by_code[code] = item
+    return by_user, by_code
+
+
+def _size_maps(
+    entries, known_ids: set[int],
+) -> tuple[dict[int, int], dict[str, int]]:
+    by_user: dict[int, int] = {}
+    by_code: dict[str, int] = {}
+    for row in entries:
+        size_id = int(row["size_id"])
+        if size_id not in known_ids:
+            continue
+        if row["pirivoice_user_id"] is not None:
+            by_user[int(row["pirivoice_user_id"])] = size_id
+        code = sso_service.normalize_student_code(row["student_code"])
+        if code:
+            by_code[code] = size_id
+    return by_user, by_code
+
+
+async def export_shirt_sizes_xlsx(
+    pool: asyncpg.Pool, actor_id: int, event_id: int,
+) -> tuple[bytes, str, str]:
+    """Excel รายชื่อนักเรียนที่ขึ้นแสตน เรียงตามแถว/ที่นั่ง (ทั้งงาน ทุกระดับชั้น)
+
+    ⚠️ ไม่ผ่าน ARQ — worker เข้าไม่ถึง PIRIvoice
+    """
+    async with pool.acquire() as conn:
+        await require_event_permission(conn, actor_id, event_id, "EXPORT")
+        await ensure_system_positions(conn)
+
+        async with conn.transaction(isolation="repeatable_read", readonly=True):
+            event = await conn.fetchrow(
+                "SELECT id, slug, name FROM events"
+                " WHERE id = $1 AND deleted_at IS NULL",
+                event_id,
+            )
+            if not event:
+                raise NotFoundError("ไม่พบ event")
+
+            stand_rows = await conn.fetch(
+                "SELECT id, rows, cols, sub_rows, sub_cols, row_direction,"
+                " col_direction, row_label_style, col_label_style,"
+                " row_label_prefix, col_label_prefix"
+                " FROM stands WHERE event_id = $1 AND deleted_at IS NULL"
+                " ORDER BY id",
+                event_id,
+            )
+            seat_rows = await conn.fetch(
+                "SELECT stand_id, row_index, col_index, pirivoice_user_id,"
+                " student_code, student_name, classroom"
+                " FROM seat_rosters"
+                " WHERE event_id = $1 AND deleted_at IS NULL"
+                " ORDER BY stand_id, row_index, col_index, id",
+                event_id,
+            )
+            position_rows = await conn.fetch(
+                "SELECT id, name, system_key, sort_order FROM positions"
+                " WHERE deleted_at IS NULL ORDER BY sort_order, id"
+            )
+            assignment_rows = await conn.fetch(
+                "SELECT pa.pirivoice_user_id, pa.position_id"
+                " FROM position_assignments pa"
+                " JOIN positions p ON p.id = pa.position_id"
+                "   AND p.deleted_at IS NULL"
+                " WHERE pa.event_id = $1 AND pa.deleted_at IS NULL",
+                event_id,
+            )
+            _shirt_set, sizes, entries = await load_event_shirt_data(conn, event_id)
+
+    if not sizes:
+        raise ValidationError("ยังไม่มีชุดไซส์ของงานนี้")
+
+    levels_data = await pirivoice_client.client.get_levels()
+    levels = sorted(
+        {
+            str(level).strip()
+            for level in (levels_data.get("levels") or [])
+            if str(level).strip()
+        },
+        key=natural_key,
+    )
+    grades = list(await asyncio.gather(
+        *(pirivoice_client.client.get_grade(level) for level in levels),
+    ))
+    students_by_user, students_by_code = _student_grade_maps(grades)
+
+    sizes_by_id = {int(row["id"]): dict(row) for row in sizes}
+    sizes_by_user, sizes_by_code = _size_maps(entries, set(sizes_by_id))
+
+    assignments_by_user: dict[int, set[int]] = {}
+    for row in assignment_rows:
+        if row["pirivoice_user_id"] is None:
+            continue
+        assignments_by_user.setdefault(
+            int(row["pirivoice_user_id"]), set(),
+        ).add(int(row["position_id"]))
+
+    positions_in_order = [
+        (int(row["id"]), row["name"])
+        for row in position_rows
+        if row["system_key"] != "seated"
+    ]
+
+    stands_by_id = {int(row["id"]): row for row in stand_rows}
+    geometries = {
+        int(row["id"]): StandGeometry(
+            rows=int(row["rows"]),
+            cols=int(row["cols"]),
+            sub_rows=int(row["sub_rows"]),
+            sub_cols=int(row["sub_cols"]),
+            row_direction=row["row_direction"],
+            col_direction=row["col_direction"],
+        )
+        for row in stand_rows
+    }
+
+    groups_by_key: dict[tuple[int, int], dict] = {}
+    for row in seat_rows:
+        stand = stands_by_id.get(int(row["stand_id"]))
+        if not stand:
+            continue
+        roster_name = str(row["student_name"] or "").strip()
+        if not roster_name:
+            continue
+
+        row_index = int(row["row_index"])
+        col_index = int(row["col_index"])
+        row_label, col_label = seat_labels(
+            row_index,
+            col_index,
+            geometries[int(stand["id"])],
+            stand["row_label_style"],
+            stand["col_label_style"],
+            stand["row_label_prefix"],
+            stand["col_label_prefix"],
+        )
+        seat_label = f"{row_label}{col_label}"
+
+        uid = (
+            int(row["pirivoice_user_id"])
+            if row["pirivoice_user_id"] is not None else None
+        )
+        code = sso_service.normalize_student_code(row["student_code"])
+        student = students_by_user.get(uid) if uid is not None else None
+        if student is None and code:
+            student = students_by_code.get(code)
+
+        if student is not None:
+            prefix = str(student.get("prefix") or "").strip()
+            first_name = str(student.get("first_name") or "").strip()
+            last_name = str(student.get("last_name") or "").strip()
+            if not first_name and not last_name:
+                first_name = str(student.get("full_name") or "").strip()
+            room_code = (
+                str(student.get("room_code") or "").strip()
+                or str(row["classroom"] or "").strip()
+            )
+            student_no = student.get("student_no")
+        else:
+            prefix = ""
+            first_name = roster_name
+            last_name = ""
+            room_code = str(row["classroom"] or "").strip()
+            student_no = None
+
+        size_id = sizes_by_user.get(uid) if uid is not None else None
+        if size_id is None and code:
+            size_id = sizes_by_code.get(code)
+
+        key = (int(stand["id"]), row_index)
+        group = groups_by_key.setdefault(key, {
+            "stand_id": int(stand["id"]),
+            "row_index": row_index,
+            "row_label": row_label,
+            "rows": [],
+        })
+        group["rows"].append({
+            "col_index": col_index,
+            "seat_label": seat_label,
+            "position_summary": position_export._position_summary(
+                seat_label,
+                assignments_by_user.get(uid, set()) if uid is not None else set(),
+                positions_in_order,
+            ),
+            "prefix": prefix,
+            "first_name": first_name,
+            "last_name": last_name,
+            "room_code": room_code,
+            "student_no": student_no,
+            "size_id": size_id,
+        })
+
+    groups = [groups_by_key[key] for key in sorted(groups_by_key)]
+    for group in groups:
+        group["rows"].sort(key=lambda item: item["col_index"])
+
+    if not groups:
+        raise ValidationError("ไม่พบนักเรียนที่ขึ้นแสตน — กรุณาจัดที่นั่งก่อน export")
+
+    content = shirt_size_export.build_shirt_sizes_xlsx(
+        event=dict(event),
+        groups=groups,
+        sizes=[dict(row) for row in sizes],
+    )
+
+    now = datetime.now(THAI_TZ)
+    date_str = now.strftime("%Y%m%d")
+    slug = export_builders._safe_filename(
+        str(event["slug"] or f"event{event_id}")
+    )
+    filename = f"shirt-sizes-{slug}-{date_str}.xlsx"
+    ascii_name = f"shirt-sizes-{slug}-{date_str}.xlsx"
+
+    async with pool.acquire() as conn:
+        await AuditLogger("shirt_sizes").log(
+            conn, "EXPORT_SHIRT_SIZES", str(actor_id), "web",
+            user_id=actor_id, entity_type="event", entity_id=str(event_id),
+            new_values={
+                "levels": levels,
+                "sheets": len(groups),
+                "rows": sum(len(group["rows"]) for group in groups),
+            },
+        )
+    return content, filename, ascii_name

@@ -1,5 +1,7 @@
-"""👕 ไซส์เสื้อ — catalog ชุดไซส์/ไซส์ + ไซส์รายคนราย event + สรุป"""
-from fastapi import APIRouter, Depends, Query
+"""👕 ไซส์เสื้อ — catalog ชุดไซส์/ไซส์ + ไซส์รายคนราย event + สรุป + Excel export"""
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, Query, Response
 import asyncpg
 
 from core.dependencies import get_current_user, get_db_pool
@@ -191,3 +193,31 @@ async def get_summary(
         return await shirt_sizes_service.get_summary(pool, uid, event_id, level)
     except Exception as e:
         raise map_err(e)
+
+
+_XLSX_MEDIA = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+@event_router.post("/export")
+async def export_shirt_sizes_xlsx(
+    event_id: int,
+    user_ctx: dict = Depends(get_current_user),
+    pool: asyncpg.Pool = Depends(get_db_pool),
+):
+    """Excel ไซส์เสื้อทั้งงาน — ชีทเดียวรวมทุกแถว + สรุป (ดาวน์โหลดตรง)"""
+    uid = ensure_user(user_ctx)
+    try:
+        content, filename, ascii_name = (
+            await shirt_sizes_service.export_shirt_sizes_xlsx(
+                pool, uid, event_id,
+            )
+        )
+    except Exception as e:
+        raise map_err(e)
+    headers = {
+        "Content-Disposition": (
+            f'attachment; filename="{ascii_name}"; '
+            f"filename*=UTF-8''{quote(filename)}"
+        ),
+    }
+    return Response(content=content, media_type=_XLSX_MEDIA, headers=headers)

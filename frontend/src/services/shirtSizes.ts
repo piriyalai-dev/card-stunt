@@ -119,3 +119,12 @@ export async function fetchShirtSizeSummary(
     noCache: true,
   })) as unknown as ShirtSizeSummary
 }
+
+/** Excel ไซส์เสื้อทั้งงาน (1 ชีท = 1 แถวที่นั่ง + สรุปรวม) — คืน Blob */
+export async function exportShirtSizesXlsx(eventId: number): Promise<Blob> {
+  return (await api.post(
+    `${BASE}/events/${eventId}/shirt-sizes/export`,
+    {},
+    { responseType: 'blob', noCache: true },
+  )) as unknown as Blob
+}
