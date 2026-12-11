@@ -115,9 +115,9 @@ def test_build_badges_html_modes_and_escaping():
     assert 'aria-label="B13"' in html
     # โหมดสำรองใช้ bitmap คำ "สำรอง" แทนรหัส และไม่มี .code-svg ของป้ายนั้น
     assert 'aria-label="สำรอง"' in html
-    # meta: ห้อง + เลขที่ (คั่นด้วย diamond) / เฉพาะห้องเมื่อไม่มีเลขที่
+    # meta: ห้อง + เลขที่ (เว้นช่องว่าง ไม่มีตัวคั่น) / เฉพาะห้องเมื่อไม่มีเลขที่
     assert "<span>ม.4/1</span>" in html
-    assert '<span class="meta-diamond">' in html
+    assert '<span class="meta-diamond">' not in html
     assert "<span>เลขที่ 2</span>" in html
     assert "<span>ม.4/2</span>" in html
     # ภาพฉาก/งานศิลป์ static ถูกฝังครั้งเดียวต่อเอกสาร — ไม่ซ้ำทุกหน้า

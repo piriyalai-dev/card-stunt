@@ -61,7 +61,6 @@ html,body{margin:0;padding:0;background:#fff;color:#231416;font-family:'Prompt',
 .student-name.xlong{font-size:2.2cqw}
 .meta-pill{position:relative;width:65%;height:5.2cqw;display:flex;align-items:center;justify-content:center;padding:0 2cqw;background:url(__METAPILL__) center/100% 100% no-repeat}
 .meta-text{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;gap:1.15cqw;font-family:'Prompt','Chakra Petch','NotoSansThai',sans-serif;font-size:2.35cqw;font-weight:700;color:#fff;white-space:nowrap;line-height:1}
-.meta-diamond{display:block;width:1.05cqw;height:1.05cqw;flex:none;background:url(__DIA_W__) center/100% 100% no-repeat}
 .right-col{position:absolute;left:56.2%;right:3.8%;top:19.8%;bottom:17.5%;display:flex;flex-direction:column;align-items:center;justify-content:space-between}
 .pos-header-row{width:96%;display:flex;align-items:center;justify-content:center;gap:1cqw}
 .diamond-cluster{display:block;width:2.8cqw;height:2.8cqw;flex:none;background:url(__DIA_L__) center/100% 100% no-repeat}
@@ -104,7 +103,6 @@ def _css() -> str:
         .replace("__NAMECARD__", badge_art.name_card_uri())
         .replace("__GEM__", badge_art.gem_uri())
         .replace("__METAPILL__", badge_art.meta_pill_uri())
-        .replace("__DIA_W__", badge_art.meta_diamond_uri())
         .replace("__DIA_L__", badge_art.diamond_left_uri())
         .replace("__DIA_R__", badge_art.diamond_right_uri())
         .replace("__POSPILL__", badge_art.pos_pill_uri())
@@ -117,8 +115,6 @@ def _meta_html(badge: dict) -> str:
     if badge.get("room_code"):
         parts.append(f'<span>{_esc(badge["room_code"])}</span>')
     if badge.get("student_no") not in (None, ""):
-        if parts:
-            parts.append('<span class="meta-diamond"></span>')
         parts.append(f'<span>เลขที่ {_esc(badge["student_no"])}</span>')
     return "".join(parts) or "—"
 

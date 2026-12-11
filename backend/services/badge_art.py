@@ -715,11 +715,6 @@ _DIAMOND_RIGHT = (
     '<rect x="0" y="2" width="1" height="1" fill="#5c0d18"/>'
     '<rect x="2" y="2" width="1" height="1" fill="#c91d33"/>'
 )
-_DIAMOND_WHITE = (
-    '<rect x="1" y="0" width="1" height="1" fill="#ffffff"/>'
-    '<rect x="0" y="1" width="3" height="1" fill="#ffffff"/>'
-    '<rect x="1" y="2" width="1" height="1" fill="#ffffff"/>'
-)
 
 
 @lru_cache(maxsize=1)
@@ -745,11 +740,6 @@ def diamond_left_uri() -> str:
 @lru_cache(maxsize=1)
 def diamond_right_uri() -> str:
     return _data_uri(_svg(3, 3, _DIAMOND_RIGHT))
-
-
-@lru_cache(maxsize=1)
-def meta_diamond_uri() -> str:
-    return _data_uri(_svg(3, 3, _DIAMOND_WHITE))
 
 
 @lru_cache(maxsize=1)
