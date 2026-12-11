@@ -24,6 +24,7 @@ import segno
 from PIL import Image, ImageDraw, ImageFont, PdfParser
 
 from core.exceptions import ValidationError
+from core.export_layout import EXPORT_CELLS_PER_PAGE, EXPORT_COLS, EXPORT_ROWS
 from core.grid import StandGeometry, extract_plate, normalize_blocked, seat_labels
 
 # ── palette / colors ────────────────────────────────────────────────
@@ -43,7 +44,6 @@ MARGIN = 60
 BODY_TOP = 242
 CUE_HEADING = 66
 GAP = 26
-MIN_CELL = 34
 QR_SIZE = 160
 
 
@@ -245,24 +245,6 @@ def _fit_text(draw: ImageDraw.ImageDraw, text: str, font, max_width: float) -> s
 
 # ── PDF ─────────────────────────────────────────────────────────────
 
-@lru_cache(maxsize=128)
-def _grid_layout(count: int, rows: int, cols: int) -> tuple[int, int, int]:
-    """เลือกจำนวนคอลัมน์ที่ทำให้ช่องสีใหญ่ที่สุดบน A4."""
-    width = PAGE_W - 2 * MARGIN
-    height = PAGE_H - MARGIN - BODY_TOP
-    best = (0, 0, 0)
-    for columns in range(1, min(count, (width + GAP) // (cols * MIN_CELL + GAP)) + 1):
-        lines = (count + columns - 1) // columns
-        slot_w = (width - GAP * (columns - 1)) // columns
-        slot_h = (height - GAP * (lines - 1)) // lines
-        cell = min(slot_w // cols, (slot_h - CUE_HEADING) // rows)
-        if cell > best[2]:
-            best = columns, slot_w, cell
-    if best[2] < MIN_CELL:
-        raise ValidationError("ตารางสีจะเล็กเกินไปบน A4 แผ่นเดียว — กรุณาลดจำนวนฉากหลักของแสตนแล้วส่งออกใหม่")
-    return best
-
-
 def _single_line(value: str) -> str:
     return " ".join(value.splitlines())
 
@@ -389,7 +371,10 @@ def _draw_student_name(draw: ImageDraw.ImageDraw, student: str, width: int) -> N
         draw.text((MARGIN, y), _fit_text(draw, line, font, width), font=font, fill=INK, anchor="lm")
 
 
-def _draw_header(draw: ImageDraw.ImageDraw, event: dict, rec: dict | None, with_qr: bool) -> None:
+def _draw_header(
+    draw: ImageDraw.ImageDraw, event: dict, rec: dict | None,
+    with_qr: bool, page_no: int = 1, page_total: int = 1,
+) -> None:
     width = PAGE_W - 2 * MARGIN - (QR_SIZE + 28 if with_qr else 0)
     title = _single_line(event["name"])
     label = _font(28)
@@ -400,6 +385,8 @@ def _draw_header(draw: ImageDraw.ImageDraw, event: dict, rec: dict | None, with_
         student = _single_line(rec["student_name"] or "ยังไม่ระบุชื่อ").strip() or "ยังไม่ระบุชื่อ"
         _draw_student_name(draw, student, width)
         seat = f"แถว {rec['row_label']}  ·  ที่นั่ง {rec['seat_label']}"
+        if page_total > 1:
+            seat += f"  ·  แผ่น {page_no}/{page_total}"
         stand = _single_line(rec["stand_name"])
         seat_font = _best_font(seat, 29, 20, width)
         stand_width = width - int(seat_font.getlength(seat)) - 20
@@ -411,27 +398,34 @@ def _draw_header(draw: ImageDraw.ImageDraw, event: dict, rec: dict | None, with_
     draw.line((MARGIN, 215, PAGE_W - MARGIN, 215), fill=LINE, width=2)
 
 
-def _draw_seat_page(draw: ImageDraw.ImageDraw, rec: dict | None, colors: dict[int, dict]) -> None:
-    if rec is None or not rec["cues"]:
-        message = "ยังไม่มีฉากหลักที่เผยแพร่" if rec else "ยังไม่มีที่นั่งสำหรับส่งออก"
+def _draw_seat_page(
+    draw: ImageDraw.ImageDraw, rec: dict | None, cues: list[dict],
+    colors: dict[int, dict],
+) -> None:
+    if rec is None:
+        message = "ยังไม่มีที่นั่งสำหรับส่งออก"
+    elif not cues:
+        message = "ยังไม่มีโค้ดสำหรับโพยนี้"
+    else:
+        message = ""
+    if message:
         draw.text((PAGE_W / 2, (BODY_TOP + PAGE_H - MARGIN) / 2), message,
                   font=_font(33), fill=MUTED, anchor="mm")
         return
 
-    cues = rec["cues"]
-    rows, cols = rec["sub_rows"], rec["sub_cols"]
-    columns, slot_w, cell = _grid_layout(len(cues), rows, cols)
-    lines = (len(cues) + columns - 1) // columns
+    rows, cols = max(1, rec["sub_rows"]), max(1, rec["sub_cols"])
+    body_w = PAGE_W - 2 * MARGIN
+    body_h = PAGE_H - MARGIN - BODY_TOP
+    slot_w = (body_w - GAP * (EXPORT_COLS - 1)) // EXPORT_COLS
+    slot_h = (body_h - GAP * (EXPORT_ROWS - 1)) // EXPORT_ROWS
+    cell = max(1, min(slot_w // cols, (slot_h - CUE_HEADING) // rows))
     item_h = CUE_HEADING + rows * cell
-    body_h = lines * item_h + (lines - 1) * GAP
-    top = BODY_TOP + (PAGE_H - MARGIN - BODY_TOP - body_h) // 2
 
     for index, cue in enumerate(cues):
-        line, col = divmod(index, columns)
-        count = min(columns, len(cues) - line * columns)
-        line_width = count * slot_w + (count - 1) * GAP
-        x = (PAGE_W - line_width) // 2 + col * (slot_w + GAP)
-        _draw_cue(draw, cue, colors, x, top + line * (item_h + GAP), slot_w, cell, rows, cols)
+        line, col = divmod(index, EXPORT_COLS)
+        x = MARGIN + col * (slot_w + GAP)
+        y = BODY_TOP + line * (slot_h + GAP) + max(0, (slot_h - item_h) // 2)
+        _draw_cue(draw, cue, colors, x, y, slot_w, cell, rows, cols)
 
 
 def _watermark_tile(text: str) -> Image.Image:
@@ -477,18 +471,34 @@ def build_pdf(event: dict, records: list[dict], palettes: list[dict],
     qr = _viewer_qr(viewer_url) if viewer_url else None
     tile = _watermark_tile(_single_line(watermark)) if watermark else None
 
+    pages: list[tuple[dict | None, list[dict], int, int]] = []
+    for rec in ordered:
+        if rec is None:
+            pages.append((None, [], 1, 1))
+            continue
+        cues = rec["cues"]
+        if not cues:
+            pages.append((rec, [], 1, 1))
+            continue
+        chunks = [
+            cues[i:i + EXPORT_CELLS_PER_PAGE]
+            for i in range(0, len(cues), EXPORT_CELLS_PER_PAGE)
+        ]
+        for page_no, chunk in enumerate(chunks, 1):
+            pages.append((rec, chunk, page_no, len(chunks)))
+
     out = io.BytesIO()
     pdf = PdfParser.PdfParser(f=out, mode="w+b")
     try:
         pdf.start_writing()
         pdf.write_header()
-        pdf.pages = [pdf.next_object_id(0) for _ in ordered]
+        pdf.pages = [pdf.next_object_id(0) for _ in pages]
         pdf.write_catalog()
-        for index, rec in enumerate(ordered):
+        for index, (rec, cues, page_no, page_total) in enumerate(pages):
             with Image.new("RGB", (PAGE_W, PAGE_H), WHITE) as page:
                 draw = ImageDraw.Draw(page)
-                _draw_header(draw, event, rec, qr is not None)
-                _draw_seat_page(draw, rec, colors)
+                _draw_header(draw, event, rec, qr is not None, page_no, page_total)
+                _draw_seat_page(draw, rec, cues, colors)
                 if tile is not None:
                     _apply_watermark(page, tile)
                 if qr is not None:

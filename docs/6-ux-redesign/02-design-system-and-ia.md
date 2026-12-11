@@ -106,7 +106,7 @@ Selected Event (/admin/events/:eventId/*)
     ควบคุมคิวสด (LiveControl)
     ตรวจป้ายรายที่นั่ง (AdminSeatViewer)
   เอกสารและตั้งค่า
-    ส่งออกเอกสาร (ExportCenter — clear 6-scene PDF vs 12-scene 4×3 sheet, selectable & orderable)
+    ส่งออกเอกสาร (ExportCenter — 12-code 3×4 sheet + per-seat PDF sharing one selectable/orderable code list)
     ตั้งค่ากิจกรรม (EventSettingsView)
 ```
 

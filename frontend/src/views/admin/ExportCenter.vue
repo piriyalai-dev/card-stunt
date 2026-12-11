@@ -2,8 +2,9 @@
 /**
  * 📦 ส่งออกไฟล์ (Export Hub) — รวมทุกการส่งออกของงานไว้ที่เดียว
  *
- * 1. ส่งออกเอกสาร & ภาพกริด (Async Worker): PDF โพยรายที่นั่ง / CSV ตารางรวม / ZIP ภาพกริด
- * 2. แผ่นโค้ด A4 4×3 — เลือก/ลากจัดลำดับโค้ดเอง (12 โค้ด/หน้า) แล้วค่อยส่งเข้า Worker
+ * 1. ส่งออกเอกสาร & ภาพกริด (Async Worker): CSV ตารางรวม / ZIP ภาพกริด
+ * 2. แผ่นโค้ด & โพยรายที่นั่ง A4 3×4 — เลือก/ลากจัดลำดับโค้ดร่วมกัน (12 โค้ด/หน้า)
+ *    แล้วค่อยส่งเข้า Worker
  * 3. ส่งออก Excel ตำแหน่ง/ฝ่าย (รวมจาก PositionExportView เดิม — ผูก eventId อัตโนมัติ)
  * 4. ประวัติการส่งออก (poll อัตโนมัติจนเสร็จ พร้อมดาวน์โหลด/ลองใหม่)
  */
@@ -53,8 +54,8 @@ const message = ref('')
 const exportStandId = ref<number | null>(null)
 const creating = ref<ExportFormat | null>(null)
 
-// ── แผ่นโค้ด A4 4×3 (เลือก + จัดลำดับโค้ด) ─────────────────────────
-const SHEET_CODES_PER_PAGE = 12 // ต้องตรงกับ backend/services/export_sheet.py (COLS*ROWS)
+// ── แผ่นโค้ด & โพยรายที่นั่ง A4 3×4 (เลือก + จัดลำดับโค้ดร่วมกัน) ─────────
+const SHEET_CODES_PER_PAGE = 12 // ต้องตรงกับ backend/core/export_layout.py (3×4)
 const sheetStunts = ref<StuntOut[]>([])
 const sheetSelectedIds = ref<number[]>([])
 const sheetQuery = ref('')
@@ -185,13 +186,14 @@ async function loadSheetStunts(): Promise<void> {
   }
 }
 
-/** ค่าเริ่มต้น = ลำดับจาก sheet job ล่าสุด (ถ้ายังมีโค้ดอยู่) ไม่งั้น = โค้ดหลักทั้งหมด */
+/** ค่าเริ่มต้น = ลำดับจาก job ล่าสุดที่มี sheet_stunt_ids (sheet หรือ pdf)
+ *  ถ้ายังไม่มี ใช้โค้ดหลักทั้งหมด */
 function applySheetDefault(): void {
   const poolIds = new Set(sheetPool.value.map((s) => s.id))
-  const lastSheetJob = jobs.value.find(
-    (j) => j.format === 'sheet' && (j.sheet_stunt_ids?.length ?? 0) > 0,
+  const lastSelectedJob = jobs.value.find(
+    (j) => (j.sheet_stunt_ids?.length ?? 0) > 0,
   )
-  const remembered = (lastSheetJob?.sheet_stunt_ids ?? []).filter((id) => poolIds.has(id))
+  const remembered = (lastSelectedJob?.sheet_stunt_ids ?? []).filter((id) => poolIds.has(id))
   sheetSelectedIds.value = remembered.length
     ? remembered
     : sheetPool.value.filter((s) => s.is_main).map((s) => s.id)
@@ -335,6 +337,14 @@ async function createSheetExport(): Promise<void> {
     return
   }
   await createExport('sheet', { stunt_ids: [...sheetSelectedIds.value] })
+}
+
+async function createSeatPdfExport(): Promise<void> {
+  if (sheetSelectedIds.value.length === 0) {
+    actionError.value = 'เลือกอย่างน้อย 1 โค้ดก่อนสร้างโพยรายที่นั่ง'
+    return
+  }
+  await createExport('pdf', { stunt_ids: [...sheetSelectedIds.value] })
 }
 
 async function retry(job: ExportJob): Promise<void> {
@@ -552,8 +562,8 @@ onUnmounted(stopPolling)
             เลือกแสตนหรือส่งออกทั้งกิจกรรม
           </p>
           <ul class="mt-2 space-y-1 text-caption text-ink-2">
-            <li><strong>ใบป้ายประจำที่นั่ง PDF</strong> · 1 ที่นั่งต่อ A4 แนะนำไม่เกิน 6 ฉากหลักที่เผยแพร่แล้วเพื่อให้อ่านง่าย จำนวนที่นั่งต่อไฟล์ขึ้นกับเพดาน PDF ของระบบ</li>
-            <li><strong>แผ่นโค้ด A4 (4×3)</strong> · เลือกและจัดลำดับโค้ดได้ในส่วนถัดไป · 12 โค้ด/หน้า ระบบขึ้นหน้าใหม่เมื่อเกิน</li>
+            <li><strong>PDF โพยรายที่นั่ง</strong> · 1 คน/แผ่นขึ้นไป · 12 โค้ด/แผ่น (3 คอลัมน์ × 4 แถว) · ใช้รายการโค้ด/ลำดับจากส่วนถัดไป · เกิน 12 ขึ้นแผ่นใหม่ของคนเดิม</li>
+            <li><strong>แผ่นโค้ด A4 (3×4)</strong> · เลือกและจัดลำดับโค้ดได้ในส่วนถัดไป · 12 โค้ด/หน้า ระบบขึ้นหน้าใหม่เมื่อเกิน</li>
           </ul>
         </div>
         <label class="w-full sm:w-56">
@@ -565,9 +575,9 @@ onUnmounted(stopPolling)
         </label>
       </div>
 
-      <div class="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+      <div class="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
         <AppButton
-          v-for="format in (['pdf', 'csv', 'zip'] as ExportFormat[])"
+          v-for="format in (['csv', 'zip'] as ExportFormat[])"
           :key="format"
           variant="secondary"
           :loading="creating === format"
@@ -580,24 +590,15 @@ onUnmounted(stopPolling)
       </div>
     </AppCard>
 
-    <!-- 2) แผ่นโค้ด A4 (4×3) — เลือก + จัดลำดับโค้ด -->
+    <!-- 2) แผ่นโค้ด & โพยรายที่นั่ง A4 (3×4) — เลือก + จัดลำดับโค้ดร่วมกัน -->
     <AppCard :padded="true">
       <div class="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
         <div>
-          <h3 class="font-display text-title-m font-bold">แผ่นโค้ด A4 (4×3)</h3>
+          <h3 class="font-display text-title-m font-bold">แผ่นโค้ด & โพยรายที่นั่ง A4 (3 คอลัมน์ × 4 แถว)</h3>
           <p class="mt-0.5 text-caption text-ink-2">
-            เลือกโค้ดและลากจัดลำดับ · 12 โค้ด/หน้า A4 · เกิน 12 ระบบเพิ่มหน้าให้อัตโนมัติ
+            เลือกโค้ดและลากจัดลำดับ · 12 ช่อง/หน้า A4 · ใช้รายการเดียวกันทั้งแผ่นโค้ดและโพยรายที่นั่ง
           </p>
         </div>
-        <AppButton
-          size="sm"
-          :loading="creating === 'sheet'"
-          :disabled="!!creating || sheetLoading || sheetSelectedIds.length === 0"
-          @click="createSheetExport"
-        >
-          <template #icon><i class="bi bi-file-earmark-pdf-fill" aria-hidden="true" /></template>
-          สร้างแผ่นโค้ด PDF
-        </AppButton>
       </div>
 
       <p v-if="sheetError" class="mt-3 rounded-control bg-danger-soft px-3 py-2 text-caption text-danger">
@@ -779,6 +780,33 @@ onUnmounted(stopPolling)
               </button>
             </li>
           </ol>
+
+          <div class="mt-3 border-t border-line pt-3">
+            <p class="text-caption text-ink-3">
+              แผ่นโค้ด {{ sheetPageCount }} หน้า · โพยรายที่นั่ง 12 โค้ด/แผ่น ต่อคน
+            </p>
+            <div class="mt-2 flex flex-wrap gap-2">
+              <AppButton
+                size="sm"
+                :loading="creating === 'sheet'"
+                :disabled="!!creating || sheetLoading || sheetSelectedIds.length === 0"
+                @click="createSheetExport"
+              >
+                <template #icon><i class="bi bi-file-earmark-pdf-fill" aria-hidden="true" /></template>
+                สร้างแผ่นโค้ด PDF
+              </AppButton>
+              <AppButton
+                size="sm"
+                variant="secondary"
+                :loading="creating === 'pdf'"
+                :disabled="!!creating || sheetLoading || sheetSelectedIds.length === 0"
+                @click="createSeatPdfExport"
+              >
+                <template #icon><i class="bi bi-file-earmark-person" aria-hidden="true" /></template>
+                สร้างโพยรายที่นั่ง PDF
+              </AppButton>
+            </div>
+          </div>
         </div>
       </div>
     </AppCard>

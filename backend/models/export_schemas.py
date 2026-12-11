@@ -9,7 +9,8 @@ class ExportCreate(BaseModel):
     scope: Literal["event", "stand"] = "event"
     stand_id: Optional[int] = None
     viewer_origin: Optional[str] = Field(None, max_length=300)
-    # เฉพาะ format="sheet": stunt id ตามลำดับที่จะพิมพ์ (None = ใช้ is_main เดิม)
+    # format="sheet" หรือ "pdf": stunt id ตามลำดับที่จะพิมพ์
+    # (None = ใช้ is_main เดิม)
     stunt_ids: Optional[list[int]] = Field(None, max_length=500)
 
 
