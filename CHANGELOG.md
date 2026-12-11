@@ -2,6 +2,21 @@
 
 ## [Unreleased] — ยังไม่ตัดเวอร์ชัน
 
+### Feat — ใบพิมพ์ Export เลย์เอาต์ใหม่ + เอา watermark ออกจากไฟล์
+
+- **ใบโค้ดรายคน** (`format="pdf"`): A4 แนวตั้ง · 1 คน/แผ่นขึ้นไป · 3 คอลัมน์ × 4 แถว
+  = 12 โค้ด/หน้า · การ์ดละ 1 โค้ดพร้อมตารางสีย่อยของที่นั่งนั้น · หัวมีชื่อผู้ถือ
+  ช่องที่นั่ง (เช่น `A-01`) ชื่อแสตน และ QR
+- **แผ่นรวมภาพโค้ด** (`format="sheet"`): A4 แนวตั้ง · 2 คอลัมน์ × 6 แถว = 12 โค้ด/หน้า
+  · การ์ดละ 1 โค้ด + ภาพอ้างอิง (reference image) หรือภาพกริดสีเป็น fallback
+- **ไม่มีลายน้ำในไฟล์ export ทุกชนิด** — ทั้ง PDF, แผ่นรวมภาพ และ
+  `manifest.json`/`README.txt` ของ ZIP · ลายน้ำหน้าจอผู้ชมคงเดิม
+- QR ของทั้งสองไฟล์ใช้ `viewer_origin` ของ job (frontend ส่ง origin ปัจจุบัน)
+  แล้ว fallback `PUBLIC_WEB_ORIGIN`
+- PDF งานใหญ่แบ่ง chunk แล้ว merge ผ่าน Gotenberg PDF engines · worker timeout 1200s
+  และ `gotenberg --api-timeout=300s` (จาก 120s) สำหรับ request/merge ขนาดใหญ่
+- `format`, `stunt_ids`, `export_jobs.sheet_stunt_ids` และ API เดิมไม่เปลี่ยน
+
 ### Feat — Excel ไซส์เสื้อตามแถวที่นั่ง
 
 - การ์ดใหม่ในหน้า **ส่งออกไฟล์**: **Excel ไซส์เสื้อตามแถวที่นั่ง** (ทั้งงาน ทุกระดับชั้น)

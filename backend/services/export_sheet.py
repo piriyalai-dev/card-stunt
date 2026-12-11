@@ -1,55 +1,64 @@
 """
-🖨️ Export "แผ่นโค้ดสี" (sheet) — A4 3 คอลัมน์ × 4 แถว = 12 ช่อง/หน้า + QR บนหัวทุกแผ่น
+🖨️ Print exports — "ใบโค้ดรายคน" และ "แผ่นรวมภาพโค้ด" (A4, HTML → PDF ผ่าน Gotenberg)
 
-เรนเดอร์เป็น **HTML → PDF ผ่าน Gotenberg (headless Chromium)** (แบบเดียวกับ
-classroom-management) ไม่ใช้ Pillow `build_pdf` เดิม เพราะ:
-- ฟอนต์ไทยซ้อนสระ/วรรณยุกต์ต้องอาศัย OpenType shaping (harfbuzz) ที่ Chromium มีในตัว
-- จัด layout 3×4 + QR + รูปย่อกริดเป็น HTML/CSS ง่ายและคมกว่า
+- **ใบโค้ดรายคน** (`format="pdf"`): 1 คน/หน้า · 3 คอลัมน์ × 4 แถว = 12 โค้ด/หน้า
+  การ์ดละ 1 โค้ด + ตารางสีย่อยของที่นั่งนั้น · ต่อคนเกิน 12 ขึ้นแผ่นใหม่
+- **แผ่นรวมภาพโค้ด** (`format="sheet"`): 2 คอลัมน์ × 6 แถว = 12 โค้ด/หน้า
+  การ์ดละ 1 โค้ด + ภาพอ้างอิง (reference image) หรือภาพกริดสีเป็น fallback
 
-แต่ละช่อง = ฉาก (stunt) ที่ผู้ใช้เลือกตอน export (`stunt_ids` ตามลำดับ) หรือ
-fallback เป็นฉากที่ติ๊ก "โค้ดหลัก" (`is_main=TRUE`) สำหรับ job เก่า:
-รหัสฉาก + ชื่อ + รูปย่อกริดสีเต็ม (PNG data URI จาก `export_builders._render_grid_png`)
-
-QR ชี้ไปที่ viewer ของ event: `{PUBLIC_WEB_ORIGIN}/e/{slug}`
+ทำไมใช้ Gotenberg: ฟอนต์ไทยซ้อนสระ/วรรณยุกต์ต้องอาศัย OpenType shaping ที่ Chromium
+มีในตัว · ใช้ HTML/CSS จัด layout ตรงตามต้นแบบได้ง่ายกว่า Pillow
+PDF งานใหญ่แบ่ง chunk แล้ว merge ด้วย Gotenberg PDF engines
 """
 from __future__ import annotations
 
 import base64
 import html
+import io
 import logging
 from functools import lru_cache
 from pathlib import Path
 
 import httpx
 import segno
+from PIL import Image
 
+from core import media
 from core.config import settings
 from core.export_layout import EXPORT_CELLS_PER_PAGE, EXPORT_COLS, EXPORT_ROWS
-from services.export_builders import _color_map, _geometry, _render_grid_png
+from services.export_builders import _as_list, _color_map, _geometry, _render_grid_png
 
 logger = logging.getLogger("EXPORT_SHEET")
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
 FONT_PATH = BACKEND_ROOT / "assets" / "fonts" / "NotoSansThai.ttf"
+CHAKRA_PATH = BACKEND_ROOT / "assets" / "fonts" / "ChakraPetch-Bold.ttf"
 
-# Gotenberg 8: endpoint เดียว (multipart ฟิลด์ `files` ชื่อ index.html)
+# Gotenberg 8: HTML → PDF และ merge PDF
 GOTENBERG_CONVERT_PATH = "/forms/chromium/convert/html"
+GOTENBERG_MERGE_PATH = "/forms/pdfengines/merge"
 _PAPER = {"paperWidth": "8.27", "paperHeight": "11.69"}  # A4 (นิ้ว)
 _MARGINS = {"marginTop": "0", "marginBottom": "0", "marginLeft": "0", "marginRight": "0"}
 _OPTS = {"printBackground": "true", "preferCssPageSize": "false"}
 
-# alias ให้โค้ด/เทสต์เดิมอ่านง่าย — ค่าจริงอยู่ที่ core/export_layout.py
-COLS = EXPORT_COLS
-ROWS = EXPORT_ROWS
-CELLS_PER_PAGE = EXPORT_CELLS_PER_PAGE  # 12 ช่อง/หน้า (frontend ใช้ตัวเลขเดียวกันใน ExportCenter)
+# แผ่นรวมภาพใช้ 2×6 (คนละกริดกับใบโค้ดรายคน 3×4)
+OVERVIEW_COLS = 2
+OVERVIEW_ROWS = 6
+OVERVIEW_CELLS_PER_PAGE = OVERVIEW_COLS * OVERVIEW_ROWS  # 12
+
+# จำนวนหน้าต่อ Gotenberg request — คุมขนาด HTML/หน่วยความจำของ Chromium
+INDIVIDUAL_PAGES_PER_CHUNK = 40
+OVERVIEW_PAGES_PER_CHUNK = 12
+
+MATRIX_MAX_MM = 41.0
 
 
 class PdfRenderError(Exception):
     """เรียก Gotenberg ไม่สำเร็จ หรือเรนเดอร์ไม่ผ่าน"""
 
 
-@lru_cache(maxsize=4)
-def _font_data_uri(path: Path = FONT_PATH) -> str:
+@lru_cache(maxsize=8)
+def _font_data_uri(path: Path) -> str:
     """base64 data URI ของฟอนต์ — ใช้ฝังใน HTML ที่ส่งให้ Gotenberg."""
     if not path.is_file():
         logger.error("ไม่พบไฟล์ฟอนต์สำหรับ export: %s", path)
@@ -62,15 +71,661 @@ def _esc(text) -> str:
     return html.escape(str(text or ""))
 
 
-def _thumb_scale(grid_width: int) -> int:
-    """scale ของ thumbnail — เป้า ~480px กว้าง (ช่อง 3 คอลัมน์กว้างขึ้น) แต่ไม่โตเกิน 32"""
-    return max(2, min(32, 480 // max(1, grid_width)))
+# ── HTML / CSS ──────────────────────────────────────────────────────
+
+_CSS_TEMPLATE = """
+@page { size: A4 portrait; margin: 0; }
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: #ffffff; }
+body {
+  font-family: 'NotoSansThai', sans-serif;
+  color: #141c24;
+  font-size: 9pt;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+@font-face {
+  font-family: 'NotoSansThai';
+  src: url(__NOTO__) format('truetype');
+  font-weight: 400;
+}
+@font-face {
+  font-family: 'ChakraPetch';
+  src: url(__CHAKRA__) format('truetype');
+  font-weight: 700;
+}
+.page {
+  position: relative;
+  width: 210mm;
+  height: 297mm;
+  padding: 10mm 9mm 8.5mm;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 2.8mm;
+  overflow: hidden;
+  page-break-after: always;
+  break-after: page;
+}
+.page:last-child { page-break-after: auto; break-after: auto; }
+.page::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2mm;
+  background: linear-gradient(to right, #8b2635 0 36mm, #172c40 36mm 100%);
+}
+.head {
+  display: flex;
+  justify-content: space-between;
+  align-items: stretch;
+  border-bottom: 1.2pt solid #141c24;
+  padding-bottom: 3mm;
+  min-height: 25.5mm;
+  gap: 4.5mm;
+  flex: none;
+}
+.head-main {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  flex: 1;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 1.5mm;
+  font-family: 'ChakraPetch', 'NotoSansThai', sans-serif;
+  font-size: 7.5pt;
+  letter-spacing: 0.14em;
+  font-weight: 700;
+  color: #8b2635;
+  text-transform: uppercase;
+}
+.brand::before {
+  content: "";
+  width: 1.8mm;
+  height: 1.8mm;
+  background: #8b2635;
+  border-radius: 0.35mm;
+  display: inline-block;
+}
+.doc-title {
+  font-size: 18.5pt;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  margin: 0.8mm 0 0.6mm;
+  color: #141c24;
+}
+.sub {
+  font-size: 8.8pt;
+  color: #5a6674;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.holder {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 1.5mm;
+  margin-top: 1.4mm;
+  font-size: 10pt;
+  line-height: 1.3;
+  min-width: 0;
+}
+.holder-label { font-size: 8pt; font-weight: 600; color: #5a6674; flex: none; }
+.holder-name {
+  font-weight: 700;
+  color: #141c24;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.head-right { display: flex; align-items: center; gap: 3.5mm; flex: none; }
+.seat { display: flex; align-items: center; gap: 3.2mm; white-space: nowrap; }
+.seat-box {
+  min-width: 29mm;
+  border: 1.1pt solid #172c40;
+  border-radius: 2mm;
+  overflow: hidden;
+  text-align: center;
+  background: #ffffff;
+}
+.seat-box small {
+  display: block;
+  background: #172c40;
+  color: #ffffff;
+  font-size: 6.8pt;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  padding: 0.9mm 3mm;
+  line-height: 1.2;
+}
+.seat-box strong {
+  display: block;
+  font-family: 'ChakraPetch', 'NotoSansThai', sans-serif;
+  font-size: 22pt;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  padding: 1.4mm 3.5mm 1.6mm;
+  color: #141c24;
+  white-space: nowrap;
+}
+.meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8mm;
+  font-size: 8.5pt;
+  line-height: 1.35;
+  color: #141c24;
+  padding-left: 2.5mm;
+  border-left: 0.6pt solid #cfd7e0;
+  max-width: 44mm;
+}
+.meta span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.meta .muted { color: #5a6674; }
+.qr { width: 17.5mm; text-align: center; flex: none; }
+.qrbox {
+  width: 14.5mm;
+  height: 14.5mm;
+  margin: 0 auto;
+  border: 0.9pt dashed #9ba6b4;
+  border-radius: 1.4mm;
+  background: #f5f7fa;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.qrbox svg { width: 100%; height: 100%; display: block; }
+.qrbox.qr-empty {
+  font-family: 'ChakraPetch', sans-serif;
+  font-size: 7.5pt;
+  font-weight: 700;
+  color: #5a6674;
+  letter-spacing: 0.05em;
+}
+.qr small {
+  display: block;
+  font-size: 6.6pt;
+  line-height: 1.25;
+  color: #5a6674;
+  margin-top: 1mm;
+}
+.hint {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 3mm;
+  padding: 1.4mm 2.8mm;
+  background: #f5f7fa;
+  border: 0.6pt solid #e6ebf1;
+  border-radius: 1.5mm;
+  font-size: 7.8pt;
+  color: #5a6674;
+  line-height: 1.3;
+  flex: none;
+}
+.hint-steps { display: flex; align-items: center; gap: 1.6mm; flex-wrap: wrap; }
+.hint-steps b { color: #172c40; font-weight: 700; }
+.hint-sep { color: #a0abb8; }
+.hint-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.2mm;
+  white-space: nowrap;
+  font-weight: 600;
+  color: #141c24;
+}
+.legend-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.35mm 1.5mm;
+  border-radius: 0.9mm;
+  font-size: 7pt;
+  font-weight: 700;
+  line-height: 1.2;
+  border: 0.8pt solid #172c40;
+}
+.legend-chip.a { background: #ffffff; color: #172c40; }
+.legend-chip.b { background: #172c40; color: #ffffff; }
+.codegrid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(__COLS__, minmax(0, 1fr));
+  grid-template-rows: repeat(__ROWS__, minmax(0, 1fr));
+  gap: 2.6mm 2.8mm;
+}
+.cue {
+  border: 0.7pt solid #cfd7e0;
+  border-radius: 2mm;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  padding: 1.6mm 2mm 1.8mm;
+  min-height: 0;
+  overflow: hidden;
+}
+.cuehead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.5mm;
+  flex: none;
+  min-height: 5.2mm;
+}
+.cuetitle {
+  font-weight: 700;
+  font-size: 11.2pt;
+  line-height: 1.15;
+  color: #141c24;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.side {
+  font-size: 8pt;
+  font-weight: 700;
+  white-space: nowrap;
+  padding: 0.55mm 1.7mm;
+  border-radius: 1mm;
+  border: 0.95pt solid #172c40;
+  line-height: 1.15;
+  flex: none;
+}
+.side.a { background: #ffffff; color: #172c40; }
+.side.b { background: #172c40; color: #ffffff; }
+.description {
+  flex: none;
+  font-size: 7.4pt;
+  color: #5a6674;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-bottom: 1.1mm;
+  margin: 0.35mm 0 1.2mm;
+  border-bottom: 0.45pt solid #e6ebf1;
+}
+.matrix-wrap {
+  align-self: center;
+  padding: 0.5mm;
+  border: 0.6pt solid #c4cdd7;
+  border-radius: 1.1mm;
+  background: #ffffff;
+  margin-top: auto;
+  margin-bottom: auto;
+}
+.matrix { display: grid; gap: 0.34mm; }
+.cell {
+  display: grid;
+  place-items: center;
+  font-family: 'ChakraPetch', 'NotoSansThai', sans-serif;
+  font-weight: 700;
+  line-height: 1;
+  border: 0.35pt solid rgba(0, 0, 0, 0.14);
+  border-radius: 0.4mm;
+  overflow: hidden;
+}
+.matrix-empty { align-self: center; margin: auto; font-size: 7.8pt; color: #5a6674; }
+.overviewgrid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(__OVERVIEW_COLS__, minmax(0, 1fr));
+  grid-template-rows: repeat(__OVERVIEW_ROWS__, minmax(0, 1fr));
+  gap: 2.4mm 3mm;
+}
+.overviewcue {
+  border: 0.7pt solid #cfd7e0;
+  border-radius: 2mm;
+  background: #ffffff;
+  padding: 1.6mm 2.2mm 1.8mm;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.preview-slot {
+  flex: 1;
+  min-height: 0;
+  border: 0.75pt dashed #bcc6d2;
+  border-radius: 1.2mm;
+  background: repeating-linear-gradient(
+    -45deg, #fafbfd, #fafbfd 2.2mm, #f3f6fa 2.2mm, #f3f6fa 4.4mm
+  );
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1mm;
+}
+.preview-slot img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+.preview-slot .placeholder {
+  font-size: 7.8pt;
+  font-weight: 700;
+  color: #5a6674;
+  text-align: center;
+}
+.foot {
+  border-top: 0.7pt solid #cfd7e0;
+  padding-top: 1.8mm;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 3mm;
+  font-size: 7.8pt;
+  color: #5a6674;
+  flex: none;
+}
+.foot-left { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.page-no { font-weight: 700; color: #141c24; white-space: nowrap; }
+.empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #5a6674;
+  font-size: 12pt;
+}
+"""
 
 
-def _chunks(items: list, size: int):
-    for i in range(0, len(items), size):
-        yield items[i:i + size]
+@lru_cache(maxsize=1)
+def _css() -> str:
+    return (
+        _CSS_TEMPLATE
+        .replace("__NOTO__", _font_data_uri(FONT_PATH))
+        .replace("__CHAKRA__", _font_data_uri(CHAKRA_PATH))
+        .replace("__COLS__", str(EXPORT_COLS))
+        .replace("__ROWS__", str(EXPORT_ROWS))
+        .replace("__OVERVIEW_COLS__", str(OVERVIEW_COLS))
+        .replace("__OVERVIEW_ROWS__", str(OVERVIEW_ROWS))
+    )
 
+
+def _html_doc(title: str, pages: list[str]) -> str:
+    return (
+        '<!doctype html><html lang="th"><head><meta charset="utf-8">'
+        f"<title>{_esc(title)}</title><style>{_css()}</style></head>"
+        f"<body>{''.join(pages)}</body></html>"
+    )
+
+
+# ── shared page pieces ──────────────────────────────────────────────
+
+def _qr_html(viewer_url: str | None) -> str:
+    if not viewer_url:
+        return '<div class="qrbox qr-empty">QR</div><small>ยังไม่ได้ตั้งค่าโดเมน</small>'
+    # omitsize → ใส่ viewBox ให้ CSS ย่อ/ขยาย QR ภายในกรอบได้
+    svg = segno.make_qr(viewer_url, error="m").svg_inline(scale=6, omitsize=True)
+    return f'<div class="qrbox">{svg}</div><small>สแกนดูโพยสด</small>'
+
+
+def _side_class(side: str) -> str:
+    return "b" if str(side).upper() == "B" else "a"
+
+
+def _side_badge(side: str) -> str:
+    label = _esc(str(side or "A").upper())
+    return f'<div class="side {_side_class(side)}">หน้า {label}</div>'
+
+
+def _big_seat_label(rec: dict) -> str:
+    row = str(rec.get("row_label") or "").strip()
+    seat = str(rec.get("seat_label") or "").strip()
+    if seat.isdigit() and len(seat) < 2:
+        seat = seat.zfill(2)
+    return f"{row}-{seat}" if row else seat
+
+
+def _footer(event: dict, page_no: int, page_total: int) -> str:
+    left = _esc(event.get("name") or "Pixel Stand")
+    if event.get("event_date"):
+        left += f" · {_esc(event['event_date'])}"
+    return (
+        '<footer class="foot">'
+        f'<span class="foot-left">{left}</span>'
+        f'<span class="page-no">แผ่น {page_no} / {page_total}</span>'
+        "</footer>"
+    )
+
+
+def _individual_header(
+    event: dict, rec: dict | None, qr_html: str, page_no: int, page_total: int,
+) -> str:
+    main = (
+        '<div class="head-main">'
+        '<div class="brand">PIRIVOICE / PIXEL</div>'
+        '<div class="doc-title">ใบโค้ดแปรอักษร</div>'
+        f'<div class="sub">{_esc(event.get("name"))}</div>'
+    )
+    if rec:
+        holder = _esc((rec.get("student_name") or "").strip() or "ยังไม่ระบุชื่อ")
+        main += (
+            '<div class="holder"><span class="holder-label">ผู้ถือแผ่น:</span>'
+            f'<span class="holder-name">{holder}</span></div>'
+        )
+    main += "</div>"
+
+    if rec:
+        meta = (
+            '<div class="seat">'
+            '<div class="seat-box"><small>ตำแหน่งของคุณ</small>'
+            f"<strong>{_esc(_big_seat_label(rec))}</strong></div>"
+            '<div class="meta">'
+            f"<span><b>แถว {_esc(rec.get('row_label'))}</b> · ที่นั่ง {_esc(rec.get('seat_label'))}</span>"
+            f'<span class="muted">{_esc(rec.get("stand_name"))}</span>'
+            f'<span class="muted">แผ่น {page_no} / {page_total}</span>'
+            "</div></div>"
+        )
+    else:
+        meta = '<div class="meta"><span class="muted">ไม่มีข้อมูลที่นั่ง</span></div>'
+
+    return f'<header class="head">{main}<div class="head-right">{meta}<div class="qr">{qr_html}</div></div></header>'
+
+
+def _overview_header(
+    event: dict, qr_html: str, page_no: int, page_total: int,
+    total: int, shown: int,
+) -> str:
+    main = (
+        '<div class="head-main">'
+        '<div class="brand">PIRIVOICE / PIXEL</div>'
+        '<div class="doc-title">แผ่นรวมภาพโค้ด</div>'
+        f'<div class="sub">{_esc(event.get("name"))}</div>'
+        "</div>"
+    )
+    meta = (
+        '<div class="meta">'
+        f"<span><b>{total} โค้ดทั้งหมด</b></span>"
+        f'<span class="muted">แสดง {shown} โค้ดในหน้านี้</span>'
+        f'<span class="muted">แผ่น {page_no} / {page_total}</span>'
+        "</div>"
+    )
+    return f'<header class="head">{main}<div class="head-right">{meta}<div class="qr">{qr_html}</div></div></header>'
+
+
+def _individual_hint(rows: int, cols: int) -> str:
+    return (
+        '<div class="hint">'
+        '<div class="hint-steps"><b>วิธีดู:</b>'
+        "<span>1. ดูชื่อภาพ</span><span class=\"hint-sep\">›</span>"
+        "<span>2. ตรวจหน้าแผ่น</span><span class=\"hint-sep\">›</span>"
+        f"<span>3. จัดรหัสตามตาราง {rows} × {cols}</span></div>"
+        '<div class="hint-legend">'
+        '<span class="legend-chip a">หน้า A</span>'
+        '<span class="legend-chip b">หน้า B</span>'
+        "</div></div>"
+    )
+
+
+def _overview_hint() -> str:
+    return (
+        '<div class="hint">'
+        '<div class="hint-steps"><b>คำแนะนำ:</b>'
+        "<span>ใช้สำหรับอ้างอิงลำดับชื่อโค้ดคู่กับภาพบนแสตนด์</span></div>"
+        f'<div class="hint-legend">{OVERVIEW_CELLS_PER_PAGE} ช่องภาพ · สัดส่วน 3.61 : 1</div>'
+        "</div>"
+    )
+
+
+# ── individual code sheet ───────────────────────────────────────────
+
+def _css_color(value: str | None, fallback: str) -> str:
+    raw = (value or "").lstrip("#")
+    if len(raw) != 6:
+        return fallback
+    try:
+        int(raw, 16)
+    except ValueError:
+        return fallback
+    return f"#{raw.upper()}"
+
+
+def _contrast_ink(hex_color: str) -> str:
+    raw = hex_color.lstrip("#")
+    try:
+        r, g, b = (int(raw[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    except (ValueError, IndexError):
+        return "#141C24"
+
+    def linear(channel: float) -> float:
+        return channel / 12.92 if channel <= 0.04045 else ((channel + 0.055) / 1.055) ** 2.4
+
+    luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    return "#000000" if luminance >= 0.179 else "#FFFFFF"
+
+
+def _matrix_html(plate, colors: dict[int, dict], rows: int, cols: int) -> str:
+    if not plate:
+        return '<div class="matrix-empty">ยังไม่มีตารางสี</div>'
+
+    max_dim = max(1, rows, cols)
+    cell_mm = MATRIX_MAX_MM / max_dim
+    width_mm, height_mm = cell_mm * cols, cell_mm * rows
+    font_pt = max(3.5, min(18.0, cell_mm * 1.34))
+    style = (
+        f"width:{width_mm:.2f}mm;height:{height_mm:.2f}mm;"
+        f"grid-template-columns:repeat({cols},1fr);"
+        f"grid-template-rows:repeat({rows},1fr);"
+    )
+    cells: list[str] = []
+    for row in plate:
+        for value in row:
+            if value is None:
+                cells.append(
+                    '<div class="cell" style="background:#E2E8F0;color:#5F6368">—</div>'
+                )
+                continue
+            color = colors.get(int(value))
+            fill = _css_color((color or {}).get("hex"), "#E2E8F0")
+            ink = _css_color(
+                (color or {}).get("text_color"),
+                _contrast_ink(fill),
+            )
+            label = _esc((color or {}).get("code") or value)
+            cells.append(
+                f'<div class="cell" style="background:{fill};color:{ink};'
+                f'font-size:{font_pt:.2f}pt">{label}</div>'
+            )
+    return (
+        '<div class="matrix-wrap">'
+        f'<div class="matrix" style="{style}">{"".join(cells)}</div>'
+        "</div>"
+    )
+
+
+def _cue_card(cue: dict, colors: dict[int, dict], rows: int, cols: int) -> str:
+    code = _esc(cue.get("code") or "—")
+    title = _esc(cue.get("title") or "")
+    return (
+        '<article class="cue">'
+        f'<div class="cuehead"><div class="cuetitle">{code}</div>'
+        f'{_side_badge(cue.get("side") or "A")}</div>'
+        f'<div class="description">{title}</div>'
+        f'{_matrix_html(cue.get("plate"), colors, rows, cols)}'
+        "</article>"
+    )
+
+
+def _individual_page(
+    event: dict,
+    rec: dict | None,
+    cues: list[dict],
+    colors: dict[int, dict],
+    qr_html: str,
+    header_page: int,
+    header_total: int,
+    footer_page: int,
+    footer_total: int,
+) -> str:
+    header = _individual_header(event, rec, qr_html, header_page, header_total)
+    if rec is None:
+        hint = ""
+        body = '<div class="empty">ยังไม่มีที่นั่งสำหรับส่งออก</div>'
+    else:
+        rows = max(1, int(rec.get("sub_rows") or 1))
+        cols = max(1, int(rec.get("sub_cols") or 1))
+        hint = _individual_hint(rows, cols)
+        if cues:
+            body = (
+                '<div class="codegrid">'
+                + "".join(_cue_card(cue, colors, rows, cols) for cue in cues)
+                + "</div>"
+            )
+        else:
+            body = '<div class="empty">ยังไม่มีโค้ดสำหรับโพยนี้</div>'
+    return (
+        f'<section class="page">{header}{hint}{body}'
+        f"{_footer(event, footer_page, footer_total)}</section>"
+    )
+
+
+def _individual_pages(
+    event: dict, records: list[dict], palettes: list[dict], viewer_url: str | None,
+) -> tuple[str, list[str]]:
+    colors = _color_map(palettes)
+    qr_html = _qr_html(viewer_url)
+    specs: list[tuple[dict | None, list[dict], int, int]] = []
+
+    if not records:
+        specs.append((None, [], 1, 1))
+    else:
+        for rec in records:
+            cues = rec.get("cues") or []
+            if not cues:
+                specs.append((rec, [], 1, 1))
+                continue
+            chunks = [
+                cues[i:i + EXPORT_CELLS_PER_PAGE]
+                for i in range(0, len(cues), EXPORT_CELLS_PER_PAGE)
+            ]
+            for page_no, chunk in enumerate(chunks, 1):
+                specs.append((rec, chunk, page_no, len(chunks)))
+
+    total = len(specs)
+    pages = [
+        _individual_page(event, rec, cues, colors, qr_html, page_no, page_total, index, total)
+        for index, (rec, cues, page_no, page_total) in enumerate(specs, 1)
+    ]
+    return f"ใบโค้ดแปรอักษร — {event.get('name') or ''}", pages
+
+
+def build_individual_html(
+    event: dict, records: list[dict], palettes: list[dict], base_url: str | None,
+) -> str:
+    """HTML ใบโค้ดรายคนทั้งชุด (pure — เทสต์ได้โดยไม่ต้องมี Gotenberg)."""
+    title, pages = _individual_pages(event, records, palettes, base_url)
+    return _html_doc(title, pages)
+
+
+# ── overview sheet ──────────────────────────────────────────────────
 
 def _selected_stunts(stunts: list[dict], stunt_ids: list[int] | None) -> list[dict]:
     """โค้ดที่จะพิมพ์ — ตามลำดับ id ที่ผู้ใช้จัด หรือ fallback is_main สำหรับ job เก่า."""
@@ -80,152 +735,117 @@ def _selected_stunts(stunts: list[dict], stunt_ids: list[int] | None) -> list[di
     return [by_id[int(sid)] for sid in stunt_ids if int(sid) in by_id]
 
 
-def _viewer_url(slug: str) -> str:
-    origin = (settings.PUBLIC_WEB_ORIGIN or "").strip().rstrip("/")
-    if origin:
-        return f"{origin}/e/{slug}"
-    logger.warning(
-        "PUBLIC_WEB_ORIGIN ว่าง — QR จะเป็น relative path ใช้สแกนไม่ได้ กรุณาตั้งค่าใน .env"
-    )
-    return f"/e/{slug}"
+def _reference_data_uri(path: str) -> str | None:
+    try:
+        with Image.open(media.resolve_relative(path)) as src:
+            src.load()
+            if src.mode in ("RGBA", "LA") or (
+                src.mode == "P" and "transparency" in src.info
+            ):
+                rgba = src.convert("RGBA")
+                canvas = Image.new("RGB", rgba.size, (255, 255, 255))
+                canvas.paste(rgba, mask=rgba.split()[-1])
+                img = canvas
+            else:
+                img = src.convert("RGB")
+        img.thumbnail((900, 900), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=82, optimize=True)
+        return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+    except Exception as exc:  # noqa: BLE001 — ภาพหายต้องไม่ทำให้ export ล้ม
+        logger.warning("อ่าน reference image ไม่ได้ (%s): %s", path, exc)
+        return None
 
 
-def _cell_html(stunt: dict, colors: dict, geometry) -> str:
-    png = _render_grid_png(stunt, geometry, colors, _thumb_scale(stunt.get("grid_width") or 1))
-    thumb = base64.b64encode(png).decode("ascii")
+def _stunt_image_uri(stunt: dict, colors: dict[int, dict], geometry) -> str | None:
+    ref = stunt.get("reference_image_path")
+    if ref:
+        uri = _reference_data_uri(ref)
+        if uri:
+            return uri
+    if geometry is not None:
+        grid = _as_list(stunt.get("grid_data"))
+        if len(grid) == geometry.grid_width * geometry.grid_height:
+            scale = max(2, min(300, 1200 // max(1, geometry.grid_width)))
+            png = _render_grid_png(stunt, geometry, colors, scale)
+            return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+    return None
+
+
+def _overview_card(stunt: dict, image_uri: str | None) -> str:
+    code = _esc(stunt.get("code") or "—")
+    title = _esc(stunt.get("title") or "")
+    if image_uri:
+        preview = f'<img alt="" src="{image_uri}" />'
+    else:
+        preview = '<span class="placeholder">ไม่มีภาพอ้างอิง</span>'
     return (
-        '<div class="cell">'
-        f'<div class="code">{_esc(stunt["code"])}</div>'
-        f'<div class="title">{_esc(stunt["title"])}</div>'
-        '<div class="thumb">'
-        f'<img alt="" src="data:image/png;base64,{thumb}" />'
-        "</div></div>"
+        '<article class="overviewcue">'
+        f'<div class="cuehead"><div class="cuetitle">{code}</div>'
+        f'{_side_badge(stunt.get("side") or "A")}</div>'
+        f'<div class="description">{title}</div>'
+        f'<div class="preview-slot">{preview}</div>'
+        "</article>"
     )
 
 
-def _css() -> str:
-    return f"""
-@page {{ size: A4; margin: 0; }}
-* {{ box-sizing: border-box; }}
-html, body {{ margin: 0; padding: 0; }}
-body {{
-  font-family: 'NotoSansThai', 'Anuphan', sans-serif;
-  color: #1f2328;
-  font-size: 9pt;
-}}
-@font-face {{
-  font-family: 'NotoSansThai';
-  src: url({_font_data_uri()}) format('truetype');
-  font-weight: 400;
-}}
-.page {{
-  width: 210mm; height: 297mm;
-  padding: 9mm 10mm;
-  display: flex; flex-direction: column;
-  page-break-after: always;
-}}
-.page:last-child {{ page-break-after: auto; }}
-.header {{ display: flex; align-items: center; gap: 6mm; padding-bottom: 5mm; }}
-.header .titles {{ flex: 1; min-width: 0; }}
-.header h1 {{ margin: 0; font-size: 16pt; }}
-.header .sub {{ margin: 1mm 0 0; color: #5f6368; }}
-.qr {{ width: 24mm; height: 24mm; flex: none; }}
-.qr svg {{ width: 100%; height: 100%; display: block; }}
-.grid {{
-  flex: 1;
-  display: grid;
-  grid-template-columns: repeat({COLS}, 1fr);
-  grid-template-rows: repeat({ROWS}, 1fr);
-  gap: 3mm;
-}}
-.cell {{
-  border: 0.35mm solid #e7e7ea;
-  border-radius: 2mm;
-  padding: 2.5mm;
-  display: flex; flex-direction: column;
-  min-width: 0; min-height: 0;
-  page-break-inside: avoid;
-}}
-.cell .code {{ font-size: 15pt; font-weight: 700; line-height: 1.1; }}
-.cell .title {{ color: #5f6368; margin-top: 1mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
-.cell .thumb {{ flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; margin-top: 2mm; }}
-.cell .thumb img {{ max-width: 100%; max-height: 100%; object-fit: contain; }}
-.empty {{ flex: 1; display: flex; align-items: center; justify-content: center; color: #5f6368; font-size: 12pt; }}
-.footer {{ text-align: center; color: #9aa0a6; font-size: 7.5pt; padding-top: 2mm; }}
-.watermark {{
-  position: fixed; inset: 0; z-index: 9999; pointer-events: none;
-  overflow: hidden; opacity: 0.075;
-  display: flex; flex-wrap: wrap; align-content: space-around;
-}}
-.watermark span {{
-  width: 33.33%; text-align: center; padding: 7mm 0;
-  transform: rotate(-28deg); white-space: nowrap; font-size: 9pt;
-}}
-"""
-
-
-def _watermark_html(text: str) -> str:
-    if not text:
-        return ""
-    spans = "".join(f"<span>{_esc(text)}</span>" for _ in range(30))
-    return f'<div class="watermark">{spans}</div>'
-
-
-def build_sheet_html(event: dict, stands: list[dict], palettes: list[dict],
-                     stunts: list[dict], base_url: str, watermark: str | None = None,
-                     stunt_ids: list[int] | None = None) -> str:
-    """เรนเดอร์แผ่นโค้ดเป็น HTML ไฟล์เดียว (pure — เทสต์ได้โดยไม่ต้องมี Gotenberg)."""
+def _overview_pages(
+    event: dict, stands: list[dict], palettes: list[dict], stunts: list[dict],
+    viewer_url: str | None, stunt_ids: list[int] | None,
+) -> tuple[str, list[str]]:
     colors = _color_map(palettes)
     geom_by_stand = {int(s["id"]): _geometry(s) for s in stands}
+    selected = _selected_stunts(stunts, stunt_ids)
+    qr_html = _qr_html(viewer_url)
+    title = f"แผ่นรวมภาพโค้ด — {event.get('name') or ''}"
 
-    selected_stunts = _selected_stunts(stunts, stunt_ids)
-
-    qr = segno.make_qr(base_url, error="m").svg_inline(scale=6)
-
-    title = event.get("name") or ""
-    header = (
-        '<div class="header">'
-        f'<div class="qr">{qr}</div>'
-        '<div class="titles">'
-        f'<h1>{_esc(title)}</h1>'
-        f'<div class="sub">แผ่นโค้ด · {len(selected_stunts)} โค้ด · สแกน QR เพื่อเข้าสู่ระบบ</div>'
-        '</div></div>'
-    )
-
-    pages: list[str] = []
-    if not selected_stunts:
-        body = (
+    if not selected:
+        page = (
+            f'<section class="page">{_overview_header(event, qr_html, 1, 1, 0, 0)}'
+            f"{_overview_hint()}"
             '<div class="empty">ยังไม่ได้เลือกโค้ด — '
             'กลับไปเลือกโค้ดหรือติ๊ก "โค้ดหลัก" ที่ฉากก่อน export</div>'
+            f"{_footer(event, 1, 1)}</section>"
         )
-        pages.append(f'<div class="page">{header}{body}</div>')
-    else:
-        chunks = list(_chunks(selected_stunts, CELLS_PER_PAGE))
-        for idx, chunk in enumerate(chunks):
-            cells = "".join(
-                _cell_html(s, colors, geom_by_stand.get(int(s["stand_id"])))
-                for s in chunk
-                if int(s["stand_id"]) in geom_by_stand
-            )
-            # แผ่นทุกหน้าแจกให้ทุกคน → หัวแผ่น + QR ต้องอยู่ครบทุกหน้า
-            footer = f'<div class="footer">หน้า {idx + 1}/{len(chunks)}</div>' if len(chunks) > 1 else ""
-            pages.append(f'<div class="page">{header}<div class="grid">{cells}</div>{footer}</div>')
+        return title, [page]
 
-    return (
-        "<!doctype html><html lang=\"th\"><head><meta charset=\"utf-8\">"
-        f"<title>แผ่นโค้ด — {_esc(title)}</title>"
-        f"<style>{_css()}</style></head><body>{_watermark_html(watermark or '')}{''.join(pages)}</body></html>"
-    )
+    chunks = [
+        selected[i:i + OVERVIEW_CELLS_PER_PAGE]
+        for i in range(0, len(selected), OVERVIEW_CELLS_PER_PAGE)
+    ]
+    pages: list[str] = []
+    for page_no, chunk in enumerate(chunks, 1):
+        cards = []
+        for stunt in chunk:
+            geometry = geom_by_stand.get(int(stunt["stand_id"]))
+            cards.append(_overview_card(stunt, _stunt_image_uri(stunt, colors, geometry)))
+        pages.append(
+            f'<section class="page">'
+            f"{_overview_header(event, qr_html, page_no, len(chunks), len(selected), len(chunk))}"
+            f"{_overview_hint()}"
+            f'<div class="overviewgrid">{"".join(cards)}</div>'
+            f"{_footer(event, page_no, len(chunks))}"
+            "</section>"
+        )
+    return title, pages
 
+
+def build_overview_html(
+    event: dict, stands: list[dict], palettes: list[dict], stunts: list[dict],
+    base_url: str | None, stunt_ids: list[int] | None = None,
+) -> str:
+    """HTML แผ่นรวมภาพทั้งชุด (pure — เทสต์ได้โดยไม่ต้องมี Gotenberg)."""
+    title, pages = _overview_pages(event, stands, palettes, stunts, base_url, stunt_ids)
+    return _html_doc(title, pages)
+
+
+# ── Gotenberg ───────────────────────────────────────────────────────
 
 async def html_to_pdf(
     html: str, *, timeout: float = 120.0,
     paper: tuple[str, str] | None = None,
 ) -> bytes:
-    """POST HTML เข้า Gotenberg → คืน bytes ของ PDF.
-
-    `paper` = (กว้าง, สูง) หน่วยนิ้ว · None = A4 แนวตั้ง (ค่าเดิมของแผ่นโค้ด)
-    """
+    """POST HTML เข้า Gotenberg → คืน bytes ของ PDF."""
     url = f"{settings.GOTENBERG_URL.rstrip('/')}{GOTENBERG_CONVERT_PATH}"
     files = {"files": ("index.html", html.encode("utf-8"), "text/html")}
     data = {**_PAPER, **_MARGINS, **_OPTS}
@@ -236,23 +856,63 @@ async def html_to_pdf(
         async with httpx.AsyncClient(timeout=timeout) as client:
             resp = await client.post(url, files=files, data=data)
     except httpx.HTTPError as e:
-        logger.error("สร้างแผ่นโค้ดไม่สำเร็จ: ต่อ Gotenberg ไม่ได้ (url=%s): %s", url, e)
-        raise PdfRenderError("สร้างแผ่นโค้ดไม่สำเร็จ — ต่อตัวเรนเดอร์ PDF ไม่ได้") from e
+        logger.error("สร้าง PDF ไม่สำเร็จ: ต่อ Gotenberg ไม่ได้ (url=%s): %s", url, e)
+        raise PdfRenderError("สร้าง PDF ไม่สำเร็จ — ต่อตัวเรนเดอร์ PDF ไม่ได้") from e
 
     if resp.status_code != 200:
         detail = resp.text[:500] if resp.text else "(ไม่มีรายละเอียด)"
-        logger.error("สร้างแผ่นโค้ดไม่สำเร็จ: Gotenberg ตอบ %s — %s", resp.status_code, detail)
-        raise PdfRenderError("สร้างแผ่นโค้ดไม่สำเร็จ")
+        logger.error("สร้าง PDF ไม่สำเร็จ: Gotenberg ตอบ %s — %s", resp.status_code, detail)
+        raise PdfRenderError("สร้าง PDF ไม่สำเร็จ")
 
     if not resp.content:
-        raise PdfRenderError("สร้างแผ่นโค้ดไม่สำเร็จ")
+        raise PdfRenderError("สร้าง PDF ไม่สำเร็จ")
     return resp.content
 
 
-async def build_sheet(event: dict, stands: list[dict], palettes: list[dict],
-                      stunts: list[dict], watermark: str | None = None,
-                      stunt_ids: list[int] | None = None) -> bytes:
-    """entrypoint ที่ `exports_service._render` เรียก — คืน PDF bytes."""
-    base_url = _viewer_url(event.get("slug") or "")
-    page = build_sheet_html(event, stands, palettes, stunts, base_url, watermark, stunt_ids)
-    return await html_to_pdf(page)
+async def merge_pdfs(pdfs: list[bytes], *, timeout: float = 180.0) -> bytes:
+    """รวม PDF หลายไฟล์ผ่าน Gotenberg PDF engines (รักษาลำดับหน้า)."""
+    url = f"{settings.GOTENBERG_URL.rstrip('/')}{GOTENBERG_MERGE_PATH}"
+    files = [
+        ("files", (f"part-{index:03d}.pdf", pdf, "application/pdf"))
+        for index, pdf in enumerate(pdfs, 1)
+    ]
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            resp = await client.post(url, files=files)
+    except httpx.HTTPError as e:
+        logger.error("รวม PDF ไม่สำเร็จ: ต่อ Gotenberg ไม่ได้ (url=%s): %s", url, e)
+        raise PdfRenderError("รวมไฟล์ PDF ไม่สำเร็จ") from e
+
+    if resp.status_code != 200 or not resp.content:
+        detail = resp.text[:500] if resp.text else "(ไม่มีรายละเอียด)"
+        logger.error("รวม PDF ไม่สำเร็จ: Gotenberg ตอบ %s — %s", resp.status_code, detail)
+        raise PdfRenderError("รวมไฟล์ PDF ไม่สำเร็จ")
+    return resp.content
+
+
+async def _render_pages(title: str, pages: list[str], chunk_size: int) -> bytes:
+    chunks = [pages[i:i + chunk_size] for i in range(0, len(pages), chunk_size)]
+    pdfs = [await html_to_pdf(_html_doc(title, chunk)) for chunk in chunks]
+    if len(pdfs) == 1:
+        return pdfs[0]
+    return await merge_pdfs(pdfs)
+
+
+# ── entrypoints ที่ exports_service เรียก ───────────────────────────
+
+async def build_individual_pdf(
+    event: dict, records: list[dict], palettes: list[dict],
+    viewer_url: str | None = None,
+) -> bytes:
+    """entrypoint `format="pdf"` — ใบโค้ดรายคน (หลายแผ่นต่อคนได้)."""
+    title, pages = _individual_pages(event, records, palettes, viewer_url)
+    return await _render_pages(title, pages, INDIVIDUAL_PAGES_PER_CHUNK)
+
+
+async def build_overview_pdf(
+    event: dict, stands: list[dict], palettes: list[dict], stunts: list[dict],
+    viewer_url: str | None = None, stunt_ids: list[int] | None = None,
+) -> bytes:
+    """entrypoint `format="sheet"` — แผ่นรวมภาพโค้ด (12 โค้ด/หน้า)."""
+    title, pages = _overview_pages(event, stands, palettes, stunts, viewer_url, stunt_ids)
+    return await _render_pages(title, pages, OVERVIEW_PAGES_PER_CHUNK)

@@ -483,8 +483,8 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
           </label>
           <p id="main-stunt-print-hint" class="mt-1 text-caption text-ink-3">
             แสตนนี้มี {{ mainSceneCount }} ฉากหลัก ·
-            โพยรายที่นั่งและแผ่นโค้ดใช้ 3 คอลัมน์ × 4 แถว = 12 โค้ด/แผ่น ·
-            เกิน 12 ขึ้นแผ่นใหม่ (โพยรายที่นั่งแยกตามคน) · เลือก/จัดลำดับได้ตอน export
+            ใบโค้ดรายคนใช้ 3 คอลัมน์ × 4 แถว · แผ่นรวมภาพใช้ 2 คอลัมน์ × 6 แถว ·
+            เกิน 12 ขึ้นแผ่นใหม่ (ใบโค้ดรายคนแยกตามคน) · เลือก/จัดลำดับได้ตอน export
           </p>
         </div>
         <div v-if="draft.id !== null">

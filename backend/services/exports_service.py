@@ -9,7 +9,6 @@ import os
 import shutil
 import time
 import uuid
-from datetime import datetime
 from urllib.parse import urlsplit
 
 import asyncpg
@@ -77,21 +76,21 @@ async def create_export(pool: asyncpg.Pool, actor_id: int, event_id: int, data: 
                 if not sok:
                     raise ValidationError("stand ไม่อยู่ใน event นี้")
             viewer_origin = None
-            if data["format"] == "pdf":
+            if data["format"] in ("pdf", "sheet"):
                 viewer_origin = _viewer_origin(data.get("viewer_origin"))
                 if data.get("viewer_origin") is not None and viewer_origin is None:
-                    raise ValidationError("โดเมนของลิงก์แจกผู้ชมต้องเป็น HTTP หรือ HTTPS")
+                    raise ValidationError("โดเมนของลิงก์ผู้ชมต้องเป็น HTTP หรือ HTTPS")
                 if viewer_origin is None:
                     viewer_origin = _viewer_origin(settings.PUBLIC_WEB_ORIGIN)
 
-            # 🖨️ แผ่นโค้ด/โพยรายที่นั่ง: เก็บ id ตามลำดับที่ผู้ใช้จัด
+            # 🖨️ ใบโค้ดรายคน/แผ่นรวมภาพ: เก็บ id ตามลำดับที่ผู้ใช้จัด
             #    NULL = job เก่า/ไม่ได้ระบุ (fallback is_main)
             sheet_stunt_ids: list[int] | None = None
             requested_ids = data.get("stunt_ids")
             if requested_ids is not None:
                 if data["format"] not in ("sheet", "pdf"):
                     raise ValidationError(
-                        "stunt_ids ใช้ได้เฉพาะ export แผ่นโค้ด/โพยรายที่นั่ง"
+                        "stunt_ids ใช้ได้เฉพาะ export ใบโค้ดรายคน/แผ่นรวมภาพ"
                     )
                 sheet_stunt_ids = list(dict.fromkeys(int(sid) for sid in requested_ids))
                 if not sheet_stunt_ids:
@@ -333,11 +332,8 @@ async def _render(job: dict, data: dict) -> tuple[bytes, str]:
     stunts = data["stunts"]
     rosters = data["rosters"]
 
-    # 🔒 ลายน้ำไดนามิก (Phase 5.1): ผู้ออกไฟล์ + เวลาที่สร้าง — ติดใน PDF/ZIP ทุกไฟล์
-    watermark = None
-    if event.get("watermark_enabled", True):
-        stamp = datetime.now().strftime("%d/%m/%Y %H:%M")
-        watermark = f"{event.get('requester') or 'Pixel Stand'} · {stamp}"
+    origin = job.get("viewer_origin") or _viewer_origin(settings.PUBLIC_WEB_ORIGIN)
+    viewer_url = f"{origin}/e/{event['slug']}" if origin else None
 
     if job["format"] == "pdf":
         # job ใหม่ = ใช้โค้ดที่เลือก/จัดลำดับ (โหลดมาแล้วตามลำดับ)
@@ -352,12 +348,12 @@ async def _render(job: dict, data: dict) -> tuple[bytes, str]:
                 f"ที่นั่ง {len(records)} เกินเพดาน PDF {settings.EXPORT_MAX_SEATS_PDF}"
                 " — เลือก export เฉพาะ stand"
             )
-        origin = job.get("viewer_origin") or _viewer_origin(settings.PUBLIC_WEB_ORIGIN)
-        viewer_url = f"{origin}/e/{event['slug']}" if origin else None
-        return export_builders.build_pdf(event, records, palettes, watermark, viewer_url=viewer_url), "pdf"
+        return await export_sheet.build_individual_pdf(
+            event, records, palettes, viewer_url,
+        ), "pdf"
     if job["format"] == "sheet":
-        return await export_sheet.build_sheet(
-            event, stands, palettes, stunts, watermark,
+        return await export_sheet.build_overview_pdf(
+            event, stands, palettes, stunts, viewer_url,
             stunt_ids=job.get("sheet_stunt_ids"),
         ), "pdf"
 
@@ -365,14 +361,14 @@ async def _render(job: dict, data: dict) -> tuple[bytes, str]:
     if job["format"] == "csv":
         return export_builders.build_csv(records, palettes), "csv"
     if job["format"] == "zip":
-        return export_builders.build_zip(event, stands, palettes, stunts, records, watermark), "zip"
+        return export_builders.build_zip(event, stands, palettes, stunts, records), "zip"
     raise ValidationError(f"ไม่รู้จัก format: {job['format']}")
 
 
 async def _load_data(pool: asyncpg.Pool, job: dict) -> dict:
     async with pool.acquire() as conn:
         event = await conn.fetchrow(
-            "SELECT id, slug, name, event_date, watermark_enabled FROM events"
+            "SELECT id, slug, name, event_date FROM events"
             " WHERE id = $1 AND deleted_at IS NULL",
             job["event_id"],
         )
@@ -380,12 +376,6 @@ async def _load_data(pool: asyncpg.Pool, job: dict) -> dict:
             raise NotFoundError("ไม่พบ event")
         event = dict(event)
         event["event_date"] = event["event_date"].isoformat() if event["event_date"] else None
-        if job.get("requested_by"):
-            requester = await conn.fetchrow(
-                "SELECT display_name, username FROM users WHERE id = $1", job["requested_by"],
-            )
-            if requester:
-                event["requester"] = requester["display_name"] or requester["username"]
 
         if job.get("stand_id"):
             stand_rows = await conn.fetch(
@@ -399,7 +389,7 @@ async def _load_data(pool: asyncpg.Pool, job: dict) -> dict:
             )
         stands = [dict(r) for r in stand_rows]
 
-        # 🖨️ แผ่นโค้ด/โพยรายที่นั่งที่เลือกโค้ดเอง: โหลดตาม id โดยไม่กรอง status
+        # 🖨️ ใบโค้ด/แผ่นรวมภาพที่เลือกโค้ดเอง: โหลดตาม id โดยไม่กรอง status
         #    (รวม draft ที่เลือก) · NULL = job เก่า/ไม่ได้ระบุ → พฤติกรรมเดิม
         selected_ids = (
             job.get("sheet_stunt_ids")

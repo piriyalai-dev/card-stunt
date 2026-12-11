@@ -1,11 +1,13 @@
 """Phase 5 — export builders + worker lifecycle (PDF/CSV/ZIP) + download."""
 import csv
 import io
+import json
 import os
 import time
 import zipfile
 
 import pytest
+from PIL import Image
 
 from core.config import settings
 from services import export_builders, exports_service, export_sheet
@@ -67,8 +69,10 @@ async def _run(client, admin, db_pool, event_row, fmt: str, **options) -> tuple[
     return job["id"], download.content
 
 
+# ── worker / API ────────────────────────────────────────────────────
+
 @pytest.mark.asyncio
-async def test_pdf_export_prints_one_page_per_seat_with_main_cues_and_viewer_qr(
+async def test_individual_pdf_export_uses_seat_cues_and_viewer_origin(
     client, admin, db_pool, event_row, palette_row, monkeypatch,
 ):
     headers = AUTH(admin["token"])
@@ -88,22 +92,26 @@ async def test_pdf_export_prints_one_page_per_seat_with_main_cues_and_viewer_qr(
     assert extra.status_code == 200, extra.text
     await db_pool.execute("UPDATE stunts SET status = 'published' WHERE id = $1", extra.json()["id"])
 
-    original = export_builders.build_pdf
     expected_origin = "https://audience.example.test"
     expected_url = f"{expected_origin}/e/{event_row['slug']}"
     monkeypatch.setattr(settings, "PUBLIC_WEB_ORIGIN", "https://fallback.example.test")
+    captured: dict = {}
 
-    def check_inputs(event, records, palettes, watermark, *, viewer_url):
-        assert viewer_url == expected_url
-        assert [rec["seat_label"] for rec in records] == ["1", "3"]
-        assert [rec["student_name"] for rec in records] == ["นาย ตัวอย่าง", None]
-        assert [[cue["code"] for cue in rec["cues"]] for rec in records] == [["S1"], ["S1"]]
-        return original(event, records, palettes, watermark, viewer_url=viewer_url)
+    async def fake_build(event, records, palettes, viewer_url=None):
+        captured["records"] = records
+        captured["viewer_url"] = viewer_url
+        return b"%PDF-1.4 fake individual"
 
-    monkeypatch.setattr(export_builders, "build_pdf", check_inputs)
-    job_id, content = await _run(client, admin, db_pool, event_row, "pdf", viewer_origin=expected_origin)
+    monkeypatch.setattr(export_sheet, "build_individual_pdf", fake_build)
+    job_id, content = await _run(
+        client, admin, db_pool, event_row, "pdf", viewer_origin=expected_origin,
+    )
+
     assert content[:4] == b"%PDF"
-    assert content.count(b"/Type /Page\n") == 2
+    assert captured["viewer_url"] == expected_url
+    assert [rec["seat_label"] for rec in captured["records"]] == ["1", "3"]
+    assert [rec["student_name"] for rec in captured["records"]] == ["นาย ตัวอย่าง", None]
+    assert [[cue["code"] for cue in rec["cues"]] for rec in captured["records"]] == [["S1"], ["S1"]]
     assert await db_pool.fetchval("SELECT viewer_origin FROM export_jobs WHERE id = $1", job_id) == expected_origin
 
 
@@ -134,7 +142,7 @@ async def test_create_pdf_export_persists_ordered_selection(
 
 
 @pytest.mark.asyncio
-async def test_pdf_export_uses_selected_order_and_paginates_per_person(
+async def test_individual_pdf_export_uses_selected_order_and_paginates_per_person(
     client, admin, db_pool, event_row, palette_row, monkeypatch,
 ):
     headers = AUTH(admin["token"])
@@ -160,24 +168,42 @@ async def test_pdf_export_uses_selected_order_and_paginates_per_person(
     expected_codes = ["X12", "X11", "X10", "X09", "X08", "X07", "X06",
                       "X05", "X04", "X03", "X02", "X01", "S1"]
 
-    original = export_builders.build_pdf
     captured: dict = {}
 
-    def check_inputs(event, records, palettes, watermark, *, viewer_url=None):
+    async def fake_build(event, records, palettes, viewer_url=None):
         captured["records"] = records
-        return original(event, records, palettes, watermark, viewer_url=viewer_url)
+        return b"%PDF-1.4 fake individual"
 
-    monkeypatch.setattr(export_builders, "build_pdf", check_inputs)
+    monkeypatch.setattr(export_sheet, "build_individual_pdf", fake_build)
     job_id, content = await _run(
         client, admin, db_pool, event_row, "pdf", stunt_ids=selected,
     )
 
     assert content[:4] == b"%PDF"
-    assert content.count(b"/Type /Page\n") == 2
     assert await db_pool.fetchval(
         "SELECT sheet_stunt_ids FROM export_jobs WHERE id = $1", job_id,
     ) == selected
     assert [cue["code"] for cue in captured["records"][0]["cues"]] == expected_codes
+
+    html = export_sheet.build_individual_html(
+        event_row, captured["records"], [palette_row], "https://x.example/e/sport69",
+    )
+    assert html.count('class="page"') == 2
+
+
+@pytest.mark.asyncio
+async def test_sheet_export_persists_viewer_origin_for_qr(
+    client, admin, db_pool, event_row,
+):
+    r = client.post(
+        f"/api/v1/events/{event_row['id']}/exports",
+        json={"format": "sheet", "viewer_origin": "https://audience.example.test"},
+        headers=AUTH(admin["token"]),
+    )
+    assert r.status_code == 200, r.text
+    assert await db_pool.fetchval(
+        "SELECT viewer_origin FROM export_jobs WHERE id = $1", r.json()["id"],
+    ) == "https://audience.example.test"
 
 
 @pytest.mark.asyncio
@@ -203,12 +229,13 @@ async def test_zip_export_has_grid_png_and_manifest(client, admin, db_pool, even
         assert "seats.csv" in names
         assert "manifest.json" in names
         assert any(n.startswith("stunts/01-S1") and n.endswith(".png") for n in names)
+        manifest = json.loads(zf.read("manifest.json"))
+        assert "watermark" not in manifest
+        assert "ลายน้ำ" not in zf.read("README.txt").decode("utf-8")
 
 
 @pytest.mark.asyncio
 async def test_zip_export_renders_side(client, admin, db_pool, event_row, stand_row, palette_row):
-    import json
-
     _prepare_published(client, admin, event_row, stand_row, palette_row)
     _, content = await _run(client, admin, db_pool, event_row, "zip")
     with zipfile.ZipFile(io.BytesIO(content)) as zf:
@@ -259,10 +286,10 @@ async def test_purge_expired_exports(client, admin, db_pool, event_row, stand_ro
     assert r.status_code == 409
 
 
-# ── แผ่นโค้ด (sheet) ────────────────────────────────────────────────
+# ── overview sheet (pure HTML) ─────────────────────────────────────
 
-def _sheet_fixture():
-    """ข้อมูลจำลองสำหรับ build_sheet_html — ฉากหลัก 1 + ฉากด่วน 1."""
+def _overview_fixture():
+    """ข้อมูลจำลองสำหรับ build_overview_html — ฉากหลัก 1 + ฉากด่วน 1."""
     event = {"name": "กีฬาสี 69", "slug": "sport69", "event_date": None}
     stands = [{
         "id": 1, "rows": 1, "cols": 2, "sub_rows": 2, "sub_cols": 2,
@@ -273,35 +300,38 @@ def _sheet_fixture():
         "colors": [{"id": 1, "code": "01", "name_th": "แดงสด", "hex": "#B91C1C", "text_color": "#FFFFFF"}],
     }]
     stunts = [
-        {"id": 1, "stand_id": 1, "code": "M1", "title": "ฉากหลัก", "is_main": True,
-         "grid_width": 4, "grid_height": 2, "grid_data": [1] * 8},
-        {"id": 2, "stand_id": 1, "code": "Q1", "title": "ฉากด่วน", "is_main": False,
-         "grid_width": 4, "grid_height": 2, "grid_data": [1] * 8},
+        {"id": 1, "stand_id": 1, "code": "M1", "title": "ฉากหลัก", "is_main": True, "side": "A",
+         "grid_width": 4, "grid_height": 2, "grid_data": [1] * 8, "reference_image_path": None},
+        {"id": 2, "stand_id": 1, "code": "Q1", "title": "ฉากด่วน", "is_main": False, "side": "B",
+         "grid_width": 4, "grid_height": 2, "grid_data": [1] * 8, "reference_image_path": None},
     ]
     return event, stands, palettes, stunts
 
 
-def test_sheet_builder_filters_main_stunts_and_embeds_qr():
-    event, stands, palettes, stunts = _sheet_fixture()
-    html = export_sheet.build_sheet_html(event, stands, palettes, stunts, "https://x.example/e/sport69")
+def test_overview_builder_filters_main_stunts_and_embeds_qr():
+    event, stands, palettes, stunts = _overview_fixture()
+    html = export_sheet.build_overview_html(event, stands, palettes, stunts, "https://x.example/e/sport69")
 
     assert "ฉากหลัก" in html      # ฉากหลักอยู่ในแผ่น (ชื่อภาษาไทย — ไม่ชน base64)
     assert "ฉากด่วน" not in html  # ฉากด่วนถูกกรองออก
     assert "<svg" in html          # QR (segno inline SVG)
-    assert "data:image/png;base64," in html  # thumbnail กริด
+    assert "viewBox=" in html      # ต้องมี viewBox ไม่งั้น QR ถูก clip ในกรอบ
+    assert "data:image/png;base64," in html  # ภาพกริด fallback
+    assert "watermark" not in html.lower()
+    assert "ลายน้ำ" not in html
 
 
-def test_sheet_builder_empty_when_nothing_selected():
-    event, stands, palettes, stunts = _sheet_fixture()
+def test_overview_builder_empty_when_nothing_selected():
+    event, stands, palettes, stunts = _overview_fixture()
     for s in stunts:
         s["is_main"] = False
-    html = export_sheet.build_sheet_html(event, stands, palettes, stunts, "https://x.example/e/sport69")
+    html = export_sheet.build_overview_html(event, stands, palettes, stunts, "https://x.example/e/sport69")
     assert "ยังไม่ได้เลือกโค้ด" in html
 
 
-def test_sheet_builder_uses_selected_order_and_allows_non_main():
-    event, stands, palettes, stunts = _sheet_fixture()
-    html = export_sheet.build_sheet_html(
+def test_overview_builder_uses_selected_order_and_allows_non_main():
+    event, stands, palettes, stunts = _overview_fixture()
+    html = export_sheet.build_overview_html(
         event, stands, palettes, stunts, "https://x.example/e/sport69",
         stunt_ids=[2, 1],
     )
@@ -310,31 +340,154 @@ def test_sheet_builder_uses_selected_order_and_allows_non_main():
     assert html.index("ฉากด่วน") < html.index("ฉากหลัก")
 
 
-def test_sheet_builder_paginates_twelve_per_page():
-    event, stands, palettes, fixture_stunts = _sheet_fixture()
+def test_overview_builder_paginates_twelve_per_page():
+    event, stands, palettes, fixture_stunts = _overview_fixture()
     template = fixture_stunts[0]
     stunts = [
         dict(template, id=i, code=f"C{i:02d}", title=f"โค้ด {i}", is_main=True)
         for i in range(1, 14)
     ]
-    html = export_sheet.build_sheet_html(event, stands, palettes, stunts, "https://x.example/e/sport69")
+    html = export_sheet.build_overview_html(event, stands, palettes, stunts, "https://x.example/e/sport69")
 
-    assert html.count('class="cell"') == 13
+    assert html.count('class="overviewcue"') == 13
     assert html.count('class="page"') == 2
-    assert "หน้า 1/2" in html and "หน้า 2/2" in html
-    assert "grid-template-columns: repeat(3, 1fr)" in html
-    assert "grid-template-rows: repeat(4, 1fr)" in html
+    assert "13 โค้ดทั้งหมด" in html
+    assert "แสดง 12 โค้ดในหน้านี้" in html and "แสดง 1 โค้ดในหน้านี้" in html
+    assert "grid-template-columns: repeat(2, minmax(0, 1fr))" in html
+    assert "grid-template-rows: repeat(6, minmax(0, 1fr))" in html
+    assert "12 ช่องภาพ" in html
+
+
+def test_overview_uses_reference_image(tmp_path, monkeypatch):
+    event, stands, palettes, stunts = _overview_fixture()
+    monkeypatch.setattr(settings, "MEDIA_STORAGE_DIR", str(tmp_path))
+    ref_dir = tmp_path / "stunts" / "1"
+    ref_dir.mkdir(parents=True)
+    Image.new("RGB", (360, 100), (10, 20, 30)).save(ref_dir / "reference.png")
+    stunts[0]["reference_image_path"] = "stunts/1/reference.png"
+
+    html = export_sheet.build_overview_html(
+        event, stands, palettes, [stunts[0]], "https://x.example/e/sport69",
+    )
+    assert "data:image/jpeg;base64," in html
+    assert "data:image/png;base64," not in html
+
+
+# ── individual code sheet (pure HTML) ──────────────────────────────
+
+def _individual_fixture(cue_count: int = 13):
+    event = {"name": "กีฬาสี 69", "slug": "sport69", "event_date": "2026-12-11"}
+    stand = {
+        "id": 1, "name": "โซนกลาง", "rows": 1, "cols": 1,
+        "sub_rows": 5, "sub_cols": 5,
+        "row_direction": "bottom_to_top", "col_direction": "left_to_right",
+        "row_label_style": "alpha", "col_label_style": "numeric",
+    }
+    palettes = [{
+        "id": 1, "name": "A",
+        "colors": [
+            {"id": 1, "code": "A24", "name_th": "เขียว", "hex": "#00966b", "text_color": "#111111"},
+            {"id": 2, "code": "A4", "name_th": "ดำ", "hex": "#191c20", "text_color": "#ffffff"},
+        ],
+    }]
+    stunts = [
+        {
+            "id": i, "stand_id": 1, "code": f"C{i:02d}", "title": f"ฉาก {i}",
+            "side": "A" if i % 2 else "B", "notes": None,
+            "grid_data": [1 if (r + c) % 2 == 0 else 2 for r in range(5) for c in range(5)],
+        }
+        for i in range(1, cue_count + 1)
+    ]
+    rosters = [{
+        "stand_id": 1, "row_index": 0, "col_index": 0,
+        "student_code": "10001", "student_name": "นาย ตัวอย่าง",
+    }]
+    records = export_builders.seat_records(event, [stand], palettes, stunts, rosters)
+    return event, records, palettes
+
+
+def test_individual_sheet_layout_matrix_and_no_watermark():
+    event, records, palettes = _individual_fixture()
+    html = export_sheet.build_individual_html(
+        event, records, palettes, "https://x.example/e/sport69",
+    )
+
+    assert html.count('class="page"') == 2
+    assert html.count('class="cue"') == 13
+    assert "นาย ตัวอย่าง" in html
+    assert "A-01" in html
+    assert "แถว A" in html
+    assert "ตาราง 5 × 5" in html
+    assert "grid-template-columns:repeat(5,1fr)" in html
+    assert "background:#00966B" in html and "color:#111111" in html
+    assert "A24" in html
+    assert "<svg" in html
+    assert "watermark" not in html.lower()
+    assert "ลายน้ำ" not in html
+
+
+def test_individual_sheet_empty_state():
+    event = {"name": "กีฬาสี 69", "event_date": None}
+    html = export_sheet.build_individual_html(event, [], [], "https://x.example/e/sport69")
+    assert html.count('class="page"') == 1
+    assert "ยังไม่มีที่นั่งสำหรับส่งออก" in html
+
+
+# ── chunked Gotenberg rendering ────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_render_pages_chunks_and_merges(monkeypatch):
+    calls: list[str] = []
+    merged: list[list[bytes]] = []
+
+    async def fake_html_to_pdf(html, **_kwargs):
+        calls.append(html)
+        return f"%PDF-{len(calls)}".encode()
+
+    async def fake_merge(pdfs):
+        merged.append(pdfs)
+        return b"MERGED:" + b"|".join(pdfs)
+
+    monkeypatch.setattr(export_sheet, "html_to_pdf", fake_html_to_pdf)
+    monkeypatch.setattr(export_sheet, "merge_pdfs", fake_merge)
+
+    pages = [f'<section class="page">P{i}</section>' for i in range(41)]
+    out = await export_sheet._render_pages("title", pages, 40)
+
+    assert out == b"MERGED:%PDF-1|%PDF-2"
+    assert len(calls) == 2
+    assert "P0" in calls[0] and "P40" not in calls[0]
+    assert "P40" in calls[1]
+    assert merged == [[b"%PDF-1", b"%PDF-2"]]
 
 
 @pytest.mark.asyncio
-async def test_sheet_export_dispatch_uses_gotenberg(client, admin, db_pool, event_row, stand_row, palette_row, monkeypatch):
-    """dispatch sheet → export_sheet.build_sheet (แทน Gotenberg จริงในเทสต์)."""
+async def test_render_pages_single_chunk_skips_merge(monkeypatch):
+    async def fake_html_to_pdf(html, **_kwargs):
+        return b"%PDF-1.4 one"
+
+    async def fake_merge(_pdfs):  # pragma: no cover - ต้องไม่ถูกเรียก
+        raise AssertionError("ไม่ควร merge เมื่อมี chunk เดียว")
+
+    monkeypatch.setattr(export_sheet, "html_to_pdf", fake_html_to_pdf)
+    monkeypatch.setattr(export_sheet, "merge_pdfs", fake_merge)
+
+    out = await export_sheet._render_pages("title", ['<section class="page">P0</section>'], 40)
+    assert out == b"%PDF-1.4 one"
+
+
+# ── sheet (overview) dispatch ──────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_sheet_export_dispatch_uses_overview_builder(
+    client, admin, db_pool, event_row, stand_row, palette_row, monkeypatch,
+):
     _prepare_published(client, admin, event_row, stand_row, palette_row)
 
-    async def fake_build_sheet(event, stands, palettes, stunts, watermark=None, stunt_ids=None):
-        return b"%PDF-1.4 fake sheet"
+    async def fake_build_overview(event, stands, palettes, stunts, viewer_url=None, stunt_ids=None):
+        return b"%PDF-1.4 fake overview"
 
-    monkeypatch.setattr(export_sheet, "build_sheet", fake_build_sheet)
+    monkeypatch.setattr(export_sheet, "build_overview_pdf", fake_build_overview)
     _, content = await _run(client, admin, db_pool, event_row, "sheet")
     assert content[:4] == b"%PDF"
 
@@ -385,7 +538,9 @@ async def test_create_sheet_export_rejects_invalid_selection(client, admin, even
 
 
 @pytest.mark.asyncio
-async def test_sheet_export_includes_selected_draft(client, admin, db_pool, event_row, stand_row, palette_row, monkeypatch):
+async def test_sheet_export_includes_selected_draft(
+    client, admin, db_pool, event_row, stand_row, palette_row, monkeypatch,
+):
     _prepare_published(client, admin, event_row, stand_row, palette_row)
     headers = AUTH(admin["token"])
     base = f"/api/v1/events/{event_row['id']}"
@@ -398,12 +553,12 @@ async def test_sheet_export_includes_selected_draft(client, admin, db_pool, even
 
     captured: dict = {}
 
-    async def fake_build_sheet(event, stands, palettes, stunts, watermark=None, stunt_ids=None):
+    async def fake_build_overview(event, stands, palettes, stunts, viewer_url=None, stunt_ids=None):
         captured["stunts"] = stunts
         captured["ids"] = stunt_ids
-        return b"%PDF-1.4 fake sheet"
+        return b"%PDF-1.4 fake overview"
 
-    monkeypatch.setattr(export_sheet, "build_sheet", fake_build_sheet)
+    monkeypatch.setattr(export_sheet, "build_overview_pdf", fake_build_overview)
     _, content = await _run(client, admin, db_pool, event_row, "sheet", stunt_ids=[draft["id"]])
 
     assert content[:4] == b"%PDF"

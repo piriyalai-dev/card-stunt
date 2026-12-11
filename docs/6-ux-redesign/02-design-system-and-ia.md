@@ -133,7 +133,7 @@ Selected Event (/admin/events/:eventId/*)
 ### 3.2 Pixel Stand (`ระบบแปรอักษรแผ่นป้าย`)
 | Current Mixed Terms | Standardized Thai UI Copy | Context & Rationale |
 |---|---|---|
-| `ฉาก (Stunts)` / `โค้ด` / `แผ่นโค้ด` | **`ฉากแปรอักษร`** (scene) · **`ฉากหลัก (พิมพ์ลงใบประจำที่นั่ง)`** (`is_main`) | Consistent scene noun; explains what `is_main` controls |
+| `ฉาก (Stunts)` / `โค้ด` / `แผ่นโค้ด` | **`ฉากแปรอักษร`** (scene) · **`ฉากหลัก (พิมพ์ลงใบโค้ดรายคน)`** (`is_main`) | Consistent scene noun; explains what `is_main` controls |
 | `เพลท` / `ช่องย่อย/แถว` / `ป้าย 5×5` | **`แผ่นป้ายพิกเซล (5×5 ช่องย่อยต่อที่นั่ง)`** | Clarifies how 1 student seat maps to 25 pixel sub-cells |
 | `ที่นั่งต่อแถว` vs `หลัก` | **`หลัก (คอลัมน์)`** & **`แถว`** | Matches `StandSeatTab`, `AdminSeatViewer`, and `StadiumPreview` |
 | `Side A` / `Side B` | **`ชุดสีด้านหน้า (Side A)`** / **`ชุดสีด้านหลัง (Side B)`** | Connects abstract palette slots to physical two-sided card plates |

@@ -149,7 +149,7 @@ class Settings(BaseSettings):
     EXPORT_MAX_AGE_DAYS: int = 7
     EXPORT_MAX_SEATS_PDF: int = 5000
 
-    # Export "แผ่นโค้ด" (sheet) — HTML → PDF ผ่าน Gotenberg (headless Chromium)
+    # Export ใบโค้ด/แผ่นรวมภาพ (sheet) — HTML → PDF ผ่าน Gotenberg (headless Chromium)
     # default เป็น localhost เพื่อให้เทสต์ import ได้ · deploy ต้อง set env ตาม compose
     GOTENBERG_URL: str = "http://localhost:3000"
     # origin สาธารณะของ frontend viewer ใช้สร้าง QR (https://...) — ว่าง = fallback เป็น relative path

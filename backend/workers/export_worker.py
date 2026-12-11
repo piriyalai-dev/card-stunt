@@ -51,7 +51,7 @@ class WorkerSettings:
     on_shutdown = shutdown
     redis_settings = _redis_settings()
     max_jobs = 1
-    job_timeout = 600
+    job_timeout = 1200
     keep_result = 3600
     health_check_interval = 30
 

@@ -13,11 +13,14 @@ export async function createExport(
     format: ExportFormat
     stand_id?: number | null
     scope?: 'event' | 'stand'
-    /** เฉพาะ format="sheet" — โค้ดตามลำดับที่ต้องพิมพ์ */
+    /** format="sheet" หรือ "pdf": โค้ดตามลำดับที่ต้องพิมพ์ */
     stunt_ids?: number[]
   },
 ): Promise<ExportJob> {
-  const payload = body.format === 'pdf' ? { ...body, viewer_origin: window.location.origin } : body
+  // ลิงก์ QR ในใบพิมพ์ใช้ origin ปัจจุบัน (fallback PUBLIC_WEB_ORIGIN ที่ backend)
+  const payload = body.format === 'pdf' || body.format === 'sheet'
+    ? { ...body, viewer_origin: window.location.origin }
+    : body
   return (await api.post(`${BASE}/events/${eventId}/exports`, payload)) as unknown as ExportJob
 }
 
