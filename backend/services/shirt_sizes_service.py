@@ -20,11 +20,9 @@ from core.grid import StandGeometry, seat_labels
 from core.logger import AuditLogger
 from core.natural_sort import natural_key
 from core.rbac import require_event_permission, require_permission
-from core.seed_positions import ensure_system_positions
 from services import (
     export_builders,
     pirivoice_client,
-    position_export,
     shirt_size_export,
     sso_service,
 )
@@ -712,7 +710,6 @@ async def export_shirt_sizes_xlsx(
     """
     async with pool.acquire() as conn:
         await require_event_permission(conn, actor_id, event_id, "EXPORT")
-        await ensure_system_positions(conn)
 
         async with conn.transaction(isolation="repeatable_read", readonly=True):
             event = await conn.fetchrow(
@@ -739,18 +736,6 @@ async def export_shirt_sizes_xlsx(
                 " ORDER BY stand_id, row_index, col_index, id",
                 event_id,
             )
-            position_rows = await conn.fetch(
-                "SELECT id, name, system_key, sort_order FROM positions"
-                " WHERE deleted_at IS NULL ORDER BY sort_order, id"
-            )
-            assignment_rows = await conn.fetch(
-                "SELECT pa.pirivoice_user_id, pa.position_id"
-                " FROM position_assignments pa"
-                " JOIN positions p ON p.id = pa.position_id"
-                "   AND p.deleted_at IS NULL"
-                " WHERE pa.event_id = $1 AND pa.deleted_at IS NULL",
-                event_id,
-            )
             _shirt_set, sizes, entries = await load_event_shirt_data(conn, event_id)
 
     if not sizes:
@@ -772,20 +757,6 @@ async def export_shirt_sizes_xlsx(
 
     sizes_by_id = {int(row["id"]): dict(row) for row in sizes}
     sizes_by_user, sizes_by_code = _size_maps(entries, set(sizes_by_id))
-
-    assignments_by_user: dict[int, set[int]] = {}
-    for row in assignment_rows:
-        if row["pirivoice_user_id"] is None:
-            continue
-        assignments_by_user.setdefault(
-            int(row["pirivoice_user_id"]), set(),
-        ).add(int(row["position_id"]))
-
-    positions_in_order = [
-        (int(row["id"]), row["name"])
-        for row in position_rows
-        if row["system_key"] != "seated"
-    ]
 
     stands_by_id = {int(row["id"]): row for row in stand_rows}
     geometries = {
@@ -835,17 +806,20 @@ async def export_shirt_sizes_xlsx(
             prefix = str(student.get("prefix") or "").strip()
             first_name = str(student.get("first_name") or "").strip()
             last_name = str(student.get("last_name") or "").strip()
-            if not first_name and not last_name:
-                first_name = str(student.get("full_name") or "").strip()
+            if first_name or last_name:
+                full_name = " ".join(
+                    part for part in (prefix, first_name, last_name) if part
+                )
+            else:
+                core_name = str(student.get("full_name") or "").strip()
+                full_name = f"{prefix} {core_name}".strip()
             room_code = (
                 str(student.get("room_code") or "").strip()
                 or str(row["classroom"] or "").strip()
             )
             student_no = student.get("student_no")
         else:
-            prefix = ""
-            first_name = roster_name
-            last_name = ""
+            full_name = roster_name
             room_code = str(row["classroom"] or "").strip()
             student_no = None
 
@@ -863,14 +837,7 @@ async def export_shirt_sizes_xlsx(
         group["rows"].append({
             "col_index": col_index,
             "seat_label": seat_label,
-            "position_summary": position_export._position_summary(
-                seat_label,
-                assignments_by_user.get(uid, set()) if uid is not None else set(),
-                positions_in_order,
-            ),
-            "prefix": prefix,
-            "first_name": first_name,
-            "last_name": last_name,
+            "full_name": full_name,
             "room_code": room_code,
             "student_no": student_no,
             "size_id": size_id,

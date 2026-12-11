@@ -1048,7 +1048,7 @@ onUnmounted(stopPolling)
         <div>
           <h3 class="font-display text-title-m font-bold">Excel ไซส์เสื้อตามแถวที่นั่ง</h3>
           <p class="mt-0.5 text-caption text-ink-2">
-            ทั้งงาน ทุกระดับชั้น · ชีทเดียวรวมทุกแถว (A1→A33, B1→B33) · สรุปไซส์รายแถว + สรุปรวมท้ายชีท
+            ทั้งงาน ทุกระดับชั้น · ชีทเดียวรวมทุกแถว · เลขที่รัน 1..N + ตำแหน่งที่นั่ง (A1→A33, B1→B33) · สรุปไซส์รายแถว + สรุปรวมท้ายชีท
           </p>
         </div>
         <AppButton

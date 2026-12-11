@@ -6,7 +6,7 @@ from openpyxl import load_workbook
 
 from services import pirivoice_client
 
-HEADERS = ["ที่", "ตำแหน่ง", "คำนำหน้า", "ชื่อ", "นามสกุล", "ห้อง", "เลขที่", "ไซส์"]
+HEADERS = ["ที่", "ตำแหน่ง", "ชื่อ - สกุล", "ห้อง", "เลขที่", "ไซส์"]
 
 
 def _auth(user: dict) -> dict:
@@ -85,11 +85,6 @@ async def test_export_shirt_sizes_one_sheet_per_seat_row(
         client, headers, event_id, 1005, "1005", "เด็ก ห้า", m_id, "ม.5/1",
     )
 
-    positions = client.get(
-        f"/api/v1/events/{event_id}/positions", headers=headers,
-    ).json()
-    reserve = next(p for p in positions if p["system_key"] == "reserve")
-
     async with db_pool.acquire() as conn:
         await conn.executemany(
             "INSERT INTO seat_rosters (event_id, stand_id, row_index, col_index,"
@@ -101,12 +96,6 @@ async def test_export_shirt_sizes_one_sheet_per_seat_row(
                 (event_id, stand_row["id"], 0, 2, "1003", "เด็ก สาม", 1003, "ม.4/1"),
                 (event_id, stand_row["id"], 1, 0, "1005", "เด็ก ห้า", 1005, "ม.5/1"),
             ],
-        )
-        await conn.execute(
-            "INSERT INTO position_assignments"
-            " (event_id, position_id, pirivoice_user_id, student_name)"
-            " VALUES ($1,$2,1002,'เด็ก สอง')",
-            event_id, reserve["id"],
         )
 
     grade_m4 = {
@@ -153,22 +142,22 @@ async def test_export_shirt_sizes_one_sheet_per_seat_row(
     wb = load_workbook(io.BytesIO(res.content))
     assert wb.sheetnames == ["ไซส์เสื้อ"]
 
-    # ── ชีทเดียว: A1→A3 ต่อ B1 พร้อมตำแหน่ง/ชื่อ/ห้อง/เลขที่/ไซส์ ──
+    # ── ชีทเดียว: เลขที่รัน 1..N + ที่นั่ง A1→A3 ต่อ B1 ───────────
     ws = wb["ไซส์เสื้อ"]
-    assert [ws.cell(row=4, column=c).value for c in range(1, 9)] == HEADERS
-    assert [ws.cell(row=r, column=1).value for r in (5, 6, 7, 8)] == [
+    assert [ws.cell(row=4, column=c).value for c in range(1, 7)] == HEADERS
+    assert [ws.cell(row=r, column=1).value for r in (5, 6, 7, 8)] == [1, 2, 3, 4]
+    assert [ws.cell(row=r, column=2).value for r in (5, 6, 7, 8)] == [
         "A1", "A2", "A3", "B1",
     ]
-    assert ws.cell(row=5, column=2).value == "พิกเซล แปรอักษร"
-    assert ws.cell(row=6, column=2).value == "พิกเซล แปรอักษร, สำรอง"
-    assert [ws.cell(row=5, column=c).value for c in range(3, 9)] == [
-        "นาย", "เด็ก", "หนึ่ง", "ม.4/1", 1, "M (38)",
+    assert [ws.cell(row=5, column=c).value for c in range(1, 7)] == [
+        1, "A1", "นาย เด็ก หนึ่ง", "ม.4/1", 1, "M (38)",
     ]
-    assert ws.cell(row=7, column=8).value in (None, "")
-    assert ws.cell(row=8, column=6).value == "ม.5/1"
-    assert ws.cell(row=8, column=8).value == "M (38)"
+    assert ws.cell(row=7, column=6).value in (None, "")
+    assert [ws.cell(row=8, column=c).value for c in range(1, 7)] == [
+        4, "B1", "นาย เด็ก ห้า", "ม.5/1", 1, "M (38)",
+    ]
     assert "เด็ก สี่" not in [
-        ws.cell(row=r, column=4).value for r in range(5, 9)
+        ws.cell(row=r, column=3).value for r in range(5, 9)
     ]
 
     # ── สรุปทั้งงาน + matrix รายแถว อยู่ด้านล่างในชีทเดียวกัน ───────

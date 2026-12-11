@@ -1,7 +1,7 @@
 """👕 Excel export ไซส์เสื้อตามแถวที่นั่ง — pure builder (openpyxl)
 
-- ชีทเดียว รวมทุกแถวที่นั่ง เรียง A1→A33, B1→B33 (service เป็นผู้เรียง)
-- คอลัมน์: ที่ | ตำแหน่ง | คำนำหน้า | ชื่อ | นามสกุล | ห้อง | เลขที่ | ไซส์
+- ชีทเดียว รวมทุกแถวที่นั่ง เรียงตามที่นั่ง (service เป็นผู้เรียง)
+- คอลัมน์: ที่ (เลขที่รัน 1..N) | ตำแหน่ง (ที่นั่ง) | ชื่อ - สกุล | ห้อง | เลขที่ | ไซส์
 - ด้านล่าง: สรุปไซส์ทั้งงาน + matrix สรุปแต่ละแถวที่นั่ง
 - สไตล์/ตัวช่วย Excel ใช้ร่วมกับ `services/position_export.py` (แหล่งเดียว)
 """
@@ -32,8 +32,8 @@ from services.position_export import (
 
 THAI_TZ = ZoneInfo("Asia/Bangkok")
 
-HEADERS = ["ที่", "ตำแหน่ง", "คำนำหน้า", "ชื่อ", "นามสกุล", "ห้อง", "เลขที่", "ไซส์"]
-COL_WIDTHS = [9, 30, 10, 18, 18, 12, 8, 12]
+HEADERS = ["ที่", "ตำแหน่ง", "ชื่อ - สกุล", "ห้อง", "เลขที่", "ไซส์"]
+COL_WIDTHS = [8, 12, 32, 12, 8, 12]
 SHEET_TITLE = "ไซส์เสื้อ"
 
 
@@ -110,6 +110,7 @@ def _write_sheet(
     total_unspecified = 0
     total_students = 0
     stripe = 0
+    running_no = 0
 
     for group in groups:
         counts, unspecified = _group_counts(group["rows"], sizes_by_id)
@@ -119,13 +120,12 @@ def _write_sheet(
         total_students += len(group["rows"])
 
         for record in group["rows"]:
+            running_no += 1
             size_id = record.get("size_id")
             values = [
+                running_no,
                 record.get("seat_label") or "",
-                record.get("position_summary") or "",
-                record.get("prefix") or "",
-                record.get("first_name") or "",
-                record.get("last_name") or "",
+                record.get("full_name") or "",
                 record.get("room_code") or "",
                 record.get("student_no") if record.get("student_no") is not None else "",
                 _size_label(int(size_id), sizes_by_id) if size_id is not None else "",
@@ -134,7 +134,7 @@ def _write_sheet(
                 cell = ws.cell(row=row, column=col, value=_safe(value))
                 cell.border = CELL_BORDER
                 cell.alignment = Alignment(
-                    horizontal="center" if col in (1, 3, 6, 7, 8) else "left",
+                    horizontal="left" if col == 3 else "center",
                     vertical="center",
                 )
                 if stripe % 2 == 1:
