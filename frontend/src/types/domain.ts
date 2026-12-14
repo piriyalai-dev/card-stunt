@@ -200,7 +200,7 @@ export interface StuntOut {
 }
 
 export interface StuntCreate {
-  code: string
+  code?: string | null
   title: string
   owner_name?: string | null
   section?: string | null

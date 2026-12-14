@@ -11,6 +11,7 @@ import type { DropdownItem } from '@/components/ui/types'
 import { useEventContext } from '@/composables/eventContext'
 import { STUNT_STATUS } from '@/constants/status'
 import { errorMessage, formatDateTime } from '@/lib/format'
+import { nextStuntCode } from '@/lib/stuntCode'
 import * as eventsService from '@/services/events'
 import * as standsService from '@/services/stands'
 import * as stuntsService from '@/services/stunts'
@@ -123,7 +124,7 @@ function openCreate() {
   }
   Object.assign(draft, {
     id: null,
-    code: '',
+    code: nextStuntCode(stunts.value),
     title: '',
     owner_name: '',
     section: '',
@@ -156,8 +157,8 @@ function openEdit(stunt: StuntOut) {
 
 async function saveDraft() {
   if (!event?.value) return
-  if (!draft.code.trim() || !draft.title.trim()) {
-    formError.value = 'ต้องใส่รหัสและชื่อฉาก'
+  if (!draft.title.trim() || (draft.id !== null && !draft.code.trim())) {
+    formError.value = draft.id === null ? 'ต้องใส่ชื่อฉาก' : 'ต้องใส่รหัสและชื่อฉาก'
     return
   }
   saving.value = true
@@ -165,7 +166,7 @@ async function saveDraft() {
   try {
     if (draft.id === null) {
       const body: StuntCreate = {
-        code: draft.code.trim(),
+        code: draft.code.trim() || null,
         title: draft.title.trim(),
         owner_name: draft.owner_name.trim() || null,
         section: draft.section.trim() || null,
@@ -443,7 +444,12 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
       <form class="grid gap-3 sm:grid-cols-2" @submit.prevent="saveDraft">
         <div>
           <label class="block text-caption font-semibold text-ink-2 mb-1">รหัสฉาก</label>
-          <input v-model="draft.code" class="field" placeholder="01" required />
+          <input
+            v-model="draft.code"
+            class="field"
+            placeholder="CODE_01 (เว้นว่างให้ระบบสร้างได้)"
+            :required="draft.id !== null"
+          />
         </div>
         <div>
           <label class="block text-caption font-semibold text-ink-2 mb-1">ชื่อฉาก</label>

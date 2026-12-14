@@ -198,3 +198,46 @@ async def test_delete_stunt_removes_media_files(client, admin, event_row, stand_
     assert r.status_code == 200, r.text
 
     assert not os.path.exists(os.path.dirname(ref))
+
+
+@pytest.mark.asyncio
+async def test_create_stunt_autogenerates_code_xx(client, admin, event_row, stand_row):
+    """ไม่ส่ง code (หรือส่งค่าว่าง) ต้องสร้าง CODE_01..CODE_99, CODE_100 จาก max + 1 ของ CODE_XX."""
+    headers = {"Authorization": f"Bearer {admin['token']}"}
+    url = f"/api/v1/events/{event_row['id']}/stunts"
+
+    # เริ่มต้นยังไม่มี CODE_XX -> CODE_01
+    r1 = client.post(url, json={"title": "ฉากแรก", "side": "A"}, headers=headers)
+    assert r1.status_code == 200, r1.text
+    assert r1.json()["code"] == "CODE_01"
+
+    # มี TEST_01, JOKE_01 ปนอยู่ + ส่ง code ว่าง -> ต้องได้ CODE_02
+    assert client.post(url, json={"code": "TEST_01", "title": "t", "side": "A"}, headers=headers).status_code == 200
+    assert client.post(url, json={"code": "JOKE_01", "title": "j", "side": "A"}, headers=headers).status_code == 200
+    r2 = client.post(url, json={"code": "   ", "title": "ฉากสอง", "side": "A"}, headers=headers)
+    assert r2.status_code == 200, r2.text
+    assert r2.json()["code"] == "CODE_02"
+
+    # ลบ CODE_02 (soft delete) -> max เหลือ CODE_01 -> สร้างใหม่ได้ CODE_02 อีกครั้งไม่ชน
+    assert client.delete(f"/api/v1/stunts/{r2.json()['id']}", headers=headers).status_code == 200
+    r2_again = client.post(url, json={"title": "ฉากสองใหม่", "side": "A"}, headers=headers)
+    assert r2_again.status_code == 200, r2_again.text
+    assert r2_again.json()["code"] == "CODE_02"
+
+    # มี CODE_99 -> ถัดไปเป็น CODE_100
+    assert client.post(url, json={"code": "CODE_99", "title": "99", "side": "A"}, headers=headers).status_code == 200
+    r100 = client.post(url, json={"title": "100", "side": "A"}, headers=headers)
+    assert r100.status_code == 200, r100.text
+    assert r100.json()["code"] == "CODE_100"
+
+
+@pytest.mark.asyncio
+async def test_update_stunt_duplicate_code_returns_409(client, admin, event_row, stand_row):
+    headers = {"Authorization": f"Bearer {admin['token']}"}
+    url = f"/api/v1/events/{event_row['id']}/stunts"
+    assert client.post(url, json={"code": "CODE_01", "title": "1", "side": "A"}, headers=headers).status_code == 200
+    s2 = client.post(url, json={"code": "CODE_02", "title": "2", "side": "A"}, headers=headers)
+    assert s2.status_code == 200
+
+    r = client.patch(f"/api/v1/stunts/{s2.json()['id']}", json={"code": "CODE_01"}, headers=headers)
+    assert r.status_code == 409, r.text
