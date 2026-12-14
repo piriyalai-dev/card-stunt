@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import random
+from datetime import datetime, timezone
 
 import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -15,7 +16,7 @@ from core.live_state_cache import live_state_cache
 from core.live_stream import hub
 from models.presence_schemas import CueAckRequest, PresencePongRequest
 from routers._common import map_err
-from services import viewer_service
+from services import attendance_service, viewer_service
 
 router = APIRouter(prefix="/viewer", tags=["Viewer"])
 logger = logging.getLogger("VIEWER_PRESENCE")
@@ -305,20 +306,32 @@ async def live(
 
 
 @router.post("/events/{slug}/presence/pong", status_code=204)
-async def presence_pong(slug: str, req: PresencePongRequest):
+async def presence_pong(
+    slug: str, req: PresencePongRequest, pool: asyncpg.Pool = Depends(get_db_pool),
+):
     """ACK ของ server-issued probe (HTTP) — วัด RTT ด้วย server issued time เท่านั้น."""
     if not settings.PRESENCE_ENABLED:
         raise HTTPException(status_code=404, detail="presence disabled")
     sess = await _presence_session(req.sid, slug, req.ptoken)
+    observed_at = datetime.now(timezone.utc)
     try:
         result = await presence.record_pong(
             req.sid, req.n, visibility=req.visibility, mode=req.mode, cache_ok=req.cache_ok,
+            now=int(observed_at.timestamp() * 1000),
             event_id=int(sess["event_id"]), identity=sess["identity"],
         )
     except ServiceUnavailableError as e:
         raise HTTPException(status_code=503, detail=str(e)) from e
     if not result.get("ok"):
         raise HTTPException(status_code=409, detail=result.get("reason") or "probe not valid")
+    try:
+        async with pool.acquire(timeout=1.0) as conn:
+            await attendance_service.record_viewer_activity(
+                conn, int(sess["event_id"]), sess["identity"], int(sess["user_id"]),
+                observed_at, probe=result, visibility=req.visibility, cache_ok=req.cache_ok,
+            )
+    except (asyncpg.PostgresError, TimeoutError):
+        logger.exception("Attendance connection unavailable for event %s", sess["event_id"])
     return Response(status_code=204)
 
 

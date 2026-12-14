@@ -7,6 +7,7 @@ import asyncio
 import json
 
 import asyncpg
+from httpx import ASGITransport, AsyncClient
 import pytest
 
 from core import presence
@@ -308,6 +309,13 @@ async def test_sse_hello_probe_pong(
         "/api/v1/auth/test-session", json={"user_id": student["id"]},
     ).json()["access_token"]
 
+    opened = client.post(
+        f"/api/v1/events/{event_row['id']}/attendance/rounds",
+        headers={"Authorization": f"Bearer {admin['token']}"},
+    )
+    assert opened.status_code == 201, opened.text
+    round_id = opened.json()["id"]
+
     prev = getattr(app.state, "db_pool", None)
     app.state.db_pool = await asyncpg.create_pool(test_db_url)
     sse = _SseStream("/api/v1/viewer/events/sport69/live", auth=token)
@@ -320,26 +328,31 @@ async def test_sse_hello_probe_pong(
         assert probe["live"]["live_seq"] >= 1
         assert hello["ack_enabled"] is True
 
-        r = client.post(
-            "/api/v1/viewer/events/sport69/presence/pong",
-            json={
-                "sid": probe["sid"], "ptoken": probe["ptoken"], "n": probe["n"],
-                "visibility": "visible", "mode": "focus", "cache_ok": True,
-            },
-        )
-        assert r.status_code == 204, r.text
-        rec = await presence.get_session(probe["sid"])
-        assert rec["last_verified_ms"] > 0
+        # Send both requests from the same loop as the SSE stream and its asyncpg pool.
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as local_client:
+            r = await local_client.post(
+                "/api/v1/viewer/events/sport69/presence/pong",
+                json={
+                    "sid": probe["sid"], "ptoken": probe["ptoken"], "n": probe["n"],
+                    "visibility": "visible", "mode": "focus", "cache_ok": True,
+                },
+            )
+            assert r.status_code == 204, r.text
+            rec = await presence.get_session(probe["sid"])
+            assert rec["last_verified_ms"] > 0
+            assert await db_pool.fetchval(
+                "SELECT count(*) FROM attendance_network_samples WHERE round_id = $1", round_id,
+            ) == 1
 
-        # invalid token
-        bad = client.post(
-            "/api/v1/viewer/events/sport69/presence/pong",
-            json={
-                "sid": probe["sid"], "ptoken": probe["ptoken"][:-1] + "x", "n": "nope",
-                "visibility": "visible", "mode": "focus", "cache_ok": True,
-            },
-        )
-        assert bad.status_code == 401
+            # invalid token
+            bad = await local_client.post(
+                "/api/v1/viewer/events/sport69/presence/pong",
+                json={
+                    "sid": probe["sid"], "ptoken": probe["ptoken"][:-1] + "x", "n": "nope",
+                    "visibility": "visible", "mode": "focus", "cache_ok": True,
+                },
+            )
+            assert bad.status_code == 401
     finally:
         sse.disconnect()
         await asyncio.wait_for(task, timeout=5)

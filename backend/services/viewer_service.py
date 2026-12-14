@@ -15,6 +15,7 @@ from core.exceptions import ForbiddenError, NotFoundError, ValidationError
 from core.grid import StandGeometry, is_blocked, seat_labels, extract_plate
 from core.logger import AuditLogger
 from core.rbac import require_event_permission
+from services.attendance_service import record_viewer_activity
 
 
 # ── identity matching ──────────────────────────────────────────────
@@ -207,6 +208,20 @@ async def my_events(pool: asyncpg.Pool, user_id: int) -> list:
     ]
 
 
+async def _record_viewer_http(
+    conn: asyncpg.Connection, event_id: int, user_id: int, roster: asyncpg.Record,
+) -> None:
+    ident = presence.identity_key(roster["pirivoice_user_id"], roster["student_code"])
+    if not ident:
+        return
+    await record_viewer_activity(conn, event_id, ident, user_id, datetime.now(timezone.utc))
+    if settings.PRESENCE_ENABLED:
+        try:
+            await presence.touch_http(event_id, ident)
+        except Exception:  # noqa: BLE001 — evidence เป็นของเสริม
+            pass
+
+
 async def my_seat(pool: asyncpg.Pool, user_id: int, slug: str):
     """โพยที่นั่งของ user ใน event นี้ — คืน (seat, published_version) · 403 NOT_IN_ROSTER ถ้าไม่มีชื่อ."""
     async with pool.acquire() as conn:
@@ -237,13 +252,7 @@ async def my_seat(pool: asyncpg.Pool, user_id: int, slug: str):
         seat = await _build_seat(conn, ev, stand, g, r0, c0, roster)
         seat["watermark"] = _watermark_payload(ev, seat["row_label"], seat["seat_label"], roster)
         await _audit_view(conn, "VIEW_SEAT", user_id, ev["id"])
-        if settings.PRESENCE_ENABLED:
-            ident = presence.identity_key(roster["pirivoice_user_id"], roster["student_code"])
-            if ident:
-                try:
-                    await presence.touch_http(ev["id"], ident)
-                except Exception:  # noqa: BLE001 — evidence เป็นของเสริม
-                    pass
+        await _record_viewer_http(conn, ev["id"], user_id, roster)
         return seat, ev["published_version"]
 
 
@@ -261,13 +270,7 @@ async def version(pool: asyncpg.Pool, user_id: int, slug: str) -> dict:
         )
         if not roster:
             raise ForbiddenError("NOT_IN_ROSTER")
-        if settings.PRESENCE_ENABLED:
-            ident = presence.identity_key(roster["pirivoice_user_id"], roster["student_code"])
-            if ident:
-                try:
-                    await presence.touch_http(ev["id"], ident)
-                except Exception:  # noqa: BLE001 — evidence เป็นของเสริม
-                    pass
+        await _record_viewer_http(conn, ev["id"], user_id, roster)
         return {
             "published_version": ev["published_version"],
             "updated_at": ev["updated_at"].isoformat(),
