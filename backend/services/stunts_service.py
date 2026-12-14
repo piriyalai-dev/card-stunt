@@ -97,6 +97,21 @@ async def get_stunt(pool: asyncpg.Pool, stunt_id: int):
         return _out(dict(row))
 
 
+_CODE_PREFIX = "CODE_"
+
+
+async def _next_stunt_code(conn: asyncpg.Connection, event_id: int) -> str:
+    """คำนวณรหัสฉากถัดไป (CODE_01..CODE_99, CODE_100) ภายใต้ transaction lock ต่อ event"""
+    await conn.execute("SELECT pg_advisory_xact_lock(73001, $1)", event_id)
+    rows = await conn.fetch(
+        "SELECT code FROM stunts"
+        " WHERE event_id = $1 AND deleted_at IS NULL AND code ~ '^CODE_[0-9]+$'",
+        event_id,
+    )
+    max_num = max((int(row["code"].split("_", 1)[1]) for row in rows), default=0)
+    return f"{_CODE_PREFIX}{max_num + 1:02d}"
+
+
 async def create_stunt(pool: asyncpg.Pool, actor_id: int, event_id: int, data: dict) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
@@ -122,12 +137,16 @@ async def create_stunt(pool: asyncpg.Pool, actor_id: int, event_id: int, data: d
             if side not in ("A", "B"):
                 raise ValidationError("side ต้องเป็น A หรือ B")
 
+            code = (data.get("code") or "").strip()
+            if not code:
+                code = await _next_stunt_code(conn, event_id)
+
             try:
                 sid = await conn.fetchval(
                     "INSERT INTO stunts (event_id, stand_id, side, code, title,"
                     " section, notes, order_index, is_main, grid_width, grid_height, created_by, updated_by, owner_name)"
                     " VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12,$13) RETURNING id",
-                    event_id, stand_id, side, data["code"], data["title"],
+                    event_id, stand_id, side, code, data["title"],
                     data.get("section"), data.get("notes"),
                     data.get("order_index", 0), data.get("is_main", False), gw, gh, actor_id,
                     (data.get("owner_name") or "").strip() or None,
@@ -138,7 +157,7 @@ async def create_stunt(pool: asyncpg.Pool, actor_id: int, event_id: int, data: d
             await AuditLogger("stunts").log(
                 conn, "CREATE_STUNT", str(actor_id), "web",
                 user_id=actor_id, entity_type="stunt", entity_id=str(sid),
-                new_values={"event_id": event_id, "code": data["code"]},
+                new_values={"event_id": event_id, "code": code},
             )
             return _out(dict(await _fetch_stunt(conn, sid)))
 
@@ -153,7 +172,10 @@ async def update_stunt(pool: asyncpg.Pool, actor_id: int, stunt_id: int, data: d
             sets, params = [], []
             for col in ("code", "title", "section", "notes", "order_index", "status", "side", "is_main"):
                 if data.get(col) is not None:
-                    params.append(data[col])
+                    val = data[col].strip() if col == "code" else data[col]
+                    if col == "code" and not val:
+                        raise ValidationError("รหัสฉากต้องไม่ว่าง")
+                    params.append(val)
                     sets.append(f"{col} = ${len(params)}")
             if "owner_name" in data:
                 params.append((data["owner_name"] or "").strip() or None)
@@ -168,7 +190,10 @@ async def update_stunt(pool: asyncpg.Pool, actor_id: int, stunt_id: int, data: d
                 params.append(actor_id)
                 sets.append("updated_at = NOW()")
                 params.append(stunt_id)
-                await conn.execute(f"UPDATE stunts SET {', '.join(sets)} WHERE id = ${len(params)}", *params)
+                try:
+                    await conn.execute(f"UPDATE stunts SET {', '.join(sets)} WHERE id = ${len(params)}", *params)
+                except asyncpg.UniqueViolationError:
+                    raise ConflictError("code ซ้ำใน event นี้")
             await AuditLogger("stunts").log(
                 conn, "UPDATE_STUNT", str(actor_id), "web",
                 user_id=actor_id, entity_type="stunt", entity_id=str(stunt_id),

@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 
 
 class StuntCreate(BaseModel):
-    code: str = Field(..., min_length=1, max_length=50)
+    code: Optional[str] = Field(None, max_length=50)
     title: str = Field(..., min_length=1, max_length=200)
     owner_name: Optional[str] = Field(None, max_length=120)
     section: Optional[str] = None

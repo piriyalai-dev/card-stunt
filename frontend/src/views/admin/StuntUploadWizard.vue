@@ -18,6 +18,7 @@ import type { ApiError } from '@/services/api'
 import { coverLayout, fitFrame, frameAspect, sourceRect } from '@/lib/crop'
 import { colorCounts, filledCount, toApiGrid, type Grid } from '@/lib/grid'
 import { errorMessage, formatNumber } from '@/lib/format'
+import { nextStuntCode } from '@/lib/stuntCode'
 import type { DitherMode } from '@/lib/quantize'
 import { createGridCanvas, lookupFromColors } from '@/lib/renderer'
 import * as eventsService from '@/services/events'
@@ -55,16 +56,20 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const [ev, st, pl] = await Promise.all([
+    const [ev, st, pl, existingStunts] = await Promise.all([
       eventsService.getEvent(eventId.value),
       standsService.listStands(eventId.value),
       palettesService.listPalettes(eventId.value),
+      stuntsService.listStunts(eventId.value),
     ])
     if (!active) return
     event.value = ev
     stands.value = st
     palettes.value = pl
     standId.value = st[0]?.id ?? null
+    if (!code.value.trim()) {
+      code.value = nextStuntCode(existingStunts)
+    }
   } catch (e) {
     error.value = errorMessage(e)
   } finally {
@@ -394,7 +399,7 @@ onBeforeRouteUpdate(() => !creating.value)
 function matchesAttempt(scene: StuntOut, attempt: SceneAttempt) {
   const body = attempt.body
   return scene.event_id === attempt.eventId && scene.stand_id === body.stand_id &&
-    scene.side === body.side && scene.code === body.code &&
+    scene.side === body.side && (!body.code || scene.code === body.code) &&
     scene.grid_width === attempt.width && scene.grid_height === attempt.height
 }
 
@@ -443,6 +448,12 @@ async function retryGrid() {
 async function verifyCreate() {
   const attempt = pendingCreate.value
   if (!attempt) return
+  if (!attempt.body.code) {
+    pendingCreate.value = null
+    error.value = 'ไม่ได้ระบุรหัสฉาก กรุณาตรวจสอบในรายการฉากว่าฉากถูกสร้างแล้วหรือไม่'
+    scheduleCompute()
+    return
+  }
   try {
     const matches = (await stuntsService.listStunts(attempt.eventId, true)).find((item) => item.code === attempt.body.code)
     pendingCreate.value = null
@@ -479,12 +490,12 @@ async function createStunt(side: 'A' | 'B') {
   if (!event.value || !stand.value || creating.value || computing.value || pendingCreate.value || pendingWrite.value) return
   const grid = side === 'A' ? resultA.value : resultB.value
   const palette = side === 'A' ? paletteA.value : paletteB.value
-  if (!grid || !palette || !code.value.trim() || !title.value.trim()) return
+  if (!grid || !palette || !title.value.trim()) return
   const attempt: SceneAttempt = {
     eventId: event.value.id,
     userId: auth.user?.id,
     body: {
-      code: code.value.trim(), title: title.value.trim(), owner_name: ownerName.value.trim() || null,
+      code: code.value.trim() || null, title: title.value.trim(), owner_name: ownerName.value.trim() || null,
       section: section.value.trim() || null, stand_id: stand.value.id, side,
     },
     width: gridWidth.value, height: gridHeight.value, paletteId: palette.id,
@@ -796,7 +807,7 @@ onBeforeUnmount(() => {
         <div class="mt-4 border-t border-line pt-4">
           <h4 class="mb-2 text-caption font-bold text-ink-2">ตั้งชื่อฉาก แล้วเลือกด้านที่จะสร้าง</h4>
           <div class="grid gap-2 sm:grid-cols-3">
-            <input v-model="code" class="field" placeholder="รหัสฉาก เช่น 01" />
+            <input v-model="code" class="field" placeholder="รหัสฉาก เช่น CODE_01 (เว้นว่างให้ระบบสร้างได้)" />
             <input v-model="title" class="field" placeholder="ชื่อฉาก เช่น เปิดตัว" />
             <input v-model="section" class="field" placeholder="กลุ่ม/ช่วง (ไม่บังคับ)" />
             <div class="sm:col-span-3">
@@ -805,11 +816,11 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <div class="mt-3 flex flex-wrap gap-2">
-            <AppButton :disabled="!resultA || computing || creating || !code.trim() || !title.trim()" :loading="creating" @click="createStunt('A')">
+            <AppButton :disabled="!resultA || computing || creating || !title.trim()" :loading="creating" @click="createStunt('A')">
               <template #icon><i class="bi bi-plus-lg" aria-hidden="true" /></template>
               สร้างเป็นด้าน A
             </AppButton>
-            <AppButton variant="secondary" :disabled="!resultB || computing || creating || !code.trim() || !title.trim()" :loading="creating" @click="createStunt('B')">
+            <AppButton variant="secondary" :disabled="!resultB || computing || creating || !title.trim()" :loading="creating" @click="createStunt('B')">
               <template #icon><i class="bi bi-plus-lg" aria-hidden="true" /></template>
               สร้างเป็นด้าน B
             </AppButton>
