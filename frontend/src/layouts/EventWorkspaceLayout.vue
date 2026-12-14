@@ -90,6 +90,13 @@ const NAV_GROUPS: EventNavGroup[] = [
         permission: null,
         permissionAny: ['CONTROL_LIVE', 'VIEW_ROSTERS'],
       },
+      {
+        name: 'event-attendance',
+        label: 'เช็กชื่อนักเรียน',
+        icon: 'bi-clipboard-check',
+        permission: null,
+        permissionAny: ['CONTROL_LIVE', 'VIEW_ROSTERS'],
+      },
       { name: 'event-seat-viewer', label: 'ตรวจป้ายรายที่นั่ง', icon: 'bi-eye', permission: 'VIEW_STUNTS' },
       { name: 'event-stadium', label: 'มุมมองสนาม 3D', icon: 'bi-badge-3d', permission: 'VIEW_STUNTS' },
     ],
@@ -197,6 +204,11 @@ const menuItems = computed<DropdownItem[]>(() => {
       label: 'ตรวจความพร้อมนักเรียน',
       icon: 'bi-clipboard2-pulse',
       to: { name: 'event-readiness', params: { eventId: eventId.value } },
+    })
+    items.push({
+      label: 'เช็กชื่อนักเรียน',
+      icon: 'bi-clipboard-check',
+      to: { name: 'event-attendance', params: { eventId: eventId.value } },
     })
   }
   if (authStore.hasPermission('VIEW_STUNTS')) {

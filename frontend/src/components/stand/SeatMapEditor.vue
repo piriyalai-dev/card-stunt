@@ -39,6 +39,7 @@ const props = withDefaults(
     readonly?: boolean
     /** แตะช่องเพื่อ emit seat-click โดยไม่มาร์ก blocked */
     inspect?: boolean
+    inspectLabel?: string
     hint?: string
   }>(),
   { disabled: false, panMode: false, readonly: false, inspect: false },
@@ -302,7 +303,7 @@ const hoverBlocked = computed(() =>
               : readonly
                 ? 'cursor-default'
                 : 'cursor-crosshair'"
-        :aria-label="inspect ? 'ผังตรวจความพร้อมนักเรียน' : undefined"
+        :aria-label="inspect ? (inspectLabel ?? 'ผังตรวจความพร้อมนักเรียน') : undefined"
         :data-testid="inspect ? 'readiness-map' : undefined"
         @pointerdown="onPointerDown"
         @pointermove="onPointerMove"
