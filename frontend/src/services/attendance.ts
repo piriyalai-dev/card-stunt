@@ -30,6 +30,10 @@ export function stopAttendanceRound(eventId: number, roundId: number): Promise<A
   return api.post(`${roundsPath(eventId)}/${roundId}/stop`)
 }
 
+export async function deleteAttendanceRound(eventId: number, roundId: number): Promise<void> {
+  await api.delete(`${roundsPath(eventId)}/${roundId}`)
+}
+
 export function fetchAttendanceNetwork(
   eventId: number, roundId: number, rosterId: number, before: number | null, signal: AbortSignal,
 ): Promise<AttendanceNetworkHistory> {

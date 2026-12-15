@@ -96,15 +96,20 @@ async def start_round(pool: asyncpg.Pool, actor_id: int, event_id: int) -> dict:
     return dict(row)
 
 
+async def _lock_round(conn: asyncpg.Connection, event_id: int, round_id: int) -> asyncpg.Record:
+    row = await conn.fetchrow("""
+        SELECT id, started_at, ended_at FROM attendance_rounds
+        WHERE id = $1 AND event_id = $2 AND deleted_at IS NULL FOR UPDATE
+    """, round_id, event_id)
+    if row is None:
+        raise NotFoundError("ไม่พบรอบเช็กชื่อ")
+    return row
+
+
 async def stop_round(pool: asyncpg.Pool, actor_id: int, event_id: int, round_id: int) -> dict:
     async with pool.acquire() as conn, conn.transaction():
         await _check_event(conn, actor_id, event_id, manage=True)
-        row = await conn.fetchrow("""
-            SELECT id, started_at, ended_at FROM attendance_rounds
-            WHERE id = $1 AND event_id = $2 AND deleted_at IS NULL FOR UPDATE
-        """, round_id, event_id)
-        if row is None:
-            raise NotFoundError("ไม่พบรอบเช็กชื่อ")
+        row = await _lock_round(conn, event_id, round_id)
         if row["ended_at"] is not None:
             return dict(row)
         row = await conn.fetchrow("""
@@ -117,6 +122,25 @@ async def stop_round(pool: asyncpg.Pool, actor_id: int, event_id: int, round_id:
             new_values={"event_id": event_id, "ended_at": row["ended_at"]},
         )
     return dict(row)
+
+
+async def delete_round(pool: asyncpg.Pool, actor_id: int, event_id: int, round_id: int) -> None:
+    async with pool.acquire() as conn, conn.transaction():
+        await _check_event(conn, actor_id, event_id, manage=True)
+        round_row = await _lock_round(conn, event_id, round_id)
+        deleted_at = await conn.fetchval("""
+            UPDATE attendance_rounds
+            SET deleted_at = statement_timestamp(),
+                ended_at = COALESCE(ended_at, GREATEST(statement_timestamp(), started_at))
+            WHERE id = $1 AND deleted_at IS NULL
+            RETURNING deleted_at
+        """, round_id)
+        await AuditLogger("attendance").log(
+            conn, "DELETE_ATTENDANCE_ROUND", str(actor_id), "web", user_id=actor_id,
+            entity_type="attendance_round", entity_id=str(round_id),
+            old_values={"event_id": event_id, "ended_at": round_row["ended_at"]},
+            new_values={"deleted_at": deleted_at},
+        )
 
 
 async def _round_snapshot(conn: asyncpg.Connection, event_id: int, round_id: int) -> dict:
@@ -140,11 +164,21 @@ async def round_detail(pool: asyncpg.Pool, actor_id: int, event_id: int, round_i
     async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
         await _check_event(conn, actor_id, event_id)
         detail = await _round_snapshot(conn, event_id, round_id)
+        if detail["ended_at"] is not None:
+            rows = await conn.fetch("""
+                SELECT roster_id, bool_or(late OR srtt_ms > $2 OR jitter_ms > $3) AS degraded
+                FROM attendance_network_samples
+                WHERE round_id = $1 AND deleted_at IS NULL
+                GROUP BY roster_id
+            """, round_id, settings.PRESENCE_RTT_WARN_MS, settings.PRESENCE_JITTER_WARN_MS)
+            states = {row["roster_id"]: "degraded" if row["degraded"] else "healthy" for row in rows}
+            for member in detail["members"]:
+                member["round_network"] = states.get(member["roster_id"])
     for stand in detail["stands"]:
         stand["blocked_seats"] = [
             {"row": r, "col": c} for r, c in normalize_blocked(stand["blocked_seats"])
         ]
-    return detail
+    return {**detail, "presence_enabled": settings.PRESENCE_ENABLED}
 
 
 async def export_round(pool: asyncpg.Pool, actor_id: int, event_id: int, round_id: int) -> bytes:

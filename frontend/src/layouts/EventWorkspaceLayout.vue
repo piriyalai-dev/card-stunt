@@ -34,6 +34,7 @@ const eventId = computed(() => Number(route.params.eventId))
 const workspaceParent = computed(() => {
   if (route.name === 'event-stunt-upload' || route.name === 'event-stunt-convert') return 'event-stunts'
   if (route.name === 'event-roster-assign') return 'event-roster'
+  if (route.name === 'event-attendance-round') return 'event-attendance'
   return route.name
 })
 let eventRequest = 0

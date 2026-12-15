@@ -23,6 +23,7 @@ class AttendanceMember(BaseModel):
     student_code: str | None
     first_seen_at: datetime | None
     last_seen_at: datetime | None
+    round_network: Literal["healthy", "degraded"] | None = None
 
 
 class AttendanceStand(BaseModel):
@@ -40,6 +41,7 @@ class AttendanceStand(BaseModel):
 
 
 class AttendanceDetail(AttendanceRound):
+    presence_enabled: bool
     stands: list[AttendanceStand]
     members: list[AttendanceMember]
 

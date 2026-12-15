@@ -7,7 +7,7 @@ import { errorMessage } from '@/lib/format'
 import { fetchAttendanceNetwork } from '@/services/attendance'
 import type { AttendanceMember, AttendanceNetworkHistory } from '@/types/attendance'
 
-const props = defineProps<{ eventId: number; roundId: number; member?: AttendanceMember }>()
+const props = defineProps<{ eventId: number; roundId: number; member?: AttendanceMember; liveStatus?: string; liveRtt?: number | null }>()
 defineEmits<{ close: [] }>()
 
 const history = ref<AttendanceNetworkHistory | null>(null)
@@ -62,6 +62,10 @@ onBeforeUnmount(() => request?.abort())
           <dd>{{ attendanceTime(member.last_seen_at) }}</dd>
         </div>
       </dl>
+      <p v-if="liveStatus" class="text-sm text-ink-2">
+        การเชื่อมต่อตอนนี้ <strong>{{ liveStatus }}</strong>
+        <span v-if="liveRtt != null"> · {{ liveRtt }} ms</span>
+      </p>
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h3 class="font-semibold text-ink-1">ประวัติการเชื่อมต่อกับเซิร์ฟเวอร์</h3>
         <AppButton variant="secondary" size="sm" :loading="loading" @click="load()">รีเฟรช</AppButton>

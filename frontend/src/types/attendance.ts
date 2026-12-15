@@ -24,9 +24,11 @@ export interface AttendanceMember {
   student_code: string | null
   first_seen_at: string | null
   last_seen_at: string | null
+  round_network?: 'healthy' | 'degraded' | null
 }
 
 export interface AttendanceDetail extends AttendanceRound {
+  presence_enabled: boolean
   stands: Omit<ReadinessStand, 'seats' | 'sub_rows' | 'sub_cols'>[]
   members: AttendanceMember[]
 }

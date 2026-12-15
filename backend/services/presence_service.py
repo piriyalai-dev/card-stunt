@@ -130,6 +130,7 @@ def _canonical(body: dict) -> dict:
             "blocked_seats": stand["blocked_seats"],
             "seats": [
                 {
+                    "roster_id": seat["roster_id"],
                     "row_index": seat["row_index"], "col_index": seat["col_index"],
                     "row_label": seat["row_label"], "seat_label": seat["seat_label"],
                     "student_name": seat["student_name"], "student_code": seat["student_code"],
@@ -312,6 +313,7 @@ async def event_readiness(
                 state, reason = "unknown", ("no_identity" if identity is None else None)
 
         seats_by_stand[stand_id].append({
+            "roster_id": roster["id"],
             "row_index": row,
             "col_index": col,
             "row_label": row_label,

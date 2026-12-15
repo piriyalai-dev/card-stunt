@@ -32,6 +32,7 @@ export interface ReadinessSession {
 }
 
 export interface ReadinessSeat {
+  roster_id?: number
   row_index: number
   col_index: number
   row_label: string

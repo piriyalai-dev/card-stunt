@@ -54,6 +54,19 @@ async def round_detail(
         raise map_err(exc)
 
 
+# Deletion returns no response body.
+@router.delete("/rounds/{round_id}", status_code=204)
+async def delete_round(
+    event_id: int, round_id: int,
+    user: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool),
+) -> Response:
+    try:
+        await attendance_service.delete_round(pool, ensure_user(user), event_id, round_id)
+    except Exception as exc:
+        raise map_err(exc)
+    return Response(status_code=204)
+
+
 # Binary Excel download.
 @router.get("/rounds/{round_id}/export", response_class=Response)
 async def export_round(

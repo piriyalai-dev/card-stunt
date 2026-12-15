@@ -77,6 +77,7 @@ export const routeTitles: Record<string, string> = {
   'event-roster': 'ที่นั่ง & รายชื่อ',
   'event-live': 'คิวสดวันแข่ง',
   'event-attendance': 'เช็กชื่อนักเรียน',
+  'event-attendance-round': 'รายละเอียดรอบเช็กชื่อ',
   'event-readiness': 'ตรวจความพร้อมนักเรียน',
   'event-seat-viewer': 'ดูโพยรายที่นั่ง',
   'event-stadium': 'พรีวิว 3D',
