@@ -131,6 +131,36 @@ test('attendance opens a round, inspects the stand, and keeps the stopped round 
   await page.keyboard.press('Escape')
   await expect(history).toHaveCount(0)
   await expect(full).toBeVisible()
+  const fit = full.getByRole('button', { name: 'พอดีจอ' })
+  const zoomOut = full.getByRole('button', { name: 'ย่อช่อง' })
+  const fitsWithoutScrolling = () => viewport.evaluate(element =>
+    element.scrollWidth === element.clientWidth && element.scrollHeight === element.clientHeight,
+  )
+  await fit.click()
+  await expect(fit).toHaveAttribute('aria-pressed', 'true')
+  await expect.poll(fitsWithoutScrolling).toBe(true)
+  await zoomOut.click()
+  await expect(fit).toHaveAttribute('aria-pressed', 'false')
+  await expect.poll(async () => (await map.boundingBox())!.width).toBeLessThan(58 + 20 * 28)
+
+  const portrait = page.viewportSize()!
+  const deviceScaleFactor = await page.evaluate(() => window.devicePixelRatio)
+  const device = await page.context().newCDPSession(page)
+  // Rotate the emulated screen without trying to resize Chromium's fullscreen window.
+  await device.send('Emulation.setDeviceMetricsOverride', {
+    width: portrait.height, height: portrait.width, deviceScaleFactor, mobile: true,
+    screenOrientation: { type: 'landscapePrimary', angle: 90 },
+  })
+  await expect(full).toBeVisible()
+  await expect(fit).toHaveAttribute('aria-pressed', 'true')
+  await expect.poll(fitsWithoutScrolling).toBe(true)
+
+  await device.send('Emulation.setDeviceMetricsOverride', {
+    ...portrait, deviceScaleFactor, mobile: true,
+    screenOrientation: { type: 'portraitPrimary', angle: 0 },
+  })
+  await expect(full).toBeVisible()
+  await expect.poll(fitsWithoutScrolling).toBe(true)
   await full.getByRole('button', { name: 'ออกจากเต็มจอ' }).click()
   await expect(full).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'เปิดเต็มจอ แสตนกลาง' })).toBeFocused()
