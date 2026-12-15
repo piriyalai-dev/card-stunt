@@ -241,3 +241,79 @@ async def test_update_stunt_duplicate_code_returns_409(client, admin, event_row,
 
     r = client.patch(f"/api/v1/stunts/{s2.json()['id']}", json={"code": "CODE_01"}, headers=headers)
     assert r.status_code == 409, r.text
+
+
+@pytest.mark.asyncio
+async def test_copy_stunt_between_events(client, admin, student, event_with_palettes, stand_row, palette_row, db_pool):
+    from tests.test_media import _png
+
+    headers = {"Authorization": f"Bearer {admin['token']}"}
+    source_event = event_with_palettes["id"]
+    duplicate = client.post(f"/api/v1/events/{source_event}/duplicate", headers=headers, json={"name": "งานจริง"})
+    assert duplicate.status_code == 200, duplicate.text
+    target_event = duplicate.json()
+    target_id = target_event["id"]
+    target_stand = client.get(f"/api/v1/events/{target_id}/stands", headers=headers).json()[0]
+    source = client.post(f"/api/v1/events/{source_event}/stunts", headers=headers, json={
+        "code": "R1", "title": "รูปทดสอบ", "section": "เปิดงาน", "notes": "หมายเหตุ",
+        "owner_name": "นักออกแบบ", "side": "A", "is_main": True,
+    }).json()
+    source_path = f"/api/v1/stunts/{source['id']}"
+    size = source["grid_width"] * source["grid_height"]
+    source_color = palette_row["colors"][0]["id"]
+    target_color = await db_pool.fetchval(
+        "SELECT id FROM palette_colors WHERE palette_id = $1 AND code = $2 AND deleted_at IS NULL",
+        target_event["palette_a_id"], palette_row["colors"][0]["code"],
+    )
+    assert target_color != source_color
+    assert client.put(f"{source_path}/grid", headers=headers, json={
+        "grid_data": [source_color] + [None] * (size - 1),
+    }).status_code == 200
+    assert client.post(f"{source_path}/reference-image", headers=headers, files={
+        "file": ("source.png", _png(), "image/png"),
+    }).status_code == 200
+    transform = {"opacity": 0.5}
+    assert client.patch(source_path, headers=headers, json={
+        "status": "published", "reference_transform": transform,
+    }).status_code == 200
+
+    endpoint = f"/api/v1/events/{target_id}/stunts/copy"
+    payload = {
+        "source_event_id": source_event, "source_stunt_id": source["id"],
+        "stand_id": target_stand["id"], "code": "R1",
+    }
+    denied = client.post(endpoint, json=payload, headers={"Authorization": f"Bearer {student['token']}"})
+    assert denied.status_code == 403
+    wrong_stand = client.post(endpoint, json={**payload, "stand_id": stand_row["id"]}, headers=headers)
+    assert wrong_stand.status_code == 400
+    await db_pool.execute("UPDATE palette_colors SET hex = '#123456' WHERE id = $1", target_color)
+    mismatch = client.post(endpoint, json=payload, headers=headers)
+    assert mismatch.status_code == 400 and "ชุดสีด้าน A" in mismatch.json()["detail"]
+    await db_pool.execute("UPDATE palette_colors SET hex = $2 WHERE id = $1", target_color, palette_row["colors"][0]["hex"])
+    assert await db_pool.fetchval("SELECT count(*) FROM stunts WHERE event_id = $1", target_id) == 0
+
+    result = client.post(endpoint, json=payload, headers=headers)
+    assert result.status_code == 201, result.text
+    scene = result.json()
+    assert scene["id"] != source["id"]
+    assert scene["status"] == "draft"
+    assert scene["stand_id"] == target_stand["id"]
+    assert scene["reference_transform"] == transform
+    assert {key: scene[key] for key in ("title", "section", "notes", "owner_name", "is_main", "side")} == {
+        key: source[key] for key in ("title", "section", "notes", "owner_name", "is_main", "side")
+    }
+    copy_path = f"/api/v1/stunts/{scene['id']}"
+    grid = client.get(f"{copy_path}/grid", headers=headers).json()["grid_data"]
+    assert grid == [target_color] + [None] * (size - 1)
+    assert client.post(endpoint, json=payload, headers=headers).status_code == 409
+
+    original = client.get(f"{source_path}/media-urls", headers=headers).json()
+    copied = client.get(f"{copy_path}/media-urls", headers=headers).json()
+    for key in ("reference_url", "thumbnail_url"):
+        assert original[key] != copied[key]
+        assert client.get(original[key]).content == client.get(copied[key]).content
+    assert client.delete(source_path, headers=headers).status_code == 200
+    assert client.get(copied["reference_url"]).content == _png()
+    assert await db_pool.fetchval(
+        "SELECT count(*) FROM audit_logs WHERE action = 'COPY_STUNT' AND entity_id = $1", str(scene["id"]),
+    ) == 1

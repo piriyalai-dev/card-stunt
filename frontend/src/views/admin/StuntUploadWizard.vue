@@ -7,6 +7,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
+import CopyStuntModal from '@/components/stunts/CopyStuntModal.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import AppEmptyState from '@/components/ui/AppEmptyState.vue'
@@ -15,6 +16,7 @@ import { usePixelConversion } from '@/composables/usePixelConversion'
 import { useAuthStore } from '@/stores/auth'
 import { paletteSignature } from '@/lib/pixelImport'
 import type { ApiError } from '@/services/api'
+import { absoluteApiUrl } from '@/services/publicApi'
 import { coverLayout, fitFrame, frameAspect, sourceRect } from '@/lib/crop'
 import { colorCounts, filledCount, toApiGrid, type Grid } from '@/lib/grid'
 import { errorMessage, formatNumber } from '@/lib/format'
@@ -41,6 +43,9 @@ const standId = ref<number | null>(null)
 const loading = ref(true)
 const error = ref('')
 const message = ref('')
+const showCopy = ref(false)
+const loadingSource = ref(false)
+const importedSource = ref<Pick<StuntOut, 'notes' | 'is_main'> | null>(null)
 
 const stand = computed(() => stands.value.find((s) => s.id === standId.value) ?? null)
 const paletteA = computed(() => palettes.value.find((p) => p.id === event.value?.palette_a_id) ?? null)
@@ -243,15 +248,16 @@ function onFile(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  if (file) void selectImage(file)
+  if (file && !loadingSource.value) void selectImage(file)
 }
 
 function onDrop(event: DragEvent) {
   const file = event.dataTransfer?.files[0]
-  if (file && !creating.value) void selectImage(file)
+  if (file && !creating.value && !loadingSource.value) void selectImage(file)
 }
 
-async function selectImage(file: File) {
+async function selectImage(file: File, source?: StuntOut) {
+  importedSource.value = null
   error.value = ''
   message.value = ''
   conversion.invalidate()
@@ -264,9 +270,35 @@ async function selectImage(file: File) {
     const canvas = await conversion.decode(file)
     if (!canvas) return
     imageName.value = file.name
+    if (source) importedSource.value = source
     setBase(canvas)
   } catch (e) {
     if (active) error.value = errorMessage(e)
+  }
+}
+
+async function convertSource(scene: StuntOut, destinationStandId: number, destinationCode: string) {
+  if (loadingSource.value) return
+  loadingSource.value = true
+  error.value = ''
+  try {
+    const media = scene.reference_image_path ? await stuntsService.getMediaUrls(scene.id) : null
+    const url = absoluteApiUrl(media?.reference_url ?? scene.preview_url)
+    if (!url) throw new Error('ไม่พบรูปของฉากต้นทาง')
+    const image = await fetch(url)
+    if (!image.ok) throw new Error('โหลดรูปของฉากต้นทางไม่สำเร็จ')
+    const blob = await image.blob()
+    if (!active) return
+    standId.value = destinationStandId
+    code.value = destinationCode
+    title.value = scene.title
+    ownerName.value = scene.owner_name ?? ''
+    section.value = scene.section ?? ''
+    await selectImage(new File([blob], scene.code, { type: blob.type }), scene)
+  } catch (err) {
+    if (active) error.value = errorMessage(err)
+  } finally {
+    loadingSource.value = false
   }
 }
 
@@ -487,7 +519,7 @@ async function checkCreate() {
 }
 
 async function createStunt(side: 'A' | 'B') {
-  if (!event.value || !stand.value || creating.value || computing.value || pendingCreate.value || pendingWrite.value) return
+  if (!event.value || !stand.value || creating.value || loadingSource.value || computing.value || pendingCreate.value || pendingWrite.value) return
   const grid = side === 'A' ? resultA.value : resultB.value
   const palette = side === 'A' ? paletteA.value : paletteB.value
   if (!grid || !palette || !title.value.trim()) return
@@ -497,6 +529,7 @@ async function createStunt(side: 'A' | 'B') {
     body: {
       code: code.value.trim() || null, title: title.value.trim(), owner_name: ownerName.value.trim() || null,
       section: section.value.trim() || null, stand_id: stand.value.id, side,
+      notes: importedSource.value?.notes, is_main: importedSource.value?.is_main,
     },
     width: gridWidth.value, height: gridHeight.value, paletteId: palette.id,
     paletteSignature: paletteSignature(palette.colors), grid: toApiGrid(grid),
@@ -598,6 +631,14 @@ onBeforeUnmount(() => {
     <div v-if="loading" class="h-64 rounded-card border border-line bg-surface skeleton-shimmer" />
 
     <AppButton v-else-if="!event" size="sm" variant="secondary" @click="load">ลองโหลดใหม่</AppButton>
+
+    <AppButton v-if="event && !loading && stands.length" variant="secondary" :loading="loadingSource" :disabled="creating || !!pendingWrite || !!pendingCreate"
+      @click="showCopy = true">
+      <template #icon><i class="bi bi-copy" aria-hidden="true" /></template>
+      เลือกจากโครงการอื่น
+    </AppButton>
+    <CopyStuntModal v-if="event && stands.length" v-model="showCopy"
+      :key="eventId" :event-id="eventId" :stands="stands" :default-code="code" @copied="openScene" @convert="convertSource" />
 
     <PixelPaletteGuidance v-if="event && !loading" :event-name="event.name" :sides="missingSides" />
 

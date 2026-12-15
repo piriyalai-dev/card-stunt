@@ -16,6 +16,13 @@ class StuntCreate(BaseModel):
     is_main: bool = False
 
 
+class StuntCopyRequest(BaseModel):
+    source_event_id: int = Field(gt=0)
+    source_stunt_id: int = Field(gt=0)
+    stand_id: int = Field(gt=0)
+    code: Optional[str] = Field(None, max_length=50)
+
+
 class StuntUpdate(BaseModel):
     code: Optional[str] = Field(None, min_length=1, max_length=50)
     title: Optional[str] = Field(None, min_length=1, max_length=200)
