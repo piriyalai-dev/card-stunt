@@ -199,6 +199,20 @@ def delete_section_audio(section_id: int) -> None:
     shutil.rmtree(d, ignore_errors=True)
 
 
+def copy_stunt_image(stunt_id: int, source: str | None) -> str | None:
+    if source is None:
+        return None
+    target = _safe_path(stunt_id, os.path.basename(source))
+    try:
+        with open(resolve_relative(source), "rb") as image:
+            content = image.read()
+    except FileNotFoundError as e:
+        raise ValidationError("ไม่พบไฟล์ภาพต้นฉบับของฉาก") from e
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    _atomic_write(target, content)
+    return _relative(target)
+
+
 def delete_stunt_files(stunt_id: int) -> None:
     """ลบไฟล์ reference/thumb ของ stunt (best-effort)."""
     import shutil

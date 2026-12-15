@@ -162,6 +162,105 @@ async def create_stunt(pool: asyncpg.Pool, actor_id: int, event_id: int, data: d
             return _out(dict(await _fetch_stunt(conn, sid)))
 
 
+async def _copy_stunt_grid(
+    conn: asyncpg.Connection, source: asyncpg.Record, target: asyncpg.Record,
+) -> list[int | None] | None:
+    grid = _json(source["grid_data"])
+    if not grid:
+        return None
+    width = target["cols"] * target["sub_cols"]
+    height = target["rows"] * target["sub_rows"]
+    if (source["grid_width"], source["grid_height"]) != (width, height) or (
+        source["sub_rows"], source["sub_cols"]
+    ) != (target["sub_rows"], target["sub_cols"]):
+        raise ValidationError("ขนาดกริดหรือช่องต่อที่นั่งไม่ตรงกัน กรุณาเลือกแสตนขนาดเดียวกับต้นทาง")
+
+    rows = await conn.fetch("""
+        SELECT src.id AS source_id, dst.id AS target_id
+        FROM palette_colors src
+        JOIN palettes sp ON sp.id = src.palette_id AND sp.event_id = $3 AND sp.deleted_at IS NULL
+        JOIN palettes dp ON dp.id = $2 AND dp.event_id = $4 AND dp.deleted_at IS NULL
+        JOIN palette_colors dst ON dst.palette_id = dp.id AND dst.deleted_at IS NULL
+          AND dst.code = src.code AND lower(dst.hex) = lower(src.hex)
+        WHERE src.palette_id = $1 AND src.deleted_at IS NULL
+    """, source["palette_id"], target["palette_id"], source["event_id"], target["event_id"])
+    color_map = {row["source_id"]: row["target_id"] for row in rows}
+    if any(color is not None and color not in color_map for color in grid):
+        raise ValidationError(f"ชุดสีด้าน {source['side']} ของปลายทางต้องมีรหัสสีและค่าสีตรงกับฉากต้นทาง")
+    copied = [color_map[color] if color is not None else None for color in grid]
+    _validate(copied, width, height, color_map.values())
+    return copied
+
+
+async def copy_stunt(
+    pool: asyncpg.Pool, actor_id: int, event_id: int, *, source_event_id: int,
+    source_stunt_id: int, stand_id: int, code: str | None,
+) -> dict:
+    if source_event_id == event_id:
+        raise ValidationError("เลือกฉากจากโครงการอื่น")
+    async with pool.acquire() as conn, conn.transaction():
+        await require_event_permission(conn, actor_id, source_event_id, "VIEW_STUNTS")
+        await require_event_permission(conn, actor_id, event_id, "MANAGE_STUNTS")
+        source = await conn.fetchrow("""
+            SELECT s.*, st.sub_rows, st.sub_cols,
+                   CASE WHEN s.side = 'A' THEN e.palette_a_id ELSE e.palette_b_id END AS palette_id
+            FROM stunts s
+            JOIN events e ON e.id = s.event_id AND e.deleted_at IS NULL AND e.project_mode = 'card_stunt'
+            JOIN stands st ON st.id = s.stand_id AND st.event_id = s.event_id AND st.deleted_at IS NULL
+            WHERE s.id = $1 AND s.event_id = $2 AND s.deleted_at IS NULL
+            FOR SHARE OF s
+        """, source_stunt_id, source_event_id)
+        if not source:
+            raise NotFoundError("ไม่พบฉากต้นทาง")
+        target = await conn.fetchrow("""
+            SELECT st.event_id, st.rows, st.cols, st.sub_rows, st.sub_cols,
+                   CASE WHEN $3::text = 'A' THEN e.palette_a_id ELSE e.palette_b_id END AS palette_id
+            FROM stands st
+            JOIN events e ON e.id = st.event_id AND e.deleted_at IS NULL AND e.project_mode = 'card_stunt'
+            WHERE st.id = $1 AND st.event_id = $2 AND st.deleted_at IS NULL
+        """, stand_id, event_id, source["side"])
+        if not target:
+            raise ValidationError("แสตนปลายทางไม่อยู่ในโครงการนี้")
+        if not source["reference_image_path"] and not _json(source["grid_data"]):
+            raise ValidationError("ฉากต้นทางยังไม่มีรูปหรือตารางสี")
+        grid = await _copy_stunt_grid(conn, source, target)
+        copy_code = (code or "").strip() or await _next_stunt_code(conn, event_id)
+        try:
+            sid = await conn.fetchval("""
+                INSERT INTO stunts (
+                    event_id, stand_id, side, code, title, section, notes, owner_name, order_index,
+                    is_main, grid_width, grid_height, grid_data, reference_transform, created_by, updated_by
+                )
+                SELECT $1,$2,$3,$4,$5,$6,$7,$8,coalesce(max(order_index), -1) + 1,
+                       $9,$10,$11,$12::jsonb,$13,$14,$14
+                FROM stunts WHERE event_id = $1 AND deleted_at IS NULL
+                RETURNING id
+            """, event_id, stand_id, source["side"], copy_code, source["title"], source["section"],
+                source["notes"], source["owner_name"], source["is_main"], target["cols"] * target["sub_cols"],
+                target["rows"] * target["sub_rows"], json.dumps(grid) if grid is not None else None,
+                source["reference_transform"], actor_id)
+        except asyncpg.UniqueViolationError as e:
+            raise ConflictError("รหัสฉากซ้ำในโครงการปลายทาง") from e
+        try:
+            reference = media.copy_stunt_image(sid, source["reference_image_path"])
+            thumbnail = media.copy_stunt_image(sid, source["thumbnail_path"])
+            await conn.execute("""
+                UPDATE stunts SET reference_image_path = $2, thumbnail_path = $3 WHERE id = $1
+            """, sid, reference, thumbnail)
+            from services.events_service import _bump_version
+            await _bump_version(conn, event_id)
+            await AuditLogger("stunts").log(
+                conn, "COPY_STUNT", str(actor_id), "web",
+                user_id=actor_id, entity_type="stunt", entity_id=str(sid),
+                new_values={"event_id": event_id, "code": copy_code,
+                            "source_event_id": source_event_id, "source_stunt_id": source_stunt_id},
+            )
+            return _out(dict(await _fetch_stunt(conn, sid)))
+        except BaseException:
+            media.delete_stunt_files(sid)
+            raise
+
+
 async def update_stunt(pool: asyncpg.Pool, actor_id: int, stunt_id: int, data: dict) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():

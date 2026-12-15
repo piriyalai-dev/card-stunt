@@ -8,7 +8,7 @@ from models.event_schemas import EventCreate, EventUpdate, EventOut, DuplicateRe
 from models.stand_schemas import StandCreate, StandUpdate, StandOut
 from models.palette_schemas import PaletteCreate, PaletteOut
 from models.public_schemas import AdminSeatViewOut
-from models.stunt_schemas import StuntCreate, StuntOut, ReorderRequest
+from models.stunt_schemas import StuntCopyRequest, StuntCreate, StuntOut, ReorderRequest
 from models.roster_schemas import RosterCreate, RosterOut
 from models.export_schemas import ExportCreate, ExportOut
 from services import events_service, stands_service, palettes_service, stunts_service, rosters_service, exports_service, viewer_service
@@ -147,6 +147,18 @@ async def create_stunt(event_id: int, req: StuntCreate, user_ctx: dict = Depends
     uid = ensure_user(user_ctx)
     try:
         return await stunts_service.create_stunt(pool, uid, event_id, req.model_dump())
+    except Exception as e:
+        raise map_err(e)
+
+
+@router.post("/{event_id}/stunts/copy", response_model=StuntOut, status_code=201)
+async def copy_stunt(
+    event_id: int, req: StuntCopyRequest,
+    user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool),
+):
+    uid = ensure_user(user_ctx)
+    try:
+        return await stunts_service.copy_stunt(pool, uid, event_id, **req.model_dump())
     except Exception as e:
         raise map_err(e)
 

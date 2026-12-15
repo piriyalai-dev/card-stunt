@@ -20,6 +20,15 @@ export async function createStunt(eventId: number, body: StuntCreate): Promise<S
   return (await api.post(`/api/v1/events/${eventId}/stunts`, body)) as unknown as StuntOut
 }
 
+export async function copyStunt(eventId: number, body: {
+  source_event_id: number
+  source_stunt_id: number
+  stand_id: number
+  code?: string
+}): Promise<StuntOut> {
+  return (await api.post(`/api/v1/events/${eventId}/stunts/copy`, body)) as unknown as StuntOut
+}
+
 export async function updateStunt(stuntId: number, body: StuntUpdate): Promise<StuntOut> {
   return (await api.patch(`/api/v1/stunts/${stuntId}`, body)) as unknown as StuntOut
 }

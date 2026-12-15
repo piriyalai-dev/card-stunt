@@ -124,3 +124,41 @@ test('the converter drops an obsolete worker reply after an allowlist change', a
   await expect(apply).toBeEnabled()
   await expect(page.getByText('72 / 72 ช่องมีสี')).toBeVisible()
 })
+
+test('upload can copy a scene from a different project into a destination stand', async ({ page }) => {
+  await mockConversion(page)
+  const sourceProject = { ...eventAdmin, id: 2, name: 'โครงการเทส' }
+  const source = {
+    ...scene, id: 221, event_id: sourceProject.id, code: 'TEST', title: 'รูปที่ทดลอง', has_grid: true,
+    preview_url: '/api/v1/stunts/221/preview?v=test',
+  }
+  const copied = { ...source, id: 223, event_id: eventAdmin.id, code: 'FINAL', stand_id: stand.id, status: 'draft' }
+  await page.route('**/api/v1/events', route => route.fulfill({ json: [eventAdmin, sourceProject] }))
+  await page.route('**/api/v1/events/2/stunts', route => route.fulfill({ json: [source] }))
+  await page.route('**/api/v1/events/1/stunts/copy', route => route.fulfill({ status: 201, json: copied }))
+  await page.route('**/api/v1/stunts/223', route => route.fulfill({ json: copied }))
+  await page.route('**/api/v1/stunts/223/grid', route => route.fulfill({
+    json: { grid_width: stand.grid_width, grid_height: stand.grid_height, grid_data: [] },
+  }))
+
+  await page.goto('/admin/events/1/stunts/upload')
+  const dialog = page.getByRole('dialog', { name: 'คัดลอกฉากจากโครงการอื่น' })
+  async function selectSource() {
+    await page.getByRole('button', { name: 'เลือกจากโครงการอื่น' }).click()
+    await dialog.getByLabel('โครงการต้นทาง').selectOption({ label: sourceProject.name })
+    await dialog.getByLabel('ฉากต้นทาง').selectOption(String(source.id))
+  }
+  await selectSource()
+  await dialog.getByRole('button', { name: 'นำภาพไปแปลงใหม่' }).click()
+  await expect(page.getByPlaceholder(/ชื่อฉาก/)).toHaveValue(source.title)
+  await expect(page.getByRole('button', { name: 'สร้างเป็นด้าน A' })).toBeEnabled()
+  await selectSource()
+  await expect(dialog.getByLabel('แสตนปลายทาง')).toHaveValue(String(stand.id))
+  await dialog.getByLabel('รหัสฉากใหม่').fill(copied.code)
+  const request = page.waitForRequest('**/api/v1/events/1/stunts/copy')
+  await dialog.getByRole('button', { name: 'คัดลอกฉาก', exact: true }).click()
+  expect((await request).postDataJSON()).toEqual({
+    source_event_id: sourceProject.id, source_stunt_id: source.id, stand_id: stand.id, code: copied.code,
+  })
+  await expect(page).toHaveURL(/stunts\/223\/studio$/)
+})
