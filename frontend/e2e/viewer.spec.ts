@@ -11,7 +11,6 @@ test('ผู้ชม: /e แสดงทุกงานของตัวเอ
   await expect(page.getByText('งานที่คุณมีชื่ออยู่ (2)')).toBeVisible()
   // งานที่ยังไม่เผยแพร่เห็นได้แต่ยังกดไม่ได้
   await expect(page.getByText('รอผู้ดูแลเผยแพร่')).toBeVisible()
-  // ปุ่มออกจาก Pixel มีเฉพาะหน้าแรก
   await expect(page.getByRole('button', { name: 'ออกจาก Pixel' })).toBeVisible()
 
   await page.getByRole('button', { name: /กีฬาสี 69 — โซนกลาง/ }).click()
@@ -42,9 +41,12 @@ test('ผู้ชม: เปิดหน้าเข้าสู่โฟกั
   await expect(page.getByTestId('focus-code')).toHaveText('ด้าน A')
   await expect(page.getByRole('button', { name: 'เปิดโหมดโฟกัส' })).toHaveCount(0)
 
+  const back = page.getByRole('button', { name: 'กลับ PIRIvoice' })
+  await expect(back).toBeVisible()
   // ปิดโฟกัส → list (manual fallback)
   await page.getByRole('button', { name: 'ปิดโหมดโฟกัส' }).click()
   await expect(page.getByRole('heading', { name: 'แถว A · ที่นั่ง 1' })).toBeVisible()
+  await expect(back).toBeVisible()
   await expect(page.getByText('นาย ตัวอย่าง')).toBeVisible()
   await expect(page.getByText('เปิดตัว').first()).toBeVisible()
 
@@ -57,6 +59,38 @@ test('ผู้ชม: เปิดหน้าเข้าสู่โฟกั
   await expect(page.getByTestId('focus-code')).toHaveText('ด้าน B')
   await expect(page.getByTitle('02 ขาว').first()).toHaveCSS('box-shadow', 'rgb(194, 201, 210) 0px 0px 0px 1px inset')
   await expect(page.getByTestId('next-cue')).toContainText('01 (แดงสด)')
+})
+
+test('viewer: ปุ่มกลับ PIRIvoice เปิดหน้าหลักจากเบราว์เซอร์โดยตรง', async ({ page }) => {
+  await page.route('https://www.pirivoice.com/app/home', (route) => route.fulfill({
+    contentType: 'text/html',
+    body: '<h1>PIRIvoice</h1>',
+  }))
+  await page.goto('/e/sport69')
+  await expect(page.getByTestId('focus-code')).toBeVisible()
+  await page.getByRole('button', { name: 'กลับ PIRIvoice' }).click()
+  await expect(page).toHaveURL('https://www.pirivoice.com/app/home')
+})
+
+test('viewer: ปุ่มกลับใน iframe ส่ง PIXEL_EXIT ไปที่ PIRIvoice', async ({ page }) => {
+  const parent = '/e2e-pixel-exit'
+  await page.route('**/e2e-pixel-exit', (route) => route.fulfill({
+    contentType: 'text/html',
+    body: `<!doctype html><iframe id="viewer" src="/e/sport69" style="width:100%;height:80vh;border:0"></iframe>
+      <script>
+        window.postMessage = (message, targetOrigin) => {
+          if (message?.type === 'PIXEL_EXIT') document.body.dataset.exit = targetOrigin;
+        };
+      </script>`,
+  }))
+
+  await page.goto(parent)
+  const frame = page.frameLocator('#viewer')
+  await expect(frame.getByTestId('focus-code')).toBeVisible()
+  await frame.getByRole('button', { name: 'กลับ PIRIvoice' }).click()
+  await expect(page.locator('body')).toHaveAttribute('data-exit', 'https://www.pirivoice.com')
+  await expect(page).toHaveURL(parent)
+  await expect(frame.getByTestId('focus-code')).toBeVisible()
 })
 
 test('viewer follows fresh live cues and keeps SSE + manual scene when auto-switch is off', async ({ page }) => {

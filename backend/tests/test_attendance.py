@@ -70,6 +70,9 @@ async def test_attendance_round_boundaries_and_verified_network(
     opened = client.get(url, headers=admin_headers).json()
     assert opened["stands"][0]["name"] == stand_row["name"]
     assert all(member["first_seen_at"] is None for member in opened["members"])
+    assert all(member["round_network"] is None for member in opened["members"])
+    readiness = client.get(f"/api/v1/events/{event_id}/readiness", headers=admin_headers).json()
+    assert {seat["roster_id"] for seat in readiness["stands"][0]["seats"]} == set(assigned)
 
     # The same authenticated Viewer can check in via HTTP even without a successful probe.
     seat = client.get(f"{viewer}/my-seat", headers=student_headers)
@@ -94,6 +97,12 @@ async def test_attendance_round_boundaries_and_verified_network(
     assert history["items"][0]["visibility"] == "hidden"
     assert history["items"][0]["cache_ok"] is True
 
+    await db_pool.execute("""
+        UPDATE attendance_network_samples SET srtt_ms = $2
+        WHERE round_id = $1 AND deleted_at IS NULL
+    """, round_id, settings.PRESENCE_RTT_WARN_MS + 1)
+    history = client.get(network, headers=admin_headers).json()
+
     stopped = client.post(f"{url}/stop", headers=admin_headers)
     assert stopped.status_code == 200 and stopped.json()["ended_at"]
     assert client.post(f"{url}/stop", headers=admin_headers).json() == stopped.json()
@@ -109,6 +118,8 @@ async def test_attendance_round_boundaries_and_verified_network(
     assert datetime.fromisoformat(by_id[roster_id]["first_seen_at"]) == first_seen
     assert by_id[roster_id]["last_seen_at"] == history["items"][0]["observed_at"]
     assert by_id[missing_id]["first_seen_at"] is None
+    assert by_id[roster_id]["round_network"] == "degraded"
+    assert by_id[missing_id]["round_network"] is None
     assert client.get(network, headers=admin_headers).json() == history
 
     report = client.get(f"{url}/export", headers=admin_headers)
@@ -152,6 +163,37 @@ async def test_attendance_round_boundaries_and_verified_network(
         SELECT count(*) FROM audit_logs
         WHERE service_name = 'attendance' AND entity_id = $1 AND action = 'STOP_ATTENDANCE_ROUND'
     """, str(round_id)) == 1
+
+
+    # Removing a finished round hides its report while the currently open round stays active.
+    assert client.delete(url, headers=student_headers).status_code == 403
+    assert client.delete(url, headers=admin_headers).status_code == 204
+    assert client.delete(url, headers=admin_headers).status_code == 404
+    assert client.get(url, headers=admin_headers).status_code == 404
+    assert client.get(network, headers=admin_headers).status_code == 404
+    assert client.get(f"{url}/export", headers=admin_headers).status_code == 404
+    after_delete = client.get(rounds, headers=admin_headers).json()
+    assert after_delete["active_round_id"] == second["id"]
+    assert [item["id"] for item in after_delete["items"]] == [second["id"]]
+    assert await db_pool.fetchval("""
+        SELECT deleted_at IS NOT NULL FROM attendance_rounds WHERE id = $1
+    """, round_id)
+    assert await db_pool.fetchval("""
+        SELECT count(*) FROM attendance_network_samples WHERE round_id = $1
+    """, round_id) == 1
+    assert await db_pool.fetchval("""
+        SELECT count(*) FROM audit_logs
+        WHERE service_name = 'attendance' AND entity_id = $1 AND action = 'DELETE_ATTENDANCE_ROUND'
+    """, str(round_id)) == 1
+
+    # Deleting a round opened by mistake releases the active slot and stops further recording.
+    assert client.delete(f"{rounds}/{second['id']}", headers=admin_headers).status_code == 204
+    assert client.get(rounds, headers=admin_headers).json()["active_round_id"] is None
+    assert client.post(f"{viewer}/presence/pong", json=await make_pong()).status_code == 204
+    assert await db_pool.fetchval("""
+        SELECT count(*) FROM attendance_network_samples WHERE round_id = $1
+    """, second["id"]) == 1
+    assert client.post(rounds, headers=admin_headers).status_code == 201
 
 
 @pytest.mark.asyncio

@@ -41,8 +41,11 @@ const props = withDefaults(
     inspect?: boolean
     inspectLabel?: string
     hint?: string
+    seatSize?: number
+    expandViewport?: boolean
+    seatMarks?: Record<string, string>
   }>(),
-  { disabled: false, panMode: false, readonly: false, inspect: false },
+  { disabled: false, panMode: false, readonly: false, inspect: false, seatSize: 16, expandViewport: false },
 )
 
 const emit = defineEmits<{
@@ -50,7 +53,6 @@ const emit = defineEmits<{
   'seat-click': [seat: { row: number; col: number }]
 }>()
 
-const CELL = 16
 const GUTTER_L = 46
 const GUTTER_T = 26
 const PAD = 6
@@ -61,8 +63,8 @@ const hover = ref<{ seatRow: number; seatCol: number } | null>(null)
 let painting: 'add' | 'remove' | null = null
 let blockedSet = new Set<string>()
 
-const cssWidth = computed(() => GUTTER_L + props.cols * CELL + PAD * 2)
-const cssHeight = computed(() => GUTTER_T + props.rows * CELL + PAD * 2)
+const cssWidth = computed(() => GUTTER_L + props.cols * props.seatSize + PAD * 2)
+const cssHeight = computed(() => GUTTER_T + props.rows * props.seatSize + PAD * 2)
 
 const labelSpec = computed(() => ({
   rowStyle: props.rowLabelStyle,
@@ -88,6 +90,7 @@ watch(
 
 watch(
   () => [
+    props.seatSize,
     props.rows,
     props.cols,
     props.rowDirection,
@@ -102,7 +105,7 @@ watch(
 )
 
 watch(
-  () => [props.statuses, props.cueStates, props.statusColors, props.cueColors, props.selected],
+  () => [props.statuses, props.cueStates, props.statusColors, props.cueColors, props.selected, props.seatMarks],
   draw,
   { deep: true },
 )
@@ -110,40 +113,46 @@ watch(
 function draw() {
   const el = canvas.value
   if (!el) return
-  const dpr = window.devicePixelRatio || 1
-  el.width = Math.round(cssWidth.value * dpr)
-  el.height = Math.round(cssHeight.value * dpr)
+  const cell = props.seatSize
+  const width = cssWidth.value
+  const height = cssHeight.value
+  // Limit the backing store for mobile browsers while preserving CSS seat size.
+  const dpr = Math.min(window.devicePixelRatio || 1, 4096 / width, 4096 / height)
+  const pixelWidth = Math.max(1, Math.floor(width * dpr))
+  const pixelHeight = Math.max(1, Math.floor(height * dpr))
+  if (el.width !== pixelWidth) el.width = pixelWidth
+  if (el.height !== pixelHeight) el.height = pixelHeight
   el.style.width = `${cssWidth.value}px`
   el.style.height = `${cssHeight.value}px`
 
   const ctx = el.getContext('2d')
   if (!ctx) return
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  ctx.setTransform(pixelWidth / width, 0, 0, pixelHeight / height, 0, 0)
   ctx.clearRect(0, 0, cssWidth.value, cssHeight.value)
 
   // หัวคอลัมน์
-  ctx.font = FONT
+  ctx.font = cell > 16 ? `12px "Noto Sans Thai", Tahoma, sans-serif` : FONT
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.fillStyle = '#5F6368'
   for (let v = 0; v < props.cols; v += 1) {
     const { seatCol } = visualToSeat(0, v)
     const label = seatLabels(0, seatCol, labelSpec.value).col
-    ctx.fillText(label, GUTTER_L + v * CELL + CELL / 2, GUTTER_T - 12)
+    ctx.fillText(label, GUTTER_L + v * cell + cell / 2, GUTTER_T - 12)
   }
   // หัวแถว
   ctx.textAlign = 'right'
   for (let v = 0; v < props.rows; v += 1) {
     const { seatRow } = visualToSeat(v, 0)
     const label = seatLabels(seatRow, 0, labelSpec.value).row
-    ctx.fillText(label, GUTTER_L - 6, GUTTER_T + v * CELL + CELL / 2)
+    ctx.fillText(label, GUTTER_L - 6, GUTTER_T + v * cell + cell / 2)
   }
 
   for (let vRow = 0; vRow < props.rows; vRow += 1) {
     for (let vCol = 0; vCol < props.cols; vCol += 1) {
       const { seatRow, seatCol } = visualToSeat(vRow, vCol)
-      const x = GUTTER_L + vCol * CELL
-      const y = GUTTER_T + vRow * CELL
+      const x = GUTTER_L + vCol * cell
+      const y = GUTTER_T + vRow * cell
       const key = `${seatRow},${seatCol}`
       const isBlocked = blockedSet.has(key)
       const isHover =
@@ -154,28 +163,37 @@ function draw() {
 
       if (isBlocked) {
         ctx.fillStyle = props.statusColors?.blocked ?? '#6B6F76'
-        ctx.fillRect(x + 1, y + 1, CELL - 2, CELL - 2)
+        ctx.fillRect(x + 1, y + 1, cell - 2, cell - 2)
         ctx.strokeStyle = 'rgba(255,255,255,.7)'
         ctx.lineWidth = 1
         ctx.beginPath()
-        ctx.moveTo(x + 2, y + CELL - 2)
-        ctx.lineTo(x + CELL - 2, y + 2)
+        ctx.moveTo(x + 2, y + cell - 2)
+        ctx.lineTo(x + cell - 2, y + 2)
         ctx.stroke()
       } else {
         ctx.fillStyle = (status && props.statusColors?.[status]) || '#FFFFFF'
-        ctx.fillRect(x + 1, y + 1, CELL - 2, CELL - 2)
+        ctx.fillRect(x + 1, y + 1, cell - 2, cell - 2)
+        const mark = props.seatMarks?.[key]
+        if (mark) {
+          ctx.save()
+          ctx.font = `bold ${Math.min(21, Math.round(cell * 0.48))}px "Noto Sans Thai", Tahoma, sans-serif`
+          ctx.textAlign = 'center'
+          ctx.fillStyle = status === 'unknown' ? '#172334' : '#FFFFFF'
+          ctx.fillText(mark, x + cell / 2, y + cell / 2, cell - 5)
+          ctx.restore()
+        }
         const cue = props.cueStates?.[key]
         if (cue && cue !== 'none') {
           ctx.fillStyle = props.cueColors?.[cue] ?? '#FFFFFF'
           ctx.beginPath()
-          ctx.arc(x + CELL - 4, y + 4, 2.5, 0, Math.PI * 2)
+          ctx.arc(x + cell - 4, y + 4, 2.5, 0, Math.PI * 2)
           ctx.fill()
         }
       }
 
       ctx.strokeStyle = isSelected ? '#2563EB' : isHover ? '#B91C1C' : '#E7E7EA'
       ctx.lineWidth = isSelected ? 3 : isHover ? 2 : 1
-      ctx.strokeRect(x + 1.5, y + 1.5, CELL - 3, CELL - 3)
+      ctx.strokeRect(x + 1.5, y + 1.5, cell - 3, cell - 3)
     }
   }
 }
@@ -186,8 +204,8 @@ function cellAt(event: PointerEvent): { seatRow: number; seatCol: number } | nul
   const rect = el.getBoundingClientRect()
   const x = event.clientX - rect.left
   const y = event.clientY - rect.top
-  const vCol = Math.floor((x - GUTTER_L) / CELL)
-  const vRow = Math.floor((y - GUTTER_T) / CELL)
+  const vCol = Math.floor((x - GUTTER_L) / props.seatSize)
+  const vRow = Math.floor((y - GUTTER_T) / props.seatSize)
   if (vRow < 0 || vCol < 0 || vRow >= props.rows || vCol >= props.cols) return null
   return visualToSeat(vRow, vCol)
 }
@@ -214,10 +232,12 @@ function emitBlocked() {
   draw()
 }
 
+let tapSeat: { seatRow: number; seatCol: number } | null = null
 let press: { x: number; y: number; seat: { seatRow: number; seatCol: number } } | null = null
 
 function onPointerDown(event: PointerEvent) {
   if (props.inspect) {
+    tapSeat = null
     const seat = cellAt(event)
     press = seat ? { x: event.clientX, y: event.clientY, seat } : null
     return
@@ -239,7 +259,7 @@ function onPointerMove(event: PointerEvent) {
     hover.value = null
     return
   }
-  hover.value = seat
+  if (hover.value?.seatRow !== seat.seatRow || hover.value.seatCol !== seat.seatCol) hover.value = seat
   if (painting) applyAt(seat)
 }
 
@@ -247,12 +267,26 @@ function onPointerUp(event?: PointerEvent) {
   if (props.inspect) {
     const pending = press
     press = null
-    if (pending && event && Math.hypot(event.clientX - pending.x, event.clientY - pending.y) <= 8) {
-      emit('seat-click', { row: pending.seat.seatRow, col: pending.seat.seatCol })
-    }
+    tapSeat = pending && event && Math.hypot(event.clientX - pending.x, event.clientY - pending.y) <= 8
+      ? pending.seat
+      : null
     return
   }
   painting = null
+}
+
+function inspectTap() {
+  // Open the dialog on click so the touch-generated click cannot hit its backdrop.
+  const seat = tapSeat
+  tapSeat = null
+  if (seat) emit('seat-click', { row: seat.seatRow, col: seat.seatCol })
+}
+
+function onPointerCancel() {
+  tapSeat = null
+  press = null
+  painting = null
+  hover.value = null
 }
 
 function onPointerLeave() {
@@ -262,9 +296,13 @@ function onPointerLeave() {
 
 onMounted(() => {
   window.addEventListener('pointerup', onPointerUp)
+  window.addEventListener('pointercancel', onPointerCancel)
   draw()
 })
-onBeforeUnmount(() => window.removeEventListener('pointerup', onPointerUp))
+onBeforeUnmount(() => {
+  window.removeEventListener('pointerup', onPointerUp)
+  window.removeEventListener('pointercancel', onPointerCancel)
+})
 
 const hoverLabel = computed(() =>
   hover.value ? seatLabels(hover.value.seatRow, hover.value.seatCol, labelSpec.value) : null,
@@ -277,11 +315,11 @@ const hoverBlocked = computed(() =>
 </script>
 
 <template>
-  <div>
-    <div class="mb-2 flex flex-wrap items-center gap-3 text-caption text-ink-2">
+  <div :class="{ 'flex min-h-0 flex-1 flex-col': expandViewport }">
+    <div class="mb-2 shrink-0 flex flex-wrap items-center gap-3 text-caption text-ink-2">
       <span v-if="hoverLabel">
         ชี้ที่: <b class="text-ink-1">{{ hoverLabel.row }} · {{ hoverLabel.col }}</b>
-        <span :class="hoverBlocked ? 'text-danger' : 'text-ok-strong'">
+        <span v-if="hoverBlocked || !seatMarks" :class="hoverBlocked ? 'text-danger' : 'text-ok-strong'">
           · {{ hoverBlocked ? 'ช่องถูกบล็อก' : 'ว่าง' }}
         </span>
       </span>
@@ -289,7 +327,13 @@ const hoverBlocked = computed(() =>
       <span class="ml-auto text-ink-3">ช่องที่บล็อก {{ blocked.length }}</span>
     </div>
 
-    <div class="max-w-full overflow-auto rounded-control border border-line bg-surface p-1">
+    <div
+      class="max-w-full overflow-auto rounded-control border border-line bg-surface p-1"
+      :class="expandViewport ? 'min-h-0 flex-1 overscroll-contain' : seatSize > 16 ? 'max-h-[60dvh]' : undefined"
+      :tabindex="expandViewport ? 0 : undefined"
+      :aria-label="expandViewport ? 'พื้นที่เลื่อนผังที่นั่ง' : undefined"
+      :role="expandViewport ? 'region' : undefined"
+    >
       <canvas
         ref="canvas"
         class="block select-none"
@@ -308,6 +352,7 @@ const hoverBlocked = computed(() =>
         @pointerdown="onPointerDown"
         @pointermove="onPointerMove"
         @pointerleave="onPointerLeave"
+        @click="inspectTap"
       />
     </div>
   </div>

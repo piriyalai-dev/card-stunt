@@ -190,6 +190,15 @@ const router = createRouter({
           },
         },
         {
+          path: 'attendance/:roundId',
+          name: 'event-attendance-round',
+          component: () => import('@/views/admin/AttendanceRoundView.vue'),
+          meta: {
+            requiresAuth: true,
+            requiresPermissionAny: ['CONTROL_LIVE', 'VIEW_ROSTERS'],
+          },
+        },
+        {
           path: 'seat-viewer',
           name: 'event-seat-viewer',
           component: () => import('@/views/admin/AdminSeatViewer.vue'),

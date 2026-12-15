@@ -14,11 +14,11 @@ import AppCredits from '@/components/AppCredits.vue'
 import CueList from '@/components/viewer/CueList.vue'
 import FocusMode from '@/components/viewer/FocusMode.vue'
 import WatermarkOverlay from '@/components/viewer/WatermarkOverlay.vue'
+import AppButton from '@/components/ui/AppButton.vue'
 import StagingBanner from '@/components/StagingBanner.vue'
-import { PIRIVOICE_WEB_ORIGIN } from '@/constants/pirivoice'
 import { roleLabel } from '@/constants/roles'
 import { errorMessage } from '@/lib/format'
-import { sendToParent } from '@/services/hostBridge'
+import { exitToHost } from '@/services/hostBridge'
 import { setLastSlug, getLastSlug, cacheKeys } from '@/services/publicCache'
 import {
   checkVersion,
@@ -577,12 +577,6 @@ function openLastSlug(): void {
   if (lastSlug.value) void router.replace(`/e/${lastSlug.value}`)
 }
 
-/** ออกจาก Pixel กลับ PIRIvoice — เหมือนฝั่ง admin: ใน iframe ส่ง postMessage ให้ parent ไปเอง */
-function exitToPirivoice(): void {
-  if (sendToParent({ type: 'PIXEL_EXIT' })) return
-  window.location.href = `${PIRIVOICE_WEB_ORIGIN}/app/home`
-}
-
 async function tickVersion(): Promise<void> {
   if (!slug.value || !seat.value) return
   const current = seat.value.published_version
@@ -665,6 +659,28 @@ onUnmounted(() => {
     <!-- ⚠️ แถบเตือน Staging — เฉพาะหน้าแรก (ไม่มี slug) ไม่ทับโหมดดูโพย -->
     <StagingBanner v-if="!hasEvent" class="shrink-0" />
 
+    <header v-if="hasEvent && view === 'list'" class="shrink-0 border-b border-line bg-surface">
+      <!-- สวิตช์สลับฉากอัตโนมัติ — ไม่ปิด SSE; ปิดแล้วยังรับคิวสดและส่ง ACK -->
+      <div class="mx-auto flex w-full max-w-2xl flex-wrap items-center justify-between gap-x-3 px-4 py-1.5">
+        <AppButton variant="text" class="-ml-2 !px-2" @click="exitToHost">
+          <i class="bi bi-arrow-left" aria-hidden="true" />
+          กลับ PIRIvoice
+        </AppButton>
+        <button
+          v-if="seat && !loading"
+          type="button"
+          class="flex min-h-11 items-center gap-2"
+          :aria-pressed="followLive"
+          @click="toggleFollowLive"
+        >
+          <span class="text-caption text-ink-3">สลับฉากอัตโนมัติ</span>
+          <span class="relative h-6 w-11 rounded-full transition-colors" :class="followLive ? 'bg-brand' : 'bg-line'">
+            <span class="absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all" :class="followLive ? 'left-[22px]' : 'left-0.5'" />
+          </span>
+        </button>
+      </div>
+    </header>
+
     <div ref="scrollEl" class="relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
     <!-- ไม่มี slug: แสดงทุกงานที่มีชื่อของเรา — กดงานเดียวเข้าไปดูโพยของตัวเอง -->
     <div v-if="!hasEvent" class="mx-auto flex min-h-full w-full max-w-md flex-col px-5 py-8">
@@ -678,7 +694,7 @@ onUnmounted(() => {
         <button
           type="button"
           class="ml-auto flex h-11 shrink-0 items-center gap-1.5 rounded-control border border-line bg-surface px-3 text-xs font-semibold text-ink-2 transition-colors hover:border-brand hover:text-brand"
-          @click="exitToPirivoice"
+          @click="exitToHost"
         >
           <i class="bi bi-box-arrow-right" aria-hidden="true" />
           ออกจาก Pixel
@@ -779,21 +795,6 @@ onUnmounted(() => {
         {{ notice }}
       </div>
 
-      <!-- สวิตช์สลับฉากอัตโนมัติ — ไม่ปิด SSE; ปิดแล้วยังรับคิวสดและส่ง ACK -->
-      <div class="mx-auto flex max-w-2xl items-center justify-end px-4 pt-3">
-        <button
-          type="button"
-          class="flex min-h-11 items-center gap-2"
-          :aria-pressed="followLive"
-          @click="toggleFollowLive"
-        >
-          <span class="text-caption text-ink-3">สลับฉากอัตโนมัติ</span>
-          <span class="relative h-6 w-11 rounded-full transition-colors" :class="followLive ? 'bg-brand' : 'bg-line'">
-            <span class="absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all" :class="followLive ? 'left-[22px]' : 'left-0.5'" />
-          </span>
-        </button>
-      </div>
-
       <div v-if="view === 'list'" class="mx-auto max-w-2xl px-4">
         <div
           v-if="streamDropped"
@@ -833,7 +834,14 @@ onUnmounted(() => {
         @update:index="focusIndex = $event"
         @toggle-follow="toggleFollowLive"
         @close="closeFocus"
-      />
+      >
+        <template #navigation>
+          <AppButton variant="text" class="!px-2" @click="exitToHost">
+            <i class="bi bi-arrow-left" aria-hidden="true" />
+            กลับ PIRIvoice
+          </AppButton>
+        </template>
+      </FocusMode>
     </template>
     </div>
   </div>

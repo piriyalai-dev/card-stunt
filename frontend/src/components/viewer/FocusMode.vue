@@ -166,7 +166,10 @@ onUnmounted(() => {
 <template>
   <div class="fixed inset-0 z-50 flex flex-col bg-canvas text-ink-1">
     <!-- top bar -->
-    <header class="flex shrink-0 items-center gap-2 border-b border-line bg-surface px-3 py-2">
+    <header
+      class="flex shrink-0 items-center gap-2 border-b border-line bg-surface px-3 py-2"
+      :class="{ 'flex-wrap': $slots.navigation }"
+    >
       <button
         type="button"
         class="grid h-11 w-11 place-items-center rounded-control text-ink-2 hover:bg-canvas"
@@ -182,43 +185,50 @@ onUnmounted(() => {
         <div class="text-[11px] text-ink-3">v.{{ meta.published_version }}</div>
       </div>
 
-      <span
-        v-if="liveActive"
-        class="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold bg-brand-tint text-brand"
-        title="มีคิวสด"
-      >
-        <i class="bi bi-broadcast" aria-hidden="true" />
-        คิวสด
-      </span>
+      <slot name="navigation" />
 
-      <button
-        v-if="followLive !== undefined"
-        type="button"
-        class="min-h-11 rounded-control border border-line px-2 text-caption font-semibold"
-        :aria-pressed="followLive"
-        @click="emit('toggle-follow')"
-      >สลับฉากอัตโนมัติ</button>
+      <div
+        v-if="liveActive || followLive !== undefined || wake.supported"
+        :class="$slots.navigation ? 'flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto' : 'contents'"
+      >
+        <span
+          v-if="liveActive"
+          class="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold bg-brand-tint text-brand"
+          title="มีคิวสด"
+        >
+          <i class="bi bi-broadcast" aria-hidden="true" />
+          คิวสด
+        </span>
 
-      <button
-        v-if="wakeNeedsGesture"
-        type="button"
-        class="inline-flex h-11 items-center gap-1.5 rounded-control bg-warn-soft px-2 text-[12px] font-semibold text-warn"
-        @click="enableWake"
-      >
-        <i class="bi bi-lightbulb" aria-hidden="true" />
-        แตะเพื่อเปิดจอติด
-      </button>
-      <button
-        v-else-if="wake.supported"
-        type="button"
-        class="inline-flex h-11 items-center gap-1.5 rounded-control px-2 text-[12px] font-semibold"
-        :class="wake.wanted.value ? 'bg-ok-soft text-ok-strong' : 'text-ink-3 hover:bg-canvas'"
-        :aria-pressed="wake.wanted.value"
-        @click="wake.toggle()"
-      >
-        <i :class="['bi', wake.wanted.value ? 'bi-lightbulb-fill' : 'bi-lightbulb']" aria-hidden="true" />
-        จอติด
-      </button>
+        <button
+          v-if="followLive !== undefined"
+          type="button"
+          class="min-h-11 rounded-control border border-line px-2 text-caption font-semibold"
+          :aria-pressed="followLive"
+          @click="emit('toggle-follow')"
+        >สลับฉากอัตโนมัติ</button>
+
+        <button
+          v-if="wakeNeedsGesture"
+          type="button"
+          class="inline-flex h-11 items-center gap-1.5 rounded-control bg-warn-soft px-2 text-[12px] font-semibold text-warn"
+          @click="enableWake"
+        >
+          <i class="bi bi-lightbulb" aria-hidden="true" />
+          แตะเพื่อเปิดจอติด
+        </button>
+        <button
+          v-else-if="wake.supported"
+          type="button"
+          class="inline-flex h-11 items-center gap-1.5 rounded-control px-2 text-[12px] font-semibold"
+          :class="wake.wanted.value ? 'bg-ok-soft text-ok-strong' : 'text-ink-3 hover:bg-canvas'"
+          :aria-pressed="wake.wanted.value"
+          @click="wake.toggle()"
+        >
+          <i :class="['bi', wake.wanted.value ? 'bi-lightbulb-fill' : 'bi-lightbulb']" aria-hidden="true" />
+          จอติด
+        </button>
+      </div>
     </header>
 
     <div

@@ -57,6 +57,7 @@ class ReadinessSession(BaseModel):
 
 
 class ReadinessSeat(BaseModel):
+    roster_id: int
     row_index: int
     col_index: int
     row_label: str
