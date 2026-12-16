@@ -17,6 +17,7 @@ import base64
 import html
 import io
 import logging
+import re
 from contextlib import suppress
 from functools import lru_cache
 from pathlib import Path
@@ -439,10 +440,20 @@ body {
 """
 
 
-@lru_cache(maxsize=1)
-def _css() -> str:
+def _gray_hex(match: re.Match[str]) -> str:
+    r, g, b = bytes.fromhex(match[0][1:])
+    gray = round(0.2126 * r + 0.7152 * g + 0.0722 * b)
+    return "#" + f"{gray:02x}" * 3
+
+
+@lru_cache(maxsize=2)
+def _css(monochrome: bool = False) -> str:
+    css = _CSS_TEMPLATE
+    if monochrome:
+        css = re.sub(r"#[0-9a-fA-F]{6}\b", _gray_hex, css)
+        css += ".cell { border-color: #000000; }"
     return (
-        _CSS_TEMPLATE
+        css
         .replace("__NOTO__", _font_data_uri(FONT_PATH))
         .replace("__CHAKRA__", _font_data_uri(CHAKRA_PATH))
         .replace("__COLS__", str(EXPORT_COLS))
@@ -452,10 +463,10 @@ def _css() -> str:
     )
 
 
-def _html_doc(title: str, pages: list[str]) -> str:
+def _html_doc(title: str, pages: list[str], monochrome: bool = False) -> str:
     return (
         '<!doctype html><html lang="th"><head><meta charset="utf-8">'
-        f"<title>{_esc(title)}</title><style>{_css()}</style></head>"
+        f"<title>{_esc(title)}</title><style>{_css(monochrome)}</style></head>"
         f"<body>{''.join(pages)}</body></html>"
     )
 
@@ -605,7 +616,7 @@ def _contrast_ink(hex_color: str) -> str:
     return "#000000" if luminance >= 0.179 else "#FFFFFF"
 
 
-def _matrix_html(plate, colors: dict[int, dict], rows: int, cols: int) -> str:
+def _matrix_html(plate, colors: dict[int, dict], rows: int, cols: int, monochrome: bool) -> str:
     if not plate:
         return '<div class="matrix-empty">ยังไม่มีตารางสี</div>'
 
@@ -623,14 +634,15 @@ def _matrix_html(plate, colors: dict[int, dict], rows: int, cols: int) -> str:
     for row in plate:
         for value in row:
             if value is None:
-                cells.append(
-                    '<div class="cell" style="background:#E2E8F0;color:#5F6368">—</div>'
-                )
+                empty_fill, empty_ink = ("#FFFFFF", "#000000") if monochrome else ("#E2E8F0", "#5F6368")
+                cells.append(f'<div class="cell" style="background:{empty_fill};color:{empty_ink}">—</div>')
                 continue
             color = colors.get(int(value))
             fill = _css_color((color or {}).get("hex"), "#E2E8F0")
             # ใช้สีตัวอักษรตามความสว่างจริงของพื้นเสมอ — กันรหัสขาวบนพื้นอ่อนจนหาย
             ink = _contrast_ink(fill)
+            if monochrome:
+                fill = "#FFFFFF" if ink == "#000000" else "#000000"
             label_text = str((color or {}).get("code") or value)
             label = _esc(label_text)
             # ย่อฟอนต์ให้รหัสยาว ๆ พอดีช่อง ไม่ถูก overflow ตัดหาย
@@ -647,7 +659,7 @@ def _matrix_html(plate, colors: dict[int, dict], rows: int, cols: int) -> str:
     )
 
 
-def _cue_card(cue: dict, colors: dict[int, dict], rows: int, cols: int) -> str:
+def _cue_card(cue: dict, colors: dict[int, dict], rows: int, cols: int, monochrome: bool) -> str:
     code = _esc(cue.get("code") or "—")
     title = _esc(cue.get("title") or "")
     return (
@@ -655,7 +667,7 @@ def _cue_card(cue: dict, colors: dict[int, dict], rows: int, cols: int) -> str:
         f'<div class="cuehead"><div class="cuetitle">{code}</div>'
         f'{_side_badge(cue.get("side") or "A")}</div>'
         f'<div class="description">{title}</div>'
-        f'{_matrix_html(cue.get("plate"), colors, rows, cols)}'
+        f'{_matrix_html(cue.get("plate"), colors, rows, cols, monochrome)}'
         "</article>"
     )
 
@@ -670,6 +682,7 @@ def _individual_page(
     header_total: int,
     footer_page: int,
     footer_total: int,
+    monochrome: bool,
 ) -> str:
     header = _individual_header(event, rec, qr_html, header_page, header_total)
     if rec is None:
@@ -682,7 +695,7 @@ def _individual_page(
         if cues:
             body = (
                 '<div class="codegrid">'
-                + "".join(_cue_card(cue, colors, rows, cols) for cue in cues)
+                + "".join(_cue_card(cue, colors, rows, cols, monochrome) for cue in cues)
                 + "</div>"
             )
         else:
@@ -695,6 +708,7 @@ def _individual_page(
 
 def _individual_pages(
     event: dict, records: list[dict], palettes: list[dict], viewer_url: str | None,
+    monochrome: bool,
 ) -> tuple[str, list[str]]:
     colors = _color_map(palettes)
     qr_html = _qr_html(viewer_url)
@@ -717,7 +731,7 @@ def _individual_pages(
 
     total = len(specs)
     pages = [
-        _individual_page(event, rec, cues, colors, qr_html, page_no, page_total, index, total)
+        _individual_page(event, rec, cues, colors, qr_html, page_no, page_total, index, total, monochrome)
         for index, (rec, cues, page_no, page_total) in enumerate(specs, 1)
     ]
     return f"ใบโค้ดแปรอักษร — {event.get('name') or ''}", pages
@@ -725,10 +739,11 @@ def _individual_pages(
 
 def build_individual_html(
     event: dict, records: list[dict], palettes: list[dict], base_url: str | None,
+    *, monochrome: bool = False,
 ) -> str:
     """HTML ใบโค้ดรายคนทั้งชุด (pure — เทสต์ได้โดยไม่ต้องมี Gotenberg)."""
-    title, pages = _individual_pages(event, records, palettes, base_url)
-    return _html_doc(title, pages)
+    title, pages = _individual_pages(event, records, palettes, base_url, monochrome)
+    return _html_doc(title, pages, monochrome)
 
 
 # ── overview sheet ──────────────────────────────────────────────────
@@ -903,16 +918,19 @@ async def _merge_pdf_files(parts: list[Path], output: Path) -> None:
         raise PdfRenderError("รวมไฟล์ PDF ไม่สำเร็จ")
 
 
-async def _render_pages(title: str, pages: list[str], chunk_size: int, output: Path) -> None:
+async def _render_pages(
+    title: str, pages: list[str], chunk_size: int, output: Path, *, monochrome: bool = False,
+) -> None:
     if len(pages) <= chunk_size:
-        output.write_bytes(await html_to_pdf(_html_doc(title, pages)))
+        output.write_bytes(await html_to_pdf(_html_doc(title, pages, monochrome)))
         return
 
     with TemporaryDirectory(prefix="pixelstand-pdf-") as tmp:
         parts: list[Path] = []
         for start in range(0, len(pages), chunk_size):
             part = Path(tmp) / f"part-{len(parts) + 1:04d}.pdf"
-            part.write_bytes(await html_to_pdf(_html_doc(title, pages[start:start + chunk_size])))
+            document = _html_doc(title, pages[start:start + chunk_size], monochrome)
+            part.write_bytes(await html_to_pdf(document))
             parts.append(part)
 
         await _merge_pdf_files(parts, output)
@@ -922,11 +940,11 @@ async def _render_pages(title: str, pages: list[str], chunk_size: int, output: P
 
 async def build_individual_pdf(
     event: dict, records: list[dict], palettes: list[dict],
-    viewer_url: str | None = None, *, output: Path,
+    viewer_url: str | None = None, *, output: Path, monochrome: bool = False,
 ) -> None:
     """entrypoint `format="pdf"` — ใบโค้ดรายคน (หลายแผ่นต่อคนได้)."""
-    title, pages = _individual_pages(event, records, palettes, viewer_url)
-    await _render_pages(title, pages, INDIVIDUAL_PAGES_PER_CHUNK, output)
+    title, pages = _individual_pages(event, records, palettes, viewer_url, monochrome)
+    await _render_pages(title, pages, INDIVIDUAL_PAGES_PER_CHUNK, output, monochrome=monochrome)
 
 
 async def build_overview_pdf(

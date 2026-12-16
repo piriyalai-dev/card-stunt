@@ -55,12 +55,15 @@ test('staff: ศูนย์ส่งออกไฟล์ + สั่ง export
       request.method() === 'POST' &&
       new URL(request.url()).pathname === '/api/v1/events/1/exports',
   )
+  await page.getByRole('combobox', { name: 'โหมดสีของใบโค้ดรายคน' }).selectOption('monochrome')
   await page.getByRole('button', { name: /สร้างใบโค้ดรายคน PDF/ }).click()
   const pdfPayload = (await pdfRequest).postDataJSON() as {
     format: string
     stunt_ids: number[]
+    pdf_color_mode: string
   }
   expect(pdfPayload.format).toBe('pdf')
+  expect(pdfPayload.pdf_color_mode).toBe('monochrome')
   expect(pdfPayload.stunt_ids).toEqual([101, 102])
   await expect(page.getByText(/สั่งสร้าง ใบโค้ดรายคน \(A4 PDF\) แล้ว/)).toBeVisible()
   await expect(page.getByText('รอคิว', { exact: true }).filter({ visible: true })).toHaveCount(1)
@@ -71,42 +74,40 @@ test('staff: ศูนย์ส่งออกไฟล์ + สั่ง export
   await expect(page.getByRole('button', { name: 'ดาวน์โหลด', exact: true }).filter({ visible: true })).toHaveCount(2)
 })
 
-test('ดาวน์โหลด PDF แจ้งสถานะเมื่อค้างและให้ลองใหม่จากรายการเดิม', async ({ page }) => {
+test('ส่ง PDF เข้า Download Manager หลังได้รับสิทธิ์ดาวน์โหลด', async ({ page }) => {
   await mockAdminApi(page)
-  await page.clock.install()
-  let releaseStalledRequest!: () => void
-  const stalled = new Promise<void>((resolve) => { releaseStalledRequest = resolve })
+  const path = '/api/v1/exports/1/file/mock-revision'
+  const filename = `${eventAdmin.slug}-pdf-1.pdf`
   let attempts = 0
-  await page.route('**/api/v1/exports/1/download', async (route) => {
+  await page.route('**/api/v1/exports/1/download-link', async (route) => {
     attempts += 1
     if (attempts === 1) {
-      await stalled
-      await route.abort().catch(() => undefined)
+      await route.fulfill({ status: 403, json: { detail: 'ขอลิงก์ไม่สำเร็จ' } })
       return
     }
-    await route.fulfill({ contentType: 'application/pdf', body: '%PDF-1.4 mock' })
+    await route.fulfill({
+      json: { path },
+      headers: { 'set-cookie': `pixel_export_grant=mock; Path=${path}; HttpOnly; SameSite=Lax` },
+    })
+  })
+  await page.route(`**${path}`, async (route) => {
+    const headers = await route.request().allHeaders()
+    expect(headers.cookie).toContain('pixel_export_grant=mock')
+    expect(headers.authorization).toBeUndefined()
+    await route.fulfill({
+      contentType: 'application/pdf',
+      headers: { 'content-disposition': `attachment; filename="${filename}"` },
+      body: '%PDF-1.4 mock',
+    })
   })
 
   await page.goto('/admin/events/1/exports')
-  const request = page.waitForRequest('**/api/v1/exports/1/download')
   await page.getByRole('button', { name: 'ดาวน์โหลด', exact: true }).click()
-  await request
-  try {
-    await expect(page.getByRole('button', { name: 'กำลังดาวน์โหลด…' })).toBeDisabled()
-    const progress = page.getByRole('progressbar', { name: 'ความคืบหน้าการดาวน์โหลดไฟล์' })
-    await expect(progress).toBeVisible()
-    await expect(progress).not.toHaveAttribute('value')
-
-    await page.clock.fastForward(61_000)
-    await expect(page.getByText('ดาวน์โหลดหยุดตอบสนองเกิน 1 นาที').filter({ visible: true })).toBeVisible()
-  } finally {
-    releaseStalledRequest()
-  }
-
+  await expect(page.getByRole('alert').filter({ hasText: 'ขอลิงก์ไม่สำเร็จ', visible: true })).toBeVisible()
   const saving = page.waitForEvent('download')
   await page.getByRole('button', { name: 'ดาวน์โหลดอีกครั้ง' }).click()
-  expect((await saving).suggestedFilename()).toBe(`${eventAdmin.slug}-pdf-1.pdf`)
-  await expect(page.getByText('รับไฟล์ครบแล้ว').filter({ visible: true })).toBeVisible()
+  expect((await saving).suggestedFilename()).toBe(filename)
+  await expect(page.getByRole('status').filter({ hasText: 'รายการดาวน์โหลดของเบราว์เซอร์', visible: true })).toBeVisible()
   expect(attempts).toBe(2)
 })
 

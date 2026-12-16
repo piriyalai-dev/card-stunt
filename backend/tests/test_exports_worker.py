@@ -10,6 +10,7 @@ import zipfile
 import pytest
 from PIL import Image
 
+from core import exports_io
 from core.config import settings
 from services import export_builders, exports_service, export_sheet
 
@@ -70,6 +71,20 @@ async def _run(client, admin, db_pool, event_row, fmt: str, **options) -> tuple[
     return job["id"], download.content
 
 
+def test_monochrome_matrix_keeps_contrast_ink_and_outlines_cells():
+    colors = {1: {"hex": "#FDE047", "code": "L"}, 2: {"hex": "#172554", "code": "D"}}
+    plate = [[1, 2]]
+    colored = export_sheet._matrix_html(plate, colors, 1, 2, monochrome=False)
+    mono = export_sheet._matrix_html(plate, colors, 1, 2, monochrome=True)
+    assert "background:#FDE047;color:#000000" in colored
+    assert "background:#172554;color:#FFFFFF" in colored
+    assert "background:#FFFFFF;color:#000000" in mono
+    assert "background:#000000;color:#FFFFFF" in mono
+    css = export_sheet._css(monochrome=True)
+    assert ".cell { border-color: #000000; }" in css
+    assert "#8b2635" not in css
+
+
 # ── worker / API ────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
@@ -98,18 +113,21 @@ async def test_individual_pdf_export_uses_seat_cues_and_viewer_origin(
     monkeypatch.setattr(settings, "PUBLIC_WEB_ORIGIN", "https://fallback.example.test")
     captured: dict = {}
 
-    async def fake_build(event, records, palettes, viewer_url=None, *, output):
+    async def fake_build(event, records, palettes, viewer_url=None, *, output, monochrome=False):
         captured["records"] = records
         captured["viewer_url"] = viewer_url
+        captured["monochrome"] = monochrome
         output.write_bytes(b"%PDF-1.4 fake individual")
 
     monkeypatch.setattr(export_sheet, "build_individual_pdf", fake_build)
     job_id, content = await _run(
-        client, admin, db_pool, event_row, "pdf", viewer_origin=expected_origin,
+        client, admin, db_pool, event_row, "pdf", viewer_origin=expected_origin, pdf_color_mode="monochrome",
     )
 
     assert content[:4] == b"%PDF"
     assert captured["viewer_url"] == expected_url
+    assert captured["monochrome"] is True
+    assert await db_pool.fetchval("SELECT pdf_color_mode FROM export_jobs WHERE id = $1", job_id) == "monochrome"
     assert [rec["seat_label"] for rec in captured["records"]] == ["1", "3"]
     assert [rec["student_name"] for rec in captured["records"]] == ["นาย ตัวอย่าง", None]
     assert [[cue["code"] for cue in rec["cues"]] for rec in captured["records"]] == [["S1"], ["S1"]]
@@ -171,7 +189,7 @@ async def test_individual_pdf_export_uses_selected_order_and_paginates_per_perso
 
     captured: dict = {}
 
-    async def fake_build(event, records, palettes, viewer_url=None, *, output):
+    async def fake_build(event, records, palettes, viewer_url=None, *, output, monochrome=False):
         captured["records"] = records
         output.write_bytes(b"%PDF-1.4 fake individual")
 
@@ -219,6 +237,47 @@ async def test_csv_export_contains_seat_and_cue(client, admin, db_pool, event_ro
     assert seat[7] == "S1"             # stunt_code
     assert seat[9] == "A"              # side
     assert seat[10].split()[0] == "01"  # รหัสสีช่องแรก
+
+
+@pytest.mark.asyncio
+async def test_native_export_download_grant_supports_range(
+    client, admin, student, db_pool, event_row, stand_row, palette_row, monkeypatch,
+):
+    monkeypatch.setattr(settings, "REFRESH_COOKIE_SECURE", False)
+    _prepare_published(client, admin, event_row, stand_row, palette_row)
+    job_id, content = await _run(client, admin, db_pool, event_row, "csv")
+    grant_url = f"/api/v1/exports/{job_id}/download-link"
+    assert client.post(grant_url, headers=AUTH(student["token"])).status_code == 403
+
+    link = client.post(grant_url, headers=AUTH(admin["token"]))
+    assert link.status_code == 200, link.text
+    url = link.json()["path"]
+    assert "HttpOnly" in link.headers["set-cookie"]
+    assert f"Path={url}" in link.headers["set-cookie"]
+    assert client.get(f"{url}-wrong").status_code == 403
+
+    head = client.head(url)
+    assert head.status_code == 200
+    assert head.headers["accept-ranges"] == "bytes"
+    assert int(head.headers["content-length"]) == len(content)
+
+    midpoint = len(content) // 2
+    tail = client.get(url, headers={"Range": f"bytes={midpoint}-", "If-Range": head.headers["etag"]})
+    assert tail.status_code == 206
+    assert tail.headers["content-range"] == f"bytes {midpoint}-{len(content) - 1}/{len(content)}"
+    assert tail.content == content[midpoint:]
+
+    filepath = exports_io.resolve(f"exports/{job_id}/export.csv")
+    stat = os.stat(filepath)
+    os.utime(filepath, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+    assert client.get(url).status_code == 404
+
+    updated_link = client.post(grant_url, headers=AUTH(admin["token"]))
+    assert updated_link.status_code == 200
+    new_url = updated_link.json()["path"]
+    assert new_url != url
+    await db_pool.execute("UPDATE users SET token_version = token_version + 1 WHERE id = $1", admin["id"])
+    assert client.get(new_url).status_code == 403
 
 
 @pytest.mark.asyncio

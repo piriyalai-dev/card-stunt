@@ -9,14 +9,16 @@ import os
 import shutil
 import time
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import asyncpg
+from jose import JWTError, jwt
 
 from core import exports_io
 from core.config import settings
-from core.exceptions import ConflictError, NotFoundError, ValidationError
+from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.logger import AuditLogger
 from core.ratelimit import check_rate_limit
 from core.rbac import require_event_permission
@@ -24,9 +26,21 @@ from services import export_builders, export_sheet
 
 logger = logging.getLogger("EXPORTS")
 
+DOWNLOAD_GRANT_SECONDS = 24 * 60 * 60
+_DOWNLOAD_GRANT_TYPE = "export_download"
+
+
+@dataclass(frozen=True)
+class ExportFile:
+    path: str
+    filename: str
+    media_type: str
+    format: str
+    version: str
+
 EXPORT_COLS = (
     "id, event_id, stand_id, format, scope, status, file_path, error,"
-    " requested_by, created_at, completed_at, viewer_origin, sheet_stunt_ids"
+    " requested_by, created_at, completed_at, viewer_origin, sheet_stunt_ids, pdf_color_mode"
 )
 
 _MEDIA_TYPES = {
@@ -59,6 +73,9 @@ def _viewer_origin(value: str | None) -> str | None:
 # ── create / list / retry ───────────────────────────────────────────
 
 async def create_export(pool: asyncpg.Pool, actor_id: int, event_id: int, data: dict) -> dict:
+    pdf_color_mode = data.get("pdf_color_mode", "color")
+    if pdf_color_mode != "color" and data["format"] != "pdf":
+        raise ValidationError("เลือกขาวดำได้เฉพาะใบโค้ดรายคน")
     await check_rate_limit(
         [f"pixelstand:ratelimit:export:user:{actor_id}"],
         settings.BULK_OP_RATE_LIMIT_MAX, settings.BULK_OP_RATE_LIMIT_WINDOW_SECONDS,
@@ -111,10 +128,10 @@ async def create_export(pool: asyncpg.Pool, actor_id: int, event_id: int, data: 
 
             jid = await conn.fetchval(
                 "INSERT INTO export_jobs"
-                " (event_id, stand_id, format, scope, requested_by, viewer_origin, sheet_stunt_ids)"
-                " VALUES ($1,$2,$3,$4,$5,$6,$7::int[]) RETURNING id",
+                " (event_id, stand_id, format, scope, requested_by, viewer_origin, sheet_stunt_ids, pdf_color_mode)"
+                " VALUES ($1,$2,$3,$4,$5,$6,$7::int[],$8) RETURNING id",
                 event_id, data.get("stand_id"), data["format"], data.get("scope", "event"),
-                actor_id, viewer_origin, sheet_stunt_ids,
+                actor_id, viewer_origin, sheet_stunt_ids, pdf_color_mode,
             )
             await AuditLogger("exports").log(
                 conn, "CREATE_EXPORT", str(actor_id), "web",
@@ -122,6 +139,7 @@ async def create_export(pool: asyncpg.Pool, actor_id: int, event_id: int, data: 
                 new_values={
                     "format": data["format"],
                     "scope": data.get("scope", "event"),
+                    "pdf_color_mode": pdf_color_mode,
                     "sheet_code_count": len(sheet_stunt_ids) if sheet_stunt_ids else 0,
                 },
             )
@@ -179,29 +197,89 @@ async def retry_export(pool: asyncpg.Pool, actor_id: int, job_id: int) -> dict:
     return out
 
 
-async def download_export(pool: asyncpg.Pool, actor_id: int, job_id: int) -> tuple[str, str, str]:
-    """คืน (absolute_path, filename, media_type) — ให้ router ตอบ FileResponse."""
-    async with pool.acquire() as conn:
-        row = await conn.fetchrow(
-            "SELECT j.status, j.file_path, j.format, j.id, j.event_id, e.slug"
-            " FROM export_jobs j JOIN events e ON e.id = j.event_id"
-            " WHERE j.id = $1 AND j.deleted_at IS NULL", job_id,
-        )
-        if not row:
-            raise NotFoundError("ไม่พบ export job")
-        await require_event_permission(conn, actor_id, row["event_id"], "EXPORT")
-        await AuditLogger("exports").log(
-            conn, "DOWNLOAD_EXPORT", str(actor_id), "web",
-            user_id=actor_id, entity_type="export_job", entity_id=str(job_id),
-            new_values={"format": row["format"]},
-        )
+async def _export_file(conn: asyncpg.Connection, actor_id: int, job_id: int) -> ExportFile:
+    row = await conn.fetchrow(
+        "SELECT j.status, j.file_path, j.format, j.event_id, e.slug"
+        " FROM export_jobs j JOIN events e ON e.id = j.event_id AND e.deleted_at IS NULL"
+        " WHERE j.id = $1 AND j.deleted_at IS NULL", job_id,
+    )
+    if not row:
+        raise NotFoundError("ไม่พบ export job")
+    await require_event_permission(conn, actor_id, row["event_id"], "EXPORT")
     if row["status"] != "done" or not row["file_path"]:
         raise ConflictError("export ยังไม่เสร็จ — ลองใหม่เมื่อสถานะเป็น done")
 
     path = exports_io.resolve(row["file_path"])
-    ext = _EXTENSIONS.get(row["format"], "bin")
-    filename = f"{row['slug']}-{row['format']}-{job_id}.{ext}"
-    return path, filename, _MEDIA_TYPES.get(row["format"], "application/octet-stream")
+    stat = os.stat(path)
+    fmt = row["format"]
+    return ExportFile(
+        path=path,
+        filename=f"{row['slug']}-{fmt}-{job_id}.{_EXTENSIONS[fmt]}",
+        media_type=_MEDIA_TYPES[fmt],
+        format=fmt,
+        version=f"{stat.st_mtime_ns:x}-{stat.st_size:x}",
+    )
+
+
+async def download_export(
+    pool: asyncpg.Pool, actor_id: int, job_id: int, *,
+    version: str | None = None, token_version: int | None = None,
+) -> ExportFile:
+    async with pool.acquire() as conn:
+        if token_version is not None:
+            actual = await conn.fetchval(
+                "SELECT token_version FROM users WHERE id = $1 AND deleted_at IS NULL", actor_id,
+            )
+            if actual != token_version:
+                raise ForbiddenError("สิทธิ์ดาวน์โหลดหมดอายุ กรุณากดดาวน์โหลดใหม่")
+        file = await _export_file(conn, actor_id, job_id)
+        if version is not None and version != file.version:
+            raise NotFoundError("ไฟล์ฉบับนี้ถูกแทนที่แล้ว กรุณากดดาวน์โหลดใหม่")
+        await AuditLogger("exports").log(
+            conn, "DOWNLOAD_EXPORT", str(actor_id), "web",
+            user_id=actor_id, entity_type="export_job", entity_id=str(job_id),
+            new_values={"format": file.format},
+        )
+        return file
+
+
+async def issue_download_grant(
+    pool: asyncpg.Pool, actor_id: int, token_version: int, job_id: int,
+) -> tuple[str, str]:
+    async with pool.acquire() as conn:
+        file = await _export_file(conn, actor_id, job_id)
+    grant = jwt.encode(
+        {
+            "type": _DOWNLOAD_GRANT_TYPE, "job_id": job_id, "file": file.version,
+            "user_id": actor_id, "ver": token_version, "exp": int(time.time()) + DOWNLOAD_GRANT_SECONDS,
+        },
+        settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM,
+    )
+    return file.version, grant
+
+
+async def download_with_grant(
+    pool: asyncpg.Pool, job_id: int, version: str, grant: str,
+) -> ExportFile:
+    try:
+        payload = jwt.decode(
+            grant, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM],
+            options={"require_exp": True},
+        )
+    except JWTError as exc:
+        raise ForbiddenError("สิทธิ์ดาวน์โหลดหมดอายุ กรุณากดดาวน์โหลดใหม่") from exc
+
+    user_id, token_version = payload.get("user_id"), payload.get("ver")
+    if (
+        payload.get("type") != _DOWNLOAD_GRANT_TYPE
+        or payload.get("job_id") != job_id
+        or payload.get("file") != version
+        or type(user_id) is not int
+        or type(token_version) is not int
+    ):
+        raise ForbiddenError("สิทธิ์นี้ใช้ดาวน์โหลดไฟล์ดังกล่าวไม่ได้")
+
+    return await download_export(pool, user_id, job_id, version=version, token_version=token_version)
 
 
 # ── queue ───────────────────────────────────────────────────────────
@@ -351,6 +429,7 @@ async def _render(job: dict, data: dict, output: Path) -> None:
             )
         await export_sheet.build_individual_pdf(
             event, records, palettes, viewer_url, output=output,
+            monochrome=job["pdf_color_mode"] == "monochrome",
         )
         return
     if job["format"] == "sheet":

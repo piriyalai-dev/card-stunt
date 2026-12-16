@@ -1,6 +1,5 @@
-import type { AxiosRequestConfig } from 'axios'
 import api from './api'
-import type { ExportFormat, ExportJob } from '@/types/domain'
+import type { ExportFormat, ExportJob, PdfColorMode } from '@/types/domain'
 
 const BASE = '/api/v1'
 
@@ -16,6 +15,7 @@ export async function createExport(
     scope?: 'event' | 'stand'
     /** format="sheet" หรือ "pdf": โค้ดตามลำดับที่ต้องพิมพ์ */
     stunt_ids?: number[]
+    pdf_color_mode?: PdfColorMode
   },
 ): Promise<ExportJob> {
   // ลิงก์ QR ในใบพิมพ์ใช้ origin ปัจจุบัน (fallback PUBLIC_WEB_ORIGIN ที่ backend)
@@ -34,15 +34,19 @@ export async function retryExport(jobId: number): Promise<ExportJob> {
   return (await api.post(`${BASE}/exports/${jobId}/retry`)) as unknown as ExportJob
 }
 
-export async function downloadExport(
-  jobId: number,
-  options: Pick<AxiosRequestConfig, 'signal' | 'onDownloadProgress'> = {},
-): Promise<Blob> {
-  return (await api.get(`${BASE}/exports/${jobId}/download`, {
-    responseType: 'blob',
-    noCache: true,
-    ...options,
-  })) as unknown as Blob
+export async function openExportDownload(jobId: number, signal: AbortSignal): Promise<void> {
+  const { path } = (await api.post(`${BASE}/exports/${jobId}/download-link`, null, {
+    signal,
+    timeout: 20_000,
+  })) as unknown as { path: string }
+
+  signal.throwIfAborted()
+  const link = document.createElement('a')
+  link.href = api.getUri({ url: path })
+  link.download = ''
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
 }
 
 /** บันทึก Blob เป็นไฟล์ผ่าน <a download> — ใช้ร่วมกันทั้ง export */

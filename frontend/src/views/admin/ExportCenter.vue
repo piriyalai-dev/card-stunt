@@ -37,6 +37,7 @@ import type {
   ExportFormat,
   ExportJob,
   ExportStatus,
+  PdfColorMode,
   PositionOut,
   StandOut,
   StuntOut,
@@ -58,7 +59,7 @@ const exportStandId = ref<number | null>(null)
 const creating = ref<ExportFormat | null>(null)
 const downloadStates = reactive(new Map<number, DownloadState>())
 const downloadControllers = new Map<number, AbortController>()
-const DOWNLOAD_IDLE_MS = 60_000
+const seatPdfColorMode = ref<PdfColorMode>('color')
 
 // ── ใบโค้ดรายคน & แผ่นรวมภาพ A4 (เลือก + จัดลำดับโค้ดร่วมกัน) ─────────
 const SHEET_CODES_PER_PAGE = 12 // ใบโค้ดรายคน 3×4 · แผ่นรวมภาพ 2×6 (12/หน้า)
@@ -323,7 +324,7 @@ async function pollJobs(): Promise<void> {
 
 async function createExport(
   format: ExportFormat,
-  extra: { stunt_ids?: number[] } = {},
+  extra: { stunt_ids?: number[]; pdf_color_mode?: PdfColorMode } = {},
 ): Promise<void> {
   if (!event?.value) return
   creating.value = format
@@ -359,7 +360,10 @@ async function createSeatPdfExport(): Promise<void> {
     actionError.value = 'เลือกอย่างน้อย 1 โค้ดก่อนสร้างใบโค้ดรายคน'
     return
   }
-  await createExport('pdf', { stunt_ids: [...sheetSelectedIds.value] })
+  await createExport('pdf', {
+    stunt_ids: [...sheetSelectedIds.value],
+    pdf_color_mode: seatPdfColorMode.value,
+  })
 }
 
 async function retry(job: ExportJob): Promise<void> {
@@ -374,44 +378,21 @@ async function retry(job: ExportJob): Promise<void> {
 }
 
 async function download(job: ExportJob): Promise<void> {
-  const currentEvent = event?.value
-  if (!currentEvent || downloadControllers.has(job.id)) return
+  if (downloadControllers.has(job.id)) return
 
   const controller = new AbortController()
   downloadControllers.set(job.id, controller)
-  downloadStates.set(job.id, { status: 'downloading', received: 0 })
-
-  let timedOut = false
-  const abortStalledDownload = () => {
-    timedOut = true
-    controller.abort()
-  }
-  let idleTimer = window.setTimeout(abortStalledDownload, DOWNLOAD_IDLE_MS)
-  let lastLoaded = 0
-
+  downloadStates.set(job.id, { status: 'preparing' })
   try {
-    const blob = await exportsService.downloadExport(job.id, {
-      signal: controller.signal,
-      onDownloadProgress: ({ loaded, total }) => {
-        if (controller.signal.aborted || loaded === lastLoaded) return
-        lastLoaded = loaded
-        window.clearTimeout(idleTimer)
-        idleTimer = window.setTimeout(abortStalledDownload, DOWNLOAD_IDLE_MS)
-        downloadStates.set(job.id, { status: 'downloading', received: loaded, total })
-      },
-    })
-    controller.signal.throwIfAborted()
-    const ext = job.format === 'sheet' ? 'pdf' : job.format
-    exportsService.saveBlob(blob, `${currentEvent.slug}-${job.format}-${job.id}.${ext}`)
-    downloadStates.set(job.id, { status: 'done' })
+    await exportsService.openExportDownload(job.id, controller.signal)
+    downloadStates.set(job.id, { status: 'handed-off' })
   } catch (e) {
-    if (controller.signal.aborted && !timedOut) return
+    if (controller.signal.aborted) return
     downloadStates.set(job.id, {
       status: 'failed',
-      error: timedOut ? 'ดาวน์โหลดหยุดตอบสนองเกิน 1 นาที' : `ดาวน์โหลดไม่สำเร็จ · ${errorMessage(e)}`,
+      error: `เปิดดาวน์โหลดไม่สำเร็จ · ${errorMessage(e)}`,
     })
   } finally {
-    window.clearTimeout(idleTimer)
     downloadControllers.delete(job.id)
   }
 }
@@ -885,16 +866,27 @@ onUnmounted(() => {
                 <template #icon><i class="bi bi-file-earmark-pdf-fill" aria-hidden="true" /></template>
                 สร้างแผ่นรวมภาพโค้ด PDF
               </AppButton>
-              <AppButton
-                size="sm"
-                variant="secondary"
-                :loading="creating === 'pdf'"
-                :disabled="!!creating || sheetLoading || sheetSelectedIds.length === 0"
-                @click="createSeatPdfExport"
-              >
-                <template #icon><i class="bi bi-file-earmark-person" aria-hidden="true" /></template>
-                สร้างใบโค้ดรายคน PDF
-              </AppButton>
+              <div class="flex flex-wrap items-center gap-2">
+                <select
+                  v-model="seatPdfColorMode"
+                  aria-label="โหมดสีของใบโค้ดรายคน"
+                  class="field !h-9 !w-auto !py-1 text-sm"
+                  :disabled="!!creating"
+                >
+                  <option value="color">สี</option>
+                  <option value="monochrome">ขาวดำ</option>
+                </select>
+                <AppButton
+                  size="sm"
+                  variant="secondary"
+                  :loading="creating === 'pdf'"
+                  :disabled="!!creating || sheetLoading || sheetSelectedIds.length === 0"
+                  @click="createSeatPdfExport"
+                >
+                  <template #icon><i class="bi bi-file-earmark-person" aria-hidden="true" /></template>
+                  สร้างใบโค้ดรายคน PDF
+                </AppButton>
+              </div>
             </div>
           </div>
         </div>
@@ -923,7 +915,7 @@ onUnmounted(() => {
             <tbody class="divide-y divide-line">
               <tr v-for="job in jobs" :key="job.id" class="align-top">
                 <td class="py-2.5 pr-3 font-mono text-xs">{{ job.id }}</td>
-                <td class="py-2.5 pr-3 font-medium">{{ FORMAT_LABEL[job.format] }}</td>
+                <td class="py-2.5 pr-3 font-medium">{{ FORMAT_LABEL[job.format] }}<template v-if="job.pdf_color_mode === 'monochrome'"> · ขาวดำ</template></td>
                 <td class="py-2.5 pr-3 text-ink-2">{{ standName(job.stand_id) }}</td>
                 <td class="py-2.5 pr-3">
                   <span class="inline-block rounded-full border px-2 py-0.5 text-[11px] font-semibold" :class="STATUS_META[job.status].className">
@@ -955,7 +947,7 @@ onUnmounted(() => {
             <div class="min-w-0 flex-1">
               <div class="flex flex-wrap items-center gap-1.5">
                 <span class="font-mono text-xs text-ink-3">#{{ job.id }}</span>
-                <span class="text-sm font-semibold text-ink-1">{{ FORMAT_LABEL[job.format] }}</span>
+                <span class="text-sm font-semibold text-ink-1">{{ FORMAT_LABEL[job.format] }}<template v-if="job.pdf_color_mode === 'monochrome'"> · ขาวดำ</template></span>
                 <span class="inline-block rounded-full border px-2 py-0.5 text-[11px] font-semibold" :class="STATUS_META[job.status].className">
                   {{ STATUS_META[job.status].label }}
                 </span>

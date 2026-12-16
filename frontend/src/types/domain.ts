@@ -266,6 +266,7 @@ export interface RosterOut {
 }
 
 export type ExportFormat = 'pdf' | 'csv' | 'zip' | 'sheet'
+export type PdfColorMode = 'color' | 'monochrome'
 export type ExportStatus = 'queued' | 'running' | 'done' | 'failed'
 
 export interface ExportJob {
@@ -275,10 +276,11 @@ export interface ExportJob {
   format: ExportFormat
   scope: 'event' | 'stand'
   status: ExportStatus
+  pdf_color_mode?: PdfColorMode
   file_path: string | null
   error: string | null
   requested_by: number | null
-  /** เฉพาะ format="sheet" — id โค้ดตามลำดับที่พิมพ์ (null = ใช้ค่าเริ่มต้น is_main) */
+  /** สำหรับโพยรายคนและแผ่นรวมภาพ — id โค้ดตามลำดับที่พิมพ์ (null = ใช้ค่าเริ่มต้น is_main) */
   sheet_stunt_ids?: number[] | null
   created_at: string
   completed_at: string | null
