@@ -931,8 +931,8 @@ async def build_individual_pdf(
 
 async def build_overview_pdf(
     event: dict, stands: list[dict], palettes: list[dict], stunts: list[dict],
-    viewer_url: str | None = None, stunt_ids: list[int] | None = None,
-) -> bytes:
+    viewer_url: str | None = None, stunt_ids: list[int] | None = None, *, output: Path,
+) -> None:
     """entrypoint `format="sheet"` — แผ่นรวมภาพโค้ด (12 โค้ด/หน้า)."""
     title, pages = _overview_pages(event, stands, palettes, stunts, viewer_url, stunt_ids)
-    return await _render_pages(title, pages, OVERVIEW_PAGES_PER_CHUNK)
+    await _render_pages(title, pages, OVERVIEW_PAGES_PER_CHUNK, output)

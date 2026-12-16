@@ -517,12 +517,13 @@ async def test_sheet_export_dispatch_uses_overview_builder(
 ):
     _prepare_published(client, admin, event_row, stand_row, palette_row)
 
-    async def fake_build_overview(event, stands, palettes, stunts, viewer_url=None, stunt_ids=None, *, output):
-        output.write_bytes(b"%PDF-1.4 fake overview")
+    async def fake_html_to_pdf(html: str) -> bytes:
+        assert '<div class="cuetitle">S1</div>' in html
+        return b"%PDF-1.4 fake overview"
 
-    monkeypatch.setattr(export_sheet, "build_overview_pdf", fake_build_overview)
+    monkeypatch.setattr(export_sheet, "html_to_pdf", fake_html_to_pdf)
     _, content = await _run(client, admin, db_pool, event_row, "sheet")
-    assert content[:4] == b"%PDF"
+    assert content == b"%PDF-1.4 fake overview"
 
 
 @pytest.mark.asyncio
@@ -584,16 +585,11 @@ async def test_sheet_export_includes_selected_draft(
     ).json()
     assert draft["status"] == "draft"
 
-    captured: dict = {}
+    async def fake_html_to_pdf(html: str) -> bytes:
+        assert '<div class="cuetitle">D1</div>' in html
+        assert '<div class="cuetitle">S1</div>' not in html
+        return b"%PDF-1.4 fake overview"
 
-    async def fake_build_overview(event, stands, palettes, stunts, viewer_url=None, stunt_ids=None, *, output):
-        captured["stunts"] = stunts
-        captured["ids"] = stunt_ids
-        output.write_bytes(b"%PDF-1.4 fake overview")
-
-    monkeypatch.setattr(export_sheet, "build_overview_pdf", fake_build_overview)
+    monkeypatch.setattr(export_sheet, "html_to_pdf", fake_html_to_pdf)
     _, content = await _run(client, admin, db_pool, event_row, "sheet", stunt_ids=[draft["id"]])
-
-    assert content[:4] == b"%PDF"
-    assert [s["id"] for s in captured["stunts"]] == [draft["id"]]
-    assert captured["ids"] == [draft["id"]]
+    assert content == b"%PDF-1.4 fake overview"
