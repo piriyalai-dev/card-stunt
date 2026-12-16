@@ -71,6 +71,45 @@ test('staff: ศูนย์ส่งออกไฟล์ + สั่ง export
   await expect(page.getByRole('button', { name: 'ดาวน์โหลด', exact: true }).filter({ visible: true })).toHaveCount(2)
 })
 
+test('ดาวน์โหลด PDF แจ้งสถานะเมื่อค้างและให้ลองใหม่จากรายการเดิม', async ({ page }) => {
+  await mockAdminApi(page)
+  await page.clock.install()
+  let releaseStalledRequest!: () => void
+  const stalled = new Promise<void>((resolve) => { releaseStalledRequest = resolve })
+  let attempts = 0
+  await page.route('**/api/v1/exports/1/download', async (route) => {
+    attempts += 1
+    if (attempts === 1) {
+      await stalled
+      await route.abort().catch(() => undefined)
+      return
+    }
+    await route.fulfill({ contentType: 'application/pdf', body: '%PDF-1.4 mock' })
+  })
+
+  await page.goto('/admin/events/1/exports')
+  const request = page.waitForRequest('**/api/v1/exports/1/download')
+  await page.getByRole('button', { name: 'ดาวน์โหลด', exact: true }).click()
+  await request
+  try {
+    await expect(page.getByRole('button', { name: 'กำลังดาวน์โหลด…' })).toBeDisabled()
+    const progress = page.getByRole('progressbar', { name: 'ความคืบหน้าการดาวน์โหลดไฟล์' })
+    await expect(progress).toBeVisible()
+    await expect(progress).not.toHaveAttribute('value')
+
+    await page.clock.fastForward(61_000)
+    await expect(page.getByText('ดาวน์โหลดหยุดตอบสนองเกิน 1 นาที').filter({ visible: true })).toBeVisible()
+  } finally {
+    releaseStalledRequest()
+  }
+
+  const saving = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'ดาวน์โหลดอีกครั้ง' }).click()
+  expect((await saving).suggestedFilename()).toBe(`${eventAdmin.slug}-pdf-1.pdf`)
+  await expect(page.getByText('รับไฟล์ครบแล้ว').filter({ visible: true })).toBeVisible()
+  expect(attempts).toBe(2)
+})
+
 test('staff: ใบโค้ด/แผ่นรวมภาพ A4 เลือกและจัดลำดับโค้ดก่อน export', async ({ page }) => {
   await mockAdminApi(page)
   await page.goto('/admin/events/1/exports')

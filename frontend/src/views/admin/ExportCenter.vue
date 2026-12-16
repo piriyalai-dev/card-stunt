@@ -9,9 +9,10 @@
  * 4. ส่งออก Excel ไซส์เสื้อทั้งงาน — ชีทเดียว รวมทุกแถวที่นั่ง + สรุปรายแถว/สรุปรวม
  * 5. ประวัติการส่งออก (poll อัตโนมัติจนเสร็จ พร้อมดาวน์โหลด/ลองใหม่)
  */
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import StuntThumb from '@/components/StuntThumb.vue'
+import ExportDownloadAction, { type DownloadState } from '@/components/exports/ExportDownloadAction.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import AppEmptyState from '@/components/ui/AppEmptyState.vue'
@@ -55,6 +56,9 @@ const message = ref('')
 // ── async exports ──────────────────────────────────────────────────
 const exportStandId = ref<number | null>(null)
 const creating = ref<ExportFormat | null>(null)
+const downloadStates = reactive(new Map<number, DownloadState>())
+const downloadControllers = new Map<number, AbortController>()
+const DOWNLOAD_IDLE_MS = 60_000
 
 // ── ใบโค้ดรายคน & แผ่นรวมภาพ A4 (เลือก + จัดลำดับโค้ดร่วมกัน) ─────────
 const SHEET_CODES_PER_PAGE = 12 // ใบโค้ดรายคน 3×4 · แผ่นรวมภาพ 2×6 (12/หน้า)
@@ -370,14 +374,45 @@ async function retry(job: ExportJob): Promise<void> {
 }
 
 async function download(job: ExportJob): Promise<void> {
-  if (!event?.value) return
-  actionError.value = ''
+  const currentEvent = event?.value
+  if (!currentEvent || downloadControllers.has(job.id)) return
+
+  const controller = new AbortController()
+  downloadControllers.set(job.id, controller)
+  downloadStates.set(job.id, { status: 'downloading', received: 0 })
+
+  let timedOut = false
+  const abortStalledDownload = () => {
+    timedOut = true
+    controller.abort()
+  }
+  let idleTimer = window.setTimeout(abortStalledDownload, DOWNLOAD_IDLE_MS)
+  let lastLoaded = 0
+
   try {
-    const blob = await exportsService.downloadExport(job.id)
+    const blob = await exportsService.downloadExport(job.id, {
+      signal: controller.signal,
+      onDownloadProgress: ({ loaded, total }) => {
+        if (controller.signal.aborted || loaded === lastLoaded) return
+        lastLoaded = loaded
+        window.clearTimeout(idleTimer)
+        idleTimer = window.setTimeout(abortStalledDownload, DOWNLOAD_IDLE_MS)
+        downloadStates.set(job.id, { status: 'downloading', received: loaded, total })
+      },
+    })
+    controller.signal.throwIfAborted()
     const ext = job.format === 'sheet' ? 'pdf' : job.format
-    exportsService.saveBlob(blob, `${event.value.slug}-${job.format}-${job.id}.${ext}`)
+    exportsService.saveBlob(blob, `${currentEvent.slug}-${job.format}-${job.id}.${ext}`)
+    downloadStates.set(job.id, { status: 'done' })
   } catch (e) {
-    actionError.value = errorMessage(e)
+    if (controller.signal.aborted && !timedOut) return
+    downloadStates.set(job.id, {
+      status: 'failed',
+      error: timedOut ? 'ดาวน์โหลดหยุดตอบสนองเกิน 1 นาที' : `ดาวน์โหลดไม่สำเร็จ · ${errorMessage(e)}`,
+    })
+  } finally {
+    window.clearTimeout(idleTimer)
+    downloadControllers.delete(job.id)
   }
 }
 
@@ -585,7 +620,10 @@ onMounted(() => {
   void loadPositionExportData()
   void loadBadgePositions()
 })
-onUnmounted(stopPolling)
+onUnmounted(() => {
+  stopPolling()
+  for (const controller of downloadControllers.values()) controller.abort()
+})
 </script>
 
 <template>
@@ -895,9 +933,12 @@ onUnmounted(stopPolling)
                 </td>
                 <td class="py-2.5 pr-3 text-xs text-ink-3">{{ formatDateTime(job.created_at) }}</td>
                 <td class="py-2.5 text-right">
-                  <AppButton v-if="job.status === 'done'" size="sm" variant="text" @click="download(job)">
-                    ดาวน์โหลด
-                  </AppButton>
+                  <ExportDownloadAction
+                    v-if="job.status === 'done'"
+                    :state="downloadStates.get(job.id)"
+                    variant="text"
+                    @download="download(job)"
+                  />
                   <AppButton v-else-if="job.status === 'failed'" size="sm" variant="text" @click="retry(job)">
                     ลองใหม่
                   </AppButton>
@@ -924,9 +965,12 @@ onUnmounted(stopPolling)
               </p>
               <p v-if="job.error" class="mt-0.5 text-[11px] text-danger">{{ job.error }}</p>
             </div>
-            <AppButton v-if="job.status === 'done'" variant="secondary" size="sm" @click="download(job)">
-              ดาวน์โหลด
-            </AppButton>
+            <ExportDownloadAction
+              v-if="job.status === 'done'"
+              :state="downloadStates.get(job.id)"
+              variant="secondary"
+              @download="download(job)"
+            />
             <AppButton v-else-if="job.status === 'failed'" variant="secondary" size="sm" @click="retry(job)">
               ลองใหม่
             </AppButton>

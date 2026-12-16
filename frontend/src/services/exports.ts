@@ -1,3 +1,4 @@
+import type { AxiosRequestConfig } from 'axios'
 import api from './api'
 import type { ExportFormat, ExportJob } from '@/types/domain'
 
@@ -33,10 +34,14 @@ export async function retryExport(jobId: number): Promise<ExportJob> {
   return (await api.post(`${BASE}/exports/${jobId}/retry`)) as unknown as ExportJob
 }
 
-export async function downloadExport(jobId: number): Promise<Blob> {
+export async function downloadExport(
+  jobId: number,
+  options: Pick<AxiosRequestConfig, 'signal' | 'onDownloadProgress'> = {},
+): Promise<Blob> {
   return (await api.get(`${BASE}/exports/${jobId}/download`, {
     responseType: 'blob',
     noCache: true,
+    ...options,
   })) as unknown as Blob
 }
 
