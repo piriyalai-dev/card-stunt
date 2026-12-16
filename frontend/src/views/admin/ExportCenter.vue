@@ -28,7 +28,7 @@ import { errorMessage, formatDateTime, naturalSortBy } from '@/lib/format'
 import { exportBadgesPdf } from '@/services/badges'
 import * as exportsService from '@/services/exports'
 import { listGrade, listLevels } from '@/services/pirivoiceUsers'
-import { exportPositionsXlsx, listEventPositions } from '@/services/positions'
+import { exportPositionsXlsx, exportSeatChecklistXlsx, listEventPositions } from '@/services/positions'
 import { exportShirtSizesXlsx } from '@/services/shirtSizes'
 import * as standsService from '@/services/stands'
 import * as stuntsService from '@/services/stunts'
@@ -73,6 +73,8 @@ const selectedFields = ref<string[]>([...DEFAULT_EXPORT_FIELD_IDS])
 const posLoading = ref(false)
 const posError = ref('')
 const exportingXlsx = ref(false)
+const checklistStandId = ref<number | null>(null)
+const exportingChecklist = ref(false)
 
 // ── badge PDF (ป้ายชื่อ A4 แนวนอน) ────────────────────────────────
 const badgePositions = ref<PositionOut[]>([])
@@ -164,6 +166,9 @@ async function load(): Promise<void> {
       exportsService.listExports(eventId),
     ])
     stands.value = standList
+    if (!standList.some((stand) => stand.id === checklistStandId.value)) {
+      checklistStandId.value = standList[0]?.id ?? null
+    }
     jobs.value = jobList
     if (hasActiveJobs.value) startPolling()
   } catch (e) {
@@ -438,6 +443,25 @@ async function handleExportPositions(): Promise<void> {
     actionError.value = errorMessage(e)
   } finally {
     exportingXlsx.value = false
+  }
+}
+
+async function handleExportSeatChecklist(): Promise<void> {
+  const currentEvent = event?.value
+  const standId = checklistStandId.value
+  if (!currentEvent || standId === null) return
+
+  exportingChecklist.value = true
+  actionError.value = ''
+  message.value = ''
+  try {
+    const blob = await exportSeatChecklistXlsx(currentEvent.id, standId)
+    exportsService.saveBlob(blob, `seat-checklist-${currentEvent.slug}-${standId}-${localDateStamp()}.xlsx`)
+    message.value = 'สร้างไฟล์ Excel ใบเช็กชื่อแยกตามหลักแล้ว'
+  } catch (e) {
+    actionError.value = errorMessage(e)
+  } finally {
+    exportingChecklist.value = false
   }
 }
 
@@ -910,6 +934,41 @@ onUnmounted(stopPolling)
           </div>
         </div>
       </template>
+    </AppCard>
+
+    <AppCard :padded="true">
+      <div class="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h3 class="font-display text-title-m font-bold">ใบเช็กชื่อแยกตามหลัก</h3>
+          <p class="mt-0.5 text-caption text-ink-2">
+            Excel จากผังที่นั่ง · 1 ชีตต่อหลัก · ช่องเช็กชื่อ 6 ช่อง · พร้อมพิมพ์ A4 แนวนอน
+          </p>
+        </div>
+        <div class="flex flex-wrap items-end gap-2">
+          <label>
+            <span class="mb-1 block text-caption font-semibold text-ink-2">แสตน</span>
+            <select
+              v-model="checklistStandId"
+              class="field !h-10 !w-auto min-w-[9rem] !py-1.5 text-sm"
+              :disabled="loading || exportingChecklist || stands.length === 0"
+            >
+              <option v-if="checklistStandId === null" :value="null">
+                {{ loading ? 'กำลังโหลด…' : error ? 'โหลดแสตนไม่สำเร็จ' : 'ยังไม่มีแสตน' }}
+              </option>
+              <option v-for="stand in stands" :key="stand.id" :value="stand.id">{{ stand.name }}</option>
+            </select>
+          </label>
+          <AppButton
+            size="sm"
+            :loading="exportingChecklist"
+            :disabled="loading || checklistStandId === null"
+            @click="handleExportSeatChecklist"
+          >
+            <template #icon><i class="bi bi-file-earmark-excel-fill" aria-hidden="true" /></template>
+            ดาวน์โหลด Excel
+          </AppButton>
+        </div>
+      </div>
     </AppCard>
 
     <!-- 4) ส่งออก Excel ตำแหน่ง/ฝ่าย (รวมจาก PositionExportView) -->

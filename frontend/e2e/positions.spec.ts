@@ -273,6 +273,27 @@ test('export form: เลือกคอลัมน์แล้วกดสร�
   await expect(page.getByText('สร้างไฟล์ Excel ตำแหน่ง/ฝ่ายแล้ว')).toBeVisible()
 })
 
+test('ดาวน์โหลดใบเช็กชื่อตามหลักของแสตนที่เลือก', async ({ page }) => {
+  await mockPositionsApi(page)
+  const secondStand = { ...standAdmin, id: standAdmin.id + 1, name: 'แสตนฝั่งซ้าย' }
+  await page.route('**/api/v1/events/1/stands', (route) => json(route, [standAdmin, secondStand]))
+  await page.route('**/positions/export-seat-checklist?*', (route) => route.fulfill({
+    contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    body: 'PK-mock-xlsx',
+  }))
+  await page.goto('/admin/events/1/exports')
+
+  await page.getByRole('combobox', { name: 'แสตน', exact: true }).selectOption(String(secondStand.id))
+  const [request, download] = await Promise.all([
+    page.waitForRequest((req) => req.method() === 'POST' && req.url().includes('/export-seat-checklist?')),
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'ดาวน์โหลด Excel', exact: true }).click(),
+  ])
+  expect(new URL(request.url()).searchParams.get('stand_id')).toBe(String(secondStand.id))
+  expect(download.suggestedFilename()).toMatch(new RegExp(`-${secondStand.id}-\\d{8}\\.xlsx$`))
+  await expect(page.getByText('สร้างไฟล์ Excel ใบเช็กชื่อแยกตามหลักแล้ว')).toBeVisible()
+})
+
 test('positions: นิยามตำแหน่ง Global + ทะเบียนนักเรียน PIRIvoice (ดูอย่างเดียว)', async ({ page }) => {
   await mockPositionsApi(page)
   await page.goto('/admin/positions')

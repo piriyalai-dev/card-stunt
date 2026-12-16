@@ -145,6 +145,26 @@ async def export_positions_xlsx(
     return Response(content=content, media_type=_XLSX_MEDIA, headers=headers)
 
 
+@event_router.post("/export-seat-checklist")
+async def export_seat_checklist_xlsx(
+    event_id: int,
+    stand_id: int = Query(gt=0),
+    user_ctx: dict = Depends(get_current_user),
+    pool: asyncpg.Pool = Depends(get_db_pool),
+) -> Response:
+    """ดาวน์โหลดใบเช็กชื่อ Excel แยกชีตตามหลักของแสตน"""
+    uid = ensure_user(user_ctx)
+    try:
+        content = await positions_service.export_seat_checklist(pool, uid, event_id, stand_id)
+    except Exception as e:
+        raise map_err(e)
+    return Response(
+        content=content,
+        media_type=_XLSX_MEDIA,
+        headers={"Content-Disposition": f'attachment; filename="seat-checklist-{stand_id}.xlsx"'},
+    )
+
+
 @event_router.get("/{position_id}/members", response_model=list[PositionMemberOut])
 async def list_position_members(
     event_id: int,

@@ -107,3 +107,11 @@ export async function exportPositionsXlsx(
     { responseType: 'blob', noCache: true },
   )) as unknown as Blob
 }
+
+export async function exportSeatChecklistXlsx(eventId: number, standId: number): Promise<Blob> {
+  return (await api.post(
+    `${BASE}/events/${eventId}/positions/export-seat-checklist`,
+    null,
+    { params: { stand_id: standId }, responseType: 'blob', noCache: true },
+  )) as unknown as Blob
+}

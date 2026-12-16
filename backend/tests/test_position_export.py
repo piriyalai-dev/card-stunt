@@ -424,3 +424,79 @@ async def test_export_503_when_pirivoice_down(admin, client, event_row, monkeypa
         headers=_auth(admin),
     )
     assert res.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_export_seat_checklist(admin, student, client, db_pool, event_row, stand_row, monkeypatch):
+    event_id = event_row["id"]
+    stand_id = stand_row["id"]
+    headers = _auth(admin)
+    other_stand = client.post(
+        f"/api/v1/events/{event_id}/stands",
+        json={"name": "อีกแสตน", "rows": 9, "cols": 33},
+        headers=headers,
+    )
+    assert other_stand.status_code == 200, other_stand.text
+    async with db_pool.acquire() as conn:
+        await conn.executemany(
+            """
+            INSERT INTO seat_rosters
+                (event_id, stand_id, row_index, col_index, seat_label, student_code,
+                 student_name, pirivoice_user_id, classroom, deleted_at)
+            VALUES ($1, $2, $3, $4, 'ป้ายเก่า', $5, $6, $7, $8,
+                    CASE WHEN $9 THEN CURRENT_TIMESTAMP END)
+            """,
+            [
+                (event_id, stand_id, 2, 0, None, "=1+1", None, "ม.6/2", False),
+                (event_id, stand_id, 0, 0, "1001", "ชื่อเก่า", 1001, None, False),
+                (event_id, stand_id, 1, 12, "1002.0", "ชื่อเก่า", None, None, False),
+                (event_id, stand_id, 1, 0, None, "คนที่ย้ายออก", None, None, True),
+                (event_id, other_stand.json()["id"], 0, 0, None, "คนอีกแสตน", None, None, False),
+            ],
+        )
+
+    async def fake_get_levels():
+        return {"levels": ["ม.4", "ม.5"]}
+
+    async def fake_get_grade(level: str):
+        person = (
+            _student(1001, "1001", 7, "สมชาย ใจดี")
+            if level == "ม.4"
+            else _student(1002, "1002", 12, "สมหญิง รักเรียน") | {"room_code": "ม.5/3"}
+        )
+        return {"level": level, "rooms": [{"room_code": person["room_code"], "students": [person]}]}
+
+    monkeypatch.setattr(pirivoice_client.client, "get_levels", fake_get_levels)
+    monkeypatch.setattr(pirivoice_client.client, "get_grade", fake_get_grade)
+    path = f"/api/v1/events/{event_id}/positions/export-seat-checklist"
+    params = {"stand_id": stand_id}
+    assert client.post(path, params=params, headers=_auth(student)).status_code == 403
+
+    res = client.post(path, params=params, headers=headers)
+    assert res.status_code == 200, res.text
+    assert res.headers["content-disposition"].endswith(f'checklist-{stand_id}.xlsx"')
+    wb = load_workbook(io.BytesIO(res.content))
+
+    assert wb.sheetnames == [f"หลักที่ {col}" for col in range(1, stand_row["cols"] + 1)]
+    sheet = wb["หลักที่ 1"]
+    assert sheet["A1"].value == "ใบเช็กชื่อประจำแสตน — หลักที่ 1"
+    assert event_row["name"] in sheet["A2"].value
+    assert stand_row["name"] in sheet["A2"].value
+    assert [cell.value for cell in sheet[4]] == ["ตำแหน่งที่นั่ง", "ชื่อ", "ชั้น", "เลขที่"] + [None] * 6
+    assert [cell.value for cell in sheet[5]] == ["A1", "สมชาย ใจดี", "ม.4/1", 7] + [None] * 6
+    assert [cell.value for cell in sheet[6]][:4] == ["C1", "=1+1", "ม.6/2", None]
+    assert sheet["B6"].data_type == "s"
+    assert all(cell.border.right.style for cell in sheet[5][4:])
+    assert sheet.max_row == 6
+    assert [cell.value for cell in wb["หลักที่ 13"][5]][:4] == ["B13", "สมหญิง รักเรียน", "ม.5/3", 12]
+    assert wb["หลักที่ 2"]["A5"].value is None
+    assert sheet.page_setup.paperSize == int(sheet.PAPERSIZE_A4)
+    assert sheet.page_setup.orientation == "landscape"
+    assert sheet.page_setup.fitToWidth == 1
+    assert sheet.print_title_rows == "$1:$4"
+    assert sheet.print_area.endswith("$A$1:$J$6")
+
+    audit = await db_pool.fetchval(
+        "SELECT entity_id FROM audit_logs WHERE action = 'EXPORT_SEAT_CHECKLIST'",
+    )
+    assert audit == str(stand_id)

@@ -8,7 +8,6 @@
 """
 from __future__ import annotations
 
-import asyncio
 from datetime import datetime
 from typing import Optional
 from zoneinfo import ZoneInfo
@@ -18,13 +17,13 @@ import asyncpg
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.grid import StandGeometry, seat_labels
 from core.logger import AuditLogger
-from core.natural_sort import natural_key
 from core.rbac import require_event_permission, require_permission
 from services import (
     export_builders,
     pirivoice_client,
     shirt_size_export,
     sso_service,
+    student_directory,
 )
 
 THAI_TZ = ZoneInfo("Asia/Bangkok")
@@ -664,26 +663,6 @@ async def get_summary(
 
 # ── Excel export ตามแถวที่นั่ง (ทั้งงาน ทุกระดับชั้น) ─────────────────
 
-def _student_grade_maps(grades: list[dict]) -> tuple[dict[int, dict], dict[str, dict]]:
-    """รวมนักเรียนทุกชั้นเป็น map — ใช้ uid ก่อน fallback student_code"""
-    by_user: dict[int, dict] = {}
-    by_code: dict[str, dict] = {}
-    for grade in grades:
-        for room in grade.get("rooms", []):
-            room_code = str(room.get("room_code") or "")
-            for student in room.get("students", []):
-                item = dict(student)
-                if item.get("room_code") is None and room_code:
-                    item["room_code"] = room_code
-                uid = item.get("pirivoice_user_id")
-                if uid is not None:
-                    by_user[int(uid)] = item
-                code = sso_service.normalize_student_code(item.get("student_id"))
-                if code:
-                    by_code[code] = item
-    return by_user, by_code
-
-
 def _size_maps(
     entries, known_ids: set[int],
 ) -> tuple[dict[int, int], dict[str, int]]:
@@ -741,19 +720,7 @@ async def export_shirt_sizes_xlsx(
     if not sizes:
         raise ValidationError("ยังไม่มีชุดไซส์ของงานนี้")
 
-    levels_data = await pirivoice_client.client.get_levels()
-    levels = sorted(
-        {
-            str(level).strip()
-            for level in (levels_data.get("levels") or [])
-            if str(level).strip()
-        },
-        key=natural_key,
-    )
-    grades = list(await asyncio.gather(
-        *(pirivoice_client.client.get_grade(level) for level in levels),
-    ))
-    students_by_user, students_by_code = _student_grade_maps(grades)
+    levels, students_by_user, students_by_code = await student_directory.load_student_grade_maps()
 
     sizes_by_id = {int(row["id"]): dict(row) for row in sizes}
     sizes_by_user, sizes_by_code = _size_maps(entries, set(sizes_by_id))

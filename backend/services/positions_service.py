@@ -4,6 +4,7 @@
 - 'สำรอง'(reserve) เป็นตำแหน่งพิเศษ seed ไว้ + มี assignment จริง + สลับกับคนขึ้นนั่งได้
 - position_assignments = ราย event · 1 คนมีได้หลายตำแหน่ง
 """
+import asyncio
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -14,7 +15,10 @@ from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.logger import AuditLogger
 from core.rbac import require_event_permission, require_permission
 from core.seed_positions import ensure_system_positions
-from services import pirivoice_client, position_export, shirt_sizes_service, sso_service
+from services import (
+    pirivoice_client, position_export, seat_checklist_export, shirt_sizes_service, sso_service,
+    student_directory,
+)
 
 POSITION_COLS = "id, name, system_key, color, sort_order, note, created_at, updated_at"
 SEATED_KEY = "seated"
@@ -685,3 +689,54 @@ async def export_positions(
             new_values={"level": level, "fields": len(resolved_fields)},
         )
     return content, filename, ascii_name
+
+
+async def export_seat_checklist(
+    pool: asyncpg.Pool, actor_id: int, event_id: int, stand_id: int,
+) -> bytes:
+    """สร้างใบเช็กชื่อตามหลักจากผู้ที่อยู่ในผังที่นั่งของแสตนที่เลือก"""
+    async with pool.acquire() as conn:
+        await require_event_permission(conn, actor_id, event_id, "EXPORT")
+        async with conn.transaction(isolation="repeatable_read", readonly=True):
+            stand = await conn.fetchrow(
+                """
+                SELECT s.name, s.rows, s.cols, s.row_label_style, s.col_label_style,
+                       s.row_label_prefix, s.col_label_prefix, e.name AS event_name
+                FROM stands s
+                JOIN events e ON e.id = s.event_id AND e.deleted_at IS NULL
+                WHERE s.id = $1 AND s.event_id = $2 AND s.deleted_at IS NULL
+                """,
+                stand_id, event_id,
+            )
+            if stand is None:
+                raise NotFoundError("ไม่พบแสตนในงานนี้")
+
+            seat_rows = await conn.fetch(
+                """
+                SELECT row_index, col_index, pirivoice_user_id,
+                       student_code, student_name, classroom
+                FROM seat_rosters
+                WHERE stand_id = $1 AND event_id = $2 AND deleted_at IS NULL
+                  AND row_index >= 0 AND row_index < $3
+                  AND col_index >= 0 AND col_index < $4
+                ORDER BY col_index, row_index, id
+                """,
+                stand_id, event_id, stand["rows"], stand["cols"],
+            )
+
+    if seat_rows:
+        _, by_user, by_code = await student_directory.load_student_grade_maps()
+    else:
+        by_user, by_code = {}, {}
+    content = await asyncio.to_thread(
+        seat_checklist_export.build_seat_checklist_xlsx,
+        dict(stand), [dict(row) for row in seat_rows], by_user, by_code,
+    )
+
+    async with pool.acquire() as conn:
+        await AuditLogger("positions").log(
+            conn, "EXPORT_SEAT_CHECKLIST", str(actor_id), "web",
+            user_id=actor_id, entity_type="stand", entity_id=str(stand_id),
+            new_values={"event_id": event_id, "columns": stand["cols"]},
+        )
+    return content
