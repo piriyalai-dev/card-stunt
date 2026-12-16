@@ -38,7 +38,7 @@ frontend (Vue 3 + Vite)
 - `POST /events/{id}/exports` → insert `export_jobs` → enqueue `generate_export`
 - worker `max_jobs=1` → builder (pure functions) → เขียนไฟล์ → อัปเดต status
 - **ใบโค้ดรายคน/แผ่นรวมภาพใช้ HTML → Gotenberg (Chromium)** เพื่อ text shaping ไทย
-  · PDF ใหญ่แบ่ง chunk แล้ว merge · CSV/ZIP ใช้ pure builders ใน `export_builders.py`
+  · PDF ใหญ่เก็บไฟล์ย่อยชั่วคราวและรวมด้วย qpdf ใน worker · CSV/ZIP ใช้ pure builders ใน `export_builders.py`
   · ฟอนต์อยู่ที่ `backend/assets/fonts/`
 - ไฟล์: `EXPORT_STORAGE_DIR/exports/<job_id>/export.<ext>` · `file_path` เก็บ relative
 - ถ้า Redis ล่ม job ค้าง `queued` → `POST /exports/{id}/retry` เพื่อ requeue

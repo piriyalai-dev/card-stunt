@@ -13,6 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq-dev \
     libfribidi0 \
     curl \
+    qpdf \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .

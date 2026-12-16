@@ -47,8 +47,7 @@ services:
   # worker เข้าถึงที่ `${ENV_NAME}_infra_gotenberg:3000` (stack name = DNS name)
   gotenberg:
     image: gotenberg/gotenberg:8
-    # --api-timeout=300s — แผ่นรวมภาพ/ใบโค้ดงานใหญ่เรนเดอร์เป็น chunk แล้ว merge
-    #   (แต่ละ request ยังควรจบใน ~120s แต่ merge PDF หลาย chunk ใช้เวลาได้ถึงไม่กี่นาที)
+    # แผ่นรวมภาพ/ใบโค้ดงานใหญ่แบ่งเรนเดอร์เป็น chunk ก่อนรวมไฟล์ใน worker
     command:
       - "gotenberg"
       - "--api-timeout=300s"

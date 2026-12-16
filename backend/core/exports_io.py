@@ -5,7 +5,10 @@ path ของเครื่อง) ⇒ ย้าย storage root ได้โ�
 เสมอ (กัน path traversal จากค่าที่หลุดเข้า DB)
 """
 import os
-import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from core.config import settings
 from core.exceptions import NotFoundError, ValidationError
@@ -27,15 +30,15 @@ def _safe(rel_path: str) -> str:
     return path
 
 
-def write(rel_path: str, content: bytes) -> str:
-    """เขียนไฟล์แบบ atomic (tmp → os.replace) แล้วคืน relative path เดิม."""
-    path = _safe(rel_path)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + f".{uuid.uuid4().hex}.tmp"
-    with open(tmp, "wb") as f:
-        f.write(content)
-    os.replace(tmp, path)
-    return rel_path
+@contextmanager
+def atomic_output(rel_path: str) -> Iterator[Path]:
+    """ให้ builder เขียนไฟล์ชั่วคราว แล้วเผยแพร่เมื่อสร้างสำเร็จเท่านั้น."""
+    path = Path(_safe(rel_path))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".export-", dir=path.parent) as temp:
+        pending = Path(temp) / path.name
+        yield pending
+        pending.replace(path)
 
 
 def resolve(rel_path: str) -> str:

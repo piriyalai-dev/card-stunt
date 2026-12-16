@@ -3,6 +3,7 @@ import csv
 import io
 import json
 import os
+import subprocess
 import time
 import zipfile
 
@@ -97,10 +98,10 @@ async def test_individual_pdf_export_uses_seat_cues_and_viewer_origin(
     monkeypatch.setattr(settings, "PUBLIC_WEB_ORIGIN", "https://fallback.example.test")
     captured: dict = {}
 
-    async def fake_build(event, records, palettes, viewer_url=None):
+    async def fake_build(event, records, palettes, viewer_url=None, *, output):
         captured["records"] = records
         captured["viewer_url"] = viewer_url
-        return b"%PDF-1.4 fake individual"
+        output.write_bytes(b"%PDF-1.4 fake individual")
 
     monkeypatch.setattr(export_sheet, "build_individual_pdf", fake_build)
     job_id, content = await _run(
@@ -170,9 +171,9 @@ async def test_individual_pdf_export_uses_selected_order_and_paginates_per_perso
 
     captured: dict = {}
 
-    async def fake_build(event, records, palettes, viewer_url=None):
+    async def fake_build(event, records, palettes, viewer_url=None, *, output):
         captured["records"] = records
-        return b"%PDF-1.4 fake individual"
+        output.write_bytes(b"%PDF-1.4 fake individual")
 
     monkeypatch.setattr(export_sheet, "build_individual_pdf", fake_build)
     job_id, content = await _run(
@@ -436,44 +437,76 @@ def test_individual_sheet_empty_state():
 # ── chunked Gotenberg rendering ────────────────────────────────────
 
 @pytest.mark.asyncio
-async def test_render_pages_chunks_and_merges(monkeypatch):
+async def test_render_pages_chunks_and_merges(monkeypatch, tmp_path):
     calls: list[str] = []
-    merged: list[list[bytes]] = []
 
     async def fake_html_to_pdf(html, **_kwargs):
         calls.append(html)
-        return f"%PDF-{len(calls)}".encode()
-
-    async def fake_merge(pdfs):
-        merged.append(pdfs)
-        return b"MERGED:" + b"|".join(pdfs)
+        # ใช้ขนาดหน้าต่างกันเพื่อเช็กลำดับหลังรวมด้วย qpdf จริง
+        width = 100 if len(calls) == 1 else 120
+        page = Image.new("RGB", (width, 100))
+        pdf = io.BytesIO()
+        page.save(pdf, "PDF")
+        return pdf.getvalue()
 
     monkeypatch.setattr(export_sheet, "html_to_pdf", fake_html_to_pdf)
-    monkeypatch.setattr(export_sheet, "merge_pdfs", fake_merge)
 
     pages = [f'<section class="page">P{i}</section>' for i in range(41)]
-    out = await export_sheet._render_pages("title", pages, 40)
+    output = tmp_path / "merged.pdf"
+    await export_sheet._render_pages("title", pages, 40, output)
 
-    assert out == b"MERGED:%PDF-1|%PDF-2"
     assert len(calls) == 2
     assert "P0" in calls[0] and "P40" not in calls[0]
     assert "P40" in calls[1]
-    assert merged == [[b"%PDF-1", b"%PDF-2"]]
+
+    result = subprocess.run(["qpdf", "--json", output], capture_output=True, check=True)
+    document = json.loads(result.stdout)
+    objects = document["qpdf"][1]
+    page_boxes = [
+        objects[f"obj:{page['object']}"]["value"]["/MediaBox"]
+        for page in document["pages"]
+    ]
+    assert page_boxes == [[0, 0, 100, 100], [0, 0, 120, 100]]
 
 
 @pytest.mark.asyncio
-async def test_render_pages_single_chunk_skips_merge(monkeypatch):
+async def test_render_pages_single_chunk_skips_merge(monkeypatch, tmp_path):
     async def fake_html_to_pdf(html, **_kwargs):
         return b"%PDF-1.4 one"
 
-    async def fake_merge(_pdfs):  # pragma: no cover - ต้องไม่ถูกเรียก
+    async def fake_merge(_parts, _output):  # pragma: no cover
         raise AssertionError("ไม่ควร merge เมื่อมี chunk เดียว")
 
     monkeypatch.setattr(export_sheet, "html_to_pdf", fake_html_to_pdf)
-    monkeypatch.setattr(export_sheet, "merge_pdfs", fake_merge)
+    monkeypatch.setattr(export_sheet, "_merge_pdf_files", fake_merge)
 
-    out = await export_sheet._render_pages("title", ['<section class="page">P0</section>'], 40)
-    assert out == b"%PDF-1.4 one"
+    output = tmp_path / "single.pdf"
+    await export_sheet._render_pages("title", ['<section class="page">P0</section>'], 40, output)
+    assert output.read_bytes() == b"%PDF-1.4 one"
+
+
+@pytest.mark.asyncio
+async def test_failed_pdf_merge_does_not_publish_a_file(
+    client, admin, db_pool, event_row, stand_row, palette_row, monkeypatch, tmp_path,
+):
+    _prepare_published(client, admin, event_row, stand_row, palette_row)
+    monkeypatch.setattr(settings, "EXPORT_STORAGE_DIR", str(tmp_path))
+
+    async def invalid_pdf(_html, **_kwargs):
+        return b"invalid PDF from renderer"
+
+    monkeypatch.setattr(export_sheet, "html_to_pdf", invalid_pdf)
+    headers = AUTH(admin["token"])
+    res = client.post(f"/api/v1/events/{event_row['id']}/exports", json={"format": "pdf"}, headers=headers)
+    assert res.status_code == 200, res.text
+    job_id = res.json()["id"]
+
+    await exports_service.run_export(db_pool, job_id)
+
+    job = await db_pool.fetchrow("SELECT status, file_path, error FROM export_jobs WHERE id = $1", job_id)
+    assert dict(job) == {"status": "failed", "file_path": None, "error": "รวมไฟล์ PDF ไม่สำเร็จ"}
+    assert not list((tmp_path / "exports" / str(job_id)).iterdir())
+    assert client.get(f"/api/v1/exports/{job_id}/download", headers=headers).status_code == 409
 
 
 # ── sheet (overview) dispatch ──────────────────────────────────────
@@ -484,8 +517,8 @@ async def test_sheet_export_dispatch_uses_overview_builder(
 ):
     _prepare_published(client, admin, event_row, stand_row, palette_row)
 
-    async def fake_build_overview(event, stands, palettes, stunts, viewer_url=None, stunt_ids=None):
-        return b"%PDF-1.4 fake overview"
+    async def fake_build_overview(event, stands, palettes, stunts, viewer_url=None, stunt_ids=None, *, output):
+        output.write_bytes(b"%PDF-1.4 fake overview")
 
     monkeypatch.setattr(export_sheet, "build_overview_pdf", fake_build_overview)
     _, content = await _run(client, admin, db_pool, event_row, "sheet")
@@ -553,10 +586,10 @@ async def test_sheet_export_includes_selected_draft(
 
     captured: dict = {}
 
-    async def fake_build_overview(event, stands, palettes, stunts, viewer_url=None, stunt_ids=None):
+    async def fake_build_overview(event, stands, palettes, stunts, viewer_url=None, stunt_ids=None, *, output):
         captured["stunts"] = stunts
         captured["ids"] = stunt_ids
-        return b"%PDF-1.4 fake overview"
+        output.write_bytes(b"%PDF-1.4 fake overview")
 
     monkeypatch.setattr(export_sheet, "build_overview_pdf", fake_build_overview)
     _, content = await _run(client, admin, db_pool, event_row, "sheet", stunt_ids=[draft["id"]])

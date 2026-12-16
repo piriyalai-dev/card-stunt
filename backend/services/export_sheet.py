@@ -8,16 +8,19 @@
 
 ทำไมใช้ Gotenberg: ฟอนต์ไทยซ้อนสระ/วรรณยุกต์ต้องอาศัย OpenType shaping ที่ Chromium
 มีในตัว · ใช้ HTML/CSS จัด layout ตรงตามต้นแบบได้ง่ายกว่า Pillow
-PDF งานใหญ่แบ่ง chunk แล้ว merge ด้วย Gotenberg PDF engines
+PDF งานใหญ่แบ่ง chunk แล้วรวมไฟล์บน worker ด้วย qpdf
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import html
 import io
 import logging
+from contextlib import suppress
 from functools import lru_cache
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import httpx
 import segno
@@ -34,9 +37,8 @@ BACKEND_ROOT = Path(__file__).resolve().parent.parent
 FONT_PATH = BACKEND_ROOT / "assets" / "fonts" / "NotoSansThai.ttf"
 CHAKRA_PATH = BACKEND_ROOT / "assets" / "fonts" / "ChakraPetch-Bold.ttf"
 
-# Gotenberg 8: HTML → PDF และ merge PDF
+# Gotenberg 8: HTML → PDF
 GOTENBERG_CONVERT_PATH = "/forms/chromium/convert/html"
-GOTENBERG_MERGE_PATH = "/forms/pdfengines/merge"
 _PAPER = {"paperWidth": "8.27", "paperHeight": "11.69"}  # A4 (นิ้ว)
 _MARGINS = {"marginTop": "0", "marginBottom": "0", "marginLeft": "0", "marginRight": "0"}
 _OPTS = {"printBackground": "true", "preferCssPageSize": "false"}
@@ -873,44 +875,58 @@ async def html_to_pdf(
     return resp.content
 
 
-async def merge_pdfs(pdfs: list[bytes], *, timeout: float = 180.0) -> bytes:
-    """รวม PDF หลายไฟล์ผ่าน Gotenberg PDF engines (รักษาลำดับหน้า)."""
-    url = f"{settings.GOTENBERG_URL.rstrip('/')}{GOTENBERG_MERGE_PATH}"
-    files = [
-        ("files", (f"part-{index:03d}.pdf", pdf, "application/pdf"))
-        for index, pdf in enumerate(pdfs, 1)
-    ]
+async def _merge_pdf_files(parts: list[Path], output: Path) -> None:
+    """รวมไฟล์ตามลำดับโดยให้ qpdf อ่านและเขียนบนดิสก์."""
     try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.post(url, files=files)
-    except httpx.HTTPError as e:
-        logger.error("รวม PDF ไม่สำเร็จ: ต่อ Gotenberg ไม่ได้ (url=%s): %s", url, e)
-        raise PdfRenderError("รวมไฟล์ PDF ไม่สำเร็จ") from e
+        process = await asyncio.create_subprocess_exec(
+            "qpdf", "--empty", "--pages", *parts, "--", output,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
+        )
+    except OSError as exc:
+        logger.exception("ไม่สามารถเริ่ม qpdf ได้")
+        raise PdfRenderError("เริ่มตัวรวมไฟล์ PDF ไม่สำเร็จ") from exc
 
-    if resp.status_code != 200 or not resp.content:
-        detail = resp.text[:500] if resp.text else "(ไม่มีรายละเอียด)"
-        logger.error("รวม PDF ไม่สำเร็จ: Gotenberg ตอบ %s — %s", resp.status_code, detail)
+    try:
+        _, stderr = await process.communicate()
+    except asyncio.CancelledError:
+        with suppress(ProcessLookupError):
+            process.kill()
+        await process.wait()
+        raise
+
+    if process.returncode != 0:
+        logger.error(
+            "qpdf รวม %d ไฟล์ไม่สำเร็จ (exit %s): %s",
+            len(parts), process.returncode, stderr.decode(errors="replace")[:1000],
+        )
         raise PdfRenderError("รวมไฟล์ PDF ไม่สำเร็จ")
-    return resp.content
 
 
-async def _render_pages(title: str, pages: list[str], chunk_size: int) -> bytes:
-    chunks = [pages[i:i + chunk_size] for i in range(0, len(pages), chunk_size)]
-    pdfs = [await html_to_pdf(_html_doc(title, chunk)) for chunk in chunks]
-    if len(pdfs) == 1:
-        return pdfs[0]
-    return await merge_pdfs(pdfs)
+async def _render_pages(title: str, pages: list[str], chunk_size: int, output: Path) -> None:
+    if len(pages) <= chunk_size:
+        output.write_bytes(await html_to_pdf(_html_doc(title, pages)))
+        return
+
+    with TemporaryDirectory(prefix="pixelstand-pdf-") as tmp:
+        parts: list[Path] = []
+        for start in range(0, len(pages), chunk_size):
+            part = Path(tmp) / f"part-{len(parts) + 1:04d}.pdf"
+            part.write_bytes(await html_to_pdf(_html_doc(title, pages[start:start + chunk_size])))
+            parts.append(part)
+
+        await _merge_pdf_files(parts, output)
 
 
 # ── entrypoints ที่ exports_service เรียก ───────────────────────────
 
 async def build_individual_pdf(
     event: dict, records: list[dict], palettes: list[dict],
-    viewer_url: str | None = None,
-) -> bytes:
+    viewer_url: str | None = None, *, output: Path,
+) -> None:
     """entrypoint `format="pdf"` — ใบโค้ดรายคน (หลายแผ่นต่อคนได้)."""
     title, pages = _individual_pages(event, records, palettes, viewer_url)
-    return await _render_pages(title, pages, INDIVIDUAL_PAGES_PER_CHUNK)
+    await _render_pages(title, pages, INDIVIDUAL_PAGES_PER_CHUNK, output)
 
 
 async def build_overview_pdf(

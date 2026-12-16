@@ -9,6 +9,7 @@ import os
 import shutil
 import time
 import uuid
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import asyncpg
@@ -243,9 +244,9 @@ async def run_export(pool: asyncpg.Pool, job_id: int) -> None:
 
     try:
         data = await _load_data(pool, job)
-        content, ext = await _render(job, data)
-        rel_path = f"exports/{job_id}/export.{ext}"
-        exports_io.write(rel_path, content)
+        rel_path = f"exports/{job_id}/export.{_EXTENSIONS[job['format']]}"
+        with exports_io.atomic_output(rel_path) as output:
+            await _render(job, data, output)
 
         async with pool.acquire() as conn:
             async with conn.transaction():
@@ -325,7 +326,7 @@ async def purge_expired_exports(pool: asyncpg.Pool) -> int:
     return len(removed)
 
 
-async def _render(job: dict, data: dict) -> tuple[bytes, str]:
+async def _render(job: dict, data: dict, output: Path) -> None:
     event = data["event"]
     stands = data["stands"]
     palettes = data["palettes"]
@@ -348,20 +349,24 @@ async def _render(job: dict, data: dict) -> tuple[bytes, str]:
                 f"ที่นั่ง {len(records)} เกินเพดาน PDF {settings.EXPORT_MAX_SEATS_PDF}"
                 " — เลือก export เฉพาะ stand"
             )
-        return await export_sheet.build_individual_pdf(
-            event, records, palettes, viewer_url,
-        ), "pdf"
+        await export_sheet.build_individual_pdf(
+            event, records, palettes, viewer_url, output=output,
+        )
+        return
     if job["format"] == "sheet":
-        return await export_sheet.build_overview_pdf(
+        await export_sheet.build_overview_pdf(
             event, stands, palettes, stunts, viewer_url,
-            stunt_ids=job.get("sheet_stunt_ids"),
-        ), "pdf"
+            stunt_ids=job.get("sheet_stunt_ids"), output=output,
+        )
+        return
 
     records = export_builders.seat_records(event, stands, palettes, stunts, rosters)
     if job["format"] == "csv":
-        return export_builders.build_csv(records, palettes), "csv"
+        output.write_bytes(export_builders.build_csv(records, palettes))
+        return
     if job["format"] == "zip":
-        return export_builders.build_zip(event, stands, palettes, stunts, records), "zip"
+        output.write_bytes(export_builders.build_zip(event, stands, palettes, stunts, records))
+        return
     raise ValidationError(f"ไม่รู้จัก format: {job['format']}")
 
 

@@ -68,7 +68,7 @@ test('staff: ศูนย์ส่งออกไฟล์ + สั่ง export
   // จำลอง worker สร้างเสร็จ แล้ว poll รอบถัดไป (2.5 วิ) เห็น done
   mock.setNewJobStatus('done')
   await expect(page.getByText('เสร็จ', { exact: true }).filter({ visible: true })).toHaveCount(2, { timeout: 15_000 })
-  await expect(page.getByRole('button', { name: 'ดาวน์โหลด' }).filter({ visible: true })).toHaveCount(2)
+  await expect(page.getByRole('button', { name: 'ดาวน์โหลด', exact: true }).filter({ visible: true })).toHaveCount(2)
 })
 
 test('staff: ใบโค้ด/แผ่นรวมภาพ A4 เลือกและจัดลำดับโค้ดก่อน export', async ({ page }) => {
