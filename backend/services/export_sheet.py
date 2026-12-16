@@ -638,11 +638,11 @@ def _matrix_html(plate, colors: dict[int, dict], rows: int, cols: int, monochrom
                 cells.append(f'<div class="cell" style="background:{empty_fill};color:{empty_ink}">—</div>')
                 continue
             color = colors.get(int(value))
-            fill = _css_color((color or {}).get("hex"), "#E2E8F0")
-            # ใช้สีตัวอักษรตามความสว่างจริงของพื้นเสมอ — กันรหัสขาวบนพื้นอ่อนจนหาย
-            ink = _contrast_ink(fill)
             if monochrome:
-                fill = "#FFFFFF" if ink == "#000000" else "#000000"
+                fill, ink = "#FFFFFF", "#000000"
+            else:
+                fill = _css_color((color or {}).get("hex"), "#E2E8F0")
+                ink = _contrast_ink(fill)
             label_text = str((color or {}).get("code") or value)
             label = _esc(label_text)
             # ย่อฟอนต์ให้รหัสยาว ๆ พอดีช่อง ไม่ถูก overflow ตัดหาย

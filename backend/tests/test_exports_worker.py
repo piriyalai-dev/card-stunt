@@ -71,15 +71,14 @@ async def _run(client, admin, db_pool, event_row, fmt: str, **options) -> tuple[
     return job["id"], download.content
 
 
-def test_monochrome_matrix_keeps_contrast_ink_and_outlines_cells():
+def test_monochrome_matrix_uses_black_text_on_white_for_every_cell():
     colors = {1: {"hex": "#FDE047", "code": "L"}, 2: {"hex": "#172554", "code": "D"}}
-    plate = [[1, 2]]
-    colored = export_sheet._matrix_html(plate, colors, 1, 2, monochrome=False)
-    mono = export_sheet._matrix_html(plate, colors, 1, 2, monochrome=True)
+    plate = [[1, 2, None]]
+    colored = export_sheet._matrix_html(plate, colors, 1, 3, monochrome=False)
+    mono = export_sheet._matrix_html(plate, colors, 1, 3, monochrome=True)
     assert "background:#FDE047;color:#000000" in colored
     assert "background:#172554;color:#FFFFFF" in colored
-    assert "background:#FFFFFF;color:#000000" in mono
-    assert "background:#000000;color:#FFFFFF" in mono
+    assert mono.count('class="cell"') == mono.count("background:#FFFFFF;color:#000000") == 3
     css = export_sheet._css(monochrome=True)
     assert ".cell { border-color: #000000; }" in css
     assert "#8b2635" not in css
