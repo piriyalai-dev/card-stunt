@@ -29,6 +29,19 @@ async def _add_staff(pool, event_id, staff_id):
         )
 
 
+def _event_version(client, event_id, token):
+    r = client.get(f"/api/v1/events/{event_id}", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    return r.json()["version"]
+
+
+def _seat_rosters(client, event_id, stand_id, row_index, token):
+    r = client.get(f"/api/v1/events/{event_id}/stands/{stand_id}/rows/{row_index}",
+                   headers=_auth(token))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
 @pytest.mark.asyncio
 async def test_rows_summary(client, staff, event_row, stand_row, db_pool):
     await _add_staff(db_pool, event_row["id"], staff["id"])
@@ -95,8 +108,11 @@ async def test_assign_move(client, staff, event_row, stand_row, db_pool, monkeyp
     base = f"/api/v1/events/{event_row['id']}/stands/{stand_row['id']}/seats"
     assert client.put(f"{base}/0/0", json={"pirivoice_user_id": 3001},
                       headers=_auth(staff["token"])).status_code == 200
-    r = client.put(f"{base}/0/1", json={"pirivoice_user_id": 3001, "conflict_mode": "move"},
-                   headers=_auth(staff["token"]))
+    r = client.put(f"{base}/0/1", json={
+        "pirivoice_user_id": 3001, "conflict_mode": "move",
+        "expected_occupant_roster_id": None,
+        "expected_version": _event_version(client, event_row["id"], staff["token"]),
+    }, headers=_auth(staff["token"]))
     assert r.status_code == 200, r.text
     rows = client.get(f"/api/v1/events/{event_row['id']}/stands/{stand_row['id']}/rows/0",
                       headers=_auth(staff["token"])).json()
@@ -113,13 +129,164 @@ async def test_assign_swap(client, staff, event_row, stand_row, db_pool, monkeyp
                       headers=_auth(staff["token"])).status_code == 200
     assert client.put(f"{base}/0/1", json={"pirivoice_user_id": 3002},
                       headers=_auth(staff["token"])).status_code == 200
-    r = client.put(f"{base}/0/1", json={"pirivoice_user_id": 3001, "conflict_mode": "swap"},
-                   headers=_auth(staff["token"]))
+    before = _seat_rosters(client, event_row["id"], stand_row["id"], 0, staff["token"])
+    b_roster_id = before[1]["roster"]["id"]
+    version = _event_version(client, event_row["id"], staff["token"])
+    r = client.put(f"{base}/0/1", json={
+        "pirivoice_user_id": 3001, "conflict_mode": "swap",
+        "expected_occupant_roster_id": b_roster_id,
+        "expected_version": version,
+    }, headers=_auth(staff["token"]))
     assert r.status_code == 200, r.text
-    rows = client.get(f"/api/v1/events/{event_row['id']}/stands/{stand_row['id']}/rows/0",
-                      headers=_auth(staff["token"])).json()
+    rows = _seat_rosters(client, event_row["id"], stand_row["id"], 0, staff["token"])
     assert rows[0]["roster"]["student_code"] == "3002"  # B สลับมาที่ (0,0)
     assert rows[1]["roster"]["student_code"] == "3001"  # A ไปที่ (0,1)
+
+
+@pytest.mark.asyncio
+async def test_assign_move_swap_require_expected_state_422(client, staff, event_row, stand_row, db_pool, monkeypatch):
+    await _add_staff(db_pool, event_row["id"], staff["id"])
+    _mock_get_user(monkeypatch)
+    base = f"/api/v1/events/{event_row['id']}/stands/{stand_row['id']}/seats"
+    assert client.put(f"{base}/0/0", json={"pirivoice_user_id": 3001},
+                      headers=_auth(staff["token"])).status_code == 200
+    for mode in ("move", "swap"):
+        r = client.put(f"{base}/0/1", json={"pirivoice_user_id": 3001, "conflict_mode": mode},
+                       headers=_auth(staff["token"]))
+        assert r.status_code == 422, (mode, r.text)
+    # expected_version required, expected_occupant_roster_id must be present (null allowed)
+    r = client.put(f"{base}/0/1", json={
+        "pirivoice_user_id": 3001, "conflict_mode": "move", "expected_occupant_roster_id": None,
+    }, headers=_auth(staff["token"]))
+    assert r.status_code == 422, r.text
+    r = client.put(f"{base}/0/1", json={
+        "pirivoice_user_id": 3001, "conflict_mode": "move", "expected_version": 1,
+    }, headers=_auth(staff["token"]))
+    assert r.status_code == 422, r.text
+
+
+@pytest.mark.asyncio
+async def test_assign_swap_stale_version_409(client, staff, event_row, stand_row, db_pool, monkeypatch):
+    await _add_staff(db_pool, event_row["id"], staff["id"])
+    _mock_get_user(monkeypatch)
+    base = f"/api/v1/events/{event_row['id']}/stands/{stand_row['id']}/seats"
+    assert client.put(f"{base}/0/0", json={"pirivoice_user_id": 3001},
+                      headers=_auth(staff["token"])).status_code == 200
+    assert client.put(f"{base}/0/1", json={"pirivoice_user_id": 3002},
+                      headers=_auth(staff["token"])).status_code == 200
+    before = _seat_rosters(client, event_row["id"], stand_row["id"], 0, staff["token"])
+    b_roster_id = before[1]["roster"]["id"]
+    version = _event_version(client, event_row["id"], staff["token"])
+    r = client.put(f"{base}/0/1", json={
+        "pirivoice_user_id": 3001, "conflict_mode": "swap",
+        "expected_occupant_roster_id": b_roster_id,
+        "expected_version": version - 1,
+    }, headers=_auth(staff["token"]))
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert detail["code"] == "SEAT_STATE_CHANGED"
+    assert detail["current"]["version"] == version
+    assert detail["current"]["occupant"]["id"] == b_roster_id
+    after = _seat_rosters(client, event_row["id"], stand_row["id"], 0, staff["token"])
+    assert after[0]["roster"]["student_code"] == "3001"
+    assert after[1]["roster"]["student_code"] == "3002"
+
+
+@pytest.mark.asyncio
+async def test_assign_swap_stale_occupant_409(client, staff, event_row, stand_row, db_pool, monkeypatch):
+    await _add_staff(db_pool, event_row["id"], staff["id"])
+    _mock_get_user(monkeypatch)
+    base = f"/api/v1/events/{event_row['id']}/stands/{stand_row['id']}/seats"
+    assert client.put(f"{base}/0/0", json={"pirivoice_user_id": 3001},
+                      headers=_auth(staff["token"])).status_code == 200
+    assert client.put(f"{base}/0/1", json={"pirivoice_user_id": 3002},
+                      headers=_auth(staff["token"])).status_code == 200
+    version = _event_version(client, event_row["id"], staff["token"])
+    # occupant id ไม่ตรงกับ roster ปัจจุบัน (เช่น หน้าจอค้าง occupant เก่า)
+    r = client.put(f"{base}/0/1", json={
+        "pirivoice_user_id": 3001, "conflict_mode": "swap",
+        "expected_occupant_roster_id": 999999,
+        "expected_version": version,
+    }, headers=_auth(staff["token"]))
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["code"] == "SEAT_STATE_CHANGED"
+    after = _seat_rosters(client, event_row["id"], stand_row["id"], 0, staff["token"])
+    assert after[0]["roster"]["student_code"] == "3001"
+    assert after[1]["roster"]["student_code"] == "3002"
+
+
+@pytest.mark.asyncio
+async def test_assign_swap_target_became_occupied_409(client, staff, event_row, stand_row, db_pool, monkeypatch):
+    await _add_staff(db_pool, event_row["id"], staff["id"])
+    _mock_get_user(monkeypatch)
+    base = f"/api/v1/events/{event_row['id']}/stands/{stand_row['id']}/seats"
+    assert client.put(f"{base}/0/0", json={"pirivoice_user_id": 3001},
+                      headers=_auth(staff["token"])).status_code == 200
+    assert client.put(f"{base}/0/1", json={"pirivoice_user_id": 3002},
+                      headers=_auth(staff["token"])).status_code == 200
+    # ผู้ใช้เห็น(target ว่าง) + version ล่าสุด แต่ occupant เปลี่ยนไปแล้ว -> SEAT_STATE_CHANGED
+    version = _event_version(client, event_row["id"], staff["token"])
+    r = client.put(f"{base}/0/1", json={
+        "pirivoice_user_id": 3001, "conflict_mode": "move",
+        "expected_occupant_roster_id": None,
+        "expected_version": version,
+    }, headers=_auth(staff["token"]))
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["code"] == "SEAT_STATE_CHANGED"
+    after = _seat_rosters(client, event_row["id"], stand_row["id"], 0, staff["token"])
+    assert after[0]["roster"]["student_code"] == "3001"
+    assert after[1]["roster"]["student_code"] == "3002"
+
+
+@pytest.mark.asyncio
+async def test_assign_and_unassign_stale_version_409(client, staff, event_row, stand_row, db_pool, monkeypatch):
+    await _add_staff(db_pool, event_row["id"], staff["id"])
+    _mock_get_user(monkeypatch)
+    base = f"/api/v1/events/{event_row['id']}/stands/{stand_row['id']}/seats"
+    assert client.put(f"{base}/0/0", json={"pirivoice_user_id": 3001},
+                      headers=_auth(staff["token"])).status_code == 200
+    roster_id = _seat_rosters(client, event_row["id"], stand_row["id"], 0, staff["token"])[0]["roster"]["id"]
+    version = _event_version(client, event_row["id"], staff["token"])
+    # initial sign (reject) also checks provided expected_version
+    r = client.put(f"{base}/0/1", json={
+        "pirivoice_user_id": 3002,
+        "expected_occupant_roster_id": None,
+        "expected_version": version - 1,
+    }, headers=_auth(staff["token"]))
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["code"] == "SEAT_STATE_CHANGED"
+    assert _seat_rosters(client, event_row["id"], stand_row["id"], 0, staff["token"])[1]["roster"] is None
+    r = client.delete(f"{base}/0/0", params={
+        "expected_occupant_roster_id": roster_id,
+        "expected_version": version - 1,
+    }, headers=_auth(staff["token"]))
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["code"] == "SEAT_STATE_CHANGED"
+    assert _seat_rosters(client, event_row["id"], stand_row["id"], 0, staff["token"])[0]["roster"]["student_code"] == "3001"
+
+
+@pytest.mark.asyncio
+async def test_unassign_stale_occupant_409(client, staff, event_row, stand_row, db_pool, monkeypatch):
+    await _add_staff(db_pool, event_row["id"], staff["id"])
+    _mock_get_user(monkeypatch)
+    base = f"/api/v1/events/{event_row['id']}/stands/{stand_row['id']}/seats"
+    assert client.put(f"{base}/0/0", json={"pirivoice_user_id": 3001},
+                      headers=_auth(staff["token"])).status_code == 200
+    roster_id = _seat_rosters(client, event_row["id"], stand_row["id"], 0, staff["token"])[0]["roster"]["id"]
+    version = _event_version(client, event_row["id"], staff["token"])
+    r = client.delete(f"{base}/0/0", params={
+        "expected_occupant_roster_id": roster_id + 999,
+        "expected_version": version,
+    }, headers=_auth(staff["token"]))
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["code"] == "SEAT_STATE_CHANGED"
+    assert _seat_rosters(client, event_row["id"], stand_row["id"], 0, staff["token"])[0]["roster"]["student_code"] == "3001"
+    r = client.delete(f"{base}/0/0", params={
+        "expected_occupant_roster_id": roster_id,
+        "expected_version": version,
+    }, headers=_auth(staff["token"]))
+    assert r.status_code == 200, r.text
+    assert _seat_rosters(client, event_row["id"], stand_row["id"], 0, staff["token"])[0]["roster"] is None
 
 
 @pytest.mark.asyncio

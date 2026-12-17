@@ -494,6 +494,7 @@ async def swap_reserve_seated(
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_ROSTERS")
             await _ensure_event(conn, event_id)
+            await conn.execute("SELECT pg_advisory_xact_lock(73002, $1)", event_id)
             reserve_position = await _get_system_position(conn, RESERVE_KEY)
 
             seat = await conn.fetchrow(

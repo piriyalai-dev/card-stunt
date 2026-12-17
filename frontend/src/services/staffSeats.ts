@@ -70,7 +70,15 @@ export async function assignSeat(
   standId: number,
   rowIndex: number,
   colIndex: number,
-  body: { pirivoice_user_id: number; conflict_mode?: 'reject' | 'move' | 'swap'; note?: string | null },
+  body: {
+    pirivoice_user_id: number
+    conflict_mode?: 'reject' | 'move' | 'swap'
+    note?: string | null
+    /** roster id ที่คาดว่าจะอยู่ที่นั่งเป้าหมาย (null = คาดว่าว่าง) */
+    expected_occupant_roster_id?: number | null
+    /** events.version ที่ผู้ใช้เห็นก่อนยืนยัน */
+    expected_version?: number
+  },
 ): Promise<AssignSeatResult> {
   return (await api.put(`${BASE}/${eventId}/stands/${standId}/seats/${rowIndex}/${colIndex}`, body)) as unknown as AssignSeatResult
 }
@@ -80,8 +88,12 @@ export async function unassignSeat(
   standId: number,
   rowIndex: number,
   colIndex: number,
+  opts?: { expected_occupant_roster_id?: number; expected_version?: number },
 ): Promise<void> {
-  await api.delete(`${BASE}/${eventId}/stands/${standId}/seats/${rowIndex}/${colIndex}`)
+  await api.delete(
+    `${BASE}/${eventId}/stands/${standId}/seats/${rowIndex}/${colIndex}`,
+    opts ? { params: opts } : undefined,
+  )
 }
 
 export async function fetchAdminSeatView(

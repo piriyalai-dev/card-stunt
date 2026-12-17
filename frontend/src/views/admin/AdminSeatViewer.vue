@@ -33,6 +33,7 @@ const event = ctx?.event
 const stands = ref<StandOut[]>([])
 const rosters = ref<RosterOut[]>([])
 const stuntStatusById = ref<Map<number, StuntStatus>>(new Map())
+const stuntStatusWarning = ref('')
 const rosterWarning = ref('')
 const quickQuery = ref('')
 const quickSearchInput = ref<HTMLInputElement | null>(null)
@@ -89,6 +90,10 @@ const mixCount = computed(() => currentCue.value?.colors.length ?? 0)
 function isDraftStunt(stuntId: number): boolean {
   const status = stuntStatusById.value.get(stuntId)
   return status !== undefined && status !== 'published'
+}
+
+function isUnknownStuntStatus(stuntId: number): boolean {
+  return !stuntStatusById.value.has(stuntId)
 }
 
 const isCurrentDraft = computed(() =>
@@ -244,6 +249,7 @@ async function loadStands(id: number): Promise<void> {
   loadingStands.value = true
   error.value = ''
   rosterWarning.value = ''
+  stuntStatusWarning.value = ''
   stands.value = []
   rosters.value = []
   stuntStatusById.value = new Map()
@@ -274,6 +280,10 @@ async function loadStands(id: number): Promise<void> {
       const statusMap = new Map<number, StuntStatus>()
       for (const s of stuntsRes.value) statusMap.set(s.id, s.status)
       stuntStatusById.value = statusMap
+    } else {
+      stuntStatusById.value = new Map()
+      // ห้ามถือสถานะที่ไม่ทราบว่าเผยแพร่แล้ว — แจ้งเตือนและติดป้าย "ไม่ทราบสถานะ" เมื่อแสดงรวมร่าง
+      stuntStatusWarning.value = `โหลดสถานะฉากไม่ได้ — ไม่สามารถระบุว่าฉากใดเป็นฉบับร่าง/พร้อมเผยแพร่ (${errorMessage(stuntsRes.reason)})`
     }
 
     applyRouteTarget()
@@ -414,6 +424,14 @@ onUnmounted(() => {
     </p>
 
     <p
+      v-if="stuntStatusWarning"
+      role="status"
+      class="rounded-control border border-warn/40 bg-warn-soft px-3 py-2 text-caption font-semibold text-warn"
+    >
+      {{ stuntStatusWarning }}
+    </p>
+
+    <p
       v-if="error"
       class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger"
     >
@@ -480,6 +498,12 @@ onUnmounted(() => {
               </span>
               <span v-if="isCurrentDraft" class="rounded-full bg-warn-soft px-2 py-0.5 font-semibold text-warn">
                 ฉบับร่าง
+              </span>
+              <span
+                v-else-if="includeUnpublished && currentStunt && isUnknownStuntStatus(currentStunt.id)"
+                class="rounded-full bg-canvas px-2 py-0.5 font-semibold text-ink-2"
+              >
+                ไม่ทราบสถานะ
               </span>
             </div>
 
@@ -606,6 +630,12 @@ onUnmounted(() => {
                 class="rounded-full bg-warn-soft px-2 py-0.5 text-caption font-semibold text-warn"
               >
                 ฉบับร่าง
+              </span>
+              <span
+                v-else-if="includeUnpublished && isUnknownStuntStatus(cue.stunt.id)"
+                class="rounded-full bg-canvas px-2 py-0.5 text-caption font-semibold text-ink-2"
+              >
+                ไม่ทราบสถานะ
               </span>
               <span class="rounded-full bg-canvas px-2 py-0.5 text-caption font-semibold text-ink-2">
                 ด้าน {{ cue.stunt.side }}

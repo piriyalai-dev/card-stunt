@@ -9,8 +9,9 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { listEvents } from '@/services/events'
+import { getEvent } from '@/services/events'
 import { listStands } from '@/services/stands'
+import { listRosters } from '@/services/rosters'
 import {
   assignSeat,
   fetchColSeats,
@@ -18,7 +19,7 @@ import {
   type ColSeat,
 } from '@/services/staffSeats'
 import PirivoiceUserSearchInput from '@/components/PirivoiceUserSearchInput.vue'
-import type { EventOut, StandOut, PirivoiceUserSearchItem } from '@/types/domain'
+import type { EventOut, StandOut, RosterOut, PirivoiceUserSearchItem } from '@/types/domain'
 import type { ApiError } from '@/services/api'
 
 interface ConflictSeat {
@@ -26,6 +27,16 @@ interface ConflictSeat {
   col_index: number
   row_label: string | null
   seat_label: string | null
+}
+
+interface SeatStateDetail {
+  code?: string
+  message?: string
+  conflict_seat?: ConflictSeat
+  current?: {
+    version?: number
+    occupant?: { id?: number; student_name?: string } | null
+  }
 }
 
 const route = useRoute()
@@ -38,6 +49,8 @@ const colIndex = computed(() => Number(route.params.colIndex))
 
 const event = ref<EventOut | null>(null)
 const stand = ref<StandOut | null>(null)
+const stands = ref<StandOut[]>([])
+const rosters = ref<RosterOut[]>([])
 const seat = ref<ColSeat | null>(null)
 const loading = ref(true)
 const saving = ref(false)
@@ -47,6 +60,7 @@ onBeforeUnmount(() => { active = false })
 
 const selectedUser = ref<PirivoiceUserSearchItem | null>(null)
 const conflict = ref<ConflictSeat | null>(null)
+const eventVersion = computed(() => event.value?.version ?? null)
 
 const backTarget = computed(() => ({
   name: 'event-roster',
@@ -70,25 +84,118 @@ const userLabel = computed(() => {
   return `${name}${code}${room}`
 })
 
+function normalizeCode(value: string | null | undefined): string | null {
+  if (!value) return null
+  const s = value.trim()
+  if (!s) return null
+  return s.endsWith('.0') ? s.slice(0, -2).trim() || null : s
+}
+
+const selectedUserRoster = computed<RosterOut | null>(() => {
+  const u = selectedUser.value
+  if (!u) return null
+  const code = normalizeCode(u.student_id || u.username)
+  return rosters.value.find((r) => {
+    if (r.pirivoice_user_id !== null && r.pirivoice_user_id === u.pirivoice_user_id) return true
+    const rosterCode = normalizeCode(r.student_code)
+    return Boolean(code && rosterCode && code === rosterCode)
+  }) ?? null
+})
+
+const isSameAsOccupant = computed(() => {
+  const occ = seat.value?.roster
+  const u = selectedUser.value
+  if (!occ || !u) return false
+  if (occ.pirivoice_user_id !== null && occ.pirivoice_user_id === u.pirivoice_user_id) return true
+  const occCode = normalizeCode(occ.student_code)
+  const userCode = normalizeCode(u.student_id || u.username)
+  return Boolean(occCode && userCode && occCode === userCode)
+})
+
+function rosterSeatLabel(r: RosterOut | null): string {
+  if (!r) return ''
+  const row = r.row_label ?? String(r.row_index + 1)
+  const col = r.seat_label ?? String(r.col_index + 1)
+  return `${row}${col}`
+}
+
+const selectedUserSeatLabel = computed(() => rosterSeatLabel(selectedUserRoster.value))
+const selectedUserStandName = computed(
+  () => stands.value.find((s) => s.id === selectedUserRoster.value?.stand_id)?.name ?? '',
+)
+
+async function fetchSeatBundle(): Promise<{
+  ev: EventOut
+  standList: StandOut[]
+  seats: ColSeat[]
+  rosterList: RosterOut[]
+}> {
+  const [ev, standList, seats, rosterList] = await Promise.all([
+    getEvent(eventId.value, true),
+    listStands(eventId.value),
+    fetchColSeats(eventId.value, standId.value, colIndex.value),
+    listRosters(eventId.value),
+  ])
+  return { ev, standList, seats, rosterList }
+}
+
+function applySeatBundle(bundle: {
+  ev: EventOut
+  standList: StandOut[]
+  seats: ColSeat[]
+  rosterList: RosterOut[]
+}): void {
+  event.value = bundle.ev
+  stands.value = bundle.standList
+  stand.value = bundle.standList.find((s) => s.id === standId.value) ?? null
+  rosters.value = bundle.rosterList
+  seat.value = event.value && stand.value
+    ? bundle.seats.find((s) => s.row_index === rowIndex.value) ?? null
+    : null
+}
+
 async function load(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    const [events, stands, seats] = await Promise.all([
-      listEvents(),
-      listStands(eventId.value),
-      fetchColSeats(eventId.value, standId.value, colIndex.value),
-    ])
+    const bundle = await fetchSeatBundle()
     if (!active) return
-    event.value = events.find((e) => e.id === eventId.value) ?? null
-    stand.value = stands.find((s) => s.id === standId.value) ?? null
-    seat.value = event.value && stand.value ? seats.find((s) => s.row_index === rowIndex.value) ?? null : null
+    applySeatBundle(bundle)
     if (!seat.value) error.value = 'ไม่พบตำแหน่งที่นั่งนี้ — อาจถูกลบหรือแสตนถูกปรับขนาด'
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'โหลดข้อมูลไม่สำเร็จ'
   } finally {
     loading.value = false
   }
+}
+
+async function refreshSeatState(keepError: string): Promise<void> {
+  selectedUser.value = null
+  conflict.value = null
+  try {
+    const bundle = await fetchSeatBundle()
+    if (!active) return
+    applySeatBundle(bundle)
+    error.value = seat.value ? keepError : `${keepError} — ไม่พบตำแหน่งที่นั่งนี้`
+  } catch {
+    error.value = keepError
+  }
+}
+
+async function handleSeatWriteError(e: unknown, fallbackMessage: string): Promise<void> {
+  const err = e as ApiError
+  const detail = err.detail as SeatStateDetail | undefined
+  if (err.status === 409 && detail?.code === 'SEAT_STATE_CHANGED') {
+    const message = detail.message || 'ข้อมูลที่นั่งเปลี่ยนไปแล้ว — โหลดใหม่ก่อนยืนยัน'
+    error.value = message
+    await refreshSeatState(message)
+    return
+  }
+  if (err.status === 409 && detail?.code === 'STUDENT_ALREADY_ASSIGNED' && detail.conflict_seat) {
+    conflict.value = detail.conflict_seat
+    return
+  }
+  error.value = err.message || fallbackMessage
 }
 
 function pickUser(user: PirivoiceUserSearchItem): void {
@@ -102,46 +209,76 @@ function clearUser(): void {
   conflict.value = null
 }
 
-async function submit(conflictMode?: 'move' | 'swap'): Promise<void> {
+async function submit(conflictMode?: 'reject' | 'move'): Promise<void> {
   if (!selectedUser.value || saving.value) return
-  // ก่อนมี atomic replace: ที่นั่งที่มีคนนั่งแล้วต้องนำออกก่อน (backend ตอบ 409)
+  // ที่นั่งมีคนนั่งแล้วต้องใช้เส้นทางสลับที่มี expected occupant/version เท่านั้น
   if (seat.value?.roster) return
+  const version = eventVersion.value
+  if (version === null) {
+    error.value = 'ยังโหลดข้อมูลงานไม่ครบ — ลองใหม่อีกครั้ง'
+    return
+  }
   saving.value = true
   error.value = ''
   try {
     await assignSeat(eventId.value, standId.value, rowIndex.value, colIndex.value, {
       pirivoice_user_id: selectedUser.value.pirivoice_user_id,
       ...(conflictMode ? { conflict_mode: conflictMode } : {}),
+      expected_occupant_roster_id: null,
+      expected_version: version,
     })
     if (active) await router.push({
       ...backTarget.value,
       query: { ...backTarget.value.query, assigned: '1' },
     })
   } catch (e) {
-    const err = e as ApiError
-    const detail = err.detail as
-      | { code?: string; conflict_seat?: ConflictSeat }
-      | undefined
-    if (err.status === 409 && detail?.code === 'STUDENT_ALREADY_ASSIGNED' && detail.conflict_seat) {
-      conflict.value = detail.conflict_seat
-    } else {
-      error.value = err.message || 'ลงชื่อไม่สำเร็จ'
-    }
+    await handleSeatWriteError(e, 'ลงชื่อไม่สำเร็จ')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function submitSwap(): Promise<void> {
+  const u = selectedUser.value
+  const occ = seat.value?.roster
+  const version = eventVersion.value
+  if (!u || !occ || version === null || saving.value) return
+  if (isSameAsOccupant.value || !selectedUserRoster.value) return
+  saving.value = true
+  error.value = ''
+  try {
+    await assignSeat(eventId.value, standId.value, rowIndex.value, colIndex.value, {
+      pirivoice_user_id: u.pirivoice_user_id,
+      conflict_mode: 'swap',
+      expected_occupant_roster_id: occ.id,
+      expected_version: version,
+    })
+    if (active) await router.push({
+      ...backTarget.value,
+      query: { ...backTarget.value.query, assigned: '1' },
+    })
+  } catch (e) {
+    await handleSeatWriteError(e, 'สลับที่นั่งไม่สำเร็จ')
   } finally {
     saving.value = false
   }
 }
 
 async function removeOccupant(): Promise<void> {
-  if (!seat.value?.roster || saving.value) return
-  if (!window.confirm(`ถอด ${seat.value.roster.student_name} ออกจากที่นั่งนี้?`)) return
+  const occ = seat.value?.roster
+  if (!occ || saving.value) return
+  if (!window.confirm(`ถอด ${occ.student_name} ออกจากที่นั่งนี้?`)) return
   saving.value = true
   error.value = ''
   try {
-    await unassignSeat(eventId.value, standId.value, rowIndex.value, colIndex.value)
+    const version = eventVersion.value
+    await unassignSeat(eventId.value, standId.value, rowIndex.value, colIndex.value, {
+      expected_occupant_roster_id: occ.id,
+      ...(version !== null ? { expected_version: version } : {}),
+    })
     if (active) await router.push(backTarget.value)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'ถอดชื่อไม่สำเร็จ'
+    await handleSeatWriteError(e, 'ถอดชื่อไม่สำเร็จ')
   } finally {
     saving.value = false
   }
@@ -205,6 +342,80 @@ onMounted(load)
           >
             นำออกจากที่นั่ง
           </button>
+
+          <!-- สลับสองคนที่มีที่นั่งอยู่แล้ว: แสดงชื่อ/ที่นั่งก่อน–หลัง + ส่ง expected occupant/version -->
+          <div class="mt-4 rounded-control border border-line bg-canvas p-3">
+            <h2 class="font-display text-title-m font-bold text-ink-1">สลับที่นั่งสองคน</h2>
+            <p class="mt-1 text-caption text-ink-2">
+              สลับกับนักเรียนที่มีที่นั่งอยู่แล้ว — ตรวจสอบชื่อและที่นั่งก่อน–หลังให้ครบก่อนยืนยัน
+            </p>
+            <div class="mt-3">
+              <label class="mb-1 block text-caption font-semibold text-ink-2">ค้นชื่อนักเรียนที่จะสลับ</label>
+              <PirivoiceUserSearchInput scope="students" @select="pickUser" />
+            </div>
+            <div v-if="selectedUser" class="mt-3 rounded-control border border-line bg-surface p-3">
+              <div class="flex flex-wrap items-start gap-2">
+                <i class="bi bi-person-check text-lg text-brand" aria-hidden="true" />
+                <div class="min-w-0 flex-1">
+                  <div class="break-words text-sm font-bold text-ink-1">{{ userLabel }}</div>
+                  <div class="text-caption text-ink-3">
+                    {{
+                      isSameAsOccupant
+                        ? 'นั่งอยู่ที่นี่แล้ว'
+                        : selectedUserRoster
+                          ? `มีที่นั่งอยู่ที่ ${selectedUserSeatLabel}`
+                          : 'ยังไม่มีที่นั่งในงานนี้'
+                    }}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  class="min-h-[48px] px-2 text-caption font-semibold text-ink-2 hover:text-brand"
+                  @click="clearUser"
+                >
+                  เลือกคนใหม่
+                </button>
+              </div>
+              <p
+                v-if="isSameAsOccupant"
+                class="mt-2 rounded-control bg-warn-soft px-3 py-2 text-caption text-warn"
+              >
+                นักเรียนคนนี้เป็นผู้ครองที่นั่งนี้อยู่แล้ว — เลือกนักเรียนคนอื่นที่จะสลับ
+              </p>
+              <p
+                v-else-if="!selectedUserRoster"
+                class="mt-2 rounded-control bg-warn-soft px-3 py-2 text-caption text-warn"
+              >
+                นักเรียนคนนี้ยังไม่มีที่นั่งในงานนี้ จึงสลับไม่ได้ — ต้องนำคนเดิมออกก่อนแล้วจึงลงชื่อแยก
+              </p>
+              <template v-else>
+                <div class="mt-2 space-y-1 rounded-control bg-canvas px-3 py-2 text-caption text-ink-2">
+                  <div data-testid="swap-preview-out">
+                    <strong class="text-ink-1">ออกจาก:</strong>
+                    {{ selectedUser?.full_name || selectedUser?.username }} — {{ selectedUserSeatLabel }}
+                    ({{ selectedUserStandName }})
+                  </div>
+                  <div data-testid="swap-preview-in">
+                    <strong class="text-ink-1">เข้า:</strong>
+                    {{ selectedUser?.full_name || selectedUser?.username }} → {{ seatTitle }}
+                  </div>
+                  <div data-testid="swap-preview-back">
+                    <strong class="text-ink-1">ย้ายกลับ:</strong>
+                    {{ seat.roster.student_name }} → {{ selectedUserSeatLabel }}
+                    ({{ selectedUserStandName }})
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  class="mt-3 min-h-[48px] w-full rounded-control border border-brand text-sm font-bold text-brand disabled:opacity-50"
+                  :disabled="saving || eventVersion === null"
+                  @click="submitSwap"
+                >
+                  {{ saving ? 'กำลังสลับ…' : 'ยืนยันสลับที่นั่ง' }}
+                </button>
+              </template>
+            </div>
+          </div>
         </template>
 
         <template v-if="!seat.is_blocked && !seat.roster">
@@ -231,7 +442,7 @@ onMounted(load)
             <button
               type="button"
               class="mt-3 min-h-[48px] w-full rounded-control bg-brand text-sm font-bold text-white disabled:opacity-50"
-              :disabled="saving"
+              :disabled="saving || eventVersion === null"
               @click="submit()"
             >
               {{ saving ? 'กำลังบันทึก…' : 'ลงชื่อที่นี่' }}
@@ -255,18 +466,10 @@ onMounted(load)
               <button
                 type="button"
                 class="min-h-[48px] w-full rounded-control bg-brand text-sm font-bold text-white disabled:opacity-50"
-                :disabled="saving"
+                :disabled="saving || eventVersion === null"
                 @click="submit('move')"
               >
                 ย้ายมาที่นี่
-              </button>
-              <button
-                type="button"
-                class="min-h-[48px] w-full rounded-control border border-brand text-sm font-bold text-brand disabled:opacity-50"
-                :disabled="saving"
-                @click="submit('swap')"
-              >
-                สลับที่นั่ง
               </button>
               <button
                 type="button"
