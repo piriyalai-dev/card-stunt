@@ -6,6 +6,7 @@ import asyncpg
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError
 from core.logger import AuditLogger
 from core.rbac import require_event_permission
+from services import dispatch_queue
 
 
 class FieldRunConflict(ConflictError):
@@ -23,6 +24,23 @@ async def lock_content(conn: asyncpg.Connection, event_id: int, *, legacy_only: 
         raise NotFoundError("ไม่พบ event")
     if state != "legacy" and (legacy_only or state != "closed"):
         raise ConflictError("งานนี้ยังไม่อนุญาตให้แก้ไข กรุณาตรวจรอบสนามอีกครั้ง")
+
+
+def effective_field_state(*, field_state, field_revision, field_release_id,
+                          field_queue_revision, published_version, run) -> str:
+    """Fail closed when events and the open field_runs row disagree."""
+    if field_state not in ("legacy", "unknown", "open", "closed"):
+        return "unknown"
+    if (run is not None) != (field_state == "open") or (
+        run is not None and (
+            run["revision"] != field_revision
+            or run["release_id"] != field_release_id
+            or run["queue_revision"] != field_queue_revision
+            or run["published_version"] != published_version
+        )
+    ):
+        return "unknown"
+    return field_state
 
 
 async def _current(conn, actor_id: int, event_id: int, *, write: bool) -> dict:
@@ -47,13 +65,51 @@ async def _current(conn, actor_id: int, event_id: int, *, write: bool) -> dict:
         FROM field_runs WHERE event_id=$1 AND ended_at IS NULL AND deleted_at IS NULL
     """, event_id)
     state = dict(event)
-    if (run is not None) != (state["state"] == "open") or (
-        run and any(run[k] != state[k] for k in ("revision", "release_id", "queue_revision", "published_version"))
-    ):
-        state["state"] = "unknown"
+    state["state"] = effective_field_state(
+        field_state=state["state"],
+        field_revision=state["revision"],
+        field_release_id=state["release_id"],
+        field_queue_revision=state["queue_revision"],
+        published_version=state["published_version"],
+        run=run,
+    )
     state["run_id"] = run["run_id"] if run else None
     state["conductor_id"] = run["conductor_id"] if run else None
     return state
+
+
+async def get_status(pool: asyncpg.Pool, actor_id: int, event_id: int) -> dict:
+    """Read-only guard status for editors/operators. Never writes or locks."""
+    async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
+        await require_event_permission(conn, actor_id, event_id, "VIEW_EVENTS")
+        event = await conn.fetchrow("""
+            SELECT id, field_state, field_revision, field_release_id,
+                   field_queue_revision, published_version
+            FROM events WHERE id=$1 AND deleted_at IS NULL AND project_mode='card_stunt'
+        """, event_id)
+        if event is None:
+            raise NotFoundError("ไม่พบ event")
+        run = await conn.fetchrow("""
+            SELECT revision, release_id, queue_revision, published_version
+            FROM field_runs WHERE event_id=$1 AND ended_at IS NULL AND deleted_at IS NULL
+        """, event_id)
+    state = effective_field_state(
+        field_state=event["field_state"],
+        field_revision=event["field_revision"],
+        field_release_id=event["field_release_id"],
+        field_queue_revision=event["field_queue_revision"],
+        published_version=event["published_version"],
+        run=run,
+    )
+    return {
+        "event_id": event["id"],
+        "field_state": state,
+        "field_revision": event["field_revision"],
+        "field_release_id": str(event["field_release_id"]) if event["field_release_id"] else None,
+        "field_queue_revision": event["field_queue_revision"],
+        "published_version": event["published_version"],
+        "content_editable": state in ("legacy", "closed"),
+    }
 
 
 async def get_state(pool: asyncpg.Pool, actor_id: int, event_id: int) -> dict:
@@ -100,14 +156,7 @@ async def transition(
         else:
             if state["state"] != "closed":
                 raise FieldRunConflict(state)
-            valid = await conn.fetchval("""
-                SELECT count(*) > 0 AND count(t.id) = count(*) FROM live_queue q
-                LEFT JOIN stunts s ON s.id=q.stunt_id AND s.event_id=q.event_id
-                    AND s.deleted_at IS NULL AND s.status='published'
-                LEFT JOIN stands t ON t.id=s.stand_id AND t.event_id=q.event_id AND t.deleted_at IS NULL
-                WHERE q.event_id=$1
-            """, event_id)
-            if not valid:
+            if not await dispatch_queue.has_complete_effective_queue(conn, event_id):
                 raise FieldRunConflict(state)
             run_id = uuid4()
             await conn.execute("""

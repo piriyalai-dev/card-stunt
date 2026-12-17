@@ -5,7 +5,7 @@ from core.logger import AuditLogger
 from core.live_stream import hub
 from services.field_runs_service import lock_content
 from core.rbac import require_event_permission
-from services import live_service
+from services import dispatch_queue, live_service
 
 
 async def _ensure_event(conn: asyncpg.Connection, event_id: int) -> None:
@@ -55,6 +55,55 @@ async def get_queue(pool: asyncpg.Pool, actor_id: int, event_id: int) -> list:
         await require_event_permission(conn, actor_id, event_id, "CONTROL_LIVE")
         await _ensure_event(conn, event_id)
         return [_item(r) for r in await _queue_rows(conn, event_id)]
+
+
+async def get_effective_queue(pool: asyncpg.Pool, actor_id: int, event_id: int) -> dict:
+    """Read-only server projection of what the live queue can actually send."""
+    async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
+        await require_event_permission(conn, actor_id, event_id, "CONTROL_LIVE")
+        event = await conn.fetchrow(
+            "SELECT id, live_stunt_id, live_is_active, live_seq, published_version"
+            " FROM events WHERE id = $1 AND deleted_at IS NULL AND project_mode = 'card_stunt'",
+            event_id,
+        )
+        if event is None:
+            raise NotFoundError("ไม่พบ event")
+        rows = await dispatch_queue.rows(conn, event_id)
+
+    items = []
+    queue_number = 0
+    current_queue_number = None
+    for row in rows:
+        reason = dispatch_queue.skip_reason(row)
+        dispatchable = reason is None
+        same_event = row["stunt_row_id"] is not None
+        number = None
+        if dispatchable:
+            queue_number += 1
+            number = queue_number
+            if row["stunt_id"] == event["live_stunt_id"]:
+                current_queue_number = number
+        items.append({
+            "position": row["position"],
+            "queue_number": number,
+            "stunt_id": row["stunt_id"],
+            "code": row["code"] if same_event else None,
+            "title": row["title"] if same_event else None,
+            "side": row["side"] if same_event else None,
+            "status": row["status"] if same_event else None,
+            "dispatchable": dispatchable,
+            "skip_reason": reason,
+        })
+    return {
+        "event_id": event["id"],
+        "current_stunt_id": event["live_stunt_id"],
+        "current_queue_number": current_queue_number,
+        "total": queue_number,
+        "published_version": event["published_version"],
+        "live_is_active": event["live_is_active"],
+        "live_seq": event["live_seq"],
+        "items": items,
+    }
 
 
 async def set_queue(pool: asyncpg.Pool, actor_id: int, event_id: int, order: list) -> list:

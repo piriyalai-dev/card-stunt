@@ -12,6 +12,7 @@ import BrushSizeRail from '@/components/studio/BrushSizeRail.vue'
 import NudgeControls from '@/components/studio/NudgeControls.vue'
 import type { CanvasCellEvent } from '@/components/studio/types'
 import type { DropdownItem } from '@/components/ui/types'
+import { useFieldGuard } from '@/composables/useFieldGuard'
 import { cellToSeat, geometryOf, labelStyleOf, seatLabels } from '@/lib/geometry'
 import { HAPTIC, vibrate } from '@/lib/haptics'
 import { FreehandStroke } from '@/lib/freehand'
@@ -211,6 +212,10 @@ const colors = computed(() => palette.value?.colors ?? [])
 const lookup = computed(() => lookupFromColors(colors.value))
 const colorCodes = computed(() => new Map(colors.value.map((c) => [c.id, c.code])))
 const canEdit = computed(() => !!palette.value && colors.value.length > 0)
+const fieldGuard = useFieldGuard(() => stunt.value?.event_id ?? null)
+const fieldEditable = fieldGuard.editable
+const fieldLockedMessage = fieldGuard.lockedMessage
+const canWrite = computed(() => canEdit.value && fieldEditable.value)
 
 const geometry = computed(() => (stand.value ? geometryOf(stand.value) : null))
 /** fallback สำหรับ template ก่อนข้อมูลโหลดครบ (ไม่ควรถูกใช้เมื่อ v-else-if ผ่าน) */
@@ -556,6 +561,10 @@ function scheduleDraftSave() {
 function restoreDraft() {
   const data = draftBanner.value
   if (!data) return
+  if (!canWrite.value) {
+    error.value = fieldLockedMessage.value || 'ยังแก้ไขเนื้อหาไม่ได้ในขณะนี้'
+    return
+  }
   const decoded = decodeRle(data.g, gridW.value * gridH.value)
   if (!decoded) {
     draftBanner.value = null
@@ -627,6 +636,7 @@ function sanitizeBlocked(
 }
 
 function commitChange(change: GridChange | null) {
+  if (!canWrite.value) return
   const safe = sanitizeBlocked(change)
   if (!safe) return
   history.push(safe)
@@ -639,7 +649,7 @@ function commitChange(change: GridChange | null) {
 
 function undo(): boolean {
   cancelInteraction()
-  if (!history.undo(currentGrid())) return false
+  if (!canWrite.value || !history.undo(currentGrid())) return false
   historyTick.value += 1
   countsTick.value += 1
   revision.value += 1
@@ -650,7 +660,7 @@ function undo(): boolean {
 
 function redo(): boolean {
   cancelInteraction()
-  if (!history.redo(currentGrid())) return false
+  if (!canWrite.value || !history.redo(currentGrid())) return false
   historyTick.value += 1
   countsTick.value += 1
   revision.value += 1
@@ -891,7 +901,7 @@ function onPickColor(event: CanvasCellEvent) {
 }
 
 function onCellDown(event: CanvasCellEvent) {
-  if (!canEdit.value || !event.inside || gridW.value === 0) return
+  if (!canWrite.value || !event.inside || gridW.value === 0) return
   if (tool.value === 'eyedropper' || event.altKey) {
     pickColor(event)
     return
@@ -1105,12 +1115,12 @@ function replaceWholeGrid(next: Grid) {
 }
 
 function shift(dx: number, dy: number) {
-  if (!canEdit.value) return
+  if (!canWrite.value) return
   replaceWholeGrid(nudge(currentGrid(), gridW.value, gridH.value, dx, dy))
 }
 
 function runDespeckle() {
-  if (!canEdit.value) return
+  if (!canWrite.value) return
   cancelInteraction()
   const editor = new GridEditor(currentGrid())
   commitChange(despeckle(editor, gridW.value, gridH.value))
@@ -1118,14 +1128,14 @@ function runDespeckle() {
 }
 
 function clearGrid() {
-  if (!canEdit.value) return
+  if (!canWrite.value) return
   cancelInteraction()
   if (!window.confirm('ล้างพิกเซลทั้งแผ่น? (กด Undo ได้)')) return
   replaceWholeGrid(new Int32Array(gridW.value * gridH.value).fill(EMPTY))
 }
 
 function applyText() {
-  if (!canEdit.value) return
+  if (!canWrite.value) return
   cancelInteraction()
   const colorId = selectedColorId.value
   if (!colorId) return
@@ -1162,7 +1172,7 @@ function applyText() {
 // ── save ────────────────────────────────────────────────────────
 async function save() {
   cancelInteraction()
-  if (!stunt.value || !canEdit.value || saving.value || !dirty.value) return
+  if (!stunt.value || !canWrite.value || saving.value || !dirty.value) return
   saving.value = true
   error.value = ''
   message.value = ''
@@ -1203,6 +1213,10 @@ async function openRevisions() {
 
 async function restoreRevision(rev: RevisionOut) {
   if (!stunt.value) return
+  if (!canWrite.value) {
+    error.value = fieldLockedMessage.value || 'ยังแก้ไขเนื้อหาไม่ได้ในขณะนี้'
+    return
+  }
   cancelInteraction()
   if (!window.confirm(`ย้อนกลับไป revision #${rev.revision_no}? สถานะปัจจุบันจะถูกเก็บเป็น revision ใหม่`)) {
     return
@@ -1234,6 +1248,11 @@ function onReferenceFile(domEvent: Event) {
   const input = domEvent.target as HTMLInputElement
   const file = input.files?.[0]
   if (!file) return
+  if (!canWrite.value) {
+    error.value = fieldLockedMessage.value || 'ยังแก้ไขเนื้อหาไม่ได้ในขณะนี้'
+    input.value = ''
+    return
+  }
   if (!file.type.startsWith('image/')) {
     error.value = 'ไฟล์ต้องเป็นรูปภาพ'
     return
@@ -1254,6 +1273,10 @@ function onReferenceFile(domEvent: Event) {
 
 async function saveReference() {
   if (!stunt.value || !referenceFile.value) return
+  if (!canWrite.value) {
+    error.value = fieldLockedMessage.value || 'ยังแก้ไขเนื้อหาไม่ได้ในขณะนี้'
+    return
+  }
   saving.value = true
   error.value = ''
   try {
@@ -1536,10 +1559,10 @@ function onDocPointerDown(event: PointerEvent): void {
       </div>
 
       <div class="flex shrink-0 items-center gap-0.5 sm:gap-1">
-        <IconButton icon="bi-arrow-counterclockwise" label="Undo (Ctrl+Z)" :disabled="!canUndo" @click="undo" />
-        <IconButton icon="bi-arrow-clockwise" label="Redo (Ctrl+Shift+Z)" :disabled="!canRedo" class="hidden sm:inline-flex" @click="redo" />
+        <IconButton icon="bi-arrow-counterclockwise" label="Undo (Ctrl+Z)" :disabled="!canWrite || !canUndo" @click="undo" />
+        <IconButton icon="bi-arrow-clockwise" label="Redo (Ctrl+Shift+Z)" :disabled="!canWrite || !canRedo" class="hidden sm:inline-flex" @click="redo" />
 
-        <AppButton size="sm" aria-label="บันทึก" :loading="saving" :disabled="!canEdit || !dirty" @click="save">
+        <AppButton size="sm" aria-label="บันทึก" :loading="saving" :disabled="!canWrite || !dirty" @click="save">
           <template #icon><i class="bi bi-cloud-arrow-up" aria-hidden="true" /></template>
           <span class="hidden sm:inline">บันทึก</span>
           <span class="sr-only sm:hidden">บันทึก</span>
@@ -1552,7 +1575,15 @@ function onDocPointerDown(event: PointerEvent): void {
     </header>
 
     <!-- แบนเนอร์สถานะ (ชั่วคราว — ปรากฏเฉพาะเมื่อมีข้อความ) -->
-    <div v-if="!immersive && (error || message || draftBanner)" class="shrink-0 space-y-2 px-3 py-2">
+    <div v-if="(!immersive || fieldLockedMessage) && (error || message || draftBanner || fieldLockedMessage)" class="shrink-0 space-y-2 px-3 py-2">
+      <p
+        v-if="fieldLockedMessage"
+        role="status"
+        class="rounded-control border px-3 py-2 text-caption"
+        :class="fieldEditable ? 'border-warn/30 bg-warn-soft text-warn' : 'border-danger/30 bg-danger-soft text-danger'"
+      >
+        {{ fieldLockedMessage }}
+      </p>
       <p v-if="error" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">
         {{ error }}
       </p>
@@ -1562,7 +1593,7 @@ function onDocPointerDown(event: PointerEvent): void {
       <div v-if="draftBanner" class="flex flex-wrap items-center gap-2 rounded-control border border-warn/30 bg-warn-soft px-3 py-2 text-caption text-warn">
         <i class="bi bi-clock-history" aria-hidden="true" />
         พบแบบร่างที่ยังไม่บันทึก ({{ formatDateTime(new Date(draftBanner.at).toISOString()) }})
-        <AppButton size="sm" variant="secondary" class="ml-auto" @click="restoreDraft">กู้คืน</AppButton>
+        <AppButton size="sm" variant="secondary" class="ml-auto" :disabled="!canWrite" @click="restoreDraft">กู้คืน</AppButton>
         <AppButton size="sm" variant="text" @click="discardDraft">ทิ้ง</AppButton>
       </div>
     </div>
@@ -1926,7 +1957,7 @@ function onDocPointerDown(event: PointerEvent): void {
                   เลือกภาพ
                   <input type="file" accept="image/*" class="hidden" @change="onReferenceFile" />
                 </label>
-                <AppButton size="sm" variant="secondary" :disabled="!referenceFile" :loading="saving" @click="saveReference">บันทึกเป็นภาพอ้างอิง</AppButton>
+                <AppButton size="sm" variant="secondary" :disabled="!canWrite || !referenceFile" :loading="saving" @click="saveReference">บันทึกเป็นภาพอ้างอิง</AppButton>
               </div>
               <p v-if="referenceName" class="mt-1.5 truncate text-[11px] text-ink-3">{{ referenceName }}</p>
             </section>
@@ -1969,7 +2000,7 @@ function onDocPointerDown(event: PointerEvent): void {
                     <span class="text-sm font-semibold">#{{ rev.revision_no }}</span>
                     <span class="text-caption text-ink-2">{{ formatDateTime(rev.created_at) }}</span>
                     <span class="text-caption text-ink-3">{{ rev.grid_width }}×{{ rev.grid_height }}</span>
-                    <AppButton size="sm" variant="secondary" class="ml-auto" :loading="saving" @click="restoreRevision(rev)">ย้อนกลับ</AppButton>
+                    <AppButton size="sm" variant="secondary" class="ml-auto" :loading="saving" :disabled="!canWrite" @click="restoreRevision(rev)">ย้อนกลับ</AppButton>
                   </li>
                 </ul>
               </div>

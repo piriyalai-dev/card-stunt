@@ -5,6 +5,7 @@ import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import PixelPaletteGuidance from '@/components/PixelPaletteGuidance.vue'
 import { usePixelConversion } from '@/composables/usePixelConversion'
+import { useFieldGuard } from '@/composables/useFieldGuard'
 import { paletteSignature, pendingImportKey } from '@/lib/pixelImport'
 import { coverLayout, fitFrame, frameAspect, sourceRect } from '@/lib/crop'
 import { colorCounts, encodeRle, filledCount, type Grid } from '@/lib/grid'
@@ -31,6 +32,9 @@ const palettes = ref<PaletteOut[]>([])
 const loading = ref(true)
 const error = ref('')
 const message = ref('')
+const fieldGuard = useFieldGuard(() => stunt.value?.event_id ?? null)
+const fieldEditable = fieldGuard.editable
+const fieldLockedMessage = fieldGuard.lockedMessage
 
 const side = ref<'A' | 'B'>('A')
 const eventPaletteA = ref<number | null>(null)
@@ -420,6 +424,10 @@ async function applyToStudio() {
   const scene = stunt.value
   const grid = resultGrid.value
   if (!grid || !scene || !palette.value || !matchesSceneSide.value || computing.value) return
+  if (!fieldEditable.value) {
+    error.value = fieldLockedMessage.value || 'ยังแก้ไขเนื้อหาไม่ได้ในขณะนี้'
+    return
+  }
   const key = pendingImportKey(scene.id)
   try {
     sessionStorage.setItem(key, JSON.stringify({
@@ -449,6 +457,10 @@ const uploadingRef = ref(false)
 async function uploadReference() {
   const file = originalFile.value
   if (!stunt.value || !file || uploadingRef.value) return
+  if (!fieldEditable.value) {
+    error.value = fieldLockedMessage.value || 'ยังแก้ไขเนื้อหาไม่ได้ในขณะนี้'
+    return
+  }
   uploadingRef.value = true
   error.value = ''
   try {
@@ -559,6 +571,14 @@ onBeforeUnmount(() => {
     <p v-if="message" class="rounded-control border border-ok-line bg-ok-soft px-3 py-2 text-caption text-ok-strong">
       {{ message }}
     </p>
+    <p
+      v-if="fieldLockedMessage"
+      role="status"
+      class="rounded-control border px-3 py-2 text-caption"
+      :class="fieldEditable ? 'border-warn/30 bg-warn-soft text-warn' : 'border-danger/30 bg-danger-soft text-danger'"
+    >
+      {{ fieldLockedMessage }}
+    </p>
 
     <div v-if="loading" class="h-64 rounded-card border border-line bg-surface skeleton-shimmer" />
 
@@ -606,7 +626,7 @@ onBeforeUnmount(() => {
               size="sm"
               variant="secondary"
               :loading="uploadingRef"
-              :disabled="!originalFile"
+              :disabled="!fieldEditable || !originalFile"
               @click="uploadReference"
             >
               อัปโหลดเป็นภาพอ้างอิง
@@ -753,7 +773,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="mt-4 flex flex-wrap items-center gap-2">
         <p v-if="!matchesSceneSide" class="text-sm text-ink-2">ฉากนี้ใช้ชุดสีด้าน {{ stunt?.side }} เลือกด้านนี้ก่อนนำเข้า Pixel Studio</p>
-        <AppButton :disabled="!resultGrid || filled === 0 || computing || !matchesSceneSide" @click="applyToStudio">
+        <AppButton :disabled="!fieldEditable || !resultGrid || filled === 0 || computing || !matchesSceneSide" @click="applyToStudio">
           <template #icon><i class="bi bi-brush" aria-hidden="true" /></template>
           ส่งไปที่ Studio
         </AppButton>

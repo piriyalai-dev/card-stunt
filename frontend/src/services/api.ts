@@ -210,7 +210,14 @@ api.interceptors.response.use(
       }
 
       // ⭐ แนบ status + detail (ดิบ) ไปกับ Error — ดู `ApiError` ข้างบน (ผู้เรียกเดิมไม่กระทบ)
-      const apiError = new Error(typeof detail === 'string' ? detail : 'เกิดข้อผิดพลาดจาก API') as ApiError;
+      const objectMessage =
+        detail && typeof detail === 'object' && !Array.isArray(detail) && 'message' in detail
+          && typeof (detail as { message?: unknown }).message === 'string'
+          ? (detail as { message: string }).message
+          : null;
+      const apiError = new Error(
+        typeof detail === 'string' ? detail : objectMessage ?? 'เกิดข้อผิดพลาดจาก API',
+      ) as ApiError;
       apiError.status = error.response.status;
       apiError.detail = error.response.data?.detail;
       return Promise.reject(apiError);

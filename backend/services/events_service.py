@@ -7,7 +7,7 @@ from core import media
 from core.exceptions import ConflictError, NotFoundError, ValidationError, ForbiddenError
 from core.live_state_cache import live_state_cache
 from core.logger import AuditLogger
-from services.field_runs_service import lock_content
+from services.field_runs_service import effective_field_state, lock_content
 from services import release_service
 from core.rbac import require_permission, require_event_permission, get_user_role, get_role_info
 
@@ -436,20 +436,6 @@ class ReleaseConflict(ConflictError):
         self.current = current
 
 
-def _effective_field_state(*, field_state, field_revision, field_release_id,
-                           field_queue_revision, published_version, run) -> str:
-    if (run is not None) != (field_state == "open") or (
-        run is not None and (
-            run["revision"] != field_revision
-            or run["release_id"] != field_release_id
-            or run["queue_revision"] != field_queue_revision
-            or run["published_version"] != published_version
-        )
-    ):
-        return "unknown"
-    return field_state
-
-
 def _review_revision_value(snapshot, *, field_state, field_revision, queue_revision,
                            published_version, event_version, field_release_id):
     return release_service.review_revision(
@@ -531,7 +517,7 @@ async def review_publish(pool: asyncpg.Pool, actor_id: int, event_id: int) -> di
     field_revision = result.pop("field_revision")
     field_release_id = result.pop("field_release_id")
     field_queue_revision = result.pop("field_queue_revision")
-    result["field_state"] = _effective_field_state(
+    result["field_state"] = effective_field_state(
         field_state=result["field_state"],
         field_revision=field_revision,
         field_release_id=field_release_id,
@@ -649,7 +635,7 @@ def _release_result(row) -> dict:
 
 async def _release_conflict(conn, event, run) -> ReleaseConflict:
     snapshot = await release_service.build_snapshot(conn, event["id"])
-    state = _effective_field_state(
+    state = effective_field_state(
         field_state=event["field_state"],
         field_revision=event["field_revision"],
         field_release_id=event["field_release_id"],

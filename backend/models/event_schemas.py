@@ -51,6 +51,16 @@ class EventOut(BaseModel):
     updated_at: datetime
 
 
+class FieldGuardStatus(BaseModel):
+    event_id: int
+    field_state: Literal["legacy", "unknown", "open", "closed"]
+    field_revision: int
+    field_release_id: Optional[UUID] = None
+    field_queue_revision: int
+    published_version: int
+    content_editable: bool
+
+
 class PublishReviewScene(BaseModel):
     id: int
     code: str
