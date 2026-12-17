@@ -1,6 +1,7 @@
 import api from './api'
 import type {
-  EventCreate, EventOut, EventUpdate, PublishReview, PublishReleaseBody, PublishReleaseResult,
+  EventCreate, EventOut, EventUpdate, FieldGuardStatus, PublishReview, PublishReleaseBody,
+  PublishReleaseResult,
 } from '@/types/domain'
 
 const BASE = '/api/v1/events'
@@ -23,6 +24,10 @@ export async function updateEvent(eventId: number, body: EventUpdate): Promise<E
 
 export async function deleteEvent(eventId: number): Promise<void> {
   await api.delete(`${BASE}/${eventId}`)
+}
+
+export async function getFieldStatus(eventId: number): Promise<FieldGuardStatus> {
+  return (await api.get(`${BASE}/${eventId}/field/status`, { noCache: true })) as unknown as FieldGuardStatus
 }
 
 export async function getPublishReview(eventId: number): Promise<PublishReview> {

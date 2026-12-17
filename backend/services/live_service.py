@@ -4,6 +4,7 @@ from core.exceptions import NotFoundError, ValidationError
 from core.logger import AuditLogger
 from core.live_stream import hub
 from services.field_runs_service import lock_content
+from services import dispatch_queue
 from core.rbac import require_event_permission
 
 
@@ -51,13 +52,7 @@ async def get_live_state_viewer(pool: asyncpg.Pool, event_id: int) -> dict:
 
 async def _state(conn: asyncpg.Connection, event_row: asyncpg.Record) -> dict:
     # คิวแสดง = live_queue (ไม่ใช่ order_index ของคลังฉาก)
-    stunts = await conn.fetch(
-        "SELECT s.id FROM live_queue q JOIN stunts s ON s.id = q.stunt_id"
-        " WHERE q.event_id = $1 AND s.deleted_at IS NULL AND s.status = 'published'"
-        " ORDER BY q.position",
-        event_row["id"],
-    )
-    ids = [s["id"] for s in stunts]
+    ids = await dispatch_queue.dispatchable_ids(conn, event_row["id"])
     idx = ids.index(event_row["live_stunt_id"]) if event_row["live_stunt_id"] in ids else None
     return {
         "event_id": event_row["id"],
@@ -84,13 +79,7 @@ async def advance(pool: asyncpg.Pool, actor_id: int, event_id: int, action: str,
             )
             if not row:
                 raise NotFoundError("ไม่พบ event")
-            ids = [
-                s["id"] for s in await conn.fetch(
-                    "SELECT s.id FROM live_queue q JOIN stunts s ON s.id = q.stunt_id"
-                    " WHERE q.event_id = $1 AND s.deleted_at IS NULL AND s.status = 'published'"
-                    " ORDER BY q.position", event_id,
-                )
-            ]
+            ids = await dispatch_queue.dispatchable_ids(conn, event_id)
             if not ids:
                 raise ValidationError("ยังไม่มี stunt ที่ published")
 

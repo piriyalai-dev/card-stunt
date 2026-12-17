@@ -6,6 +6,7 @@
 export type EventStatus = 'draft' | 'active' | 'archived'
 export type StuntStatus = 'draft' | 'ready' | 'published'
 export type Side = 'A' | 'B'
+export type FieldState = 'legacy' | 'unknown' | 'open' | 'closed'
 
 export interface EventOut {
   id: number
@@ -60,7 +61,7 @@ export interface PublishReview extends Pick<EventOut,
   as_of: string
   projected_version: number | null
   live_viewer_locked: boolean
-  field_state?: 'legacy' | 'unknown' | 'open' | 'closed'
+  field_state?: FieldState
   queue_source: 'library' | 'existing'
   queue_count: number
   invalid_queue_count: number
@@ -363,6 +364,42 @@ export interface LiveQueueItem {
   title: string
   side: Side
   status: StuntStatus
+}
+
+export interface FieldGuardStatus {
+  event_id: number
+  field_state: FieldState
+  field_revision: number
+  field_release_id: string | null
+  field_queue_revision: number
+  published_version: number
+  content_editable: boolean
+}
+
+export type DispatchSkipReason =
+  | 'draft' | 'unpublished' | 'deleted' | 'stand_missing' | 'unavailable'
+
+export interface EffectiveQueueItem {
+  position: number
+  queue_number: number | null
+  stunt_id: number
+  code: string | null
+  title: string | null
+  side: Side | null
+  status: StuntStatus | null
+  dispatchable: boolean
+  skip_reason: DispatchSkipReason | null
+}
+
+export interface EffectiveQueue {
+  event_id: number
+  current_stunt_id: number | null
+  current_queue_number: number | null
+  total: number
+  published_version: number
+  live_is_active: boolean
+  live_seq: number
+  items: EffectiveQueueItem[]
 }
 
 // ── User management (admin — MANAGE_USERS) ────────────────────────

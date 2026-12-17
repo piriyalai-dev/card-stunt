@@ -14,14 +14,27 @@ import AppTabs from '@/components/ui/AppTabs.vue'
 import IconButton from '@/components/ui/IconButton.vue'
 import type { AppTabOption } from '@/components/ui/types'
 import { useEventContext } from '@/composables/eventContext'
+import { useFieldGuard } from '@/composables/useFieldGuard'
 import { errorMessage, naturalSortBy } from '@/lib/format'
 import * as liveService from '@/services/live'
 import * as queueService from '@/services/queue'
 import * as stuntsService from '@/services/stunts'
-import type { LiveAdminState, LiveQueueItem, StuntOut } from '@/types/domain'
+import type {
+  DispatchSkipReason, EffectiveQueue, EffectiveQueueItem, LiveAdminState, LiveQueueItem, StuntOut,
+} from '@/types/domain'
 
 const ctx = useEventContext()
 const event = ctx?.event
+const fieldGuard = useFieldGuard(() => event?.value?.id)
+const fieldEditable = fieldGuard.editable
+const legacyOnly = fieldGuard.legacyOnly
+const fieldLockedMessage = fieldGuard.lockedMessage
+const fieldState = fieldGuard.state
+const liveControlMessage = computed(() =>
+  !legacyOnly.value && fieldState.value === 'closed'
+    ? 'งานนำร่อง: รอบสนามปิดแล้ว — ยังใช้คุมคิวสดแบบเดิมไม่ได้จนกว่าจะเปิดขั้นถัดไป'
+    : '',
+)
 
 const mode = ref<'live' | 'queue'>('live')
 const tabs: AppTabOption[] = [
@@ -32,6 +45,7 @@ const tabs: AppTabOption[] = [
 const live = ref<LiveAdminState | null>(null)
 const stunts = ref<StuntOut[]>([])
 const queue = ref<LiveQueueItem[]>([])
+const effective = ref<EffectiveQueue | null>(null)
 const loading = ref(true)
 const busy = ref(false)
 const error = ref('')
@@ -40,30 +54,55 @@ const toast = ref('')
 let toastTimer: number | null = null
 let pollTimer: number | null = null
 
-const currentIndex = computed(() => {
-  const idx = live.value?.current_index
-  if (idx === null || idx === undefined || idx < 0 || idx >= queue.value.length) return null
-  return idx
+const SKIP_LABELS: Record<DispatchSkipReason, string> = {
+  draft: 'ร่าง',
+  unpublished: 'ยังไม่เผยแพร่',
+  deleted: 'ถูกลบ',
+  stand_missing: 'แสตนไม่พร้อม',
+  unavailable: 'ไม่พบฉาก',
+}
+
+const effectiveItems = computed(() => effective.value?.items ?? [])
+const dispatchItems = computed(() => effectiveItems.value.filter((item) => item.dispatchable))
+const effectiveTotal = computed(() => effective.value?.total ?? 0)
+const currentPos = computed(() => effective.value?.current_queue_number ?? null)
+const currentIndex = computed(() => (currentPos.value !== null ? currentPos.value - 1 : null))
+const current = computed(() => {
+  const id = effective.value?.current_stunt_id
+  if (id === null || id === undefined) return null
+  return dispatchItems.value.find((item) => item.stunt_id === id) ?? null
 })
-
-const current = computed(() =>
-  queue.value.find((q) => q.stunt_id === live.value?.current_stunt_id) ?? null,
-)
-
 const nextItem = computed(() => {
-  if (queue.value.length === 0) return null
-  if (currentIndex.value === null) return queue.value[0] ?? null
-  return queue.value[currentIndex.value + 1] ?? null
+  const items = dispatchItems.value
+  if (items.length === 0) return null
+  if (currentPos.value === null) return items[0] ?? null
+  return items[currentPos.value] ?? null
 })
-
-const currentPos = computed(() => (currentIndex.value !== null ? currentIndex.value + 1 : null))
-
-const canPrev = computed(() => currentIndex.value !== null && currentIndex.value > 0)
+const canRunLive = computed(() => legacyOnly.value)
+const canPrev = computed(() => canRunLive.value && currentPos.value !== null && currentPos.value > 1)
 const canNext = computed(() => {
-  if (queue.value.length === 0) return false
-  if (currentIndex.value === null) return true
-  return currentIndex.value < queue.value.length - 1
+  if (!canRunLive.value || dispatchItems.value.length === 0) return false
+  if (currentPos.value === null) return true
+  return currentPos.value < dispatchItems.value.length
 })
+const currentOutsideQueue = computed(() =>
+  currentPos.value === null
+  && effective.value?.current_stunt_id !== null
+  && effective.value?.current_stunt_id !== undefined,
+)
+const skippedCount = computed(() => effectiveItems.value.filter((item) => !item.dispatchable).length)
+const effectiveByPosition = computed(() =>
+  new Map(effectiveItems.value.map((item) => [item.position, item])),
+)
+function rawSkip(item: LiveQueueItem): EffectiveQueueItem | null {
+  return effectiveByPosition.value.get(item.position) ?? null
+}
+function skipLabel(item: EffectiveQueueItem): string {
+  return item.skip_reason ? SKIP_LABELS[item.skip_reason] : ''
+}
+function liveBlockMessage(): string {
+  return liveControlMessage.value || fieldLockedMessage.value || 'ยังคุมคิวสดไม่ได้ในขณะนี้'
+}
 
 function showToast(text: string): void {
   toast.value = text
@@ -73,19 +112,27 @@ function showToast(text: string): void {
   }, 3000)
 }
 
+async function refreshEffective(): Promise<void> {
+  if (!event?.value) return
+  const data = await queueService.getEffectiveQueue(event.value.id)
+  if (data.event_id === event.value.id) effective.value = data
+}
+
 async function load(): Promise<void> {
   if (!event?.value) return
   loading.value = true
   error.value = ''
   try {
-    const [state, list, q] = await Promise.all([
+    const [state, list, q, eff] = await Promise.all([
       liveService.getLive(event.value.id),
       stuntsService.listStunts(event.value.id),
       queueService.getQueue(event.value.id),
+      queueService.getEffectiveQueue(event.value.id),
     ])
     live.value = state
     stunts.value = list
     queue.value = q
+    effective.value = eff
   } catch (e) {
     error.value = errorMessage(e)
   } finally {
@@ -96,26 +143,43 @@ async function load(): Promise<void> {
 async function refreshState(): Promise<void> {
   if (!event?.value || busy.value) return
   try {
-    const state = await liveService.getLive(event.value.id)
-    if (!busy.value && (state.live_seq ?? 0) >= (live.value?.live_seq ?? 0)) live.value = state
+    const [state, eff] = await Promise.all([
+      liveService.getLive(event.value.id),
+      queueService.getEffectiveQueue(event.value.id),
+    ])
+    if (!busy.value && (state.live_seq ?? 0) >= (live.value?.live_seq ?? 0)) {
+      live.value = state
+      effective.value = eff
+    }
   } catch {
     // poll เงียบ ๆ — หลุดแล้วรอบหน้าลองใหม่
   }
 }
 
+async function handleConflict(e: unknown): Promise<void> {
+  error.value = errorMessage(e)
+  if ((e as { status?: number }).status === 409) await fieldGuard.reload()
+}
+
 async function advance(action: 'next' | 'prev' | 'goto', stuntId?: number): Promise<void> {
   if (!event?.value) return
+  if (!canRunLive.value) {
+    error.value = liveBlockMessage()
+    return
+  }
   busy.value = true
   error.value = ''
   try {
-    live.value = await liveService.advanceLive(event.value.id, action, stuntId)
+    const state = await liveService.advanceLive(event.value.id, action, stuntId)
+    live.value = state
+    await refreshEffective()
     showToast(
       live.value.current_stunt_id
         ? 'เลื่อนคิวแล้ว — ผู้ชมที่เปิดอยู่จะตามภายในไม่กี่วินาที'
         : 'อัปเดตคิวแล้ว',
     )
   } catch (e) {
-    error.value = errorMessage(e)
+    await handleConflict(e)
   } finally {
     busy.value = false
   }
@@ -123,19 +187,23 @@ async function advance(action: 'next' | 'prev' | 'goto', stuntId?: number): Prom
 
 async function toggleViewerLock(): Promise<void> {
   if (!event?.value || !live.value || busy.value) return
+  if (!canRunLive.value) {
+    error.value = liveBlockMessage()
+    return
+  }
   busy.value = true
   error.value = ''
   try {
     live.value = await liveService.setViewerLock(event.value.id, !live.value.viewer_locked)
     showToast(live.value.viewer_locked ? 'ล็อกหน้าจอผู้ชมแล้ว' : 'ปลดล็อกหน้าจอผู้ชมแล้ว')
   } catch (e) {
-    error.value = errorMessage(e)
+    await handleConflict(e)
   } finally {
     busy.value = false
   }
 }
 
-function showScene(item: LiveQueueItem): void {
+function showScene(item: { stunt_id: number }): void {
   if (item.stunt_id === live.value?.current_stunt_id) return
   void advance('goto', item.stunt_id)
 }
@@ -152,19 +220,25 @@ const insertCandidates = computed(() => {
 
 async function reorderQueue(newOrder: number[]): Promise<void> {
   if (!event?.value) return
+  if (!fieldEditable.value) {
+    error.value = fieldLockedMessage.value
+    return
+  }
   busy.value = true
   error.value = ''
   try {
     queue.value = await queueService.setQueue(event.value.id, newOrder)
+    await refreshEffective()
     showToast('บันทึกคิวแล้ว')
   } catch (e) {
-    error.value = errorMessage(e)
+    await handleConflict(e)
   } finally {
     busy.value = false
   }
 }
 
 function moveQueue(item: LiveQueueItem, delta: -1 | 1): void {
+  if (!fieldEditable.value) return
   const ids = queue.value.map((q) => q.stunt_id)
   const index = ids.indexOf(item.stunt_id)
   const target = index + delta
@@ -176,17 +250,20 @@ function moveQueue(item: LiveQueueItem, delta: -1 | 1): void {
 
 function removeQueueItem(item: LiveQueueItem): void {
   if (!event?.value) return
+  if (!fieldEditable.value) {
+    error.value = fieldLockedMessage.value
+    return
+  }
   busy.value = true
   error.value = ''
   queueService
     .removeQueue(event.value.id, item.stunt_id)
-    .then((q) => {
+    .then(async (q) => {
       queue.value = q
+      await refreshEffective()
       showToast('นำออกจากคิวแล้ว')
     })
-    .catch((e) => {
-      error.value = errorMessage(e)
-    })
+    .catch(handleConflict)
     .finally(() => {
       busy.value = false
     })
@@ -194,18 +271,21 @@ function removeQueueItem(item: LiveQueueItem): void {
 
 function insert(): void {
   if (!event?.value || insertId.value === null) return
+  if (!fieldEditable.value) {
+    error.value = fieldLockedMessage.value
+    return
+  }
   busy.value = true
   error.value = ''
   queueService
     .insertQueue(event.value.id, insertId.value, queue.value.length)
-    .then((q) => {
+    .then(async (q) => {
       queue.value = q
+      await refreshEffective()
       insertId.value = null
       showToast('เพิ่มเข้าท้ายคิวแล้ว')
     })
-    .catch((e) => {
-      error.value = errorMessage(e)
-    })
+    .catch(handleConflict)
     .finally(() => {
       busy.value = false
     })
@@ -223,7 +303,7 @@ let currentThumbSeq = 0
 let nextThumbSeq = 0
 
 function syncFallbackThumb(
-  item: LiveQueueItem | null,
+  item: { stunt_id: number } | null,
   target: typeof currentFallbackThumb,
   getSeq: () => number,
   nextSeq: () => number,
@@ -284,6 +364,17 @@ onUnmounted(() => {
     <p v-if="error" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">
       {{ error }}
     </p>
+    <p
+      v-if="fieldLockedMessage"
+      role="status"
+      class="rounded-control border px-3 py-2 text-caption"
+      :class="fieldEditable ? 'border-warn/30 bg-warn-soft text-warn' : 'border-danger/30 bg-danger-soft text-danger'"
+    >
+      {{ fieldLockedMessage }}
+    </p>
+    <p v-if="liveControlMessage" role="status" class="rounded-control border border-warn/30 bg-warn-soft px-3 py-2 text-caption text-warn">
+      {{ liveControlMessage }}
+    </p>
 
     <!-- Toast ลอย (auto-dismiss) -->
     <Transition name="toast">
@@ -320,7 +411,7 @@ onUnmounted(() => {
         <div v-if="live" class="mb-3 flex flex-wrap items-center gap-2">
           <AppButton
             variant="secondary"
-            :disabled="busy || (!live.viewer_locked && (!live.is_active || currentIndex === null))"
+            :disabled="busy || !canRunLive || (!live.viewer_locked && (!live.is_active || currentIndex === null))"
             @click="toggleViewerLock"
           >
             <i :class="live.viewer_locked ? 'bi bi-unlock' : 'bi bi-lock'" aria-hidden="true" />
@@ -330,17 +421,25 @@ onUnmounted(() => {
             {{ live.viewer_locked ? 'ล็อกอยู่ ผู้ชมจะตามคิวสดของงานนี้' : 'เมื่อเปิดล็อก ผู้ชมจะถูกพากลับมาที่คิวปัจจุบัน' }}
           </span>
         </div>
-        <p v-if="queue.length === 0" class="rounded-control bg-warn-soft p-3 text-caption text-warn">
+        <p v-if="effectiveItems.length === 0" class="rounded-control bg-warn-soft p-3 text-caption text-warn">
           คิวยังว่าง — สลับไปแท็บ “จัดลำดับคิว” เพื่อเพิ่มฉาก แล้วเผยแพร่งานก่อนคุมคิวสด
         </p>
-
         <template v-else>
+          <p v-if="effectiveTotal === 0" class="mb-3 rounded-control bg-warn-soft p-3 text-caption text-warn">
+            ยังไม่มีฉากในคิวที่ส่งได้ — ตรวจรายการข้าม {{ skippedCount }} รายการด้านล่าง
+          </p>
+          <p v-if="currentOutsideQueue" class="mb-3 rounded-control border border-warn/30 bg-warn-soft p-3 text-caption text-warn">
+            ฉากที่กำลังแสดงอยู่ไม่อยู่ในชุดคิวที่ส่งได้
+          </p>
+          <p v-if="skippedCount" class="mb-3 rounded-control border border-warn/30 bg-warn-soft p-3 text-caption text-warn">
+            มีรายการในคิวที่ยังส่งไม่ได้ {{ skippedCount }} รายการ
+          </p>
           <!-- ฉากปัจจุบัน + ฉากถัดไป (มีภาพ Preview ทั้งคู่) -->
           <div class="grid gap-3 md:grid-cols-2">
             <!-- กำลังแสดง -->
             <div class="flex gap-3 rounded-control bg-canvas p-3">
               <StuntThumb
-                :code="current ? current.code : '—'"
+                :code="current ? (current.code ?? '—') : '—'"
                 :preview-url="currentStunt?.preview_url"
                 :fallback-url="currentFallbackThumb"
                 class="h-20 w-28 shrink-0 text-lg"
@@ -363,10 +462,10 @@ onUnmounted(() => {
                   </span>
                 </div>
                 <div data-testid="now-playing-title" class="mt-1 truncate font-display text-title-m font-bold text-ink-1">
-                  {{ current ? `${current.code} ${current.title}` : '— ยังไม่เลือกฉาก —' }}
+                  {{ current ? `${current.code ?? '—'} ${current.title ?? ''}` : '— ยังไม่เลือกฉาก —' }}
                 </div>
                 <div v-if="current && currentPos" class="mt-0.5 text-caption text-ink-2">
-                  ฉากที่ {{ currentPos }} จาก {{ queue.length }}
+                  ฉากที่ {{ currentPos }} จาก {{ effectiveTotal }}
                 </div>
               </div>
             </div>
@@ -374,7 +473,7 @@ onUnmounted(() => {
             <!-- ฉากถัดไป -->
             <div class="flex gap-3 rounded-control bg-canvas p-3">
               <StuntThumb
-                :code="nextItem ? nextItem.code : 'จบ'"
+                :code="nextItem ? (nextItem.code ?? '—') : 'จบ'"
                 :preview-url="nextStuntObj?.preview_url"
                 :fallback-url="nextFallbackThumb"
                 :muted="!nextItem"
@@ -394,7 +493,7 @@ onUnmounted(() => {
                   </span>
                 </div>
                 <div class="mt-1 truncate font-display text-base font-bold text-ink-1">
-                  {{ nextItem ? `${nextItem.code} ${nextItem.title}` : '— สิ้นสุดคิว —' }}
+                  {{ nextItem ? `${nextItem.code ?? '—'} ${nextItem.title ?? ''}` : '— สิ้นสุดคิว —' }}
                 </div>
                 <div class="mt-0.5 text-caption text-ink-3">
                   {{ nextItem ? 'กด “ถัดไป” เพื่อส่งฉากนี้ขึ้นจอผู้ชม' : 'ไม่มีฉากถัดไปต่อจากนี้' }}
@@ -405,10 +504,10 @@ onUnmounted(() => {
 
           <!-- ก่อนหน้า / ถัดไป -->
           <div class="mt-3 grid grid-cols-2 gap-2">
-            <AppButton size="lg" variant="secondary" :disabled="busy || !canPrev" @click="advance('prev')">
+            <AppButton size="lg" variant="secondary" :disabled="busy || !canRunLive || !canPrev" @click="advance('prev')">
               <i class="bi bi-chevron-left" aria-hidden="true" /> ก่อนหน้า
             </AppButton>
-            <AppButton size="lg" :disabled="busy || !canNext" @click="advance('next')">
+            <AppButton size="lg" :disabled="busy || !canRunLive || !canNext" @click="advance('next')">
               ถัดไป <i class="bi bi-chevron-right" aria-hidden="true" />
             </AppButton>
           </div>
@@ -420,37 +519,46 @@ onUnmounted(() => {
       </AppCard>
 
       <!-- รายการคิวแบบปลอดภัย: คลิกทั้งแถวไม่สลับฉาก ต้องกดปุ่ม "แสดง" เท่านั้น -->
-      <AppCard v-if="queue.length > 0" :padded="true">
+      <AppCard v-if="effectiveItems.length > 0" :padded="true">
         <div class="mb-2 flex items-center justify-between gap-2">
-          <h3 class="font-display text-title-m font-bold">รายการคิว ({{ queue.length }} ฉาก)</h3>
+          <h3 class="font-display text-title-m font-bold">รายการคิวที่ส่งได้ ({{ effectiveTotal }} ฉาก)</h3>
           <span class="text-caption text-ink-3">กด “แสดง” เพื่อข้ามไปฉากนั้น</span>
         </div>
         <ol class="divide-y divide-line">
           <li
-            v-for="(item, i) in queue"
-            :key="item.stunt_id"
+            v-for="item in effectiveItems"
+            :key="`${item.position}-${item.stunt_id}`"
             class="flex items-center gap-2.5 py-2.5 first:pt-0 last:pb-0"
-            :class="item.stunt_id === live?.current_stunt_id ? 'bg-brand-tint/50 -mx-2 px-2 rounded-control' : ''"
+            :class="item.stunt_id === effective?.current_stunt_id ? 'bg-brand-tint/50 -mx-2 px-2 rounded-control' : ''"
           >
             <span class="w-6 shrink-0 text-center font-mono text-xs text-ink-3">
-              {{ String(i + 1).padStart(2, '0') }}
+              {{ item.queue_number ? String(item.queue_number).padStart(2, '0') : '—' }}
             </span>
             <StuntThumb
-              :code="item.code"
+              :code="item.code ?? '—'"
               :preview-url="stuntById.get(item.stunt_id)?.preview_url"
+              :muted="!item.dispatchable"
               class="h-10 w-16 shrink-0 text-xs"
             />
             <span
+              v-if="item.side"
               class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold"
               :class="item.side === 'A' ? 'bg-brand-tint text-brand' : 'bg-canvas text-ink-2'"
             >
               {{ item.side }}
             </span>
             <span class="min-w-0 flex-1 truncate text-sm text-ink-1">
-              <span class="font-semibold">{{ item.code }}</span> {{ item.title }}
+              <span class="font-semibold">{{ item.code ?? 'ไม่พบฉาก' }}</span>
+              {{ item.title ?? skipLabel(item) }}
             </span>
             <span
-              v-if="item.stunt_id === live?.current_stunt_id"
+              v-if="!item.dispatchable"
+              class="shrink-0 rounded-full border border-warn/30 bg-warn-soft px-2 py-0.5 text-[10px] font-bold text-warn"
+            >
+              ข้าม · {{ skipLabel(item) }}
+            </span>
+            <span
+              v-else-if="item.stunt_id === effective?.current_stunt_id"
               class="shrink-0 rounded-full bg-brand px-2.5 py-1 text-[11px] font-bold text-white"
             >
               กำลังแสดง
@@ -459,7 +567,7 @@ onUnmounted(() => {
               v-else
               size="sm"
               variant="secondary"
-              :disabled="busy"
+              :disabled="busy || !canRunLive"
               @click="showScene(item)"
             >
               แสดง
@@ -499,23 +607,29 @@ onUnmounted(() => {
           <span class="min-w-0 flex-1 truncate text-sm text-ink-1">
             <span class="font-semibold">{{ item.code }}</span> {{ item.title }}
           </span>
+          <span
+            v-if="rawSkip(item) && !rawSkip(item)?.dispatchable"
+            class="shrink-0 rounded-full border border-warn/30 bg-warn-soft px-2 py-0.5 text-[10px] font-bold text-warn"
+          >
+            {{ rawSkip(item) ? skipLabel(rawSkip(item)!) : '' }}
+          </span>
           <IconButton
             icon="bi-arrow-up"
             :label="`เลื่อนฉาก ${item.code} ขึ้นหนึ่งลำดับ`"
-            :disabled="busy || i === 0"
+            :disabled="busy || !fieldEditable || i === 0"
             @click="moveQueue(item, -1)"
           />
           <IconButton
             icon="bi-arrow-down"
             :label="`เลื่อนฉาก ${item.code} ลงหนึ่งลำดับ`"
-            :disabled="busy || i === queue.length - 1"
+            :disabled="busy || !fieldEditable || i === queue.length - 1"
             @click="moveQueue(item, 1)"
           />
           <IconButton
             icon="bi-trash3"
             danger
             :label="`นำฉาก ${item.code} ออกจากคิว`"
-            :disabled="busy"
+            :disabled="busy || !fieldEditable"
             @click="removeQueueItem(item)"
           />
         </li>
@@ -533,14 +647,14 @@ onUnmounted(() => {
         />
         <div class="min-w-0 flex-1">
           <label class="block text-caption font-semibold text-ink-2 mb-1">เพิ่มฉากเข้าคิว</label>
-          <select v-model.number="insertId" class="field">
+          <select v-model.number="insertId" class="field" :disabled="!fieldEditable">
             <option :value="null">— เลือกฉาก —</option>
             <option v-for="s in insertCandidates" :key="s.id" :value="s.id">
               {{ s.code }} {{ s.title }} · ด้าน {{ s.side }}
             </option>
           </select>
         </div>
-        <AppButton :disabled="busy || insertId === null" @click="insert">เพิ่มเข้าท้ายคิว</AppButton>
+        <AppButton :disabled="busy || !fieldEditable || insertId === null" @click="insert">เพิ่มเข้าท้ายคิว</AppButton>
       </div>
     </AppCard>
   </div>

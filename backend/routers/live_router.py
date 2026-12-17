@@ -7,6 +7,7 @@ from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from core.dependencies import get_current_user, get_db_pool
+from models.event_schemas import FieldGuardStatus
 from services import field_runs_service, live_service
 from routers._common import map_err, ensure_user
 
@@ -96,6 +97,17 @@ async def current_field_run(event_id: int, response: Response, user_ctx: dict = 
     response.headers["Cache-Control"] = "private, no-store"
     try:
         return await field_runs_service.get_state(pool, uid, event_id)
+    except Exception as e:
+        raise map_err(e)
+
+
+@router.get("/{event_id}/field/status", response_model=FieldGuardStatus)
+async def field_status(event_id: int, response: Response, user_ctx: dict = Depends(get_current_user),
+                       pool: asyncpg.Pool = Depends(get_db_pool)):
+    uid = ensure_user(user_ctx)
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return await field_runs_service.get_status(pool, uid, event_id)
     except Exception as e:
         raise map_err(e)
 

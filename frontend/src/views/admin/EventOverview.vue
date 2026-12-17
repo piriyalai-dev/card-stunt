@@ -5,6 +5,7 @@ import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import QrCode from '@/components/QrCode.vue'
 import { useEventContext } from '@/composables/eventContext'
+import { useFieldGuard } from '@/composables/useFieldGuard'
 import { errorMessage, formatDate, formatDateTime, formatNumber } from '@/lib/format'
 import PublishReview from '@/components/PublishReview.vue'
 import * as palettesService from '@/services/palettes'
@@ -16,6 +17,10 @@ import type { PaletteOut, StandOut, StuntOut } from '@/types/domain'
 const authStore = useAuthStore()
 const router = useRouter()
 const event = useEventContext()?.event
+const fieldGuard = useFieldGuard(() => event?.value?.id)
+const fieldLockedMessage = fieldGuard.lockedMessage
+const fieldEditable = fieldGuard.editable
+const fieldState = fieldGuard.state
 
 const loading = ref(true)
 const error = ref('')
@@ -162,6 +167,15 @@ function go(name: string) {
         </div>
         <PublishReview v-if="canPublish" :event-id="event.id" />
       </div>
+      <p
+        v-if="fieldLockedMessage"
+        role="status"
+        class="mt-3 rounded-control border px-3 py-2 text-caption"
+        :class="fieldEditable ? 'border-warn/30 bg-warn-soft text-warn' : 'border-danger/30 bg-danger-soft text-danger'"
+      >
+        {{ fieldLockedMessage }}
+      </p>
+      <p v-else-if="fieldState === 'legacy'" class="sr-only">สถานะรอบสนาม: งานเดิม</p>
     </AppCard>
 
     <!-- สถิติแถวเดียว (แทนการ์ด 2×2 ที่ซ้ำกับ Checklist) -->

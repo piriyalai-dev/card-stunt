@@ -183,6 +183,44 @@ export const liveState = (currentId: number | null) => ({
   stunt_ids: [101, 102],
 })
 
+export const fieldGuardStatus = {
+  event_id: 1,
+  field_state: 'legacy',
+  field_revision: 0,
+  field_release_id: null,
+  field_queue_revision: 0,
+  published_version: 3,
+  content_editable: true,
+}
+
+export const effectiveQueue = (currentId: number | null) => {
+  const items = queue.map((item, index) => {
+    const dispatchable = item.status === 'published'
+    return {
+      position: item.position,
+      queue_number: index + 1,
+      stunt_id: item.stunt_id,
+      code: item.code,
+      title: item.title,
+      side: item.side,
+      status: item.status,
+      dispatchable,
+      skip_reason: dispatchable ? null : item.status === 'draft' ? 'draft' : 'unpublished',
+    }
+  })
+  const current = items.find((item) => item.dispatchable && item.stunt_id === currentId)
+  return {
+    event_id: 1,
+    current_stunt_id: currentId,
+    current_queue_number: current?.queue_number ?? null,
+    total: items.filter((item) => item.dispatchable).length,
+    published_version: 3,
+    live_is_active: currentId !== null,
+    live_seq: 0,
+    items,
+  }
+}
+
 // ── route installers ────────────────────────────────────────────────
 
 type Handler = (route: Route) => Promise<void>
@@ -237,6 +275,8 @@ export async function mockAdminApi(page: Page): Promise<AdminMock> {
     'GET /api/v1/events/1/exports': (route) => fulfillJson(route, [exportJob(1, 'done')]),
     'POST /api/v1/events/1/exports': (route) => fulfillJson(route, exportJob(2, 'queued')),
     'GET /api/v1/events/1/live': (route) => fulfillJson(route, liveState(liveCurrent)),
+    'GET /api/v1/events/1/field/status': (route) => fulfillJson(route, fieldGuardStatus),
+    'GET /api/v1/events/1/queue/effective': (route) => fulfillJson(route, effectiveQueue(liveCurrent)),
     'GET /api/v1/events/1/stunts': (route) => fulfillJson(route, stuntsAdmin),
     'GET /api/v1/events/1/palettes': (route) => fulfillJson(route, palettes),
     'GET /api/v1/stunts/101/grid': (route) => fulfillJson(route, gridAdmin(1, 2)),

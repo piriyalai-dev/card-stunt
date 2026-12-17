@@ -9,6 +9,7 @@ import AppEmptyState from '@/components/ui/AppEmptyState.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import type { DropdownItem } from '@/components/ui/types'
 import { useEventContext } from '@/composables/eventContext'
+import { useFieldGuard } from '@/composables/useFieldGuard'
 import { STUNT_STATUS } from '@/constants/status'
 import { errorMessage, formatDateTime } from '@/lib/format'
 import { nextStuntCode } from '@/lib/stuntCode'
@@ -21,6 +22,20 @@ import type { Side, StandOut, StuntCreate, StuntOut, StuntStatus } from '@/types
 const authStore = useAuthStore()
 const router = useRouter()
 const event = useEventContext()?.event
+const fieldGuard = useFieldGuard(() => event?.value?.id)
+const fieldEditable = fieldGuard.editable
+const fieldLockedMessage = fieldGuard.lockedMessage
+
+function ensureEditable(): boolean {
+  if (fieldEditable.value) return true
+  error.value = fieldLockedMessage.value || 'ยังแก้ไขเนื้อหาไม่ได้ในขณะนี้'
+  return false
+}
+
+function handleMutationError(e: unknown): void {
+  error.value = errorMessage(e)
+  if ((e as { status?: number }).status === 409) void fieldGuard.reload()
+}
 
 const canPublish = computed(() => authStore.hasPermission('PUBLISH_STUNTS'))
 
@@ -111,11 +126,13 @@ const deleteTarget = ref<StuntOut | null>(null)
 const mainSceneCount = computed(() => stunts.value.filter((stunt) => stunt.stand_id === draft.stand_id && stunt.is_main && stunt.id !== draft.id).length + (draft.is_main ? 1 : 0))
 
 function openDuplicate(stunt: StuntOut) {
+  if (!ensureEditable()) return
   duplicateTarget.value = stunt
   duplicateCode.value = `${stunt.code}-copy`
 }
 
 function openCreate() {
+  if (!ensureEditable()) return
   if (stands.value.length === 0) {
     error.value = 'ต้องสร้างแสตนก่อนจึงจะสร้างฉากได้'
     return
@@ -137,6 +154,7 @@ function openCreate() {
 }
 
 function openEdit(stunt: StuntOut) {
+  if (!ensureEditable()) return
   Object.assign(draft, {
     id: stunt.id,
     code: stunt.code,
@@ -154,7 +172,7 @@ function openEdit(stunt: StuntOut) {
 }
 
 async function saveDraft() {
-  if (!event?.value) return
+  if (!event?.value || !ensureEditable()) return
   if (!draft.title.trim() || (draft.id !== null && !draft.code.trim())) {
     formError.value = draft.id === null ? 'ต้องใส่ชื่อฉาก' : 'ต้องใส่รหัสและชื่อฉาก'
     return
@@ -193,6 +211,7 @@ async function saveDraft() {
     await load()
   } catch (e) {
     formError.value = errorMessage(e)
+    if ((e as { status?: number }).status === 409) void fieldGuard.reload()
   } finally {
     saving.value = false
   }
@@ -201,7 +220,7 @@ async function saveDraft() {
 async function duplicateStunt() {
   const stunt = duplicateTarget.value
   const code = duplicateCode.value.trim()
-  if (!event?.value || !stunt || !code || saving.value) return
+  if (!event?.value || !stunt || !code || saving.value || !ensureEditable()) return
   saving.value = true
   error.value = ''
   message.value = ''
@@ -240,6 +259,7 @@ async function duplicateStunt() {
       }
     }
     error.value = errorMessage(e)
+    if ((e as { status?: number }).status === 409) void fieldGuard.reload()
   } finally {
     saving.value = false
   }
@@ -247,7 +267,7 @@ async function duplicateStunt() {
 
 async function removeStunt() {
   const stunt = deleteTarget.value
-  if (!stunt || saving.value) return
+  if (!stunt || saving.value || !ensureEditable()) return
   saving.value = true
   error.value = ''
   try {
@@ -256,7 +276,7 @@ async function removeStunt() {
     deleteTarget.value = null
     message.value = 'ลบฉากแล้ว'
   } catch (e) {
-    error.value = errorMessage(e)
+    handleMutationError(e)
   } finally {
     saving.value = false
   }
@@ -264,14 +284,14 @@ async function removeStunt() {
 
 // ── reorder ───────────────────────────────────────────────────────
 async function persistOrder(ids: number[]) {
-  if (!event?.value) return
+  if (!event?.value || !ensureEditable()) return
   const byId = new Map(stunts.value.map((s) => [s.id, s]))
   stunts.value = ids.map((id) => byId.get(id)!).filter(Boolean)
   saving.value = true
   try {
     await stuntsService.reorderStunts(event.value.id, ids)
   } catch (e) {
-    error.value = errorMessage(e)
+    handleMutationError(e)
     await load()
   } finally {
     saving.value = false
@@ -291,13 +311,14 @@ async function move(stunt: StuntOut, delta: -1 | 1) {
 const draggingId = ref<number | null>(null)
 
 function onDragStart(stunt: StuntOut) {
+  if (!fieldEditable.value) return
   draggingId.value = stunt.id
 }
 
 function onDrop(target: StuntOut) {
   const from = draggingId.value
   draggingId.value = null
-  if (from === null || from === target.id) return
+  if (from === null || from === target.id || !fieldEditable.value) return
   const ids = stunts.value.map((s) => s.id)
   const fromIndex = ids.indexOf(from)
   const toIndex = ids.indexOf(target.id)
@@ -324,12 +345,15 @@ function openStadium(stunt: StuntOut) {
 }
 
 function openUpload() {
-  if (!event?.value) return
+  if (!event?.value || !ensureEditable()) return
   router.push({ name: 'event-stunt-upload', params: { eventId: event.value.id } })
 }
 
 /** เมนู `⋮` ของการ์ดฉาก — รวม action รอง (แก้ไข/ทำสำเนา/ลบ) ให้การ์ดเหลือแค่ 2 ปุ่มหลัก */
 function rowMenu(stunt: StuntOut): DropdownItem[] {
+  if (!fieldEditable.value) {
+    return [{ label: 'พรีวิว 3D', icon: 'bi-badge-3d', onClick: () => openStadium(stunt) }]
+  }
   return [
     { label: 'แก้ไข', icon: 'bi-pencil', onClick: () => openEdit(stunt) },
     { label: 'พรีวิว 3D', icon: 'bi-badge-3d', onClick: () => openStadium(stunt) },
@@ -352,14 +376,22 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
     <p v-if="message" class="rounded-control border border-ok-line bg-ok-soft px-3 py-2 text-caption text-ok-strong">
       {{ message }}
     </p>
+    <p
+      v-if="fieldLockedMessage"
+      role="status"
+      class="rounded-control border px-3 py-2 text-caption"
+      :class="fieldEditable ? 'border-warn/30 bg-warn-soft text-warn' : 'border-danger/30 bg-danger-soft text-danger'"
+    >
+      {{ fieldLockedMessage }}
+    </p>
 
     <!-- Row 1: การกระทำหลัก -->
     <div class="flex flex-wrap items-center gap-2">
-      <AppButton size="sm" :disabled="stands.length === 0" @click="openCreate">
+      <AppButton size="sm" :disabled="!fieldEditable || stands.length === 0" @click="openCreate">
         <template #icon><i class="bi bi-plus-lg" aria-hidden="true" /></template>
         สร้างฉาก
       </AppButton>
-      <AppButton size="sm" variant="secondary" :disabled="stands.length === 0" @click="openUpload">
+      <AppButton size="sm" variant="secondary" :disabled="!fieldEditable || stands.length === 0" @click="openUpload">
         <template #icon><i class="bi bi-image" aria-hidden="true" /></template>
         อัปโหลดรูป
       </AppButton>
@@ -402,7 +434,7 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
       title="ยังไม่มีฉาก"
       description="สร้างฉากแรก แล้ววาดพิกเซลด้วยมือหรือแปลงจากรูป"
     >
-      <AppButton size="sm" :disabled="stands.length === 0" @click="openCreate">สร้างฉากแรก</AppButton>
+      <AppButton size="sm" :disabled="!fieldEditable || stands.length === 0" @click="openCreate">สร้างฉากแรก</AppButton>
     </AppEmptyState>
 
     <!-- ฟอร์มสร้าง/แก้ไข -->
@@ -474,7 +506,7 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
         </div>
         <p v-if="formError" class="sm:col-span-2 text-caption text-danger">{{ formError }}</p>
         <div class="sm:col-span-2 flex gap-2">
-          <AppButton type="submit" :loading="saving">บันทึก</AppButton>
+          <AppButton type="submit" :loading="saving" :disabled="!fieldEditable">บันทึก</AppButton>
           <AppButton variant="secondary" @click="editorOpen = false">ยกเลิก</AppButton>
         </div>
       </form>
@@ -510,11 +542,11 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
             </p>
           </div>
           <span class="text-caption text-ink-3">{{ stunt.section || 'ไม่มีกลุ่ม' }}</span>
-          <AppButton size="sm" variant="secondary" :disabled="index === 0" @click="move(stunt, -1)">ขึ้น</AppButton>
+          <AppButton size="sm" variant="secondary" :disabled="!fieldEditable || index === 0" @click="move(stunt, -1)">ขึ้น</AppButton>
           <AppButton
             size="sm"
             variant="secondary"
-            :disabled="index === stunts.length - 1"
+            :disabled="!fieldEditable || index === stunts.length - 1"
             @click="move(stunt, 1)"
           >
             ลง
@@ -591,13 +623,13 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
           <input v-model="duplicateCode" class="field mt-1" required :disabled="saving" />
         </label>
         <p v-if="error" class="text-sm text-danger" role="alert">{{ error }}</p>
-        <AppButton type="submit" :disabled="!duplicateCode.trim()" :loading="saving">ทำสำเนา</AppButton>
+        <AppButton type="submit" :disabled="!fieldEditable || !duplicateCode.trim()" :loading="saving">ทำสำเนา</AppButton>
       </form>
     </AppModal>
     <AppModal :model-value="Boolean(deleteTarget)" title="ลบฉาก" @update:model-value="(open) => { if (!open && !saving) deleteTarget = null }">
       <p class="mb-3 text-sm">ลบฉาก {{ deleteTarget?.code }} · {{ deleteTarget?.title }} พร้อมประวัติการแก้ไข</p>
       <p v-if="error" class="mb-2 text-sm text-danger" role="alert">{{ error }}</p>
-      <AppButton variant="danger" :loading="saving" @click="removeStunt">ยืนยันลบฉาก</AppButton>
+      <AppButton variant="danger" :loading="saving" :disabled="!fieldEditable" @click="removeStunt">ยืนยันลบฉาก</AppButton>
     </AppModal>
   </div>
 </template>
