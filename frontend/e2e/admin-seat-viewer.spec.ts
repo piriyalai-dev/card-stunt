@@ -73,6 +73,17 @@ test('event workspace: listRosters 500 แจ้งเตือนแต่ย�
   await expect(page.getByText(/โหลดรายชื่อนักเรียนไม่ได้/)).toHaveCount(0)
 })
 
+test('event workspace: ฉาก ready แสดงป้ายพร้อมเผยแพร่ แยกจากฉบับร่าง', async ({ page }) => {
+  await mockAdminSeatViewerApi(page, { draftStunt: true, readyStunt: true })
+  await page.goto('/admin/events/1/seat-viewer')
+  await page.getByLabel('รวมฉากที่ยังไม่เผยแพร่').check()
+  await page.getByLabel('เลือกฉาก').selectOption('3')
+  await expect(page.getByText('R1 ฉากพร้อมเผยแพร่', { exact: true })).toBeVisible()
+  const cueSection = page.locator('section').first()
+  await expect(cueSection.getByText('พร้อมเผยแพร่', { exact: true })).toBeVisible()
+  await expect(cueSection.getByText('ฉบับร่าง', { exact: true })).toHaveCount(0)
+})
+
 test('event workspace: listStunts 500 แจ้งเตือนและไม่ถือสถานะฉากเป็นเผยแพร่', async ({ page }) => {
   await mockAdminSeatViewerApi(page, { draftStunt: true, stuntsErrorStatus: 500 })
   await page.goto('/admin/events/1/seat-viewer')

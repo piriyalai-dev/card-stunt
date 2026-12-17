@@ -134,10 +134,15 @@ describe('searchStandSeats', () => {
     const numericHits = searchStandSeats('A01', [numericRows], [numericRoster])
     expect(numericHits).toHaveLength(0)
 
-    // แสตนปกติยังตัด 0 ได้ในขั้น roster (A01 → A1)
+    // แสตนปกติยังตัด 0 ได้ในขั้น roster (A01 → A1) และต้องได้พิกัดเดียว ไม่รวม A10..A19
     const plain = makeStand({ id: 14 })
     const plainRoster = makeRoster({ id: 4, stand_id: 14, row_index: 0, col_index: 0, row_label: 'A', seat_label: '1' })
-    const plainHits = searchStandSeats('A01', [plain], [plainRoster])
+    const plainRosterA10 = makeRoster({ id: 5, stand_id: 14, row_index: 0, col_index: 9, row_label: 'A', seat_label: '10' })
+    const plainHits = searchStandSeats('A01', [plain], [plainRoster, plainRosterA10])
+    expect(plainHits).toHaveLength(1)
     expect(plainHits[0]).toMatchObject({ seatCode: 'A1', roster: { id: 4 } })
+    // partial search ปกติ (A1) ยังคืนหลายผลได้ตามเดิม
+    const partialHits = searchStandSeats('A1', [plain], [plainRoster, plainRosterA10])
+    expect(partialHits.length).toBeGreaterThan(1)
   })
 })

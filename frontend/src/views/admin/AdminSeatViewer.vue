@@ -82,22 +82,28 @@ const currentCue = computed(() =>
 )
 const allCues = computed(() =>
   seat.value
-    ? seat.value.stunts.map((stunt, idx) => cueView(stunt, colors.value, idx))
+    ? seat.value.stunts.map((stunt, idx) => ({
+        ...cueView(stunt, colors.value, idx),
+        statusBadge: stuntStatusBadge(stunt.id),
+      }))
     : [],
 )
 const mixCount = computed(() => currentCue.value?.colors.length ?? 0)
 
-function isDraftStunt(stuntId: number): boolean {
+function stuntStatusBadge(stuntId: number): { label: string; className: string } | null {
   const status = stuntStatusById.value.get(stuntId)
-  return status !== undefined && status !== 'published'
+  if (status === undefined || status === 'published') return null
+  if (status === 'ready') return { label: 'พร้อมเผยแพร่', className: 'bg-warn-soft text-warn' }
+  if (status === 'draft') return { label: 'ฉบับร่าง', className: 'bg-warn-soft text-warn' }
+  return { label: 'ยังไม่เผยแพร่', className: 'bg-warn-soft text-warn' }
 }
 
 function isUnknownStuntStatus(stuntId: number): boolean {
   return !stuntStatusById.value.has(stuntId)
 }
 
-const isCurrentDraft = computed(() =>
-  Boolean(currentStunt.value && isDraftStunt(currentStunt.value.id)),
+const currentStatusBadge = computed(() =>
+  currentStunt.value ? stuntStatusBadge(currentStunt.value.id) : null,
 )
 
 const canStepPrevSeat = computed(() => {
@@ -496,8 +502,12 @@ onUnmounted(() => {
               <span v-if="followLive && liveConnected" class="rounded-full bg-brand-tint px-2 py-0.5 font-semibold text-brand">
                 ตามคิวสด
               </span>
-              <span v-if="isCurrentDraft" class="rounded-full bg-warn-soft px-2 py-0.5 font-semibold text-warn">
-                ฉบับร่าง
+              <span
+                v-if="currentStatusBadge"
+                class="rounded-full px-2 py-0.5 font-semibold"
+                :class="currentStatusBadge.className"
+              >
+                {{ currentStatusBadge.label }}
               </span>
               <span
                 v-else-if="includeUnpublished && currentStunt && isUnknownStuntStatus(currentStunt.id)"
@@ -626,10 +636,11 @@ onUnmounted(() => {
             </span>
             <span class="flex shrink-0 flex-wrap items-center gap-1">
               <span
-                v-if="isDraftStunt(cue.stunt.id)"
-                class="rounded-full bg-warn-soft px-2 py-0.5 text-caption font-semibold text-warn"
+                v-if="cue.statusBadge"
+                class="rounded-full px-2 py-0.5 text-caption font-semibold"
+                :class="cue.statusBadge.className"
               >
-                ฉบับร่าง
+                {{ cue.statusBadge.label }}
               </span>
               <span
                 v-else-if="includeUnpublished && isUnknownStuntStatus(cue.stunt.id)"

@@ -155,7 +155,8 @@ export function searchStandSeats(
     const strippedQuery = normalizeLeadingZero(qUpper, stand)
     const matchesRoster =
       seatKey.includes(qUpper)
-      || (strippedQuery !== null && seatKey.includes(strippedQuery))
+      // A01 -> A1 ต้องตรงพิกัดเดียวกับ resolved coordinate ไม่ใช่ substring (กัน A10..A19)
+      || (strippedQuery !== null && seatKey === strippedQuery)
       || [r.student_name, r.student_code, r.note]
         .filter(Boolean)
         .some((v) => String(v).toLowerCase().includes(qLower))

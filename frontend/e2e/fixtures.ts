@@ -523,7 +523,12 @@ export async function mockStaffSeatsApi(
 /** Admin Seat Viewer — mock events/stands + /seats/{row}/{col}/viewer */
 export async function mockAdminSeatViewerApi(
   page: Page,
-  opts: { draftStunt?: boolean; rosterErrorStatus?: number; stuntsErrorStatus?: number } = {},
+  opts: {
+    draftStunt?: boolean
+    readyStunt?: boolean
+    rosterErrorStatus?: number
+    stuntsErrorStatus?: number
+  } = {},
 ): Promise<void> {
   const draftStunt = {
     ...stuntsAdmin[1]!,
@@ -533,7 +538,19 @@ export async function mockAdminSeatViewerApi(
     status: 'draft' as const,
     side: 'B' as const,
   }
-  const stuntsList = opts.draftStunt ? [...stuntsAdmin, draftStunt] : stuntsAdmin
+  const readyStunt = {
+    ...stuntsAdmin[1]!,
+    id: 104,
+    code: 'R1',
+    title: 'ฉากพร้อมเผยแพร่',
+    status: 'ready' as const,
+    side: 'B' as const,
+  }
+  const extraStunts = [
+    ...(opts.draftStunt ? [draftStunt] : []),
+    ...(opts.readyStunt ? [readyStunt] : []),
+  ]
+  const stuntsList = [...stuntsAdmin, ...extraStunts]
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request()
     const url = new URL(request.url())
@@ -600,8 +617,12 @@ export async function mockAdminSeatViewerApi(
           ? { student_code: '10002', student_name: 'นางสาว ทดสอบ' }
           : seat.student,
         stunts:
-          opts.draftStunt && includeUnpublished
-            ? [...baseStunts, { id: 103, code: 'D1', title: 'ฉากร่างทดสอบ', notes: null, side: 'B', plate: plate(1) }]
+          includeUnpublished && extraStunts.length > 0
+            ? [
+                ...baseStunts,
+                ...(opts.draftStunt ? [{ id: 103, code: 'D1', title: 'ฉากร่างทดสอบ', notes: null, side: 'B', plate: plate(1) }] : []),
+                ...(opts.readyStunt ? [{ id: 104, code: 'R1', title: 'ฉากพร้อมเผยแพร่', notes: null, side: 'B', plate: plate(1) }] : []),
+              ]
             : baseStunts,
         is_blocked: false,
       })
