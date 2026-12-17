@@ -20,6 +20,13 @@ class SeatConflictError(ConflictError):
         self.conflict_seat = conflict_seat
         super().__init__("STUDENT_ALREADY_ASSIGNED")
 
+class SeatStateConflictError(ConflictError):
+    """สถานะที่นั่ง/เวอร์ชันงานเปลี่ยนจากที่ผู้ใช้เห็น — carry current state เพื่อให้โหลดใหม่ก่อนยืนยัน."""
+    def __init__(self, message: str, current: dict | None = None):
+        self.message = message
+        self.current = current or {}
+        super().__init__(message)
+
 class ServiceUnavailableError(Exception):
     """Raised when a dependency (e.g. Redis queue) is temporarily unavailable."""
     pass

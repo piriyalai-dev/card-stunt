@@ -67,5 +67,6 @@ test('mobile 390×844 viewer: เปิดหน้าเข้าโฟกั�
   await page.goto('/e/sport69')
   await expect(page.getByRole('button', { name: 'ปิดโหมดโฟกัส' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'เปิดโหมดโฟกัส' })).toHaveCount(0)
+  await expect(page.getByRole('navigation', { name: 'เมนูงาน' })).toHaveCount(0)
   await expect(page.getByTestId('focus-code')).toHaveText('ด้าน A')
 })

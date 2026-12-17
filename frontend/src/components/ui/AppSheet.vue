@@ -80,7 +80,7 @@ watch(
     } else {
       document.removeEventListener('keydown', onKeydown)
       document.body.style.overflow = ''
-      lastFocused?.focus()
+      if (lastFocused?.isConnected) lastFocused.focus()
       lastFocused = null
     }
   },
@@ -128,7 +128,7 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 aria-label="ปิด"
-                class="-mr-1 -mt-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-ink-2 transition-colors hover:bg-canvas hover:text-ink-1"
+                class="-mr-1 -mt-1 flex h-12 w-12 shrink-0 items-center justify-center rounded-control text-ink-2 transition-colors hover:bg-canvas hover:text-ink-1"
                 @click="close"
               >
                 <i class="bi bi-x-lg text-lg" aria-hidden="true" />

@@ -235,3 +235,46 @@ test('rbac: staff เข้างานได้และซ่อนเมน�
   await expect(page.getByRole('link', { name: 'ผังแสตนและเพลท 5×5' })).toHaveCount(0)
   await expect(page.getByRole('link', { name: 'ตั้งค่ากิจกรรม' })).toHaveCount(0)
 })
+
+test('mobile shell: staff เห็นสิทธิ์ตรงกันในแถบล่างและเพิ่มเติม + Back ปิดแผ่นได้', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 })
+  const staffUser = {
+    ...authUser,
+    id: 2,
+    username: 'staff1',
+    role: 'staff',
+    is_admin: false,
+    permissions: ['VIEW_EVENTS', 'VIEW_STUNTS', 'VIEW_ROSTERS', 'MANAGE_ROSTERS', 'CONTROL_LIVE', 'EXPORT'],
+  }
+
+  await mockAdminApi(page)
+  await page.route('**/api/v1/auth/refresh', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ access_token: 'e2e', user: staffUser }) }),
+  )
+  await page.route('**/api/v1/auth/me', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(staffUser) }),
+  )
+
+  await page.goto('/admin/events/1/live')
+  await expect(page.getByRole('heading', { name: 'คิวสดวันแข่ง' })).toBeVisible()
+
+  const nav = page.getByRole('navigation', { name: 'เมนูงาน' })
+  await expect(nav.getByRole('link', { name: 'ภาพรวม' })).toBeVisible()
+  await expect(nav.getByRole('link', { name: 'คนและที่นั่ง' })).toBeVisible()
+  await expect(nav.getByRole('link', { name: 'คิวสด' })).toBeVisible()
+  await expect(nav.getByRole('link', { name: 'ฉาก' })).toHaveCount(0)
+
+  const moreBtn = nav.getByRole('button', { name: 'เพิ่มเติม' })
+  await moreBtn.click()
+  const sheet = page.getByRole('dialog', { name: 'เพิ่มเติม' })
+  await expect(sheet).toBeVisible()
+  await expect(sheet.getByRole('link', { name: /ตรวจโพยรายที่นั่ง/ })).toBeVisible()
+  await expect(sheet.getByRole('link', { name: /พิมพ์และส่งออก/ })).toBeVisible()
+  await expect(sheet.getByRole('link', { name: /ตั้งค่าแสตน/ })).toHaveCount(0)
+  await expect(sheet.getByRole('link', { name: /ตั้งค่างาน/ })).toHaveCount(0)
+
+  // กด Back ของเบราว์เซอร์ปิดแผงเพิ่มเติมโดยอยู่หน้าเดิม
+  await page.goBack()
+  await expect(sheet).toBeHidden()
+  await expect(page).toHaveURL(/\/admin\/events\/1\/live$/)
+})

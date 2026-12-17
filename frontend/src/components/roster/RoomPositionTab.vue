@@ -492,7 +492,7 @@ onMounted(init)
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div class="min-w-0 space-y-4">
     <p v-if="error" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">{{ error }}</p>
     <p v-if="actionError" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">{{ actionError }}</p>
     <p v-if="shirtError" class="rounded-control border border-warn/30 bg-warn-soft px-3 py-2 text-caption text-warn">{{ shirtError }}</p>
@@ -509,7 +509,7 @@ onMounted(init)
               v-for="lvl in sortedLevels"
               :key="lvl"
               type="button"
-              class="min-h-10 rounded-control px-3 text-sm font-semibold transition-colors"
+              class="min-h-[48px] rounded-control px-3.5 text-sm font-semibold transition-colors"
               :class="selectedLevel === lvl ? 'bg-brand text-white' : 'bg-canvas text-ink-2 hover:bg-brand-tint hover:text-brand'"
               @click="selectLevel(lvl)"
             >
@@ -517,11 +517,12 @@ onMounted(init)
             </button>
           </div>
 
-          <div class="flex flex-wrap items-center gap-2">
+          <div class="flex min-w-0 max-w-full flex-wrap items-center gap-2">
             <AppButton
               v-if="canExport && selectedLevel"
-              size="sm"
+              size="md"
               variant="secondary"
+              class="!h-auto !min-h-[48px] !max-w-full !whitespace-normal !px-3.5 text-center"
               @click="goExportPositions"
             >
               <template #icon><i class="bi bi-file-earmark-excel" aria-hidden="true" /></template>
@@ -529,8 +530,9 @@ onMounted(init)
             </AppButton>
             <AppButton
               v-if="canExport && selectedLevel && currentRoom"
-              size="sm"
+              size="md"
               variant="secondary"
+              class="!h-auto !min-h-[48px] !max-w-full !whitespace-normal !px-3.5 text-center"
               @click="goBadges"
             >
               <template #icon><i class="bi bi-person-vcard" aria-hidden="true" /></template>
@@ -539,18 +541,18 @@ onMounted(init)
           </div>
         </div>
 
-        <div v-if="sortedRooms.length > 0" class="grid grid-cols-3 gap-1.5 sm:grid-cols-5 lg:grid-cols-7">
+        <div v-if="sortedRooms.length > 0" class="grid grid-cols-2 gap-1.5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-7">
           <button
             v-for="room in sortedRooms"
             :key="room.room_code"
             type="button"
-            class="flex min-h-10 items-center justify-between gap-1 rounded-control border px-2.5 py-1.5 text-sm font-semibold transition-colors"
+            class="flex min-h-[48px] min-w-0 items-center justify-between gap-1 rounded-control border px-2.5 py-2 text-sm font-semibold transition-colors"
             :class="selectedRoomCode === room.room_code
               ? 'border-brand bg-brand-tint text-brand'
               : 'border-line bg-surface text-ink-2 hover:border-brand/50 hover:text-ink-1'"
             @click="selectedRoomCode = room.room_code"
           >
-            <span class="truncate">{{ room.room_code }}</span>
+            <span class="min-w-0 break-words">{{ room.room_code }}</span>
             <span class="shrink-0 text-[11px] tabular-nums opacity-75">{{ room.students.length }}</span>
           </button>
         </div>
@@ -584,7 +586,7 @@ onMounted(init)
             </div>
             <p v-if="canEdit && shirtReady && !shirtState.set" class="mt-1.5 text-caption text-warn">
               ยังไม่มีชุดไซส์ —
-              <RouterLink :to="{ name: 'admin-shirt-sizes' }" class="font-semibold underline">
+              <RouterLink :to="{ name: 'admin-shirt-sizes' }" class="inline-flex min-h-[48px] items-center font-semibold underline">
                 ตั้งค่าชุดไซส์
               </RouterLink>
             </p>
@@ -594,7 +596,7 @@ onMounted(init)
             <div class="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                class="flex min-h-10 items-center gap-1.5 rounded-control border px-3 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+                class="flex min-h-[48px] items-center gap-1.5 rounded-control border px-3.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60"
                 :class="onlyOnStand
                   ? 'border-brand bg-brand-tint text-brand'
                   : 'border-line bg-surface text-ink-2 hover:border-brand/50'"
@@ -605,18 +607,20 @@ onMounted(init)
                 <i :class="onlyOnStand ? 'bi bi-check-circle-fill' : 'bi bi-circle'" aria-hidden="true" />
                 เฉพาะคนที่ขึ้นแสตน
               </button>
-              <select
-                v-if="canEdit && shirtSetOptions.length > 0"
-                class="field !h-10 !w-auto min-w-[9rem] !py-1.5 text-sm"
-                :value="selectedShirtSetId ?? ''"
-                :disabled="switchingSet"
-                aria-label="ชุดไซส์ที่ใช้"
-                @change="onChangeSet"
-              >
-                <option v-for="set in shirtSetOptions" :key="set.id" :value="set.id">
-                  {{ set.name }}
-                </option>
-              </select>
+              <div v-if="canEdit && shirtSetOptions.length > 0" class="flex w-full min-w-0 max-w-full flex-col gap-1 sm:w-auto">
+                <select
+                  class="field !min-h-[48px] w-full min-w-0 max-w-full !py-2 text-sm sm:w-auto"
+                  :value="selectedShirtSetId ?? ''"
+                  :disabled="switchingSet"
+                  aria-label="ชุดไซส์ทั้งงาน (กระทบทุกห้อง)"
+                  @change="onChangeSet"
+                >
+                  <option v-for="set in shirtSetOptions" :key="set.id" :value="set.id">
+                    {{ set.name }}
+                  </option>
+                </select>
+                <span class="text-[11px] text-ink-3">ชุดไซส์ทั้งงาน (กระทบทุกห้อง)</span>
+              </div>
             </div>
             <div class="relative w-full sm:w-64">
               <i class="bi bi-search pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" aria-hidden="true" />
@@ -624,7 +628,7 @@ onMounted(init)
                 v-model="search"
                 type="search"
                 placeholder="ค้นหาชื่อ / ชื่อเล่น / รหัส / เลขที่"
-                class="field !h-10 !pl-9 !py-1.5 text-sm"
+                class="field !min-h-[48px] !pl-9 !py-2 text-sm"
               />
             </div>
           </div>
@@ -674,7 +678,7 @@ onMounted(init)
                   <td class="py-3 pr-3">
                     <select
                       v-if="canEditSize(s)"
-                      class="field !h-9 !w-32 !py-1 text-sm"
+                      class="field !min-h-[48px] !w-36 !py-2 text-sm"
                       :value="sizeForStudent(s) ?? ''"
                       :disabled="sizeSavingKey === studentKey(s)"
                       :aria-label="`ไซส์เสื้อของ ${s.full_name || 'นักเรียน'}`"
@@ -692,14 +696,14 @@ onMounted(init)
                       <label
                         v-for="p in positionOptions"
                         :key="p.id"
-                        class="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold"
+                        class="inline-flex min-h-[48px] cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold"
                         :class="isAssigned(s, p.id)
                           ? 'border-brand bg-brand-tint text-brand'
                           : 'border-line bg-surface text-ink-2'"
                       >
                         <input
                           type="checkbox"
-                          class="h-3.5 w-3.5 accent-brand"
+                          class="h-4 w-4 shrink-0 accent-brand"
                           :checked="isAssigned(s, p.id)"
                           :disabled="!canToggle(s) || savingUserId !== null"
                           @change="onToggle(s, p, $event)"
@@ -719,11 +723,12 @@ onMounted(init)
                       }}
                     </div>
                   </td>
-                  <td class="w-32 py-3 text-right">
+                  <td class="w-36 py-3 text-right">
                     <AppButton
                       v-if="studentSeat(s) && canEdit && reservePosition && s.pirivoice_user_id !== null"
-                      size="sm"
+                      size="md"
                       variant="secondary"
+                      class="!min-h-[48px]"
                       @click="openSwap(s)"
                     >
                       สลับกับสำรอง
@@ -741,10 +746,10 @@ onMounted(init)
               :key="`m-${s.pirivoice_user_id ?? s.student_id}-${s.student_no}`"
               class="py-3 first:pt-0 last:pb-0"
             >
-              <div class="flex items-start justify-between gap-2">
-                <div class="min-w-0">
-                  <div class="truncate font-semibold text-ink-1">{{ s.full_name || '—' }}</div>
-                  <div class="text-caption text-ink-3">
+              <div class="flex flex-wrap items-start justify-between gap-2">
+                <div class="min-w-[min(100%,8rem)] flex-1">
+                  <div class="break-words font-semibold text-ink-1">{{ s.full_name || '—' }}</div>
+                  <div class="break-words text-caption text-ink-3">
                     เลขที่ {{ s.student_no ?? '—' }}{{ s.nickname ? ` · ${s.nickname}` : '' }}
                   </div>
                 </div>
@@ -756,14 +761,14 @@ onMounted(init)
                 <label
                   v-for="p in positionOptions"
                   :key="`m-${p.id}`"
-                  class="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold"
+                  class="inline-flex min-h-[48px] cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold"
                   :class="isAssigned(s, p.id)
                     ? 'border-brand bg-brand-tint text-brand'
                     : 'border-line bg-surface text-ink-2'"
                 >
                   <input
                     type="checkbox"
-                    class="h-3.5 w-3.5 accent-brand"
+                    class="h-4 w-4 shrink-0 accent-brand"
                     :checked="isAssigned(s, p.id)"
                     :disabled="!canToggle(s) || savingUserId !== null"
                     @change="onToggle(s, p, $event)"
@@ -775,7 +780,7 @@ onMounted(init)
                 <span class="shrink-0 text-caption text-ink-2">ไซส์เสื้อ</span>
                 <select
                   v-if="canEditSize(s)"
-                  class="field !h-9 min-w-0 flex-1 !py-1 text-sm"
+                  class="field !min-h-[48px] min-w-0 flex-1 !py-2 text-sm"
                   :value="sizeForStudent(s) ?? ''"
                   :disabled="sizeSavingKey === studentKey(s)"
                   :aria-label="`ไซส์เสื้อของ ${s.full_name || 'นักเรียน'}`"
@@ -789,7 +794,7 @@ onMounted(init)
                 <span v-else class="text-sm text-ink-2">{{ sizeLabelFor(s) || '—' }}</span>
               </div>
               <div v-if="studentSeat(s) && canEdit && reservePosition && s.pirivoice_user_id !== null" class="mt-2">
-                <AppButton block size="sm" variant="secondary" @click="openSwap(s)">
+                <AppButton block size="lg" variant="secondary" @click="openSwap(s)">
                   สลับกับสำรอง
                 </AppButton>
               </div>
@@ -803,14 +808,23 @@ onMounted(init)
     <AppModal
       v-model="swapOpen"
       title="สลับกับคนสำรอง"
-      :description="swapSeatedStudent ? `${swapSeatedStudent.full_name} (ขึ้นนั่ง) ↔ เลือกคนสำรองที่จะขึ้นนั่งแทน` : ''"
+      :description="swapSeatedStudent ? `${swapSeatedStudent.full_name} (ขึ้นนั่ง ${studentSeat(swapSeatedStudent) || ''}) ↔ เลือกคนสำรองที่จะขึ้นนั่งแทน` : ''"
     >
-      <div class="space-y-2">
+      <div class="space-y-3">
+        <div v-if="swapSeatedStudent" class="rounded-control border border-line bg-canvas p-3 text-caption">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span><strong class="text-ink-1">ออก:</strong> {{ swapSeatedStudent.full_name }} ({{ studentSeat(swapSeatedStudent) || 'ที่นั่ง' }})</span>
+            <span class="font-semibold text-brand">เข้า: เลือกคนสำรองด้านล่าง</span>
+          </div>
+          <p class="mt-1.5 text-ink-3">
+            หลังสลับ สถานะความพร้อมของที่นั่งจะรีเซ็ตสำหรับคนใหม่ ส่วนประวัติเหตุการณ์เดิมยังผูกกับผู้รายงานเดิม
+          </p>
+        </div>
         <input
           v-model="reserveSearch"
           type="search"
           placeholder="ค้นหาคนสำรอง"
-          class="field"
+          class="field !min-h-[48px]"
         />
         <div v-if="reserveLoading" class="py-6 text-center text-sm text-ink-3">กำลังโหลด…</div>
         <div v-else-if="filteredReserveCandidates.length === 0" class="py-6 text-center text-sm text-ink-3">
@@ -821,7 +835,7 @@ onMounted(init)
             v-for="m in filteredReserveCandidates"
             :key="m.pirivoice_user_id ?? m.student_code ?? m.student_name"
             type="button"
-            class="flex w-full items-center gap-2 px-2 py-2.5 text-left text-body transition-colors hover:bg-brand-tint disabled:cursor-not-allowed disabled:bg-canvas disabled:text-ink-3"
+            class="flex min-h-[48px] w-full items-center gap-2 px-3 py-2.5 text-left text-body transition-colors hover:bg-brand-tint disabled:cursor-not-allowed disabled:bg-canvas disabled:text-ink-3"
             :disabled="swapping || m.pirivoice_user_id === null"
             @click="confirmSwap(m)"
           >

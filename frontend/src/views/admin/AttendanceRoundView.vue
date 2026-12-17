@@ -14,12 +14,20 @@ import { reasonLabel, STATUS_LABELS } from '@/constants/readiness'
 import { attendanceSeat, attendanceTime } from '@/lib/attendance'
 import { errorMessage } from '@/lib/format'
 import {
+  summarizeAttendanceSnapshot,
+  type StandColGroup,
+  type StandLegendItem,
+  type StandMapCellData,
+} from '@/lib/standMap'
+import {
   deleteAttendanceRound, downloadAttendanceExcel, fetchAttendanceRound, stopAttendanceRound,
 } from '@/services/attendance'
 import { saveBlob } from '@/services/exports'
 import { useAuthStore } from '@/stores/auth'
 import type { AttendanceDetail } from '@/types/attendance'
 import type { ReadinessSeat, ReadinessSeatState } from '@/types/presence'
+
+const PAGE_SIZE = 20
 
 const route = useRoute()
 const router = useRouter()
@@ -33,12 +41,15 @@ const listRoute = computed(() => ({
 }))
 const canManage = computed(() => auth.hasPermission('CONTROL_LIVE'))
 const detail = ref<AttendanceDetail | null>(null)
+const isStopped = computed(() => Boolean(detail.value?.ended_at))
 const selectedRosterId = ref<number | null>(null)
+const selectedCell = ref<{ standId: number; row: number; col: number } | null>(null)
 const { data: readiness, stale, error: readinessError } = useReadinessPoll(() =>
   detail.value?.presence_enabled && !detail.value.ended_at ? eventId.value : null,
 )
 const search = ref('')
-const filter = ref<'all' | 'present' | 'missing'>('all')
+const filter = ref<'all' | 'present' | 'abnormal' | 'missing'>('all')
+const visibleLimit = ref(PAGE_SIZE)
 const detailError = ref('')
 const actionError = ref('')
 const deleteError = ref('')
@@ -63,19 +74,11 @@ const menuItems: DropdownItem[] = [{
 
 const members = computed(() => detail.value?.members ?? [])
 const selectedMember = computed(() => members.value.find(member => member.roster_id === selectedRosterId.value))
-const present = computed(() => members.value.filter(member => member.first_seen_at).length)
-const visibleMembers = computed(() => {
-  const term = search.value.trim().toLowerCase()
-  return members.value.filter(member =>
-    (filter.value === 'all' || Boolean(member.first_seen_at) === (filter.value === 'present'))
-    && [member.student_name, member.student_code, attendanceSeat(member)].some(
-      field => field?.toLowerCase().includes(term),
-    ),
-  )
-})
 const standNames = computed(() => new Map(detail.value?.stands.map(stand => [stand.id, stand.name])))
+
 const liveSeats = computed(() => {
   const byRoster = new Map<number, ReadinessSeat>()
+  if (isStopped.value) return byRoster
   const data = readiness.value
   if (data?.event_id !== eventId.value || !data.presence_available || stale.value) return byRoster
   for (const stand of data.stands) {
@@ -85,56 +88,142 @@ const liveSeats = computed(() => {
   }
   return byRoster
 })
+
 const connectionUnavailable = computed(() =>
-  Boolean(detail.value?.presence_enabled && !detail.value.ended_at && (
+  Boolean(!isStopped.value && detail.value?.presence_enabled && (
     stale.value || readinessError.value || readiness.value?.presence_available === false
   )),
 )
-const legend = computed(() => {
-  const items = [
-    { symbol: '✓', label: 'เข้าแล้ว', color: 'text-ink-1' },
-    { symbol: '–', label: 'ยังไม่พบการเข้า', color: 'text-ink-1' },
-    { symbol: '●', label: detail.value?.ended_at ? 'ค่าที่วัดอยู่ในเกณฑ์' : 'เชื่อมต่อดี', color: 'text-ok-strong' },
-    { symbol: '!', label: detail.value?.ended_at ? 'พบค่าผิดปกติ' : 'ควรตรวจ', color: 'text-warn' },
-  ]
-  if (!detail.value?.ended_at) items.push({ symbol: '×', label: 'ติดต่อไม่ได้', color: 'text-danger' })
-  items.push({ symbol: '●', label: 'ไม่มีข้อมูล', color: 'text-ink-3' })
-  return items
-})
+
 const statesByRoster = computed(() => {
   const states = new Map<number, ReadinessSeatState>()
   for (const member of members.value) {
+    if (isStopped.value) {
+      states.set(member.roster_id, member.round_network ?? 'unknown')
+      continue
+    }
     const live = liveSeats.value.get(member.roster_id)
-    const state = detail.value?.ended_at
-      ? member.round_network ?? 'unknown'
-      : live && live.reason !== 'unverified' ? live.state : 'unknown'
+    const state = live && live.reason !== 'unverified' ? live.state : 'unknown'
     states.set(member.roster_id, state)
   }
   return states
 })
-const checkedInWithIssues = computed(() => members.value.filter(member => {
-  const state = statesByRoster.value.get(member.roster_id)
-  return member.first_seen_at && (state === 'degraded' || state === 'unreachable')
-}).length)
+
+const snapshotSummary = computed(() =>
+  summarizeAttendanceSnapshot(members.value, statesByRoster.value),
+)
+
+const canShowAbnormalCount = computed(() =>
+  isStopped.value
+    ? Boolean(detail.value?.presence_enabled)
+    : Boolean(detail.value?.presence_enabled && readiness.value && !connectionUnavailable.value),
+)
+
+const visibleMembers = computed(() => {
+  const term = search.value.trim().toLowerCase()
+  return members.value.filter((member) => {
+    const state = statesByRoster.value.get(member.roster_id) ?? 'unknown'
+    if (filter.value === 'present' && !member.first_seen_at) return false
+    if (filter.value === 'missing' && member.first_seen_at) return false
+    if (filter.value === 'abnormal' && (!member.first_seen_at || (state !== 'degraded' && state !== 'unreachable'))) {
+      return false
+    }
+    if (!term) return true
+    return [member.student_name, member.student_code, attendanceSeat(member)].some(
+      field => field?.toLowerCase().includes(term),
+    )
+  })
+})
+
+const displayedMembers = computed(() => visibleMembers.value.slice(0, visibleLimit.value))
+
+const legend = computed<StandLegendItem[]>(() => [
+  { state: 'healthy', label: isStopped.value ? 'พบการเข้าเว็บ' : 'พบการเข้าเว็บ · เชื่อมต่อดี', symbol: '✓' },
+  {
+    state: 'degraded',
+    label: isStopped.value ? 'พบค่าผิดปกติ' : 'ควรตรวจ (ไม่เสถียร)',
+    symbol: '!',
+  },
+  ...(!isStopped.value ? [{ state: 'unreachable' as const, label: 'ติดต่อไม่ได้ (ขณะนี้)', symbol: '×' }] : []),
+  { state: 'unknown', label: 'ยังไม่พบการเข้าเว็บ', symbol: '–' },
+  { state: 'blocked', label: 'ช่องปิด/บันได' },
+])
+
 const selectedLiveSeat = computed(() =>
-  selectedMember.value && !detail.value?.ended_at
+  selectedMember.value && !isStopped.value
     ? liveSeats.value.get(selectedMember.value.roster_id)
     : undefined,
 )
-const maps = computed(() => {
-  const byStand = new Map<number, { statuses: Record<string, ReadinessSeatState>; marks: Record<string, string> }>()
+
+const standCells = computed(() => {
+  const byStand = new Map<number, Record<string, StandMapCellData>>()
   for (const member of members.value) {
-    const cells = byStand.get(member.stand_id) ?? { statuses: {}, marks: {} }
+    const cells = byStand.get(member.stand_id) ?? {}
     const key = `${member.row_index},${member.col_index}`
     const state = statesByRoster.value.get(member.roster_id) ?? 'unknown'
-    cells.statuses[key] = state
-    const attendanceMark = member.first_seen_at ? '✓' : '–'
-    const networkMark = { healthy: '', degraded: '!', unreachable: '×', unknown: '' }[state]
-    cells.marks[key] = networkMark ? `${attendanceMark} ${networkMark}` : attendanceMark
+    const seen = Boolean(member.first_seen_at)
+    const abnormal = state === 'degraded' || state === 'unreachable'
+
+    let visualState: StandMapCellData['state'] = 'unknown'
+    let statusText = 'ยังไม่พบการเข้าเว็บ'
+    let badge = '–'
+    let alert = false
+
+    if (seen) {
+      if (state === 'degraded') {
+        visualState = 'degraded'
+        statusText = isStopped.value ? 'พบการเข้าเว็บ · พบค่าผิดปกติ' : 'พบการเข้าเว็บ · ไม่เสถียร'
+        badge = '✓ !'
+        alert = true
+      } else if (!isStopped.value && state === 'unreachable') {
+        visualState = 'unreachable'
+        statusText = 'พบการเข้าเว็บ · ติดต่อไม่ได้ขณะนี้'
+        badge = '✓ ×'
+        alert = true
+      } else {
+        visualState = 'healthy'
+        statusText = isStopped.value && state === 'healthy'
+          ? 'พบการเข้าเว็บ · ค่าที่วัดอยู่ในเกณฑ์'
+          : 'พบการเข้าเว็บ'
+        badge = '✓'
+      }
+    } else if (!isStopped.value && abnormal) {
+      visualState = state === 'unreachable' ? 'unreachable' : 'degraded'
+      statusText = state === 'unreachable' ? 'ยังไม่พบการเข้า · ติดต่อไม่ได้' : 'ยังไม่พบการเข้า · ไม่เสถียร'
+      badge = state === 'unreachable' ? '– ×' : '– !'
+      alert = true
+    }
+
+    cells[key] = {
+      state: visualState,
+      statusText,
+      studentName: member.student_name,
+      studentCode: member.student_code,
+      badge,
+      alert,
+    }
     byStand.set(member.stand_id, cells)
   }
   return byStand
 })
+
+function summarizeStandGroup(standId: number) {
+  return (group: StandColGroup): string => {
+    const colSet = new Set(group.colIndices)
+    let seenCount = 0
+    let abnormalCount = 0
+    for (const member of members.value) {
+      if (member.stand_id !== standId || !colSet.has(member.col_index)) continue
+      if (!member.first_seen_at) continue
+      seenCount += 1
+      const state = statesByRoster.value.get(member.roster_id)
+      if (state === 'degraded' || state === 'unreachable') abnormalCount += 1
+    }
+    return abnormalCount > 0
+      ? `พบการเข้าเว็บ ${seenCount} · ผิดปกติ ${abnormalCount}`
+      : `พบการเข้าเว็บ ${seenCount}`
+  }
+}
 
 async function refreshDetail(): Promise<void> {
   detailRequest?.abort()
@@ -210,14 +299,26 @@ async function exportExcel(): Promise<void> {
 }
 
 function inspect(standId: number, cell: { row: number; col: number }): void {
+  selectedCell.value = { standId, row: cell.row, col: cell.col }
   const member = members.value.find(item =>
     item.stand_id === standId && item.row_index === cell.row && item.col_index === cell.col,
   )
   if (member) selectedRosterId.value = member.roster_id
 }
 
+function openMemberModal(member: AttendanceDetail['members'][number]): void {
+  selectedCell.value = { standId: member.stand_id, row: member.row_index, col: member.col_index }
+  selectedRosterId.value = member.roster_id
+}
+
+watch([filter, search], () => {
+  visibleLimit.value = PAGE_SIZE
+})
+
 watch([eventId, roundId], () => {
   selectedRosterId.value = null
+  selectedCell.value = null
+  visibleLimit.value = PAGE_SIZE
   detail.value = null
   detailError.value = ''
   actionError.value = ''
@@ -239,40 +340,56 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="space-y-5">
-    <AppButton variant="text" :to="listRoute">
+  <div class="min-w-0 space-y-5">
+    <AppButton variant="text" size="lg" :to="listRoute">
       <i class="bi bi-arrow-left mr-1" aria-hidden="true" />
       กลับรายการรอบ
     </AppButton>
 
-    <PageHeader
-      :title="detail ? attendanceTime(detail.started_at) : 'รายละเอียดรอบเช็กชื่อ'"
-      :description="detail?.ended_at ? `สิ้นสุด ${attendanceTime(detail.ended_at)}` : (detail ? 'กำลังเช็กชื่อ' : undefined)"
-    >
-      <template v-if="detail" #actions>
-        <AppButton v-if="auth.hasPermission('EXPORT')" variant="secondary" :loading="downloading" @click="exportExcel">
-          ส่งออก Excel
-        </AppButton>
-        <AppButton
-          v-if="canManage && !detail.ended_at"
-          variant="secondary" :disabled="stopping || deleting" @click="confirmStop = true"
-        >
-          หยุดรอบที่กำลังเปิด
-        </AppButton>
-        <AppDropdown v-if="canManage && !stopping" :items="menuItems" label="ตัวเลือกรอบเช็กชื่อ" />
-      </template>
-    </PageHeader>
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <PageHeader
+        class="mb-0 min-w-0 flex-1"
+        :title="detail ? attendanceTime(detail.started_at) : 'รายละเอียดรอบเช็กชื่อ'"
+        :description="
+          detail?.ended_at
+            ? `สิ้นสุด ${attendanceTime(detail.ended_at)} · ข้อมูล ณ เปิดรอบ`
+            : (detail ? 'กำลังเปิดรับหลักฐานการเข้าเว็บจากอุปกรณ์' : undefined)
+        "
+      >
+        <template v-if="detail" #actions>
+          <AppButton v-if="auth.hasPermission('EXPORT')" variant="secondary" size="lg" :loading="downloading" @click="exportExcel">
+            ส่งออก Excel
+          </AppButton>
+          <AppButton
+            v-if="canManage && !detail.ended_at"
+            variant="secondary" size="lg" :disabled="stopping || deleting" @click="confirmStop = true"
+          >
+            หยุดรอบที่กำลังเปิด
+          </AppButton>
+          <AppDropdown v-if="canManage && !stopping" :items="menuItems" label="ตัวเลือกรอบเช็กชื่อ" />
+        </template>
+      </PageHeader>
 
-    <p v-if="detailError || actionError" role="alert" class="rounded-control bg-danger-soft p-3 text-sm text-danger">
-      {{ actionError || detailError }}
-    </p>
+      <span
+        v-if="detail"
+        class="shrink-0 rounded-full border px-3 py-1 text-caption font-semibold"
+        :class="isStopped ? 'border-line bg-canvas text-ink-2' : 'border-ok-line bg-ok-soft text-ok-strong'"
+      >
+        {{ isStopped ? 'สิ้นสุดแล้ว' : 'กำลังเช็กชื่อ' }}
+      </span>
+    </div>
+
+    <div v-if="detailError || actionError" role="alert" class="space-y-2 rounded-control bg-danger-soft p-3 text-sm text-danger">
+      <p>{{ actionError || detailError }}</p>
+      <AppButton v-if="detailError && !detail" variant="secondary" size="lg" @click="refreshDetail">ลองใหม่</AppButton>
+    </div>
     <p v-else-if="!detail" role="status" class="text-sm text-ink-2">กำลังโหลดข้อมูลรอบ…</p>
 
     <AppCard v-if="confirmStop" class="space-y-3">
-      <p class="font-semibold">หยุดรอบนี้และปิดการนับผู้เข้าใช้งาน</p>
+      <p class="font-semibold">หยุดรอบนี้และปิดการนับการเข้าเว็บ</p>
       <div class="flex flex-wrap gap-2">
-        <AppButton :loading="stopping" @click="stopRound">ยืนยันหยุดรอบ</AppButton>
-        <AppButton variant="secondary" :disabled="stopping" @click="confirmStop = false">ยกเลิก</AppButton>
+        <AppButton size="lg" :loading="stopping" @click="stopRound">ยืนยันหยุดรอบ</AppButton>
+        <AppButton variant="secondary" size="lg" :disabled="stopping" @click="confirmStop = false">ยกเลิก</AppButton>
       </div>
     </AppCard>
 
@@ -289,98 +406,171 @@ onBeforeUnmount(() => {
       <p v-if="deleteError" role="alert" class="mt-3 text-sm text-danger">{{ deleteError }}</p>
       <template #footer>
         <div class="flex justify-end gap-2">
-          <AppButton variant="secondary" :disabled="deleting" @click="confirmDelete = false">ยกเลิก</AppButton>
-          <AppButton variant="danger" :loading="deleting" @click="deleteRound">ยืนยันลบรอบ</AppButton>
+          <AppButton variant="secondary" size="lg" :disabled="deleting" @click="confirmDelete = false">ยกเลิก</AppButton>
+          <AppButton variant="danger" size="lg" :loading="deleting" @click="deleteRound">ยืนยันลบรอบ</AppButton>
         </div>
       </template>
     </AppModal>
 
     <template v-if="detail">
-      <p v-if="!detail.ended_at && !detail.presence_enabled" class="rounded-control bg-warn-soft p-3 text-sm text-ink-2">
-        รอบนี้ยังนับผู้เข้า Viewer ได้ ระบบวัดปิงถูกปิดอยู่
+      <p v-if="!detail.ended_at && !detail.presence_enabled" class="rounded-control bg-warn-soft p-3 text-sm text-warn">
+        รอบนี้ยังนับการเข้าเว็บได้ ระบบวัดปิงขณะนี้ถูกปิดอยู่
       </p>
 
-      <section v-if="detail.stands.length" class="space-y-3" aria-labelledby="attendance-map">
-        <h2 id="attendance-map" class="text-title-m font-bold">ผังแสตนรวม</h2>
-        <AttendanceStandMap
-          v-for="stand in detail.stands" :key="stand.id"
-          :stand="stand"
-          :statuses="maps.get(stand.id)?.statuses"
-          :marks="maps.get(stand.id)?.marks"
-          :selected="selectedMember?.stand_id === stand.id
-            ? { row: selectedMember.row_index, col: selectedMember.col_index } : null"
-          @inspect="inspect(stand.id, $event)"
-        >
-          <template #legend>
-            <p class="text-sm text-ink-2">{{ detail.ended_at ? 'การเชื่อมต่อที่บันทึกในรอบ' : 'การเชื่อมต่อตอนนี้' }}</p>
-            <p v-if="connectionUnavailable" role="status" class="text-sm text-warn">ข้อมูลการเชื่อมต่อสดขาดช่วง</p>
-            <ul class="mb-2 flex shrink-0 flex-wrap gap-x-3 gap-y-1 text-sm text-ink-2" aria-label="ความหมายบนผัง">
-              <li v-for="item in legend" :key="item.label">
-                <span class="mr-0.5 font-bold" :class="item.color" aria-hidden="true">{{ item.symbol }}</span>
-                {{ item.label }}
-              </li>
-            </ul>
+      <AppCard class="space-y-2">
+        <p class="text-body font-semibold text-ink-1">
+          พบการเข้าเว็บ {{ snapshotSummary.present }}/{{ snapshotSummary.total }} คน
+        </p>
+        <p class="text-caption text-ink-2">
+          ยังไม่พบการเข้าเว็บ {{ snapshotSummary.missing }} คน
+          <template v-if="canShowAbnormalCount">
+            · ใน {{ snapshotSummary.present }} คนที่พบการเข้าเว็บ พบค่าผิดปกติ {{ snapshotSummary.abnormalInPresent }} คน
           </template>
-        </AttendanceStandMap>
-      </section>
+        </p>
+      </AppCard>
 
       <div class="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-4" aria-label="สรุปรอบเช็กชื่อ">
-        <AppCard><p class="text-sm text-ink-2">มีรายชื่อ</p><p class="text-title-m font-bold tabular-nums">{{ members.length }}</p></AppCard>
-        <AppCard><p class="text-sm text-ink-2">เข้าแล้ว</p><p class="text-title-m font-bold tabular-nums text-ok-strong">{{ present }}</p></AppCard>
-        <AppCard><p class="text-sm text-ink-2">ยังไม่พบการเข้า</p><p class="text-title-m font-bold tabular-nums">{{ members.length - present }}</p></AppCard>
         <AppCard>
-          <p class="text-sm text-ink-2">เข้าแล้วและพบปัญหา</p>
+          <p class="text-caption text-ink-2">มีรายชื่อ (ณ เปิดรอบ)</p>
+          <p class="text-title-m font-bold tabular-nums">{{ snapshotSummary.total }}</p>
+        </AppCard>
+        <AppCard>
+          <p class="text-caption text-ink-2">พบการเข้าเว็บ</p>
+          <p class="text-title-m font-bold tabular-nums text-ok-strong">{{ snapshotSummary.present }}</p>
+        </AppCard>
+        <AppCard>
+          <p class="text-caption text-ink-2">ยังไม่พบการเข้าเว็บ</p>
+          <p class="text-title-m font-bold tabular-nums">{{ snapshotSummary.missing }}</p>
+        </AppCard>
+        <AppCard>
+          <p class="text-caption text-ink-2">พบค่าผิดปกติ (ในกลุ่มเข้าเว็บ)</p>
           <p class="text-title-m font-bold tabular-nums text-warn">
-            {{ connectionUnavailable || (!detail.ended_at && (!detail.presence_enabled || !readiness)) ? '–' : checkedInWithIssues }}
+            {{ canShowAbnormalCount ? snapshotSummary.abnormalInPresent : '–' }}
           </p>
         </AppCard>
       </div>
 
-      <AppCard class="space-y-3">
-        <h2 class="text-title-m font-bold">รายชื่อนักเรียน</h2>
+      <section v-if="detail.stands.length" class="min-w-0 space-y-3" aria-labelledby="attendance-map">
+        <h2 id="attendance-map" class="text-title-m font-bold">ผังแสตนของรอบ</h2>
+        <AttendanceStandMap
+          v-for="stand in detail.stands"
+          :key="stand.id"
+          :stand="stand"
+          :cells="standCells.get(stand.id) ?? {}"
+          :legend="legend"
+          :selected="selectedCell?.standId === stand.id
+            ? { row: selectedCell.row, col: selectedCell.col } : null"
+          :summary-label="`พบการเข้าเว็บ ${snapshotSummary.present} จาก ${snapshotSummary.total} คน`"
+          :group-summary="summarizeStandGroup(stand.id)"
+          :orientation-note="isStopped ? 'ภาพ ณ เปิดรอบ' : 'อัปเดตระหว่างรอบ'"
+          @inspect="inspect(stand.id, $event)"
+        >
+          <template #legend>
+            <p class="text-sm text-ink-2">
+              {{ isStopped ? 'ข้อมูลที่บันทึกในรอบนี้ (ไม่นำสถานะสดมาทับ)' : 'การเข้าเว็บในรอบ + การเชื่อมต่อขณะนี้' }}
+            </p>
+            <p v-if="connectionUnavailable" role="status" class="text-sm text-warn">
+              ข้อมูลการเชื่อมต่อขณะนี้ขาดช่วง
+            </p>
+          </template>
+        </AttendanceStandMap>
+      </section>
+
+      <AppCard class="min-w-0 space-y-3">
+        <div class="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 class="text-title-m font-bold">รายชื่อในรอบ</h2>
+          <span class="text-caption text-ink-2 tabular-nums">
+            ตรงตามตัวกรอง {{ visibleMembers.length }} คน
+          </span>
+        </div>
+
         <div class="flex flex-wrap gap-2">
-          <input v-model="search" type="search" aria-label="ค้นหานักเรียน"
-            placeholder="ค้นหาชื่อ รหัส หรือที่นั่ง" class="min-h-11 rounded-control border border-line px-3" />
-          <select v-model="filter" aria-label="กรองสถานะการเข้า" class="min-h-11 rounded-control border border-line bg-surface px-3">
+          <input
+            v-model="search"
+            type="search"
+            aria-label="ค้นหานักเรียน"
+            placeholder="ค้นหาชื่อ รหัส หรือที่นั่ง"
+            class="field min-h-[48px] min-w-[160px] flex-1 px-3"
+          />
+          <select
+            v-model="filter"
+            aria-label="กรองสถานะการเข้า"
+            class="field min-h-[48px] min-w-[160px] bg-surface px-3 sm:w-auto"
+          >
             <option value="all">ทุกสถานะ</option>
-            <option value="present">เข้าแล้ว</option>
-            <option value="missing">ยังไม่พบการเข้า</option>
+            <option value="present">พบการเข้าเว็บ</option>
+            <option value="abnormal">พบค่าผิดปกติ</option>
+            <option value="missing">ยังไม่พบการเข้าเว็บ</option>
           </select>
         </div>
-        <p v-if="!visibleMembers.length" class="text-sm text-ink-2">
-          {{ members.length ? 'ไม่พบรายชื่อที่ตรงกับตัวกรอง' : 'รอบนี้ไม่มีรายชื่อที่นั่ง' }}
-        </p>
-        <div v-else class="overflow-auto">
-          <table class="w-full whitespace-nowrap text-left text-sm">
-            <thead class="bg-canvas text-ink-2">
-              <tr>
-                <th scope="col" class="p-2">นักเรียน</th>
-                <th scope="col" class="p-2">ที่นั่ง</th>
-                <th scope="col" class="p-2">สถานะ</th>
-                <th scope="col" class="p-2">เข้าแรก</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="member in visibleMembers" :key="member.roster_id" class="border-b border-line">
-                <td class="p-2">
-                  <button type="button" class="font-semibold text-brand hover:underline" @click="selectedRosterId = member.roster_id">
-                    {{ member.student_name }}
-                  </button>
-                  <span v-if="member.student_code" class="ml-2 text-ink-2">{{ member.student_code }}</span>
-                </td>
-                <td class="p-2">{{ standNames.get(member.stand_id) }} · {{ attendanceSeat(member) }}</td>
-                <td class="p-2" :class="member.first_seen_at ? 'text-ok-strong' : 'text-ink-2'">
-                  {{ member.first_seen_at ? 'เข้าแล้ว' : 'ยังไม่พบการเข้า' }}
-                </td>
-                <td class="p-2">{{ attendanceTime(member.first_seen_at) }}</td>
-              </tr>
-            </tbody>
-          </table>
+
+        <div v-if="!visibleMembers.length" class="space-y-2 text-sm text-ink-2">
+          <p>{{ members.length ? 'ไม่มีรายชื่อในตัวกรองนี้' : 'รอบนี้ไม่มีรายชื่อที่นั่ง' }}</p>
+          <AppButton
+            v-if="members.length && (filter !== 'all' || search.trim())"
+            variant="secondary"
+            size="lg"
+            @click="() => { filter = 'all'; search = '' }"
+          >
+            ล้างตัวกรอง
+          </AppButton>
         </div>
+
+        <template v-else>
+          <div class="max-w-full overflow-x-auto">
+            <table class="w-full text-left text-sm">
+              <thead class="bg-canvas text-ink-2">
+                <tr>
+                  <th scope="col" class="p-2">นักเรียน</th>
+                  <th scope="col" class="p-2">ที่นั่ง</th>
+                  <th scope="col" class="p-2">สถานะ</th>
+                  <th scope="col" class="p-2">เข้าแรก</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="member in displayedMembers" :key="member.roster_id" class="border-b border-line">
+                  <td class="p-1.5">
+                    <button
+                      type="button"
+                      class="inline-flex min-h-[48px] items-center text-left font-semibold text-brand hover:underline"
+                      @click="openMemberModal(member)"
+                    >
+                      {{ member.student_name }}
+                    </button>
+                    <span v-if="member.student_code" class="ml-1.5 font-mono text-caption text-ink-2">{{ member.student_code }}</span>
+                  </td>
+                  <td class="p-2 font-mono text-caption">{{ standNames.get(member.stand_id) }} · {{ attendanceSeat(member) }}</td>
+                  <td class="p-2" :class="member.first_seen_at ? 'text-ok-strong' : 'text-ink-2'">
+                    {{ member.first_seen_at ? 'พบการเข้าเว็บ' : 'ยังไม่พบการเข้าเว็บ' }}
+                    <span
+                      v-if="member.first_seen_at && (statesByRoster.get(member.roster_id) === 'degraded' || statesByRoster.get(member.roster_id) === 'unreachable')"
+                      class="block text-caption font-semibold text-warn"
+                    >
+                      พบค่าผิดปกติ
+                    </span>
+                  </td>
+                  <td class="p-2 text-caption">{{ attendanceTime(member.first_seen_at) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <AppButton
+            v-if="visibleMembers.length > visibleLimit"
+            variant="secondary"
+            size="lg"
+            block
+            @click="visibleLimit += PAGE_SIZE"
+          >
+            ดูเพิ่ม (เหลืออีก {{ visibleMembers.length - visibleLimit }} คน)
+          </AppButton>
+        </template>
       </AppCard>
 
       <AttendanceNetworkModal
-        :event-id="eventId" :round-id="detail.id" :member="selectedMember"
+        :event-id="eventId"
+        :round-id="detail.id"
+        :member="selectedMember"
         :live-status="selectedLiveSeat && (reasonLabel(selectedLiveSeat.reason) || STATUS_LABELS[selectedLiveSeat.state])"
         :live-rtt="selectedLiveSeat?.network.srtt_ms"
         @close="selectedRosterId = null"

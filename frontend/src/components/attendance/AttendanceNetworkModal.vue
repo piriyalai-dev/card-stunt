@@ -52,23 +52,23 @@ onBeforeUnmount(() => request?.abort())
     @update:model-value="!$event && $emit('close')"
   >
     <div v-if="member" class="space-y-4">
-      <dl class="grid grid-cols-2 gap-3 rounded-control bg-canvas p-3 text-sm">
+      <dl class="grid grid-cols-1 gap-3 rounded-control bg-canvas p-3 text-sm sm:grid-cols-2">
         <div>
-          <dt class="text-ink-2">เข้าในรอบครั้งแรก</dt>
-          <dd>{{ attendanceTime(member.first_seen_at) }}</dd>
+          <dt class="text-ink-2">พบการเข้าเว็บครั้งแรกในรอบ</dt>
+          <dd class="font-medium text-ink-1">{{ attendanceTime(member.first_seen_at) }}</dd>
         </div>
         <div>
           <dt class="text-ink-2">ติดต่อครั้งล่าสุด</dt>
-          <dd>{{ attendanceTime(member.last_seen_at) }}</dd>
+          <dd class="font-medium text-ink-1">{{ attendanceTime(member.last_seen_at) }}</dd>
         </div>
       </dl>
       <p v-if="liveStatus" class="text-sm text-ink-2">
-        การเชื่อมต่อตอนนี้ <strong>{{ liveStatus }}</strong>
+        การเชื่อมต่อขณะนี้ <strong>{{ liveStatus }}</strong>
         <span v-if="liveRtt != null"> · {{ liveRtt }} ms</span>
       </p>
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h3 class="font-semibold text-ink-1">ประวัติการเชื่อมต่อกับเซิร์ฟเวอร์</h3>
-        <AppButton variant="secondary" size="sm" :loading="loading" @click="load()">รีเฟรช</AppButton>
+        <AppButton variant="secondary" size="lg" :loading="loading" @click="load()">รีเฟรช</AppButton>
       </div>
       <p v-if="error" role="alert" class="text-sm text-danger">{{ error }}</p>
       <p v-if="loading && !history" role="status" class="text-sm text-ink-2">กำลังโหลดประวัติ…</p>
@@ -79,7 +79,7 @@ onBeforeUnmount(() => request?.abort())
           <div><dt class="text-ink-2">ปิงเฉลี่ย</dt><dd>{{ Math.round(history.avg_rtt_ms ?? 0) }} ms</dd></div>
           <div><dt class="text-ink-2">ปิงสูงสุด</dt><dd>{{ history.max_rtt_ms }} ms</dd></div>
         </dl>
-        <div class="max-h-80 overflow-auto">
+        <div class="max-h-80 max-w-full overflow-auto">
           <table class="w-full whitespace-nowrap text-left text-sm">
             <thead class="sticky top-0 bg-canvas text-ink-2">
               <tr>
@@ -104,7 +104,7 @@ onBeforeUnmount(() => request?.abort())
           </table>
         </div>
         <AppButton
-          v-if="history.next_before" variant="secondary" :loading="loading" @click="load(history.next_before)"
+          v-if="history.next_before" variant="secondary" size="lg" :loading="loading" @click="load(history.next_before)"
         >
           ดูข้อมูลก่อนหน้า
         </AppButton>

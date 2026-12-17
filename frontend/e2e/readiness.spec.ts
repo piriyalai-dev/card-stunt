@@ -141,26 +141,35 @@ async function mockReadiness(page: Page) {
   }
 }
 
-test('readiness: แสดง summary + ผัง + คลิกที่นั่งเปิดรายละเอียด', async ({ page }) => {
+test('readiness: แสดง summary + ผัง 2 ระดับ + เลือกรายการเปิดรายละเอียดเครื่องและลิงก์ตรวจโพย', async ({ page }) => {
   await mockReadiness(page)
   await page.goto('/admin/events/1/readiness')
 
-  await expect(page.getByRole('heading', { name: 'ตรวจความพร้อมนักเรียน' })).toBeVisible()
-  await expect(page.getByText('เขียว', { exact: true }).first()).toBeVisible()
-  await expect(page.getByText('เหลือง', { exact: true }).first()).toBeVisible()
-  await expect(page.getByText('แดง', { exact: true }).first()).toBeVisible()
-  await expect(page.getByText('เทา', { exact: true }).first()).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'การเชื่อมต่อ' })).toBeVisible()
+  await expect(page.getByText('เชื่อมต่อดี', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText('ไม่เสถียร', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText('ติดต่อไม่ได้', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText('ยังไม่มีหลักฐาน', { exact: true }).first()).toBeVisible()
 
   const map = page.getByTestId('readiness-map')
   await expect(map).toBeVisible()
 
-  // stand 2×3, row_direction bottom_to_top ⇒ seat (0,0) = visual row 1
-  await map.click({ position: { x: 54, y: 50 } })
+  // ไม่มีปุ่ม zoom/fullscreen บนหน้าปกติ
+  await expect(page.getByRole('button', { name: /ย่อช่อง|ขยายช่อง|พอดีจอ/ })).toHaveCount(0)
+
+  // คลิกแถว A1 ในระดับที่ 2 ของผัง เพื่อเปิดแผงรายละเอียด
+  await page.getByRole('button', { name: 'A1 นาย ตัวอย่าง เชื่อมต่อดี', exact: true }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog).toBeVisible()
   await expect(dialog.getByText('แถว A · ที่นั่ง 1')).toBeVisible()
   await expect(dialog.getByText('นาย ตัวอย่าง')).toBeVisible()
+  await expect(dialog.getByRole('link', { name: /ตรวจโพยที่นั่งนี้/ })).toBeVisible()
+
+  // ค่า seq/ACK ซ่อนอยู่ใต้ "รายละเอียดเครื่อง" จนกว่าจะกดเปิด
+  await expect(dialog.getByText(/received seq 5/)).toBeHidden()
+  await dialog.getByText('รายละเอียดเครื่อง').click()
   await expect(dialog.getByText('แสดงฉากสดแล้ว').first()).toBeVisible()
+  await expect(dialog.getByText(/received seq 5/)).toBeVisible()
 
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
@@ -169,7 +178,7 @@ test('readiness: แสดง summary + ผัง + คลิกที่นั�
 test('readiness: poll ด้วย If-None-Match และ 304 ไม่ทำให้ข้อมูลหาย', async ({ page }) => {
   const mock = await mockReadiness(page)
   await page.goto('/admin/events/1/readiness')
-  await expect(page.getByRole('heading', { name: 'ตรวจความพร้อมนักเรียน' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'การเชื่อมต่อ' })).toBeVisible()
 
   await expect.poll(() => mock.requests).toBeGreaterThanOrEqual(1)
   await expect.poll(() => mock.sawIfNoneMatch, { timeout: 6000 }).toBe(true)
@@ -178,16 +187,16 @@ test('readiness: poll ด้วย If-None-Match และ 304 ไม่ทำ�
   await expect(page.getByText('นาย ตัวอย่าง').first()).toBeVisible()
 })
 
-test('readiness: mobile เข้าผ่านเมนู ⋮', async ({ page }) => {
+test('readiness: mobile เข้าผ่านเมนูเพิ่มเติมแล้วเข้าถึงหน้าการเชื่อมต่อ', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await mockReadiness(page)
   await page.goto('/admin/events/1')
 
-  await page.getByRole('button', { name: 'เมนูเพิ่มเติม' }).click()
-  await page.getByRole('menuitem', { name: 'ตรวจความพร้อมนักเรียน' }).click()
+  await page.getByRole('navigation', { name: 'เมนูงาน' }).getByRole('button', { name: 'เพิ่มเติม', exact: true }).click()
+  await page.getByRole('dialog', { name: 'เพิ่มเติม' }).getByRole('link', { name: /การเชื่อมต่อ/ }).click()
 
   await expect(page).toHaveURL(/\/admin\/events\/1\/readiness$/)
-  await expect(page.getByRole('heading', { name: 'ตรวจความพร้อมนักเรียน' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'การเชื่อมต่อ' })).toBeVisible()
 })
 
 test('readiness: 404 → แสดงสถานะไม่พบ ไม่จอขาว', async ({ page }) => {

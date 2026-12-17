@@ -1,9 +1,9 @@
 import asyncpg
-from fastapi import APIRouter, Depends, File, Form, UploadFile, HTTPException
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, HTTPException
+from pydantic import BaseModel, Field, model_validator
 
 from core.dependencies import get_current_user, get_db_pool
-from core.exceptions import SeatConflictError
+from core.exceptions import SeatConflictError, SeatStateConflictError
 from models.event_schemas import EventCreate, EventUpdate, EventOut, DuplicateRequest
 from models.stand_schemas import StandCreate, StandUpdate, StandOut
 from models.palette_schemas import PaletteCreate, PaletteOut
@@ -21,6 +21,21 @@ class SeatAssignRequest(BaseModel):
     pirivoice_user_id: int = Field(..., description="pirivoice_user_id ของนักเรียน")
     conflict_mode: str = Field("reject", pattern="^(reject|move|swap)$")
     note: str | None = None
+    expected_occupant_roster_id: int | None = Field(
+        None, ge=1, description="id ของ roster ที่คาดว่าจะอยู่ที่นั่งเป้าหมาย (null = คาดว่าว่าง)"
+    )
+    expected_version: int | None = Field(
+        None, ge=0, description="events.version ที่ผู้ใช้เห็นก่อนยืนยัน"
+    )
+
+    @model_validator(mode="after")
+    def _require_expected_state_for_conflicts(self):
+        if self.conflict_mode in ("move", "swap"):
+            if self.expected_version is None:
+                raise ValueError("ต้องระบุ expected_version สำหรับ conflict_mode นี้")
+            if "expected_occupant_roster_id" not in self.model_fields_set:
+                raise ValueError("ต้องระบุ expected_occupant_roster_id (null หากที่นั่งว่าง)")
+        return self
 
 
 @router.get("", response_model=list[EventOut])
@@ -250,20 +265,34 @@ async def assign_seat(event_id: int, stand_id: int, row_index: int, col_index: i
         return await rosters_service.assign_seat(
             pool, uid, event_id, stand_id, row_index, col_index,
             req.pirivoice_user_id, req.conflict_mode, req.note,
+            expected_occupant_roster_id=req.expected_occupant_roster_id,
+            expected_version=req.expected_version,
+            expected_occupant_provided="expected_occupant_roster_id" in req.model_fields_set,
         )
     except SeatConflictError as e:
         raise HTTPException(status_code=409, detail={"code": "STUDENT_ALREADY_ASSIGNED", "conflict_seat": e.conflict_seat})
+    except SeatStateConflictError as e:
+        raise HTTPException(status_code=409, detail={"code": "SEAT_STATE_CHANGED", "message": e.message, "current": e.current})
     except Exception as e:
         raise map_err(e)
 
 
 @router.delete("/{event_id}/stands/{stand_id}/seats/{row_index}/{col_index}", response_model=dict)
 async def unassign_seat(event_id: int, stand_id: int, row_index: int, col_index: int,
+                        expected_occupant_roster_id: int | None = Query(None, ge=1),
+                        expected_version: int | None = Query(None, ge=0),
                         user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
     uid = ensure_user(user_ctx)
     try:
-        await rosters_service.unassign_seat(pool, uid, event_id, stand_id, row_index, col_index)
+        await rosters_service.unassign_seat(
+            pool, uid, event_id, stand_id, row_index, col_index,
+            expected_occupant_roster_id=expected_occupant_roster_id,
+            expected_version=expected_version,
+            expected_occupant_provided=expected_occupant_roster_id is not None,
+        )
         return {"status": "ok"}
+    except SeatStateConflictError as e:
+        raise HTTPException(status_code=409, detail={"code": "SEAT_STATE_CHANGED", "message": e.message, "current": e.current})
     except Exception as e:
         raise map_err(e)
 

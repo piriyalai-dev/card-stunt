@@ -8,20 +8,29 @@ test('staff: จัดที่นั่ง — เลือกหลัก → 
 
   // Wrapping Mini-Map โผล่ (หลัก 1, หลัก 2, หลัก 3)
   await expect(page.getByRole('button', { name: /หลัก 1/ })).toBeVisible()
-  // แถว B1 อยู่บนสุดในหลัก 1 และมีปุ่ม "ลงชื่อ"
+  // แถว B1 อยู่บนสุดในหลัก 1 และมีปุ่ม "จัดคน"
   await expect(page.getByText('B1')).toBeVisible()
 
   await page.getByRole('button', { name: /หลัก 2/ }).click()
   await expect(page.getByText('B2')).toBeVisible()
-  await page.getByRole('button', { name: 'ลงชื่อ' }).first().click()
+  await page.getByRole('button', { name: 'จัดคน', exact: true }).first().click()
   await expect(page).toHaveURL(/events\/1\/roster\/assign\/11\/1\/1/)
 
   await page.getByPlaceholder(/พิมพ์ชื่อ/).fill('เด็ก')
   await page.getByRole('button', { name: /เด็ก หนึ่ง/ }).click()
+  await expect(page.getByRole('button', { name: 'เลือกคนใหม่' })).toBeVisible()
   await page.getByRole('button', { name: 'ลงชื่อที่นี่' }).click()
   await expect(page).toHaveURL(/roster\?tab=seats&stand=11&col=1/)
   await expect(page.getByRole('heading', { name: /หลัก 2/ })).toBeVisible()
   await expect(page.getByText('เด็ก หนึ่ง')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'จัดคนที่นั่งนี้' })).toBeVisible()
+
+  // ค้นหาพิกัดว่าง A02 → ชี้ไปที่นั่งว่าง A2 และเปิดหน้าจัดคนได้
+  await page.getByLabel('ค้นหาตำแหน่งหรือรายชื่อ').fill('A02')
+  await expect(page.getByText('ที่นั่งว่าง')).toBeVisible()
+  const searchCard = page.locator('section').filter({ hasText: 'ที่นั่งว่าง' }).first()
+  await searchCard.getByRole('button', { name: 'จัดคน', exact: true }).first().click()
+  await expect(page).toHaveURL(/events\/1\/roster\/assign\/11\/0\/1/)
 })
 
 test('staff: a legacy seat assignment forwards its context through the event shell', async ({ page }) => {
@@ -33,20 +42,114 @@ test('staff: a legacy seat assignment forwards its context through the event she
   await expect(page.getByPlaceholder(/พิมพ์ชื่อ/)).toBeVisible()
 })
 
-test('staff: ชนที่นั่งเดิม → หน้าลงชื่อแสดงตัวเลือกย้าย → ย้าย', async ({ page }) => {
+test('staff: ชนที่นั่งเดิม → หน้าลงชื่อแสดงตัวเลือกย้าย → ย้าย (conflict_mode=move)', async ({ page }) => {
   await mockStaffSeatsApi(page, { conflictOnFirstAssign: true })
   await page.goto('/admin/events/1/roster?tab=seats')
 
-  await page.getByRole('button', { name: 'ลงชื่อ' }).first().click()
+  await page.getByRole('button', { name: 'จัดคน', exact: true }).first().click()
   await page.getByPlaceholder(/พิมพ์ชื่อ/).fill('เด็ก')
   await page.getByRole('button', { name: /เด็ก หนึ่ง/ }).click()
   await page.getByRole('button', { name: 'ลงชื่อที่นี่' }).click()
 
   await expect(page.getByText('นักเรียนนั่งอยู่แล้ว')).toBeVisible()
 
+  const moveReq = page.waitForRequest(
+    (r) => r.method() === 'PUT' && r.url().includes('/seats/'),
+  )
   await page.getByRole('button', { name: 'ย้ายมาที่นี่' }).click()
+  const moveBody = (await moveReq).postDataJSON() as {
+    conflict_mode?: string
+    expected_occupant_roster_id?: number | null
+    expected_version?: number
+  }
+  expect(moveBody.conflict_mode).toBe('move')
+  expect('expected_occupant_roster_id' in moveBody).toBe(true)
+  expect(moveBody.expected_occupant_roster_id).toBeNull()
+  expect(moveBody.expected_version).toBe(4)
   await expect(page).toHaveURL(/roster\?tab=seats/)
   await expect(page.getByText('เด็ก หนึ่ง')).toBeVisible()
+})
+
+test('staff: ที่นั่งมีคนนั่งอยู่แล้วแสดงนำออก + สลับสองคนแยก ไม่มีฟอร์มลงชื่อทับ', async ({ page }) => {
+  await mockStaffSeatsApi(page, { occupiedSeat: { row: 0, col: 0 } })
+  await page.goto('/admin/events/1/roster/assign/11/0/0')
+
+  await expect(page.getByText('เด็ก หนึ่ง').filter({ visible: true }).first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'นำออกจากที่นั่ง' })).toBeVisible()
+  await expect(page.getByText('ค้นชื่อนักเรียนจาก PIRIvoice')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'ลงชื่อที่นี่' })).toHaveCount(0)
+  await expect(page.getByText(/ออก:.*เข้า:/)).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'สลับที่นั่งสองคน' })).toBeVisible()
+
+  // เลือกคนที่นั่งอยู่ที่นี่แล้ว → เตือน ไม่มีปุ่มยืนยัน
+  await page.getByPlaceholder(/พิมพ์ชื่อ/).fill('เด็ก หนึ่ง')
+  await page.getByRole('button', { name: /เด็ก หนึ่ง/ }).click()
+  await expect(page.getByText('นักเรียนคนนี้เป็นผู้ครองที่นั่งนี้อยู่แล้ว')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'ยืนยันสลับที่นั่ง' })).toHaveCount(0)
+
+  // เลือกคนที่ยังไม่มีที่นั่ง → สลับไม่ได้
+  await page.getByRole('button', { name: 'เลือกคนใหม่' }).click()
+  await page.getByPlaceholder(/พิมพ์ชื่อ/).fill('เด็ก สาม')
+  await page.getByRole('button', { name: /เด็ก สาม/ }).click()
+  await expect(page.getByText('นักเรียนคนนี้ยังไม่มีที่นั่งในงานนี้ จึงสลับไม่ได้')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'ยืนยันสลับที่นั่ง' })).toHaveCount(0)
+
+  page.once('dialog', (d) => void d.accept())
+  await page.getByRole('button', { name: 'นำออกจากที่นั่ง' }).click()
+  await expect(page).toHaveURL(/roster\?tab=seats&stand=11&col=0/)
+})
+
+test('staff: สลับสองคนที่มีที่นั่งอยู่แล้ว — แสดงก่อน/หลัง และส่ง expected occupant/version', async ({ page }) => {
+  await mockStaffSeatsApi(page, { swapSeats: true })
+  await page.goto('/admin/events/1/roster/assign/11/0/1')
+
+  await expect(page.getByText('เด็ก สอง').filter({ visible: true }).first()).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'สลับที่นั่งสองคน' })).toBeVisible()
+  await page.getByPlaceholder(/พิมพ์ชื่อ/).fill('เด็ก หนึ่ง')
+  await page.getByRole('button', { name: /เด็ก หนึ่ง/ }).click()
+
+  await expect(page.getByTestId('swap-preview-out')).toContainText('เด็ก หนึ่ง — A1 (โซนกลาง)')
+  await expect(page.getByTestId('swap-preview-in')).toContainText('เด็ก หนึ่ง → A2')
+  await expect(page.getByTestId('swap-preview-back')).toContainText('เด็ก สอง → A1 (โซนกลาง)')
+
+  const swapReq = page.waitForRequest(
+    (r) => r.method() === 'PUT' && r.url().includes('/seats/'),
+  )
+  await page.getByRole('button', { name: 'ยืนยันสลับที่นั่ง' }).click()
+  const body = (await swapReq).postDataJSON() as {
+    pirivoice_user_id?: number
+    conflict_mode?: string
+    expected_occupant_roster_id?: number | null
+    expected_version?: number
+  }
+  expect(body).toMatchObject({
+    pirivoice_user_id: 3001,
+    conflict_mode: 'swap',
+    expected_occupant_roster_id: 2,
+    expected_version: 4,
+  })
+  await expect(page).toHaveURL(/roster\?tab=seats&stand=11&col=1&assigned=1/)
+
+  await page.goto('/admin/events/1/roster/assign/11/0/1')
+  await expect(page.getByText('เด็ก หนึ่ง').filter({ visible: true }).first()).toBeVisible()
+  await expect(page.getByText('เด็ก สอง')).toHaveCount(0)
+})
+
+test('staff: สลับที่นั่งได้รับ SEAT_STATE_CHANGED → แสดงข้อความและโหลดข้อมูลใหม่', async ({ page }) => {
+  await mockStaffSeatsApi(page, { swapSeats: true, staleSwapOnce: true })
+  await page.goto('/admin/events/1/roster/assign/11/0/1')
+  await page.getByPlaceholder(/พิมพ์ชื่อ/).fill('เด็ก หนึ่ง')
+  await page.getByRole('button', { name: /เด็ก หนึ่ง/ }).click()
+  await page.getByRole('button', { name: 'ยืนยันสลับที่นั่ง' }).click()
+
+  await expect(page.getByText('ข้อมูลที่นั่งเปลี่ยนไปแล้ว — โหลดใหม่ก่อนยืนยัน')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'ยืนยันสลับที่นั่ง' })).toHaveCount(0)
+  await expect(page.getByText('เด็ก สอง').filter({ visible: true }).first()).toBeVisible()
+
+  await page.getByPlaceholder(/พิมพ์ชื่อ/).fill('เด็ก หนึ่ง')
+  await page.getByRole('button', { name: /เด็ก หนึ่ง/ }).click()
+  await page.getByRole('button', { name: 'ยืนยันสลับที่นั่ง' }).click()
+  await expect(page).toHaveURL(/roster\?tab=seats&stand=11&col=1&assigned=1/)
 })
 
 test('mobile 390×844: Wrapping Mini-Map 33 หลักไม่ล้นจอแนวนอนและเลือกหลัก 33 ได้', async ({ page }) => {

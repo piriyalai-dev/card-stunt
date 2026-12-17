@@ -1,75 +1,53 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import SeatMapEditor from '@/components/stand/SeatMapEditor.vue'
+import { nextTick, onBeforeUnmount, ref } from 'vue'
+import StandStatusMap from '@/components/StandStatusMap.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
-import { READINESS_COLORS } from '@/constants/readiness'
+import type { StandColGroup, StandLegendItem, StandMapCellData } from '@/lib/standMap'
 import type { AttendanceDetail } from '@/types/attendance'
 
 defineProps<{
   stand: AttendanceDetail['stands'][number]
-  statuses?: Record<string, string>
-  marks?: Record<string, string>
+  cells: Record<string, StandMapCellData>
+  legend: StandLegendItem[]
   selected?: { row: number; col: number } | null
+  summaryLabel?: string
+  groupSummary?: (group: StandColGroup) => string
+  orientationNote?: string
 }>()
+
 const emit = defineEmits<{ inspect: [seat: { row: number; col: number }] }>()
 
-const SEAT_SIZES = [8, 12, 16, 22, 28, 36, 44, 56, 72]
-const seatSize = ref(36)
-const fit = ref(false)
-const map = ref<InstanceType<typeof SeatMapEditor> | null>(null)
-const currentSize = computed(() => map.value?.cellSize ?? seatSize.value)
-const smallerSize = computed(() => SEAT_SIZES.filter(size => size < currentSize.value).at(-1))
-const largerSize = computed(() => SEAT_SIZES.find(size => size > currentSize.value))
-const fullscreen = ref(false)
+const detailOpen = ref(false)
 const panel = ref<HTMLElement | null>(null)
-let ownsFullscreen = false
-let mobileLandscape: MediaQueryList | undefined
+const openerHost = ref<HTMLElement | null>(null)
 
-async function openFullscreen(): Promise<void> {
-  fullscreen.value = true
-  fit.value = mobileLandscape?.matches ?? false
-  if (!fit.value && seatSize.value === 36) seatSize.value = 44
-  if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
-    try {
-      const entering = document.documentElement.requestFullscreen()
-      await entering
-      ownsFullscreen = true
-      if (!fullscreen.value) exitBrowserFullscreen()
-    } catch {
-      // iOS and embedded browsers can use the viewport overlay.
-    }
-  }
-  await nextTick()
-  if (fullscreen.value) panel.value?.focus()
+function openDetail(): void {
+  detailOpen.value = true
+  void nextTick(() => {
+    panel.value?.focus()
+  })
 }
 
-function exitBrowserFullscreen(): void {
-  if (ownsFullscreen && document.fullscreenElement === document.documentElement) {
-    void document.exitFullscreen().catch(() => undefined)
-  }
-  ownsFullscreen = false
-}
-
-function closeFullscreen(): void {
-  fullscreen.value = false
-  fit.value = false
-  exitBrowserFullscreen()
-  void nextTick(() => panel.value?.querySelector<HTMLElement>('[data-open-fullscreen]')?.focus())
-}
-
-function syncFullscreen(): void {
-  if (ownsFullscreen && !document.fullscreenElement) closeFullscreen()
+function closeDetail(): void {
+  detailOpen.value = false
+  void nextTick(() => {
+    openerHost.value?.querySelector<HTMLElement>('[data-open-stand-detail]')?.focus()
+  })
 }
 
 function onKeydown(event: KeyboardEvent): void {
-  if (!fullscreen.value) return
+  if (!detailOpen.value) return
   if (event.key === 'Escape') {
     event.preventDefault()
-    closeFullscreen()
+    event.stopPropagation()
+    closeDetail()
+    return
   }
   if (event.key !== 'Tab') return
-  const controls = panel.value?.querySelectorAll<HTMLElement>('button:not([disabled]), [tabindex="0"]')
+  const controls = panel.value?.querySelectorAll<HTMLElement>(
+    'button:not([disabled]), select:not([disabled]), input:not([disabled]), [tabindex="0"]',
+  )
   if (!controls?.length) return
   const first = controls[0]
   const last = controls[controls.length - 1]
@@ -82,97 +60,77 @@ function onKeydown(event: KeyboardEvent): void {
   }
 }
 
-function adjustZoom(size: number | undefined): void {
-  if (size === undefined) return
-  seatSize.value = size
-  fit.value = false
-}
-
-function fitOnRotation(event: MediaQueryListEvent): void {
-  if (fullscreen.value && event.matches) fit.value = true
-}
-
-onMounted(() => {
-  mobileLandscape = window.matchMedia('(orientation: landscape) and (pointer: coarse)')
-  mobileLandscape.addEventListener('change', fitOnRotation)
-  document.addEventListener('fullscreenchange', syncFullscreen)
-})
 onBeforeUnmount(() => {
-  fullscreen.value = false
-  exitBrowserFullscreen()
-  document.removeEventListener('fullscreenchange', syncFullscreen)
-  mobileLandscape?.removeEventListener('change', fitOnRotation)
+  detailOpen.value = false
 })
 </script>
 
 <template>
-  <AppCard class="min-w-0">
-    <Teleport to="body" :disabled="!fullscreen">
+  <div ref="openerHost" class="min-w-0">
+    <AppCard class="min-w-0 space-y-3">
+      <div class="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 class="font-semibold text-ink-1">{{ stand.name }}</h3>
+        <span class="text-caption text-ink-2">{{ stand.rows }} แถว × {{ stand.cols }} หลัก</span>
+      </div>
+
+      <slot name="legend" />
+
+      <StandStatusMap
+        :stand="stand"
+        :cells="cells"
+        :legend="legend"
+        :selected="selected"
+        :summary-label="summaryLabel"
+        :group-summary="groupSummary"
+        :orientation-note="orientationNote"
+        :show-detail-trigger="true"
+        detail-button-label="เปิดผังรอบนี้"
+        @seat-click="emit('inspect', $event)"
+        @open-detail="openDetail"
+      />
+    </AppCard>
+
+    <Teleport to="body">
       <section
+        v-if="detailOpen"
         ref="panel"
-        :role="fullscreen ? 'dialog' : undefined"
-        :aria-modal="fullscreen ? 'true' : undefined"
-        :aria-label="fullscreen ? `ผังเต็มจอ ${stand.name}` : undefined"
-        :tabindex="fullscreen ? -1 : undefined"
-        :class="fullscreen
-          ? 'fixed inset-0 z-50 flex h-dvh flex-col overflow-hidden bg-surface pt-safe pb-safe pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] outline-none'
-          : undefined"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="`ผังรอบนี้ ${stand.name}`"
+        tabindex="-1"
+        class="fixed inset-0 z-50 flex h-dvh flex-col overflow-hidden bg-surface pt-safe pb-safe outline-none"
         @keydown="onKeydown"
       >
-        <div class="mb-2 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1">
-          <h3 class="min-w-0 flex-1 break-words font-semibold">{{ stand.name }}</h3>
-          <div class="flex items-center gap-1">
-            <AppButton variant="secondary" size="sm" aria-label="ย่อช่อง" :disabled="smallerSize === undefined"
-              @click="adjustZoom(smallerSize)">
-              <i class="bi bi-dash-lg" aria-hidden="true" />
-            </AppButton>
-            <AppButton variant="secondary" size="sm" aria-label="ขยายช่อง" :disabled="largerSize === undefined"
-              @click="adjustZoom(largerSize)">
-              <i class="bi bi-plus-lg" aria-hidden="true" />
-            </AppButton>
-            <AppButton v-if="fullscreen" variant="secondary" size="sm" :aria-pressed="fit"
-              @click="fit = true">
-              <i class="bi bi-aspect-ratio" aria-hidden="true" />
-              พอดีจอ
-            </AppButton>
-            <AppButton v-if="fullscreen" variant="secondary" size="sm" aria-label="ออกจากเต็มจอ"
-              @click="closeFullscreen">
-              <i class="bi bi-fullscreen-exit" aria-hidden="true" />
-            </AppButton>
-            <AppButton v-else variant="secondary" size="sm" data-open-fullscreen :aria-label="`เปิดเต็มจอ ${stand.name}`"
-              @click="openFullscreen">
-              <i class="bi bi-arrows-fullscreen" aria-hidden="true" />
-              เต็มจอ
-            </AppButton>
+        <div class="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-surface px-4 py-3">
+          <div class="min-w-0">
+            <h3 class="truncate font-display text-title-m font-bold text-ink-1">
+              ผังรอบนี้ · {{ stand.name }}
+            </h3>
+            <p class="text-caption text-ink-2">{{ stand.rows }} แถว × {{ stand.cols }} หลัก</p>
           </div>
+          <AppButton variant="secondary" size="lg" aria-label="ปิดแผง" @click="closeDetail">
+            ปิดแผง
+          </AppButton>
         </div>
 
-        <slot name="legend" />
+        <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
+          <div class="mx-auto max-w-3xl space-y-4">
+            <slot name="legend" />
 
-        <SeatMapEditor
-          ref="map"
-          :rows="stand.rows"
-          :cols="stand.cols"
-          :row-direction="stand.row_direction"
-          :col-direction="stand.col_direction"
-          :row-label-style="stand.row_label_style"
-          :col-label-style="stand.col_label_style"
-          :row-prefix="stand.row_label_prefix"
-          :col-prefix="stand.col_label_prefix"
-          :blocked="stand.blocked_seats"
-          :statuses="statuses"
-          :seat-marks="marks"
-          :status-colors="READINESS_COLORS"
-          :selected="selected"
-          :seat-size="seatSize"
-          :fit-viewport="fit"
-          :expand-viewport="fullscreen"
-          :inspect-label="`ผังเช็กชื่อ ${stand.name}`"
-          readonly inspect pan-mode
-          hint="ปัดเพื่อเลื่อนผัง · แตะที่นั่งเพื่อดูรายละเอียด"
-          @seat-click="emit('inspect', $event)"
-        />
+            <StandStatusMap
+              :stand="stand"
+              :cells="cells"
+              :legend="legend"
+              :selected="selected"
+              :summary-label="summaryLabel"
+              :group-summary="groupSummary"
+              :orientation-note="orientationNote"
+              :show-detail-trigger="false"
+              @seat-click="emit('inspect', $event)"
+            />
+          </div>
+        </div>
       </section>
     </Teleport>
-  </AppCard>
+  </div>
 </template>

@@ -1,7 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { provideEventContext } from '@/composables/eventContext'
+import { useShellLayout } from '@/composables/useShellLayout'
+import {
+  EVENT_NAV_ITEMS,
+  getEventSidebarGroups,
+  hasEventNavAccess,
+  resolveEventWorkspaceParent,
+} from '@/constants/nav'
 import { EVENT_STATUS } from '@/constants/status'
 import { roleLabel } from '@/constants/roles'
 import { errorMessage } from '@/lib/format'
@@ -14,29 +21,32 @@ import { setAppChoice } from '@/lib/appChoice'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppDropdown from '@/components/ui/AppDropdown.vue'
 import EventBottomNav from '@/components/EventBottomNav.vue'
+import EventMoreSheet from '@/components/EventMoreSheet.vue'
 import type { DropdownItem } from '@/components/ui/types'
 import type { EventOut } from '@/types/domain'
 
 /**
  * 🗂 Event Workspace Shell — single-shell ระดับงาน (sibling ของ DashboardLayout ไม่ซ้อนกัน)
- * เดสก์ท็อป = sidebar เดียว (แทน MainLayout ทั้งหมด) · มือถือ = top bar เดียว + bottom nav เดียว
- * และคง `provideEventContext` ให้หน้าลูกใช้ต่อ
+ * เดสก์ท็อป = sidebar เดียว · มือถือ = top bar เดียว + bottom nav 5 ช่อง + แผง "เพิ่มเติม"
+ * รายการเมนูและสิทธิ์มาจากแหล่งข้อมูลเดียว (`@/constants/nav`)
  */
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+const { isLargeFont, isShortLandscape } = useShellLayout()
 
 const event = ref<EventOut | null>(null)
 const loading = ref(true)
 const error = ref('')
+const moreOpen = ref(false)
+let moreOpenedPath = ''
+let moreNavigating = false
 
 const eventId = computed(() => Number(route.params.eventId))
-const workspaceParent = computed(() => {
-  if (route.name === 'event-stunt-upload' || route.name === 'event-stunt-convert') return 'event-stunts'
-  if (route.name === 'event-roster-assign') return 'event-roster'
-  if (route.name === 'event-attendance-round') return 'event-attendance'
-  return route.name
-})
+const workspaceParent = computed(() => resolveEventWorkspaceParent(route.name))
+const railMode = computed(() => isShortLandscape.value && !isLargeFont.value)
+const flowMode = computed(() => isLargeFont.value)
+
 let eventRequest = 0
 
 const statusMeta = computed(() => (event.value ? EVENT_STATUS[event.value.status] : null))
@@ -49,78 +59,8 @@ const publicPath = computed(() =>
 const displayName = computed(() => authStore.displayName || '—')
 const roleText = computed(() => roleLabel(authStore.role))
 
-// เมนูงาน — แสดงใน sidebar เดสก์ท็อป (มือถือใช้ Bottom Nav 5 แท็บ + เมนู ⋮)
-interface EventNavItem {
-  name: string
-  label: string
-  icon: string
-  permission: string | null
-  /** ผ่านถ้ามีสิทธิ์ใดก็ได้ในรายการ (ใช้กับ readiness ที่รับ CONTROL_LIVE หรือ VIEW_ROSTERS) */
-  permissionAny?: string[]
-}
-
-interface EventNavGroup {
-  label: string
-  items: EventNavItem[]
-}
-
-const NAV_GROUPS: EventNavGroup[] = [
-  {
-    label: '',
-    items: [
-      { name: 'event-overview', label: 'ภาพรวมกิจกรรม', icon: 'bi-house-door', permission: null },
-    ],
-  },
-  {
-    label: 'เตรียมผังและสี',
-    items: [
-      { name: 'event-stands', label: 'ผังแสตนและเพลท 5×5', icon: 'bi-grid-3x3-gap', permission: 'MANAGE_STANDS' },
-      { name: 'event-palettes', label: 'ชุดสีแผ่นป้าย Side A / B', icon: 'bi-palette', permission: 'MANAGE_PALETTES' },
-      { name: 'event-roster', label: 'จัดที่นั่งและห้องเรียน', icon: 'bi-person-check', permission: 'VIEW_ROSTERS' },
-    ],
-  },
-  {
-    label: 'ออกแบบและควบคุมโชว์',
-    items: [
-      { name: 'event-stunts', label: 'ฉากแปรอักษร', icon: 'bi-easel2', permission: 'MANAGE_STUNTS' },
-      { name: 'event-live', label: 'ควบคุมคิวสด', icon: 'bi-broadcast', permission: 'CONTROL_LIVE' },
-      {
-        name: 'event-readiness',
-        label: 'ตรวจความพร้อมนักเรียน',
-        icon: 'bi-clipboard2-pulse',
-        permission: null,
-        permissionAny: ['CONTROL_LIVE', 'VIEW_ROSTERS'],
-      },
-      {
-        name: 'event-attendance',
-        label: 'เช็กชื่อนักเรียน',
-        icon: 'bi-clipboard-check',
-        permission: null,
-        permissionAny: ['CONTROL_LIVE', 'VIEW_ROSTERS'],
-      },
-      { name: 'event-seat-viewer', label: 'ตรวจป้ายรายที่นั่ง', icon: 'bi-eye', permission: 'VIEW_STUNTS' },
-      { name: 'event-stadium', label: 'มุมมองสนาม 3D', icon: 'bi-badge-3d', permission: 'VIEW_STUNTS' },
-    ],
-  },
-  {
-    label: 'เอกสารและตั้งค่า',
-    items: [
-      { name: 'event-exports', label: 'ส่งออกเอกสาร', icon: 'bi-file-earmark-arrow-down', permission: 'EXPORT' },
-      { name: 'event-settings', label: 'ตั้งค่ากิจกรรม', icon: 'bi-gear', permission: 'MANAGE_EVENTS' },
-    ],
-  },
-]
-
 const navGroups = computed(() =>
-  NAV_GROUPS.map((group) => ({
-    label: group.label,
-    items: group.items.filter(
-      (item) =>
-        (!item.permission || authStore.hasPermission(item.permission))
-        && (!item.permissionAny?.length
-          || item.permissionAny.some((permission) => authStore.hasPermission(permission))),
-    ),
-  })).filter((group) => group.items.length > 0),
+  getEventSidebarGroups((permission) => authStore.hasPermission(permission)),
 )
 
 async function reload() {
@@ -183,79 +123,93 @@ function openPublic() {
   if (publicPath.value) window.open(publicPath.value, '_blank', 'noopener')
 }
 
+function openMore() {
+  moreNavigating = false
+  moreOpenedPath = route.path
+  moreOpen.value = true
+  if (!route.hash) {
+    void router.push({ path: route.path, query: route.query, hash: '#more' })
+  }
+}
+
+function onMoreNavigate() {
+  moreNavigating = true
+  moreOpen.value = false
+}
+
+function onMoreVisibilityChange(nextOpen: boolean) {
+  moreOpen.value = nextOpen
+  if (!nextOpen && !moreNavigating) {
+    const openedPath = moreOpenedPath
+    void nextTick(() => {
+      if (!moreNavigating && route.path === openedPath && route.hash === '#more') {
+        void router.replace({ path: route.path, query: route.query, hash: '' })
+      }
+    })
+  }
+}
+
+watch(
+  () => route.fullPath,
+  () => {
+    moreNavigating = false
+    if (moreOpen.value && route.hash !== '#more') {
+      moreOpen.value = false
+    }
+  },
+)
+
+watch(
+  [event, flowMode, railMode],
+  ([ev, isFlow, isRail]) => {
+    if (typeof document === 'undefined') return
+    document.documentElement.style.scrollPaddingBottom =
+      ev && !isFlow && !isRail ? '5.25rem' : ''
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
+  if (typeof document !== 'undefined') {
+    document.documentElement.style.scrollPaddingBottom = ''
+  }
+})
+
+// เมนู ⋮ บนหัวมือถือ — สร้างจาก EVENT_NAV_ITEMS เดียวกันเพื่อไม่ให้สิทธิ์ต่างจาก sidebar/เพิ่มเติม
 const menuItems = computed<DropdownItem[]>(() => {
-  const items: DropdownItem[] = []
-  // เมนูรองของงานที่ไม่ได้วางใน Bottom Nav 5 แท็บ (กรองตามสิทธิ์ RBAC)
-  if (authStore.hasPermission('MANAGE_STANDS')) {
-    items.push({
-      label: 'ตั้งค่าแสตน',
-      icon: 'bi-grid-3x3-gap',
-      to: { name: 'event-stands', params: { eventId: eventId.value } },
-    })
-  }
-  if (authStore.hasPermission('MANAGE_PALETTES')) {
-    items.push({
-      label: 'ชุดสี',
-      icon: 'bi-palette',
-      to: { name: 'event-palettes', params: { eventId: eventId.value } },
-    })
-  }
-  if (authStore.hasPermission('CONTROL_LIVE') || authStore.hasPermission('VIEW_ROSTERS')) {
-    items.push({
-      label: 'ตรวจความพร้อมนักเรียน',
-      icon: 'bi-clipboard2-pulse',
-      to: { name: 'event-readiness', params: { eventId: eventId.value } },
-    })
-    items.push({
-      label: 'เช็กชื่อนักเรียน',
-      icon: 'bi-clipboard-check',
-      to: { name: 'event-attendance', params: { eventId: eventId.value } },
-    })
-  }
-  if (authStore.hasPermission('VIEW_STUNTS')) {
-    items.push({
-      label: 'พรีวิว 3D',
-      icon: 'bi-badge-3d',
-      to: { name: 'event-stadium', params: { eventId: eventId.value } },
-    })
-  }
-  if (authStore.hasPermission('EXPORT')) {
-    items.push({
-      label: 'ส่งออกไฟล์',
-      icon: 'bi-file-earmark-arrow-down',
-      to: { name: 'event-exports', params: { eventId: eventId.value } },
-    })
-  }
-  if (authStore.hasPermission('MANAGE_EVENTS')) {
-    items.push({
-      label: 'ตั้งค่างาน',
-      icon: 'bi-gear',
-      to: { name: 'event-settings', params: { eventId: eventId.value } },
-    })
-  }
+  const secondary: DropdownItem[] = EVENT_NAV_ITEMS.filter(
+    (item) =>
+      item.moreSection !== undefined
+      && hasEventNavAccess(item, (permission) => authStore.hasPermission(permission)),
+  ).map((item) => ({
+    label: item.desktopLabel,
+    icon: item.icon,
+    to: { name: item.name, params: { eventId: eventId.value } },
+  }))
   if (publicPath.value) {
-    items.push({ label: 'เปิดหน้าผู้ชม', icon: 'bi-box-arrow-up-right', onClick: openPublic })
+    secondary.push({ label: 'เปิดหน้าผู้ชม', icon: 'bi-box-arrow-up-right', onClick: openPublic })
   }
-  items.push({ label: 'สลับไประบบแสตนเชียร์', icon: 'bi-music-note-beamed', onClick: switchToStand })
-  items.push({ label: 'กลับ PIRIvoice', icon: 'bi-arrow-left', onClick: goBackToPirivoice })
-  items.push({ label: 'ออกจากระบบ', icon: 'bi-box-arrow-right', danger: true, onClick: handleLogout })
-  return items
+  secondary.push({ label: 'สลับไประบบแสตนเชียร์', icon: 'bi-music-note-beamed', onClick: switchToStand })
+  secondary.push({ label: 'กลับ PIRIvoice', icon: 'bi-arrow-left', onClick: goBackToPirivoice })
+  secondary.push({ label: 'ออกจากระบบ', icon: 'bi-box-arrow-right', danger: true, onClick: handleLogout })
+  return secondary
 })
 </script>
 
 <template>
   <!-- single-shell: ใช้ window scroll ตัวเดียว · sidebar sticky · ไม่มี inner scrollbar ซ้อน -->
   <div
-    class="flex min-h-screen bg-canvas font-sans text-ink-1"
+    class="flex min-h-screen min-w-0 flex-col bg-canvas font-sans text-ink-1 lg:flex-row"
+    :class="railMode && event ? 'pl-[82px]' : ''"
     :style="{ '--event-nav-h': '4rem' }"
   >
-    <!-- sidebar (desktop) — แทน MainLayout ทั้งหมด: brand / กลับแดชบอร์ด / งาน / เมนู / ผู้ชม / บัญชี -->
+    <!-- sidebar (desktop) -->
     <aside
       v-if="event"
       class="hidden w-56 shrink-0 flex-col border-r border-line bg-surface lg:sticky lg:top-0 lg:flex lg:h-screen"
     >
       <div class="flex h-14 items-center gap-2.5 border-b border-line px-4">
-        <div class="grid h-8 w-8 place-items-center rounded-control bg-brand font-display font-extrabold text-white">P</div>
+        <div class="grid h-8 w-8 shrink-0 place-items-center rounded-control bg-brand font-display font-extrabold text-white">P</div>
         <div class="min-w-0 leading-tight">
           <div class="font-display text-sm font-bold text-ink-1">PIRIvoice</div>
           <div class="text-[11px] text-ink-2">ระบบแปรอักษรแผ่นป้าย</div>
@@ -265,9 +219,10 @@ const menuItems = computed<DropdownItem[]>(() => {
       <div class="border-b border-line px-3 py-3">
         <RouterLink
           :to="{ name: 'admin-home' }"
-          class="flex items-center gap-2 rounded-control px-2 py-2 text-sm text-ink-2 hover:bg-brand-tint hover:text-brand"
+          class="flex min-h-[48px] items-center gap-2 rounded-control px-2 py-2 text-sm text-ink-2 hover:bg-brand-tint hover:text-brand"
         >
-          <i class="bi bi-arrow-left" aria-hidden="true" /> กลับงานทั้งหมด
+          <i class="bi bi-arrow-left shrink-0" aria-hidden="true" />
+          <span class="min-w-0 break-words">กลับงานทั้งหมด</span>
         </RouterLink>
         <div class="mt-2 px-2">
           <div class="truncate font-display text-sm font-bold">{{ event.name }}</div>
@@ -281,8 +236,8 @@ const menuItems = computed<DropdownItem[]>(() => {
         </div>
       </div>
 
-      <nav class="flex-1 overflow-y-auto px-3 py-4">
-        <template v-for="(group, gIdx) in navGroups" :key="group.label || `root-${gIdx}`">
+      <nav class="flex-1 overflow-y-auto px-3 py-4" aria-label="เมนูหลักของงาน">
+        <template v-for="(group, gIdx) in navGroups" :key="group.key || `root-${gIdx}`">
           <div
             v-if="group.label"
             class="px-2 pb-1 pt-3 text-caption font-semibold text-ink-3 first:pt-0"
@@ -293,15 +248,16 @@ const menuItems = computed<DropdownItem[]>(() => {
             v-for="item in group.items"
             :key="item.name"
             :to="{ name: item.name, params: { eventId: event.id } }"
-            class="flex items-center gap-2.5 rounded-control px-2 py-2.5 text-sm"
+            class="flex min-h-[48px] items-center gap-2.5 rounded-control px-2 py-2 text-sm"
             :class="
               workspaceParent === item.name
-                ? 'bg-brand-tint text-brand font-semibold'
+                ? 'bg-brand-tint font-semibold text-brand'
                 : 'text-ink-2 hover:bg-brand-tint hover:text-brand'
             "
+            :aria-current="workspaceParent === item.name ? 'page' : undefined"
           >
-            <i :class="['bi', item.icon]" aria-hidden="true" />
-            {{ item.label }}
+            <i :class="['bi', item.icon, 'shrink-0']" aria-hidden="true" />
+            <span class="min-w-0 break-words">{{ item.desktopLabel }}</span>
           </RouterLink>
         </template>
       </nav>
@@ -314,27 +270,27 @@ const menuItems = computed<DropdownItem[]>(() => {
         <div class="mt-2.5 space-y-0.5 border-t border-line pt-2.5">
           <button
             type="button"
-            class="flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-sm text-ink-2 transition-colors hover:bg-canvas hover:text-brand"
+            class="flex min-h-[48px] w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-sm text-ink-2 transition-colors hover:bg-canvas hover:text-brand"
             @click="switchToStand"
           >
-            <i class="bi bi-music-note-beamed text-base" aria-hidden="true" />
-            <span>สลับไประบบแสตนเชียร์</span>
+            <i class="bi bi-music-note-beamed shrink-0 text-base" aria-hidden="true" />
+            <span class="min-w-0 break-words">สลับไประบบแสตนเชียร์</span>
           </button>
           <button
             type="button"
-            class="flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-sm text-ink-2 transition-colors hover:bg-canvas hover:text-brand"
+            class="flex min-h-[48px] w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-sm text-ink-2 transition-colors hover:bg-canvas hover:text-brand"
             @click="goBackToPirivoice"
           >
-            <i class="bi bi-arrow-left text-base" aria-hidden="true" />
-            <span>กลับสู่ PIRIvoice</span>
+            <i class="bi bi-arrow-left shrink-0 text-base" aria-hidden="true" />
+            <span class="min-w-0 break-words">กลับสู่ PIRIvoice</span>
           </button>
           <button
             type="button"
-            class="flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-sm text-ink-2 transition-colors hover:bg-danger-soft hover:text-danger"
+            class="flex min-h-[48px] w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-sm text-ink-2 transition-colors hover:bg-danger-soft hover:text-danger"
             @click="handleLogout"
           >
-            <i class="bi bi-box-arrow-right text-base" aria-hidden="true" />
-            <span>ออกจากระบบ</span>
+            <i class="bi bi-box-arrow-right shrink-0 text-base" aria-hidden="true" />
+            <span class="min-w-0 break-words">ออกจากระบบ</span>
           </button>
         </div>
       </div>
@@ -342,20 +298,24 @@ const menuItems = computed<DropdownItem[]>(() => {
 
     <!-- main column -->
     <div class="flex min-w-0 flex-1 flex-col">
-      <!-- top bar (mobile เท่านั้น) -->
+      <!-- top bar (mobile / short landscape เท่านั้น) -->
       <header
         v-if="event"
-        class="sticky top-0 z-40 flex h-14 shrink-0 items-center gap-1.5 border-b border-line bg-surface px-3 lg:hidden"
+        class="sticky top-0 z-40 flex shrink-0 items-center gap-1.5 border-b border-line bg-surface px-2 lg:hidden"
+        :class="[
+          railMode ? 'min-h-[49px]' : 'min-h-[54px]',
+          flowMode ? 'flex-wrap py-1' : '',
+        ]"
       >
         <RouterLink
           :to="{ name: 'admin-home' }"
-          class="flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1"
+          class="flex h-12 w-12 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1"
           aria-label="กลับหน้างานทั้งหมด"
         >
           <i class="bi bi-arrow-left text-xl" aria-hidden="true" />
         </RouterLink>
-        <div class="flex min-w-0 flex-1 items-center gap-2">
-          <span class="truncate font-display text-sm font-bold">{{ event.name }}</span>
+        <div class="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+          <span class="min-w-0 truncate font-display text-sm font-bold">{{ event.name }}</span>
           <span
             v-if="statusMeta"
             class="shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold"
@@ -367,9 +327,16 @@ const menuItems = computed<DropdownItem[]>(() => {
         <AppDropdown :items="menuItems" label="เมนูเพิ่มเติม" />
       </header>
 
-      <!-- pb = ความสูงแถบล่างที่ fixed + safe-area · เนื้อหาจองพื้นที่ ไม่ถูกทับ -->
-      <main class="flex-1 pb-24 lg:pb-8">
-        <div class="mx-auto w-full max-w-5xl px-4 py-5 sm:px-6 lg:px-8">
+      <!-- จองพื้นที่ล่างเมื่อมี fixed bottom nav · ลดเหลือปกติเมื่ออยู่ใน rail/flow mode -->
+      <main
+        class="min-w-0 flex-1 lg:pb-8"
+        :class="
+          !event || flowMode || railMode
+            ? 'pb-6'
+            : 'pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))]'
+        "
+      >
+        <div class="mx-auto w-full max-w-5xl min-w-0 px-3 py-4 sm:px-6 sm:py-5 lg:px-8">
           <div v-if="loading && event?.id !== eventId" class="space-y-3">
             <div class="h-8 w-56 rounded-control bg-canvas skeleton-shimmer" />
             <div class="h-40 rounded-card border border-line bg-surface skeleton-shimmer" />
@@ -380,8 +347,8 @@ const menuItems = computed<DropdownItem[]>(() => {
             class="flex flex-wrap items-center gap-2 rounded-card border border-danger/30 bg-danger-soft p-4 text-caption text-danger"
           >
             <span class="min-w-0 flex-1">{{ error }}</span>
-            <AppButton variant="secondary" size="sm" @click="reload">ลองใหม่</AppButton>
-            <AppButton variant="secondary" size="sm" :to="{ name: 'admin-home' }">กลับหน้างานทั้งหมด</AppButton>
+            <AppButton variant="secondary" size="md" class="min-h-[48px]" @click="reload">ลองใหม่</AppButton>
+            <AppButton variant="secondary" size="md" class="min-h-[48px]" :to="{ name: 'admin-home' }">กลับหน้างานทั้งหมด</AppButton>
           </div>
 
           <RouterView v-else-if="event?.id === eventId" :key="workspaceParent === route.name ? eventId : route.path" />
@@ -389,7 +356,30 @@ const menuItems = computed<DropdownItem[]>(() => {
       </main>
     </div>
 
-    <!-- 📱 Bottom nav (มือถือ) — fixed อยู่ล่าง · <main> จองพื้นที่แล้ว -->
-    <EventBottomNav v-if="event" :event-id="event.id" />
+    <!-- 📱 Bottom nav / compact rail (มือถือและจอเตี้ยแนวนอน) -->
+    <EventBottomNav
+      v-if="event"
+      :event-id="event.id"
+      :more-open="moreOpen"
+      :flow-mode="flowMode"
+      :rail-mode="railMode"
+      @open-more="openMore"
+    />
+
+    <!-- 📋 แผงเพิ่มเติม (มือถือ) -->
+    <EventMoreSheet
+      v-if="event"
+      :model-value="moreOpen"
+      :event-id="event.id"
+      :event-name="event.name"
+      :public-path="publicPath"
+      :active-route-name="route.name"
+      @update:model-value="onMoreVisibilityChange"
+      @navigate="onMoreNavigate"
+      @open-public="openPublic"
+      @switch-stand="switchToStand"
+      @go-pirivoice="goBackToPirivoice"
+      @logout="handleLogout"
+    />
   </div>
 </template>

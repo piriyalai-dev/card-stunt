@@ -5,7 +5,7 @@ import json
 import asyncpg
 
 from core.config import settings
-from core.exceptions import ConflictError, NotFoundError, PayloadTooLargeError, ValidationError, SeatConflictError
+from core.exceptions import ConflictError, NotFoundError, PayloadTooLargeError, ValidationError, SeatConflictError, SeatStateConflictError
 from core.grid import StandGeometry, is_blocked, seat_labels, normalize_blocked
 from core.logger import AuditLogger
 from core.ratelimit import check_rate_limit
@@ -61,6 +61,7 @@ async def create_roster(pool: asyncpg.Pool, actor_id: int, event_id: int, data: 
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_ROSTERS")
+            await _lock_event_seat_state(conn, event_id)
             row = await _validate_seat(conn, event_id, data["stand_id"], data["row_index"], data["col_index"])
             g = _geom(row)
             rl, sl = seat_labels(data["row_index"], data["col_index"], g,
@@ -93,6 +94,7 @@ async def update_roster(pool: asyncpg.Pool, actor_id: int, roster_id: int, data:
             if not row:
                 raise NotFoundError("ไม่พบ roster")
             await require_event_permission(conn, actor_id, row["event_id"], "MANAGE_ROSTERS")
+            await _lock_event_seat_state(conn, row["event_id"])
             sets, params = [], []
             for col in ("student_code", "student_name", "note"):
                 if data.get(col) is not None:
@@ -122,6 +124,7 @@ async def delete_roster(pool: asyncpg.Pool, actor_id: int, roster_id: int) -> No
             if not row:
                 raise NotFoundError("ไม่พบ roster")
             await require_event_permission(conn, actor_id, row["event_id"], "MANAGE_ROSTERS")
+            await _lock_event_seat_state(conn, row["event_id"])
             await conn.execute("UPDATE seat_rosters SET deleted_at = NOW() WHERE id = $1", roster_id)
             await AuditLogger("rosters").log(
                 conn, "DELETE_ROSTER", str(actor_id), "web",
@@ -147,6 +150,7 @@ async def import_roster(pool: asyncpg.Pool, actor_id: int, event_id: int, stand_
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_ROSTERS")
+            await _lock_event_seat_state(conn, event_id)
             stand = await conn.fetchrow(
                 "SELECT * FROM stands WHERE id = $1 AND event_id = $2 AND deleted_at IS NULL", stand_id, event_id,
             )
@@ -310,6 +314,24 @@ def _roster_view(r) -> dict:
     }
 
 
+async def _lock_event_seat_state(conn, event_id: int) -> int:
+    """Serialize all seat_rosters writers per event (same order before row locks) + read version."""
+    await conn.execute("SELECT pg_advisory_xact_lock(73002, $1)", event_id)
+    version = await conn.fetchval(
+        "SELECT version FROM events WHERE id = $1 AND deleted_at IS NULL", event_id,
+    )
+    if version is None:
+        raise NotFoundError("ไม่พบ event")
+    return int(version)
+
+
+def _seat_state_payload(version: int, occupant) -> dict:
+    return {
+        "version": version,
+        "occupant": _roster_view(occupant) if occupant is not None else None,
+    }
+
+
 async def rows_summary(pool: asyncpg.Pool, actor_id: int, event_id: int, stand_id: int) -> list:
     """รายการทุกแถวของแสตน — total_seats / blocked_count / assigned_count."""
     async with pool.acquire() as conn:
@@ -450,10 +472,22 @@ async def assign_seat(
     pool: asyncpg.Pool, actor_id: int, event_id: int, stand_id: int,
     row_index: int, col_index: int, pirivoice_user_id: int,
     conflict_mode: str = "reject", note: str | None = None,
+    *, expected_occupant_roster_id: int | None = None,
+    expected_version: int | None = None,
+    expected_occupant_provided: bool = False,
 ) -> dict:
-    """วางนักเรียนลงตำแหน่ง — reject (409) / move / swap · ห้ามลงทับ blocked (400)."""
+    """วางนักเรียนลงตำแหน่ง — reject (409) / move / swap · ห้ามลงทับ blocked (400).
+
+    move/swap ต้องส่ง expected_occupant_roster_id + expected_version ของสถานะที่ผู้ใช้เห็น
+    เพื่อป้องกันการสลับ/ย้ายทับ occupant ที่เปลี่ยนไประหว่างยืนยัน (409 SEAT_STATE_CHANGED).
+    """
     if conflict_mode not in ("reject", "move", "swap"):
         raise ValidationError("conflict_mode ต้องเป็น reject/move/swap")
+    if conflict_mode in ("move", "swap"):
+        if expected_version is None:
+            raise ValidationError("ต้องระบุ expected_version สำหรับ conflict_mode นี้")
+        if not expected_occupant_provided:
+            raise ValidationError("ต้องระบุ expected_occupant_roster_id (null หากที่นั่งว่าง)")
 
     identity = await pirivoice_client.client.get_user(pirivoice_user_id)
     if identity is None:
@@ -467,6 +501,7 @@ async def assign_seat(
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_ROSTERS")
+            current_version = await _lock_event_seat_state(conn, event_id)
             stand = await _get_stand(conn, event_id, stand_id)
             g = _geom(stand)
             if not (0 <= row_index < g.rows and 0 <= col_index < g.cols):
@@ -487,6 +522,17 @@ async def assign_seat(
                 " AND deleted_at IS NULL AND id <> $5 LIMIT 1",
                 event_id, stand_id, row_index, col_index, (existing["id"] if existing else -1),
             )
+            if expected_version is not None and int(expected_version) != current_version:
+                raise SeatStateConflictError(
+                    "ข้อมูลที่นั่งเปลี่ยนไปแล้ว — โหลดใหม่ก่อนยืนยัน",
+                    _seat_state_payload(current_version, occupant),
+                )
+            actual_occupant_id = occupant["id"] if occupant is not None else None
+            if (expected_occupant_provided or conflict_mode in ("move", "swap")) and expected_occupant_roster_id != actual_occupant_id:
+                raise SeatStateConflictError(
+                    "ที่นั่งเป้าหมายเปลี่ยนจากที่เห็น — โหลดใหม่ก่อนยืนยัน",
+                    _seat_state_payload(current_version, occupant),
+                )
 
             if existing is None:
                 if occupant is not None:
@@ -565,17 +611,38 @@ async def assign_seat(
             "roster": _roster_view(row) if row else None}
 
 
-async def unassign_seat(pool: asyncpg.Pool, actor_id: int, event_id: int, stand_id: int, row_index: int, col_index: int) -> None:
-    """ถอดชื่อออกจากตำแหน่งนั้น + bump events.version."""
+async def unassign_seat(
+    pool: asyncpg.Pool, actor_id: int, event_id: int, stand_id: int, row_index: int, col_index: int,
+    *, expected_occupant_roster_id: int | None = None,
+    expected_version: int | None = None,
+    expected_occupant_provided: bool = False,
+) -> None:
+    """ถอดชื่อออกจากตำแหน่งนั้น + bump events.version.
+
+    หากส่ง expected_occupant_roster_id/expected_version มาตรวจสอบ จะคืน 409 SEAT_STATE_CHANGED
+    เมื่อ occupant/เวอร์ชันเปลี่ยนไปจากที่ผู้ใช้เห็น.
+    """
     from services.events_service import _bump_version
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_ROSTERS")
+            current_version = await _lock_event_seat_state(conn, event_id)
             row = await conn.fetchrow(
-                "SELECT id FROM seat_rosters"
+                f"SELECT {_ROSTER_VIEW_COLS} FROM seat_rosters"
                 " WHERE event_id = $1 AND stand_id = $2 AND row_index = $3 AND col_index = $4 AND deleted_at IS NULL",
                 event_id, stand_id, row_index, col_index,
             )
+            if expected_version is not None and int(expected_version) != current_version:
+                raise SeatStateConflictError(
+                    "ข้อมูลที่นั่งเปลี่ยนไปแล้ว — โหลดใหม่ก่อนยืนยัน",
+                    _seat_state_payload(current_version, row),
+                )
+            actual_occupant_id = row["id"] if row is not None else None
+            if expected_occupant_provided and expected_occupant_roster_id != actual_occupant_id:
+                raise SeatStateConflictError(
+                    "ที่นั่งเป้าหมายเปลี่ยนจากที่เห็น — โหลดใหม่ก่อนยืนยัน",
+                    _seat_state_payload(current_version, row),
+                )
             if not row:
                 raise NotFoundError("ไม่มีนักเรียนนั่งอยู่ตำแหน่งนี้")
             await conn.execute("UPDATE seat_rosters SET deleted_at = NOW() WHERE id = $1", row["id"])

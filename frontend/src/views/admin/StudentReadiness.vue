@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
+import AppButton from '@/components/ui/AppButton.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import StandReadinessCard from '@/components/readiness/StandReadinessCard.vue'
 import SeatInspectDrawer from '@/components/readiness/SeatInspectDrawer.vue'
@@ -8,7 +9,6 @@ import { useEventContext } from '@/composables/eventContext'
 import { useReadinessPoll } from '@/composables/useReadinessPoll'
 import {
   CUE_LABELS,
-  READINESS_COLORS,
   STATUS_LABELS,
 } from '@/constants/readiness'
 import { findSeat, formatAgeMs } from '@/lib/readiness'
@@ -51,10 +51,14 @@ async function checkAgain(): Promise<void> {
   refresh()
 }
 
+const PAGE_SIZE = 20
 const statusFilter = ref<'all' | ReadinessSeatState>('all')
 const cueFilter = ref<'all' | ReadinessCueState>('all')
 const search = ref('')
+const visibleLimit = ref(PAGE_SIZE)
+/** เน้นตำแหน่งที่เลือกค้างบนผังจนกว่าจะเปลี่ยนพิกัด */
 const selected = ref<{ standId: number; row: number; col: number } | null>(null)
+const drawerOpen = ref(false)
 
 const SEVERITY: Record<ReadinessSeatState, number> = {
   unreachable: 0,
@@ -91,6 +95,19 @@ const filteredSeats = computed(() => {
     )
 })
 
+const hasActiveFilters = computed(
+  () => statusFilter.value !== 'all' || cueFilter.value !== 'all' || search.value.trim().length > 0,
+)
+
+function clearFilters(): void {
+  statusFilter.value = 'all'
+  cueFilter.value = 'all'
+  search.value = ''
+  visibleLimit.value = PAGE_SIZE
+}
+
+const displayedSeats = computed(() => filteredSeats.value.slice(0, visibleLimit.value))
+
 const selectedStand = computed<ReadinessStand | null>(() => {
   if (!selected.value) return null
   return data.value?.stands.find((s) => s.id === selected.value?.standId) ?? null
@@ -99,13 +116,6 @@ const selectedStand = computed<ReadinessStand | null>(() => {
 const selectedSeat = computed<ReadinessSeat | null>(() =>
   findSeat(selectedStand.value, selected.value?.row ?? null, selected.value?.col ?? null),
 )
-
-const drawerOpen = computed({
-  get: () => selected.value !== null,
-  set: (open: boolean) => {
-    if (!open) selected.value = null
-  },
-})
 
 const summary = computed(() => data.value?.summary ?? null)
 
@@ -116,35 +126,30 @@ const statusChipClass: Record<string, string> = {
   unknown: 'border-line bg-canvas text-ink-2',
 }
 
-const cueChipClass: Record<string, string> = {
-  synced: 'border-ok-line bg-ok-soft text-ok-strong',
-  received_not_applied: 'border-warn/30 bg-warn-soft text-warn',
-  stale: 'border-danger/30 bg-danger-soft text-danger',
-  none: 'border-line bg-canvas text-ink-2',
-}
-
 const statusOptions: Array<{ value: 'all' | ReadinessSeatState; label: string }> = [
   { value: 'all', label: 'ทั้งหมด' },
-  { value: 'unreachable', label: 'แดง' },
-  { value: 'degraded', label: 'เหลือง' },
-  { value: 'unknown', label: 'เทา' },
-  { value: 'healthy', label: 'เขียว' },
+  { value: 'unreachable', label: STATUS_LABELS.unreachable },
+  { value: 'degraded', label: STATUS_LABELS.degraded },
+  { value: 'unknown', label: STATUS_LABELS.unknown },
+  { value: 'healthy', label: STATUS_LABELS.healthy },
 ]
 
 const cueOptions: Array<{ value: 'all' | ReadinessCueState; label: string }> = [
-  { value: 'all', label: 'ทุกสถานะ ACK' },
-  { value: 'received_not_applied', label: 'รับแล้วไม่แสดง' },
-  { value: 'stale', label: 'ค้างเวอร์ชัน' },
-  { value: 'none', label: 'ยังไม่มี ACK' },
-  { value: 'synced', label: 'แสดงแล้ว' },
+  { value: 'all', label: 'ทุกสถานะการรับคิว' },
+  { value: 'received_not_applied', label: CUE_LABELS.received_not_applied },
+  { value: 'stale', label: CUE_LABELS.stale },
+  { value: 'none', label: CUE_LABELS.none },
+  { value: 'synced', label: CUE_LABELS.synced },
 ]
 
 function selectSeat(stand: ReadinessStand, seat: ReadinessSeat): void {
   selected.value = { standId: stand.id, row: seat.row_index, col: seat.col_index }
+  drawerOpen.value = true
 }
 
 function onMapClick(stand: ReadinessStand, cell: { row: number; col: number }): void {
   selected.value = { standId: stand.id, row: cell.row, col: cell.col }
+  drawerOpen.value = true
 }
 
 function seatLabel(seat: ReadinessSeat): string {
@@ -153,20 +158,20 @@ function seatLabel(seat: ReadinessSeat): string {
 </script>
 
 <template>
-  <div class="space-y-5">
+  <div class="min-w-0 space-y-5">
     <PageHeader
-      title="ตรวจความพร้อมนักเรียน"
-      description="เขียว = ยืนยัน SSE แล้ว · เหลือง = ไม่เสถียร/หน้าจอไม่แสดง · แดง = ติดต่อไม่ได้ · เทา = ยังไม่เคยเชื่อมต่อ"
+      title="การเชื่อมต่อ"
+      description="สถานะเครือข่ายและหน้าจออุปกรณ์ขณะนี้ (ไม่ใช้แทนการมาถึงสนามหรือการยืนยันพร้อมของคน)"
     >
       <template #actions>
-        <button
-          type="button"
-          class="h-11 rounded-control border border-line px-4 text-sm font-semibold text-ink-2 hover:border-brand hover:text-brand disabled:opacity-50"
-          :disabled="pulsing"
+        <AppButton
+          variant="secondary"
+          size="lg"
+          :loading="pulsing"
           @click="checkAgain"
         >
-          {{ pulsing ? 'กำลังตรวจ…' : 'ตรวจซ้ำ' }}
-        </button>
+          {{ pulsing ? 'กำลังตรวจ…' : 'ตรวจสัญญาณอีกครั้ง' }}
+        </AppButton>
       </template>
     </PageHeader>
 
@@ -174,85 +179,78 @@ function seatLabel(seat: ReadinessSeat): string {
       v-if="stale"
       class="rounded-control border border-warn/30 bg-warn-soft px-3 py-2 text-caption font-semibold text-warn"
     >
-      ข้อมูลอาจล่าช้า — เชื่อมต่อรอบล่าสุดไม่สำเร็จ หรือเกิน 10 วินาทีที่แล้ว
+      ข้อมูลล่าสุด {{ formatAgeMs(dataAgeMs) }} · อาจเปลี่ยนแล้ว (กำลังเชื่อมต่อใหม่)
     </p>
 
     <p
       v-if="data && !data.presence_enabled"
       class="rounded-control border border-line bg-canvas px-3 py-2 text-caption font-semibold text-ink-2"
     >
-      ระบบติดตามสถานะยังไม่เปิดใช้งาน (PRESENCE_ENABLED=false) — แสดงเฉพาะผังและรายชื่อ
+      ระบบติดตามการเชื่อมต่อยังไม่เปิดใช้งาน (แสดงเป็น “{{ STATUS_LABELS.unknown }}” พร้อมรายชื่อในผัง)
     </p>
     <p
       v-else-if="data && !data.presence_available"
       class="rounded-control border border-warn/30 bg-warn-soft px-3 py-2 text-caption font-semibold text-warn"
     >
-      อ่านสถานะเรียลไทม์ไม่ได้ (Redis) — ที่นั่งทั้งหมดแสดงเป็น “ยังไม่เชื่อมต่อ” ชั่วคราว
+      อ่านสถานะเครือข่ายชั่วคราวไม่ได้ — ตำแหน่งทั้งหมดแสดงเป็น “{{ STATUS_LABELS.unknown }}”
     </p>
 
     <div v-if="loading && !data" class="rounded-card border border-line bg-surface p-6 text-body text-ink-2">
-      กำลังโหลดความพร้อม…
+      กำลังโหลดข้อมูลการเชื่อมต่อ…
     </div>
 
     <div
-      v-else-if="fatal"
-      class="rounded-card border border-line bg-surface p-6 text-center text-body text-ink-2"
+      v-else-if="(fatal || error) && !data"
+      class="space-y-3 rounded-card border border-danger/30 bg-danger-soft p-6 text-center text-body text-danger"
     >
-      {{ error }}
+      <p>{{ error }}</p>
+      <AppButton v-if="!fatal" variant="secondary" size="lg" @click="refresh">
+        ลองใหม่
+      </AppButton>
     </div>
 
     <template v-else-if="data && summary">
       <section class="rounded-card border border-line bg-surface p-4">
-        <div class="flex flex-wrap items-center gap-x-5 gap-y-2 text-caption">
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-caption">
           <span class="font-semibold text-ink-1">
-            คิวสด seq {{ data.live.live_seq }}
-            <span v-if="data.live.is_active" class="text-brand">· กำลังแสดง</span>
-            <span v-else class="text-ink-3">· หยุดอยู่</span>
+            {{ data.live.is_active ? 'กำลังคุมคิวสด' : 'รอบคิวสดยังไม่เริ่ม' }}
           </span>
           <span class="text-ink-3">
-            อัปเดต {{ formatAgeMs(dataAgeMs) }}
-            <span v-if="data.data_age_ms"> · cache {{ Math.round(data.data_age_ms / 1000) }} วิ</span>
+            ล่าสุด {{ formatAgeMs(dataAgeMs) }}
           </span>
-          <span class="ml-auto text-ink-2">มีชื่อ {{ summary.assigned }}/{{ summary.seats_total }} · ว่าง {{ summary.empty }}</span>
+          <span class="ml-auto text-ink-2">
+            มีชื่อ {{ summary.assigned }}/{{ summary.seats_total }} · ว่าง {{ summary.empty }}
+          </span>
         </div>
 
         <div class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
           <div class="rounded-control border border-ok-line bg-ok-soft px-3 py-2">
-            <p class="text-[11px] font-semibold text-ok-strong">เขียว</p>
-            <p class="text-title-m font-bold text-ok-strong">{{ summary.healthy }}</p>
+            <p class="text-caption font-semibold text-ok-strong">{{ STATUS_LABELS.healthy }}</p>
+            <p class="text-title-m font-bold tabular-nums text-ok-strong">{{ summary.healthy }}</p>
           </div>
           <div class="rounded-control border border-warn/30 bg-warn-soft px-3 py-2">
-            <p class="text-[11px] font-semibold text-warn">เหลือง</p>
-            <p class="text-title-m font-bold text-warn">{{ summary.degraded }}</p>
+            <p class="text-caption font-semibold text-warn">{{ STATUS_LABELS.degraded }}</p>
+            <p class="text-title-m font-bold tabular-nums text-warn">{{ summary.degraded }}</p>
           </div>
           <div class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2">
-            <p class="text-[11px] font-semibold text-danger">แดง</p>
-            <p class="text-title-m font-bold text-danger">{{ summary.unreachable }}</p>
+            <p class="text-caption font-semibold text-danger">{{ STATUS_LABELS.unreachable }}</p>
+            <p class="text-title-m font-bold tabular-nums text-danger">{{ summary.unreachable }}</p>
           </div>
           <div class="rounded-control border border-line bg-canvas px-3 py-2">
-            <p class="text-[11px] font-semibold text-ink-3">เทา</p>
-            <p class="text-title-m font-bold text-ink-2">{{ summary.unknown }}</p>
+            <p class="text-caption font-semibold text-ink-2">{{ STATUS_LABELS.unknown }}</p>
+            <p class="text-title-m font-bold tabular-nums text-ink-1">{{ summary.unknown }}</p>
           </div>
           <div class="rounded-control border border-line bg-canvas px-3 py-2">
-            <p class="text-[11px] font-semibold text-ink-3">ว่าง</p>
-            <p class="text-title-m font-bold text-ink-2">{{ summary.empty }}</p>
+            <p class="text-caption font-semibold text-ink-2">ว่าง</p>
+            <p class="text-title-m font-bold tabular-nums text-ink-1">{{ summary.empty }}</p>
           </div>
           <div class="rounded-control border border-line bg-canvas px-3 py-2">
-            <p class="text-[11px] font-semibold text-ink-3">บันได/ปิด</p>
-            <p class="text-title-m font-bold text-ink-2">{{ summary.blocked }}</p>
+            <p class="text-caption font-semibold text-ink-2">บันได/ปิด</p>
+            <p class="text-title-m font-bold tabular-nums text-ink-1">{{ summary.blocked }}</p>
           </div>
         </div>
 
-        <div class="mt-3 flex flex-wrap items-center gap-2 text-[11px] font-semibold text-ink-2">
-          <span class="flex items-center gap-1"><span class="h-3 w-3 rounded-sm border border-ink-3/30" :style="{ backgroundColor: READINESS_COLORS.healthy }" />{{ STATUS_LABELS.healthy }}</span>
-          <span class="flex items-center gap-1"><span class="h-3 w-3 rounded-sm border border-ink-3/30" :style="{ backgroundColor: READINESS_COLORS.degraded }" />{{ STATUS_LABELS.degraded }}</span>
-          <span class="flex items-center gap-1"><span class="h-3 w-3 rounded-sm border border-ink-3/30" :style="{ backgroundColor: READINESS_COLORS.unreachable }" />{{ STATUS_LABELS.unreachable }}</span>
-          <span class="flex items-center gap-1"><span class="h-3 w-3 rounded-sm border border-ink-3/30" :style="{ backgroundColor: READINESS_COLORS.unknown }" />{{ STATUS_LABELS.unknown }}</span>
-          <span class="flex items-center gap-1"><span class="h-3 w-3 rounded-sm border border-line" :style="{ backgroundColor: READINESS_COLORS.empty }" />ว่าง</span>
-          <span class="flex items-center gap-1"><span class="h-3 w-3 rounded-sm" :style="{ backgroundColor: READINESS_COLORS.blocked }" />บันได/ปิด</span>
-          <span class="ml-auto">ACK: {{ summary.cue.synced }} แสดง · {{ summary.cue.received_not_applied }} รับไม่แสดง · {{ summary.cue.stale }} ค้าง</span>
-        </div>
-        <p v-if="summary.unmapped || summary.unassigned_identities" class="mt-2 text-[11px] text-ink-3">
+        <p v-if="summary.unmapped || summary.unassigned_identities" class="mt-2 text-caption text-ink-2">
           <span v-if="summary.unmapped">ไม่ถูกวาดในผัง {{ summary.unmapped }} แถว (ช่องปิด/ซ้ำ/นอกผัง)</span>
           <span v-if="summary.unassigned_identities"> · เชื่อมต่อแต่ไม่มีชื่อในผัง {{ summary.unassigned_identities }} คน</span>
         </p>
@@ -264,15 +262,16 @@ function seatLabel(seat: ReadinessSeat): string {
             v-for="opt in statusOptions"
             :key="opt.value"
             type="button"
-            class="h-9 rounded-full border px-3 text-caption font-semibold"
-            :class="statusFilter === opt.value ? 'border-brand bg-brand-tint text-brand' : 'border-line text-ink-2'"
+            class="min-h-[48px] rounded-full border px-3.5 text-caption font-semibold transition-colors"
+            :class="statusFilter === opt.value ? 'border-brand bg-brand-tint text-brand' : 'border-line text-ink-2 hover:bg-canvas'"
+            :aria-pressed="statusFilter === opt.value"
             @click="statusFilter = opt.value"
           >
             {{ opt.label }}
           </button>
           <select
             v-model="cueFilter"
-            class="h-9 rounded-control border border-line bg-surface px-2 text-caption text-ink-2"
+            class="field min-h-[48px] min-w-[160px] flex-1 text-caption text-ink-1 sm:flex-none"
             aria-label="กรองตามการรับฉาก"
           >
             <option v-for="opt in cueOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
@@ -280,10 +279,11 @@ function seatLabel(seat: ReadinessSeat): string {
           <input
             v-model="search"
             type="search"
-            class="h-9 min-w-0 flex-1 rounded-control border border-line bg-surface px-3 text-caption text-ink-1"
+            class="field min-h-[48px] min-w-[160px] flex-1 text-sm text-ink-1"
             placeholder="ค้นชื่อ / รหัส / ที่นั่ง"
+            aria-label="ค้นหาชื่อ รหัส หรือที่นั่ง"
           />
-          <span class="text-caption text-ink-3">{{ filteredSeats.length }} คน</span>
+          <span class="text-caption text-ink-2 tabular-nums">{{ filteredSeats.length }} คน</span>
         </div>
       </section>
 
@@ -301,39 +301,47 @@ function seatLabel(seat: ReadinessSeat): string {
 
       <section class="rounded-card border border-line bg-surface p-4">
         <h3 class="mb-2 text-title-m font-bold text-ink-1">รายชื่อตามตัวกรอง</h3>
-        <p v-if="filteredSeats.length === 0" class="text-caption text-ink-3">
-          ไม่มีนักเรียนที่ตรงกับตัวกรอง
-        </p>
-        <div v-else class="max-h-[28rem] overflow-y-auto">
-          <button
-            v-for="{ stand, seat } in filteredSeats"
-            :key="`${stand.id}:${seat.row_index}:${seat.col_index}`"
-            type="button"
-            class="flex w-full items-center gap-2 border-b border-line px-1 py-2 text-left last:border-b-0"
-            @click="selectSeat(stand, seat)"
+        <div v-if="filteredSeats.length === 0" class="space-y-3 py-2 text-caption text-ink-2">
+          <p>{{ allSeats.length === 0 ? 'ยังไม่มีรายชื่อในผังแสตน' : 'ไม่มีรายการในตัวกรองนี้' }}</p>
+          <AppButton v-if="hasActiveFilters" variant="secondary" size="lg" @click="clearFilters">
+            ล้างตัวกรอง
+          </AppButton>
+        </div>
+        <div v-else class="space-y-3">
+          <div class="divide-y divide-line">
+            <button
+              v-for="{ stand, seat } in displayedSeats"
+              :key="`${stand.id}:${seat.row_index}:${seat.col_index}`"
+              type="button"
+              class="flex min-h-[48px] w-full flex-wrap items-center gap-2 px-2 py-2 text-left transition-colors hover:bg-canvas"
+              @click="selectSeat(stand, seat)"
+            >
+              <span class="min-w-[48px] shrink-0 font-mono text-caption font-bold text-ink-1">{{ seatLabel(seat) }}</span>
+              <span class="min-w-0 flex-1 truncate text-sm font-medium text-ink-1">
+                {{ seat.student_name }}
+                <span class="text-caption text-ink-2">· {{ stand.name }}</span>
+              </span>
+              <span class="rounded-full border px-2.5 py-0.5 text-[11px] font-bold" :class="statusChipClass[seat.state]">
+                {{ STATUS_LABELS[seat.state] }}
+              </span>
+            </button>
+          </div>
+          <AppButton
+            v-if="filteredSeats.length > visibleLimit"
+            variant="secondary"
+            size="lg"
+            block
+            @click="visibleLimit += PAGE_SIZE"
           >
-            <span class="w-12 shrink-0 font-mono text-caption font-semibold text-ink-1">{{ seatLabel(seat) }}</span>
-            <span class="min-w-0 flex-1 truncate text-caption text-ink-1">
-              {{ seat.student_name }}
-              <span class="text-ink-3">· {{ stand.name }}</span>
-            </span>
-            <span class="rounded-full border px-2 py-0.5 text-[10px] font-bold" :class="statusChipClass[seat.state]">
-              {{ STATUS_LABELS[seat.state] }}
-            </span>
-            <span class="hidden rounded-full border px-2 py-0.5 text-[10px] font-bold sm:inline" :class="cueChipClass[seat.cue.state]">
-              {{ CUE_LABELS[seat.cue.state] }}
-            </span>
-          </button>
+            ดูเพิ่ม (เหลืออีก {{ filteredSeats.length - visibleLimit }} คน)
+          </AppButton>
         </div>
       </section>
     </template>
 
-    <div v-else-if="error" class="rounded-card border border-line bg-surface p-6 text-center text-body text-ink-2">
-      {{ error }}
-    </div>
-
     <SeatInspectDrawer
       v-model="drawerOpen"
+      :event-id="eventId"
       :stand="selectedStand"
       :seat="selectedSeat"
       :cell="selected ? { row: selected.row, col: selected.col } : null"

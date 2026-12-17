@@ -294,7 +294,13 @@ export async function mockAdminApi(page: Page): Promise<AdminMock> {
 /** Staff Seat Manager — mock list/cols-summary/cols/seats + PIRIvoice search */
 export async function mockStaffSeatsApi(
   page: Page,
-  opts: { conflictOnFirstAssign?: boolean; colsCount?: number } = {},
+  opts: {
+    conflictOnFirstAssign?: boolean
+    colsCount?: number
+    occupiedSeat?: { row: number; col: number }
+    swapSeats?: boolean
+    staleSwapOnce?: boolean
+  } = {},
 ): Promise<void> {
   const colsCount = opts.colsCount ?? 3
   // แสตน mock = 2 แถว (A ล่าง, B บน) × N หลัก ⇒ หลักละ 2 ที่ (บน→ล่าง = B, A)
@@ -305,29 +311,71 @@ export async function mockStaffSeatsApi(
     blocked_count: colIndex === 2 ? 1 : 0,
     assigned_count: 0,
   }))
-  const searchItem = {
-    pirivoice_user_id: 3001,
-    username: 'pv_3001',
-    student_id: '3001',
-    full_name: 'เด็ก หนึ่ง',
-    classroom: 'ม.6/1',
+  const searchItems = [
+    { pirivoice_user_id: 3001, username: 'pv_3001', student_id: '3001', full_name: 'เด็ก หนึ่ง', classroom: 'ม.6/1' },
+    { pirivoice_user_id: 3002, username: 'pv_3002', student_id: '3002', full_name: 'เด็ก สอง', classroom: 'ม.6/1' },
+    { pirivoice_user_id: 3003, username: 'pv_3003', student_id: '3003', full_name: 'เด็ก สาม', classroom: 'ม.6/1' },
+  ]
+  type SeatUser = (typeof searchItems)[number]
+  interface MockOccupant {
+    rosterId: number
+    row: number
+    col: number
+    user: SeatUser
   }
-
+  let nextRosterId = 1
+  const occupants: MockOccupant[] = []
+  const addOccupant = (row: number, col: number, userId: number) => {
+    const user = searchItems.find((u) => u.pirivoice_user_id === userId)!
+    const occ: MockOccupant = { rosterId: nextRosterId++, row, col, user }
+    occupants.push(occ)
+    return occ
+  }
+  if (opts.swapSeats) {
+    addOccupant(0, 0, 3001)
+    addOccupant(0, 1, 3002)
+  } else if (opts.occupiedSeat) {
+    addOccupant(opts.occupiedSeat.row, opts.occupiedSeat.col, 3001)
+  }
+  let eventVersion = eventAdmin.version
   let firstAssign = true
-  let assignedSeat: { row: number; col: number } | null = null
+  let staleSwapPending = Boolean(opts.staleSwapOnce)
 
-  const seatAt = (row: number, col: number) => {
-    const roster =
-      assignedSeat && assignedSeat.row === row && assignedSeat.col === col
-        ? { id: 1, pirivoice_user_id: 3001, student_code: '3001', student_name: 'เด็ก หนึ่ง', classroom: 'ม.6/1', note: null }
-        : null
-    return {
-      row_index: row,
-      seat_label: `${row === 0 ? 'A' : 'B'}${col + 1}`,
-      is_blocked: row === 0 && col === 2,
-      roster,
-    }
-  }
+  const rowLabelOf = (row: number) => (row === 0 ? 'A' : 'B')
+  const seatFullLabel = (row: number, col: number) => `${rowLabelOf(row)}${col + 1}`
+  const occupantAt = (row: number, col: number, exclude?: MockOccupant) =>
+    occupants.find((o) => o !== exclude && o.row === row && o.col === col) ?? null
+  const rosterView = (o: MockOccupant | null) =>
+    o
+      ? {
+          id: o.rosterId,
+          pirivoice_user_id: o.user.pirivoice_user_id,
+          student_code: o.user.student_id ?? null,
+          student_name: o.user.full_name ?? o.user.username,
+          classroom: o.user.classroom ?? null,
+          note: null,
+        }
+      : null
+  const rosterOut = (o: MockOccupant) => ({
+    ...roster,
+    id: o.rosterId,
+    stand_id: 11,
+    row_index: o.row,
+    col_index: o.col,
+    row_label: rowLabelOf(o.row),
+    seat_label: String(o.col + 1),
+    student_code: o.user.student_id ?? null,
+    student_name: o.user.full_name ?? o.user.username,
+    pirivoice_user_id: o.user.pirivoice_user_id,
+    classroom: o.user.classroom ?? null,
+    note: null,
+  })
+  const seatAt = (row: number, col: number) => ({
+    row_index: row,
+    seat_label: seatFullLabel(row, col),
+    is_blocked: row === 0 && col === 2,
+    roster: rosterView(occupantAt(row, col)),
+  })
   const colSeats = (col: number) => [seatAt(1, col), seatAt(0, col)] // bottom_to_top: บน → ล่าง
 
   await page.route('**/api/v1/**', async (route) => {
@@ -335,35 +383,59 @@ export async function mockStaffSeatsApi(
     const url = new URL(request.url())
     const path = url.pathname
     const method = request.method()
+    const stateConflict = (row: number, col: number) =>
+      fulfillJson(route, {
+        detail: {
+          code: 'SEAT_STATE_CHANGED',
+          message: 'ข้อมูลที่นั่งเปลี่ยนไปแล้ว — โหลดใหม่ก่อนยืนยัน',
+          current: { version: eventVersion, occupant: rosterView(occupantAt(row, col)) },
+        },
+      }, 409)
 
     if (method === 'POST' && path === '/api/v1/auth/refresh') return fulfillJson(route, { access_token: 'e2e-token', user: authUser })
     if (method === 'GET' && path === '/api/v1/auth/me') return fulfillJson(route, authUser)
-    if (method === 'GET' && path === '/api/v1/events') return fulfillJson(route, [eventAdmin])
-    if (method === 'GET' && path === '/api/v1/events/1') return fulfillJson(route, eventAdmin)
+    if (method === 'GET' && path === '/api/v1/events') return fulfillJson(route, [{ ...eventAdmin, version: eventVersion }])
+    if (method === 'GET' && path === '/api/v1/events/1') return fulfillJson(route, { ...eventAdmin, version: eventVersion })
     if (method === 'GET' && path === '/api/v1/events/1/stands') {
       return fulfillJson(route, [{ ...standAdmin, cols: colsCount }])
     }
     if (method === 'GET' && path === '/api/v1/events/1/rosters') {
-      if (!assignedSeat) return fulfillJson(route, [])
-      return fulfillJson(route, [{
-        ...roster,
-        id: 1,
-        row_index: assignedSeat.row,
-        col_index: assignedSeat.col,
-        row_label: assignedSeat.row === 0 ? 'A' : 'B',
-        seat_label: String(assignedSeat.col + 1),
-        student_code: '3001',
-        student_name: 'เด็ก หนึ่ง',
-      }])
+      return fulfillJson(route, occupants.map(rosterOut))
     }
-    if (path.endsWith('/cols-summary')) return fulfillJson(route, colsSummary)
+    if (path.endsWith('/cols-summary')) {
+      return fulfillJson(route, colsSummary.map((c) => ({
+        ...c,
+        assigned_count: occupants.filter((o) => o.col === c.col_index).length,
+      })))
+    }
     const colMatch = path.match(/\/cols\/(\d+)$/)
     if (colMatch) return fulfillJson(route, colSeats(Number(colMatch[1])))
-    if (method === 'GET' && path === '/api/v1/pirivoice-users/search') return fulfillJson(route, { items: [searchItem] })
+    if (method === 'GET' && path === '/api/v1/pirivoice-users/search') return fulfillJson(route, { items: searchItems })
     if (method === 'PUT' && path.includes('/seats/')) {
       const seg = path.split('/')
       const col = Number(seg[seg.length - 1])
       const row = Number(seg[seg.length - 2])
+      const body = request.postDataJSON() as {
+        pirivoice_user_id: number
+        conflict_mode?: 'reject' | 'move' | 'swap'
+        expected_occupant_roster_id?: number | null
+        expected_version?: number
+      }
+      const mode = body.conflict_mode ?? 'reject'
+      const existing = occupants.find((o) => o.user.pirivoice_user_id === body.pirivoice_user_id) ?? null
+      const targetOcc = occupantAt(row, col, existing ?? undefined)
+      if (mode === 'move' || mode === 'swap') {
+        if (typeof body.expected_version !== 'number' || !('expected_occupant_roster_id' in body)) {
+          return fulfillJson(route, { detail: 'ต้องระบุ expected_occupant_roster_id และ expected_version' }, 422)
+        }
+        if (body.expected_version !== eventVersion) return stateConflict(row, col)
+        const actualId = targetOcc ? targetOcc.rosterId : null
+        if ((body.expected_occupant_roster_id ?? null) !== actualId) return stateConflict(row, col)
+      }
+      if (staleSwapPending && mode === 'swap') {
+        staleSwapPending = false
+        return stateConflict(row, col)
+      }
       if (firstAssign && opts.conflictOnFirstAssign) {
         firstAssign = false
         return fulfillJson(route, {
@@ -373,21 +445,112 @@ export async function mockStaffSeatsApi(
           },
         }, 409)
       }
-      assignedSeat = { row, col }
+      if (!existing) {
+        if (targetOcc) return fulfillJson(route, { detail: 'ที่นั่งนี้มีนักเรียนคนอื่นอยู่แล้ว' }, 409)
+        const user = searchItems.find((u) => u.pirivoice_user_id === body.pirivoice_user_id)!
+        const occ: MockOccupant = { rosterId: nextRosterId++, row, col, user }
+        occupants.push(occ)
+        eventVersion += 1
+        return fulfillJson(route, {
+          row_index: row, col_index: col, stand_id: 11, roster: rosterView(occ),
+        })
+      }
+      const sameSeat = existing.row === row && existing.col === col
+      if (sameSeat) {
+        eventVersion += 1
+        return fulfillJson(route, {
+          row_index: row, col_index: col, stand_id: 11, roster: rosterView(existing),
+        })
+      }
+      if (mode === 'reject') {
+        return fulfillJson(route, {
+          detail: {
+            code: 'STUDENT_ALREADY_ASSIGNED',
+            conflict_seat: {
+              stand_id: 11, row_index: existing.row, col_index: existing.col,
+              row_label: rowLabelOf(existing.row), seat_label: seatFullLabel(existing.row, existing.col),
+            },
+          },
+        }, 409)
+      }
+      if (mode === 'move') {
+        if (targetOcc) return fulfillJson(route, { detail: 'ที่นั่งเป้าหมายมีนักเรียนคนอื่นอยู่แล้ว — ใช้ swap แทน' }, 409)
+        existing.row = row
+        existing.col = col
+        eventVersion += 1
+        return fulfillJson(route, {
+          row_index: row, col_index: col, stand_id: 11, roster: rosterView(existing),
+        })
+      }
+      // swap
+      if (targetOcc) {
+        const oldRow = existing.row
+        const oldCol = existing.col
+        existing.row = row
+        existing.col = col
+        targetOcc.row = oldRow
+        targetOcc.col = oldCol
+      } else {
+        existing.row = row
+        existing.col = col
+      }
+      eventVersion += 1
       return fulfillJson(route, {
-        row_index: row,
-        col_index: col,
-        stand_id: 11,
-        roster: { id: 1, pirivoice_user_id: 3001, student_code: '3001', student_name: 'เด็ก หนึ่ง', classroom: 'ม.6/1', note: null },
+        row_index: row, col_index: col, stand_id: 11, roster: rosterView(existing),
       })
     }
-    if (method === 'DELETE' && path.includes('/seats/')) return fulfillJson(route, { status: 'ok' })
+    if (method === 'DELETE' && path.includes('/seats/')) {
+      const seg = path.split('/')
+      const col = Number(seg[seg.length - 1])
+      const row = Number(seg[seg.length - 2])
+      const occ = occupantAt(row, col)
+      if (!occ) return fulfillJson(route, { detail: 'ไม่มีนักเรียนนั่งอยู่ตำแหน่งนี้' }, 404)
+      const expVersion = url.searchParams.get('expected_version')
+      const expOcc = url.searchParams.get('expected_occupant_roster_id')
+      if ((expVersion !== null && Number(expVersion) !== eventVersion)
+        || (expOcc !== null && Number(expOcc) !== occ.rosterId)) {
+        return stateConflict(row, col)
+      }
+      const idx = occupants.indexOf(occ)
+      if (idx >= 0) occupants.splice(idx, 1)
+      eventVersion += 1
+      return fulfillJson(route, { status: 'ok' })
+    }
     return fulfillJson(route, { detail: `not mocked: ${method} ${path}` }, 404)
   })
 }
 
 /** Admin Seat Viewer — mock events/stands + /seats/{row}/{col}/viewer */
-export async function mockAdminSeatViewerApi(page: Page): Promise<void> {
+export async function mockAdminSeatViewerApi(
+  page: Page,
+  opts: {
+    draftStunt?: boolean
+    readyStunt?: boolean
+    rosterErrorStatus?: number
+    stuntsErrorStatus?: number
+  } = {},
+): Promise<void> {
+  const draftStunt = {
+    ...stuntsAdmin[1]!,
+    id: 103,
+    code: 'D1',
+    title: 'ฉากร่างทดสอบ',
+    status: 'draft' as const,
+    side: 'B' as const,
+  }
+  const readyStunt = {
+    ...stuntsAdmin[1]!,
+    id: 104,
+    code: 'R1',
+    title: 'ฉากพร้อมเผยแพร่',
+    status: 'ready' as const,
+    side: 'B' as const,
+  }
+  const extraStunts = [
+    ...(opts.draftStunt ? [draftStunt] : []),
+    ...(opts.readyStunt ? [readyStunt] : []),
+  ]
+  const stuntsList = [...stuntsAdmin, ...extraStunts]
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request()
     const url = new URL(request.url())
@@ -402,8 +565,19 @@ export async function mockAdminSeatViewerApi(page: Page): Promise<void> {
     if (method === 'GET' && path === '/api/v1/events/1') return fulfillJson(route, eventAdmin)
     if (method === 'GET' && path === '/api/v1/events/1/stands') return fulfillJson(route, [standAdmin])
     if (method === 'GET' && path === '/api/v1/events/1/palettes') return fulfillJson(route, [])
-    if (method === 'GET' && path === '/api/v1/events/1/stunts') return fulfillJson(route, stuntsAdmin)
+    if (method === 'GET' && path === '/api/v1/events/1/stunts') {
+      if (opts.stuntsErrorStatus) {
+        return fulfillJson(route, { detail: 'stunts error' }, opts.stuntsErrorStatus)
+      }
+      return fulfillJson(route, stuntsList)
+    }
     if (method === 'GET' && path === '/api/v1/events/1/live') return fulfillJson(route, liveState(101))
+    if (method === 'GET' && path === '/api/v1/events/1/rosters') {
+      if (opts.rosterErrorStatus) {
+        return fulfillJson(route, { detail: 'roster error' }, opts.rosterErrorStatus)
+      }
+      return fulfillJson(route, [roster])
+    }
 
     const seatMatch = path.match(/^\/api\/v1\/events\/1\/stands\/11\/seats\/(\d+)\/(\d+)\/viewer$/)
     if (method === 'GET' && seatMatch) {
@@ -426,6 +600,13 @@ export async function mockAdminSeatViewerApi(page: Page): Promise<void> {
         })
       }
       const isSecondSeat = rowIndex === 1 && colIndex === 1
+      const includeUnpublished = url.searchParams.get('include_unpublished') === 'true'
+      const baseStunts = isSecondSeat
+        ? [
+            { id: 101, code: '01', title: 'เปิดตัว', notes: 'ยกค้าง 8 จังหวะ', side: 'A', plate: plate(2) },
+            { id: 102, code: '02', title: 'โลโก้โรงเรียน', notes: null, side: 'B', plate: plate(1) },
+          ]
+        : seat.stunts
       return fulfillJson(route, {
         ...seat,
         row_index: rowIndex,
@@ -435,12 +616,14 @@ export async function mockAdminSeatViewerApi(page: Page): Promise<void> {
         student: isSecondSeat
           ? { student_code: '10002', student_name: 'นางสาว ทดสอบ' }
           : seat.student,
-        stunts: isSecondSeat
-          ? [
-              { id: 101, code: '01', title: 'เปิดตัว', notes: 'ยกค้าง 8 จังหวะ', side: 'A', plate: plate(2) },
-              { id: 102, code: '02', title: 'โลโก้โรงเรียน', notes: null, side: 'B', plate: plate(1) },
-            ]
-          : seat.stunts,
+        stunts:
+          includeUnpublished && extraStunts.length > 0
+            ? [
+                ...baseStunts,
+                ...(opts.draftStunt ? [{ id: 103, code: 'D1', title: 'ฉากร่างทดสอบ', notes: null, side: 'B', plate: plate(1) }] : []),
+                ...(opts.readyStunt ? [{ id: 104, code: 'R1', title: 'ฉากพร้อมเผยแพร่', notes: null, side: 'B', plate: plate(1) }] : []),
+              ]
+            : baseStunts,
         is_blocked: false,
       })
     }

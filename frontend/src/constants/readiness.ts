@@ -25,7 +25,7 @@ export const STATUS_LABELS: Record<ReadinessSeatState, string> = {
   healthy: 'เชื่อมต่อดี',
   degraded: 'ไม่เสถียร',
   unreachable: 'ติดต่อไม่ได้',
-  unknown: 'ยังไม่เชื่อมต่อ',
+  unknown: 'ยังไม่มีหลักฐาน',
 }
 
 export const CUE_LABELS: Record<ReadinessCueState, string> = {
