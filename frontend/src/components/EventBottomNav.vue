@@ -1,54 +1,111 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
+import {
+  getEventBottomNavItems,
+  isEventMoreRoute,
+  resolveEventWorkspaceParent,
+} from '@/constants/nav'
 import { useAuthStore } from '@/stores/auth'
 
 /**
- * 📱 Bottom Navigation ของงาน — มือถือเท่านั้น (ซ่อนบน `lg`)
- * แทนแถบแท็บแนวนอนเดิมที่โดนตัดขอบ · แสดงครบทุกเมนูโดยไม่ต้องปัดซ้ายขวา
+ * 📱 Bottom Navigation / Compact Rail ของงาน — มือถือและจอ landscape เตี้ย (ซ่อนบน `lg`)
  *
- * 📐 ทำแบบ PIRIvoice `MainLayout` — แถบ **fixed** อยู่ล่างตลอด และ scroll container
- *    จองพื้นที่ด้วย `padding-bottom: calc(var(--event-nav-h) + env(safe-area-inset-bottom) + 1rem)`
- *    (ตั้ง `--event-nav-h` ที่ `EventWorkspaceLayout`) ⇒ ไม่ทับเนื้อหา และแถบไม่หาย
- *    ระหว่างเลื่อน
+ * - แหล่งข้อมูลเดียวกับ sidebar เดสก์ท็อป (`@/constants/nav`)
+ * - 5 ช่อง: ภาพรวม / ฉาก / ที่นั่ง (aria-label "คนและที่นั่ง") / คิวสด / เพิ่มเติม
+ * - `flowMode` (อักษร 200%): เข้าสู่ flow ปกติและ wrap แถว ไม่บังเนื้อหา
+ * - `railMode` (จอเตี้ยแนวนอน เช่น 844×390): ย้ายเป็นแถบซ้ายกว้าง 82px
  */
-const props = defineProps<{ eventId: number }>()
+const props = withDefaults(
+  defineProps<{
+    eventId: number
+    moreOpen?: boolean
+    flowMode?: boolean
+    railMode?: boolean
+  }>(),
+  { moreOpen: false, flowMode: false, railMode: false },
+)
+
+const emit = defineEmits<{ 'open-more': [] }>()
 
 const route = useRoute()
 const authStore = useAuthStore()
 
-// แท็บหลัก 5 ตัวบนมือถือ — เมนูรอง (ตั้งค่าแสตน / ชุดสี / ส่งออกไฟล์ / ตั้งค่างาน) อยู่ในเมนู ⋮
-const items = computed(() =>
-  [
-    { name: 'event-overview', label: 'ภาพรวม', icon: 'bi-house-door', permission: null as string | null },
-    { name: 'event-stunts', label: 'ฉาก', icon: 'bi-easel2', permission: 'MANAGE_STUNTS' as string | null },
-    { name: 'event-roster', label: 'ที่นั่ง', icon: 'bi-person-check', permission: 'VIEW_ROSTERS' as string | null },
-    { name: 'event-live', label: 'คิวสด', icon: 'bi-broadcast', permission: 'CONTROL_LIVE' as string | null },
-    { name: 'event-seat-viewer', label: 'ดูโพย', icon: 'bi-eye', permission: 'VIEW_STUNTS' as string | null },
-  ].filter((item) => !item.permission || authStore.hasPermission(item.permission)),
+const items = computed(() => getEventBottomNavItems((perm) => authStore.hasPermission(perm)))
+const activeParent = computed(() => resolveEventWorkspaceParent(route.name))
+const moreActive = computed(() => isEventMoreRoute(route.name))
+
+const navClass = computed(() => {
+  if (props.flowMode) {
+    return 'border-t border-line bg-surface pb-safe lg:hidden'
+  }
+  if (props.railMode) {
+    return 'fixed inset-y-0 left-0 z-40 flex w-[82px] flex-col justify-start gap-1 overflow-y-auto border-r border-line bg-surface px-1 py-2 lg:hidden'
+  }
+  return 'fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface pb-safe lg:hidden'
+})
+
+const listClass = computed(() => {
+  if (props.flowMode) {
+    return 'flex flex-wrap items-stretch'
+  }
+  if (props.railMode) {
+    return 'flex flex-col gap-1'
+  }
+  return 'grid'
+})
+
+const listStyle = computed(() =>
+  !props.flowMode && !props.railMode
+    ? { gridTemplateColumns: `repeat(${items.value.length + 1}, minmax(0, 1fr))` }
+    : undefined,
 )
+
+const itemBaseClass = computed(() => {
+  if (props.flowMode) {
+    return 'flex min-h-[56px] min-w-[48px] basis-[30%] flex-1 flex-col items-center justify-center gap-1 px-1.5 py-2 text-center'
+  }
+  if (props.railMode) {
+    return 'flex min-h-[52px] min-w-[48px] flex-col items-center justify-center gap-1 rounded-control px-1 py-1.5 text-center'
+  }
+  return 'flex min-h-[56px] min-w-[48px] flex-col items-center justify-center gap-1 px-0.5 py-1.5 text-center'
+})
 </script>
 
 <template>
-  <nav
-    class="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface pb-safe lg:hidden"
-    aria-label="เมนูงาน"
-  >
-    <div
-      class="grid"
-      :style="{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }"
-    >
+  <nav :class="navClass" aria-label="เมนูงาน">
+    <div :class="listClass" :style="listStyle">
       <RouterLink
         v-for="item in items"
         :key="item.name"
         :to="{ name: item.name, params: { eventId: props.eventId } }"
-        class="flex min-h-[52px] flex-col items-center justify-center gap-1 px-0.5 py-1.5"
-        :class="route.name === item.name ? 'text-brand' : 'text-ink-2'"
-        :aria-current="route.name === item.name ? 'page' : undefined"
+        :aria-label="item.accessibleLabel"
+        :class="[
+          itemBaseClass,
+          activeParent === item.name ? 'font-semibold text-brand' : 'font-medium text-ink-2',
+          props.railMode && activeParent === item.name ? 'bg-brand-tint' : '',
+        ]"
+        :aria-current="activeParent === item.name ? 'page' : undefined"
       >
         <i :class="['bi', item.icon, 'text-[20px] leading-none']" aria-hidden="true" />
-        <span class="whitespace-nowrap text-[11px] font-medium leading-none">{{ item.label }}</span>
+        <span class="max-w-full truncate text-[12px] leading-tight">{{ item.mobileLabel }}</span>
       </RouterLink>
+
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        :aria-expanded="props.moreOpen"
+        :aria-current="moreActive && !props.moreOpen ? 'page' : undefined"
+        :class="[
+          itemBaseClass,
+          moreActive || props.moreOpen ? 'font-semibold text-brand' : 'font-medium text-ink-2',
+          props.railMode && (moreActive || props.moreOpen) ? 'bg-brand-tint' : '',
+        ]"
+        @click="emit('open-more')"
+      >
+        <i class="bi bi-grid text-[20px] leading-none" aria-hidden="true" />
+        <span class="max-w-full truncate text-[12px] leading-tight">เพิ่มเติม</span>
+      </button>
     </div>
   </nav>
 </template>

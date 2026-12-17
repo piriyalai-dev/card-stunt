@@ -50,7 +50,7 @@ onBeforeUnmount(() => {
   <div ref="root" class="relative">
     <button
       type="button"
-      class="flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-ink-2 transition-colors hover:bg-canvas hover:text-ink-1"
+      class="flex h-12 w-12 shrink-0 items-center justify-center rounded-control text-ink-2 transition-colors hover:bg-canvas hover:text-ink-1"
       :aria-label="props.label"
       aria-haspopup="menu"
       :aria-expanded="open"
@@ -63,14 +63,14 @@ onBeforeUnmount(() => {
       <div
         v-if="open"
         role="menu"
-        class="absolute right-0 top-full z-50 mt-1 w-56 overflow-hidden rounded-control border border-line bg-surface py-1 shadow-sheet"
+        class="absolute right-0 top-full z-50 mt-1 w-60 overflow-hidden rounded-control border border-line bg-surface py-1 shadow-sheet"
       >
         <RouterLink
           v-for="item in props.items.filter((i) => i.to !== undefined)"
           :key="item.label"
           :to="item.to!"
           role="menuitem"
-          class="flex items-center gap-2.5 px-3 py-2.5 text-sm hover:bg-canvas"
+          class="flex min-h-[48px] items-center gap-2.5 px-3 py-2.5 text-sm hover:bg-canvas"
           :class="item.danger ? 'text-danger' : 'text-ink-1'"
           @click="close"
         >
@@ -82,7 +82,7 @@ onBeforeUnmount(() => {
           :key="item.label"
           type="button"
           role="menuitem"
-          class="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm hover:bg-canvas"
+          class="flex min-h-[48px] w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm hover:bg-canvas"
           :class="item.danger ? 'text-danger' : 'text-ink-1'"
           @click="pick(item)"
         >

@@ -12,6 +12,7 @@ import {
   saveRoute,
 } from '@/lib/routeMemory'
 import { standRoutes } from '@/router/stand'
+import { eventRouteMeta } from '@/constants/nav'
 import DashboardLayout from '@/layouts/DashboardLayout.vue'
 import EventWorkspaceLayout from '@/layouts/EventWorkspaceLayout.vue'
 import StudioFullscreenLayout from '@/layouts/StudioFullscreenLayout.vue'
@@ -121,25 +122,25 @@ const router = createRouter({
           path: '',
           name: 'event-overview',
           component: () => import('@/views/admin/EventOverview.vue'),
-          meta: { requiresAuth: true },
+          meta: eventRouteMeta('event-overview'),
         },
         {
           path: 'stands',
           name: 'event-stands',
           component: () => import('@/views/admin/StandConfigurator.vue'),
-          meta: { requiresAuth: true, requiresPermission: 'MANAGE_STANDS' },
+          meta: eventRouteMeta('event-stands'),
         },
         {
           path: 'palettes',
           name: 'event-palettes',
           component: () => import('@/views/admin/PaletteManager.vue'),
-          meta: { requiresAuth: true, requiresPermission: 'MANAGE_PALETTES' },
+          meta: eventRouteMeta('event-palettes'),
         },
         {
           path: 'stunts',
           name: 'event-stunts',
           component: () => import('@/views/admin/StuntManager.vue'),
-          meta: { requiresAuth: true, requiresPermission: 'MANAGE_STUNTS' },
+          meta: eventRouteMeta('event-stunts'),
         },
         {
           path: 'stunts/upload',
@@ -157,7 +158,7 @@ const router = createRouter({
           path: 'roster',
           name: 'event-roster',
           component: () => import('@/views/admin/EventRosterHub.vue'),
-          meta: { requiresAuth: true, requiresPermission: 'VIEW_ROSTERS' },
+          meta: eventRouteMeta('event-roster'),
         },
         {
           path: 'roster/assign/:standId/:rowIndex/:colIndex',
@@ -169,25 +170,19 @@ const router = createRouter({
           path: 'live',
           name: 'event-live',
           component: () => import('@/views/admin/LiveControl.vue'),
-          meta: { requiresAuth: true, requiresPermission: 'CONTROL_LIVE' },
+          meta: eventRouteMeta('event-live'),
         },
         {
           path: 'readiness',
           name: 'event-readiness',
           component: () => import('@/views/admin/StudentReadiness.vue'),
-          meta: {
-            requiresAuth: true,
-            requiresPermissionAny: ['CONTROL_LIVE', 'VIEW_ROSTERS'],
-          },
+          meta: eventRouteMeta('event-readiness'),
         },
         {
           path: 'attendance',
           name: 'event-attendance',
           component: () => import('@/views/admin/AttendanceView.vue'),
-          meta: {
-            requiresAuth: true,
-            requiresPermissionAny: ['CONTROL_LIVE', 'VIEW_ROSTERS'],
-          },
+          meta: eventRouteMeta('event-attendance'),
         },
         {
           path: 'attendance/:roundId',
@@ -202,19 +197,19 @@ const router = createRouter({
           path: 'seat-viewer',
           name: 'event-seat-viewer',
           component: () => import('@/views/admin/AdminSeatViewer.vue'),
-          meta: { requiresAuth: true, requiresPermission: 'VIEW_STUNTS' },
+          meta: eventRouteMeta('event-seat-viewer'),
         },
         {
           path: 'exports',
           name: 'event-exports',
           component: () => import('@/views/admin/ExportCenter.vue'),
-          meta: { requiresAuth: true, requiresPermission: 'EXPORT' },
+          meta: eventRouteMeta('event-exports'),
         },
         {
           path: 'settings',
           name: 'event-settings',
           component: () => import('@/views/admin/EventSettingsView.vue'),
-          meta: { requiresAuth: true, requiresPermission: 'MANAGE_EVENTS' },
+          meta: eventRouteMeta('event-settings'),
         },
       ],
     },
@@ -222,13 +217,13 @@ const router = createRouter({
       // 🏟️ พรีวิว 3D ของงาน — เต็มหน้าจอ (ไม่อยู่ใน max-w-5xl shell)
       path: '/admin/events/:eventId/stadium',
       component: StudioFullscreenLayout,
-      meta: { requiresAuth: true, requiresPermission: 'VIEW_STUNTS' },
+      meta: eventRouteMeta('event-stadium'),
       children: [
         {
           path: '',
           name: 'event-stadium',
           component: () => import('@/views/admin/StadiumPreview.vue'),
-          meta: { requiresAuth: true, requiresPermission: 'VIEW_STUNTS' },
+          meta: eventRouteMeta('event-stadium'),
         },
       ],
     },
