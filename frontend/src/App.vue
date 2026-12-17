@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { RouterView, useRoute } from 'vue-router';
+import { provideViewerCueLock } from '@/composables/viewerCueLock';
 
 const route = useRoute();
+provideViewerCueLock();
 </script>
 
 <template>

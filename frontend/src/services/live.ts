@@ -17,3 +17,7 @@ export async function advanceLive(
     ...(stuntId !== undefined ? { stunt_id: stuntId } : {}),
   })) as unknown as LiveAdminState
 }
+
+export function setViewerLock(eventId: number, locked: boolean): Promise<LiveAdminState> {
+  return api.put<never, LiveAdminState>(`${BASE}/events/${eventId}/live/viewer-lock`, { locked })
+}

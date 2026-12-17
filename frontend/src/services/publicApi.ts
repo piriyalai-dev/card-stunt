@@ -285,7 +285,7 @@ const BACKOFF_MAX = 20000
  * เปิด authenticated SSE (`fetch` + ReadableStream) — ไม่ใช้ EventSource เพราะต้องแนบ
  * `Authorization: Bearer` · ต่อใหม่เองด้วย exponential backoff + random jitter (3–20 วิ)
  */
-export function subscribeLive(slug: string, handlers: LiveHandlers): () => void {
+export function subscribeLive(slug: string, handlers: LiveHandlers, watchOnly = false): () => void {
   if (typeof window === 'undefined') return () => {}
 
   const controller = new AbortController()
@@ -301,7 +301,7 @@ export function subscribeLive(slug: string, handlers: LiveHandlers): () => void 
     }
     try {
       const res = await fetch(
-        `${apiBase()}/api/v1/viewer/events/${encodeURIComponent(slug)}/live`,
+        `${apiBase()}/api/v1/viewer/events/${encodeURIComponent(slug)}/live${watchOnly ? '?watch_only=true' : ''}`,
         {
           method: 'GET',
           headers: { Accept: 'text/event-stream', Authorization: `Bearer ${t}` },

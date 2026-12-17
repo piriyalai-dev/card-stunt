@@ -19,6 +19,7 @@ const props = defineProps<{
   liveStuntId: number | null
   liveActive: boolean
   followLive?: boolean
+  viewerLocked?: boolean
   connection?: 'live' | 'dropped' | 'offline'
 }>()
 
@@ -27,13 +28,16 @@ const emit = defineEmits<{ close: []; 'update:index': [index: number]; 'toggle-f
 const colors = computed(() => colorIndex(props.seat.palettes))
 
 function clampIndex(value: number): number {
+  if (value < 0 && props.viewerLocked) return -1
   const max = props.seat.stunts.length - 1
   if (max < 0) return 0
   return Math.min(Math.max(0, value), max)
 }
 
 const index = ref(clampIndex(props.startIndex))
-watch(() => props.startIndex, (value) => { index.value = clampIndex(value) })
+watch(() => [props.startIndex, props.viewerLocked] as const, ([value]) => {
+  index.value = clampIndex(value)
+})
 watch(index, (value) => emit('update:index', value))
 const current = computed(() => props.seat.stunts[index.value] ?? null)
 const cue = computed(() =>
@@ -41,7 +45,7 @@ const cue = computed(() =>
 )
 const next = computed(() => {
   const total = props.seat.stunts.length
-  if (!total) return null
+  if (!total || index.value < 0) return null
   return props.seat.stunts[(index.value + 1) % total]
 })
 const nextCue = computed(() =>
@@ -52,12 +56,14 @@ const mixCount = computed(() => cue.value?.colors.length ?? 0)
 const wake = useWakeLock()
 
 function prev(): void {
+  if (props.viewerLocked) return
   const total = props.seat.stunts.length
   if (!total) return
   index.value = (index.value - 1 + total) % total
 }
 
 function nextCueStep(): void {
+  if (props.viewerLocked) return
   const total = props.seat.stunts.length
   if (!total) return
   index.value = (index.value + 1) % total
@@ -75,7 +81,7 @@ function onSelectChange(event: Event): void {
 watch(
   () => props.liveStuntId,
   (stuntId) => {
-    if (props.followLive === false) return
+    if (props.viewerLocked || props.followLive === false) return
     if (!props.liveActive || stuntId === null) return
     const found = props.seat.stunts.findIndex((s) => s.id === stuntId)
     if (found >= 0) index.value = found
@@ -85,7 +91,7 @@ watch(
 watch(
   () => props.liveActive,
   (active) => {
-    if (props.followLive === false) return
+    if (props.viewerLocked || props.followLive === false) return
     if (!active) return
     if (props.liveStuntId !== null) {
       const found = props.seat.stunts.findIndex((s) => s.id === props.liveStuntId)
@@ -98,7 +104,7 @@ watch(
 watch(
   () => props.followLive,
   (on) => {
-    if (!on || !props.liveActive || props.liveStuntId === null) return
+    if (props.viewerLocked || !on || !props.liveActive || props.liveStuntId === null) return
     const found = props.seat.stunts.findIndex((s) => s.id === props.liveStuntId)
     if (found >= 0) index.value = found
   },
@@ -125,6 +131,7 @@ let startY = 0
 let tracking = false
 
 function onTouchStart(event: TouchEvent): void {
+  if (props.viewerLocked) return
   const touch = event.touches[0]
   if (!touch) return
   startX = touch.clientX
@@ -146,6 +153,7 @@ function onTouchEnd(event: TouchEvent): void {
 }
 
 function onKey(event: KeyboardEvent): void {
+  if (props.viewerLocked) return
   if (event.key === 'ArrowRight') nextCueStep()
   else if (event.key === 'ArrowLeft') prev()
   else if (event.key === 'Escape') emit('close')
@@ -168,9 +176,10 @@ onUnmounted(() => {
     <!-- top bar -->
     <header
       class="flex shrink-0 items-center gap-2 border-b border-line bg-surface px-3 py-2"
-      :class="{ 'flex-wrap': $slots.navigation }"
+      :class="{ 'flex-wrap': $slots.navigation && !viewerLocked }"
     >
       <button
+        v-if="!viewerLocked"
         type="button"
         class="grid h-11 w-11 place-items-center rounded-control text-ink-2 hover:bg-canvas"
         aria-label="ปิดโหมดโฟกัส"
@@ -185,10 +194,19 @@ onUnmounted(() => {
         <div class="text-[11px] text-ink-3">v.{{ meta.published_version }}</div>
       </div>
 
-      <slot name="navigation" />
+      <slot v-if="!viewerLocked" name="navigation" />
+
+      <span
+        v-if="viewerLocked"
+        role="status"
+        class="inline-flex shrink-0 items-center gap-1 rounded-full bg-warn-soft px-2 py-1 text-[11px] font-semibold text-warn"
+      >
+        <i class="bi bi-lock-fill" aria-hidden="true" />
+        ล็อกหน้าจออยู่
+      </span>
 
       <div
-        v-if="liveActive || followLive !== undefined || wake.supported"
+        v-else-if="liveActive || followLive !== undefined || wake.supported"
         :class="$slots.navigation ? 'flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto' : 'contents'"
       >
         <span
@@ -244,6 +262,9 @@ onUnmounted(() => {
       @touchstart="onTouchStart"
       @touchend="onTouchEnd"
     >
+      <p v-if="viewerLocked && !current" class="mb-3 text-center text-caption text-ink-2">
+        กำลังรอข้อมูลคิวปัจจุบัน
+      </p>
       <p v-if="current" class="mb-3 text-center text-caption font-semibold text-ink-2">
         ฉาก {{ index + 1 }}/{{ seat.stunts.length }} · {{ current.code }} {{ current.title }} · ด้าน {{ current.side }}
       </p>
@@ -277,7 +298,7 @@ onUnmounted(() => {
         <template v-else>ยังไม่มีฉากถัดไป</template>
       </p>
 
-      <div class="mx-auto flex max-w-xl items-center gap-2">
+      <div v-if="!viewerLocked" class="mx-auto flex max-w-xl items-center gap-2">
         <button
           type="button"
           class="grid h-14 w-14 shrink-0 place-items-center rounded-control border border-line bg-surface text-2xl text-ink-1 active:bg-canvas"

@@ -66,6 +66,7 @@ export interface LiveState {
   total: number
   published_version: number
   is_active: boolean
+  viewer_locked?: boolean
   /** revision ของ authoritative live state (optional เพื่อรองรับ backend เก่า) */
   live_seq?: number
 }

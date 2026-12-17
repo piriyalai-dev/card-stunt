@@ -108,12 +108,14 @@ async def _presence_session(sid: str, slug: str, ptoken: str | None) -> dict:
     return sess
 
 
+# Streaming SSE response has no response model.
 @router.get("/events/{slug}/live")
 async def live(
     slug: str,
     request: Request,
     user_ctx: dict = Depends(get_current_user),
     pool: asyncpg.Pool = Depends(get_db_pool),
+    watch_only: bool = False,
 ):
     """SSE live (auth'd) — snapshot/sync/probe + poke เมื่อ state เปลี่ยน.
 
@@ -121,7 +123,8 @@ async def live(
     - `: hello`, `: probe`, `: sync` เป็น comment frames → client เก่าข้ามได้
     - ฟีเจอร์ presence ถูกเปิดด้วย settings.PRESENCE_ENABLED (default False)
     """
-    presence_on = settings.PRESENCE_ENABLED
+    # Background subscriptions listen for lock changes without reporting readiness.
+    presence_on = settings.PRESENCE_ENABLED and not watch_only
     session_ctx = None
     try:
         if presence_on:

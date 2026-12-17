@@ -32,7 +32,11 @@ class LiveStateCache:
         # กับ content ใหม่ที่ทำให้ snapshot/sync ไม่สอดคล้องกัน
         if "live_seq" not in state:
             return
-        self._states[int(event_id)] = (time.monotonic(), dict(state))
+        event_id = int(event_id)
+        cached = self.peek(event_id)
+        if cached and state["live_seq"] < cached["live_seq"]:
+            return
+        self._states[event_id] = (time.monotonic(), dict(state))
 
     def peek(self, event_id: int) -> dict | None:
         entry = self._states.get(int(event_id))
@@ -69,7 +73,7 @@ class LiveStateCache:
 
                 state = await live_service.get_live_state_viewer(pool, event_id)
                 self.update(event_id, state)
-                return state
+                return self.peek(event_id) or state
             except Exception:
                 if cached:
                     logger.warning(
