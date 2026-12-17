@@ -13,9 +13,11 @@ import AppEmptyState from '@/components/ui/AppEmptyState.vue'
 import IconButton from '@/components/ui/IconButton.vue'
 import { errorMessage, formatNumber, naturalSortBy } from '@/lib/format'
 import { searchStandSeats, type SeatSearchHit } from '@/lib/seatSearch'
+import type { ApiError } from '@/services/api'
 import * as rostersService from '@/services/rosters'
 import {
-  fetchColSeats,
+  fetchVersionedColumn,
+  readSeatSnapshot,
   fetchColsSummary,
   unassignSeat,
   type ColSeat,
@@ -99,7 +101,7 @@ function colStatusClass(c: ColSummary): string {
 
 async function loadAllRosters(): Promise<void> {
   try {
-    allRosters.value = await rostersService.listRosters(props.eventId)
+    allRosters.value = await rostersService.listRosters(props.eventId, undefined, true)
   } catch {
     allRosters.value = []
   }
@@ -124,18 +126,28 @@ async function loadCols(): Promise<void> {
   }
 }
 
+let colRequest = 0
+const colVersion = ref<number | null>(null)
+const removing = ref(false)
+
 async function loadCol(): Promise<void> {
-  if (!selectedStandId.value) {
-    colSeats.value = []
-    return
-  }
+  const request = ++colRequest
+  const sid = selectedStandId.value
+  const id = props.eventId
+  const col = selectedCol.value
+  colSeats.value = []
+  colVersion.value = null
+  if (!sid) return
   loadingColSeats.value = true
   try {
-    colSeats.value = await fetchColSeats(props.eventId, selectedStandId.value, selectedCol.value)
+    const { seats, version } = await fetchVersionedColumn(id, sid, col)
+    if (request !== colRequest || id !== props.eventId || sid !== selectedStandId.value || col !== selectedCol.value) return
+    colSeats.value = seats
+    colVersion.value = version
   } catch (e) {
-    error.value = errorMessage(e)
+    if (request === colRequest) error.value = errorMessage(e)
   } finally {
-    loadingColSeats.value = false
+    if (request === colRequest) loadingColSeats.value = false
   }
   await nextTick()
   scrollToHighlighted()
@@ -148,19 +160,27 @@ function scrollToHighlighted(): void {
   row?.scrollIntoView({ block: 'center', behavior: 'smooth' })
 }
 
+const tableVersion = ref<number | null>(null)
+let tableRequest = 0
+
 async function loadRostersTable(): Promise<void> {
-  if (!selectedStandId.value) {
-    rosters.value = []
-    return
-  }
+  const request = ++tableRequest
+  const id = props.eventId
+  const sid = selectedStandId.value
+  rosters.value = []
+  tableVersion.value = null
+  if (!sid) return
   loadingRosters.value = true
   error.value = ''
   try {
-    rosters.value = await rostersService.listRosters(props.eventId, selectedStandId.value)
+    const { ev, data } = await readSeatSnapshot(id, () => rostersService.listRosters(id, sid, true))
+    if (request !== tableRequest || id !== props.eventId || sid !== selectedStandId.value) return
+    rosters.value = data
+    tableVersion.value = ev.version
   } catch (e) {
-    error.value = errorMessage(e)
+    if (request === tableRequest) error.value = errorMessage(e)
   } finally {
-    loadingRosters.value = false
+    if (request === tableRequest) loadingRosters.value = false
   }
 }
 
@@ -181,17 +201,18 @@ function selectCol(index: number): void {
 }
 
 function jumpToHit(hit: SeatSearchHit): void {
+  const switchedView = viewMode.value !== 'columns'
   highlightedSeat.value = {
     standId: hit.standId,
     rowIndex: hit.rowIndex,
     colIndex: hit.colIndex,
   }
-  viewMode.value = 'columns'
   coordQuery.value = ''
   selectedCol.value = hit.colIndex
+  viewMode.value = 'columns'
   if (selectedStandId.value !== hit.standId) {
     selectedStandId.value = hit.standId
-  } else {
+  } else if (!switchedView) {
     void loadCol()
   }
 }
@@ -216,30 +237,48 @@ function openSeatViewer(row: number, col: number, standIdOverride?: number): voi
   })
 }
 
-async function removeSeat(row: number, col: number, name?: string): Promise<void> {
-  if (!selectedStandId.value || !props.canEdit) return
-  const prompt = name ? `นำ ${name} ออกจากที่นั่งนี้?` : 'นำนักเรียนออกจากที่นั่งนี้?'
-  if (!window.confirm(prompt)) return
+async function removeSeat(seat: ColSeat): Promise<void> {
+  const sid = selectedStandId.value
+  const version = colVersion.value
+  if (!sid || !props.canEdit || !seat.roster || version === null || removing.value) return
+  if (!window.confirm(`นำ ${seat.roster.student_name} ออกจากที่นั่งนี้?`)) return
+  removing.value = true
   error.value = ''
+  message.value = ''
   try {
-    await unassignSeat(props.eventId, selectedStandId.value, row, col)
+    await unassignSeat(props.eventId, sid, seat.row_index, selectedCol.value, {
+      expected_occupant_roster_id: seat.roster.id,
+      expected_version: version,
+    })
     message.value = 'นำออกจากที่นั่งแล้ว'
     await refreshActive()
   } catch (e) {
-    error.value = errorMessage(e)
+    if ((e as ApiError).status === 409) {
+      await Promise.all([loadCols(), loadAllRosters()])
+      error.value = 'ข้อมูลที่นั่งเปลี่ยนไปแล้ว กรุณาตรวจชื่อใหม่ก่อนนำออก'
+    } else error.value = errorMessage(e)
+  } finally {
+    removing.value = false
   }
 }
 
 async function removeRosterRow(r: RosterOut): Promise<void> {
-  if (!props.canEdit) return
+  if (!props.canEdit || removing.value || tableVersion.value === null) return
   if (!window.confirm(`นำ ${r.student_name} (${r.row_label ?? ''}·${r.seat_label ?? ''}) ออกจากที่นั่ง?`)) return
   error.value = ''
+  message.value = ''
+  removing.value = true
   try {
-    await rostersService.deleteRoster(r.id)
+    await rostersService.deleteRoster(r.id, tableVersion.value)
     message.value = 'นำออกจากที่นั่งแล้ว'
     await refreshActive()
   } catch (e) {
+    if ((e as ApiError).status === 409) {
+      await Promise.all([loadRostersTable(), loadAllRosters()])
+    }
     error.value = errorMessage(e)
+  } finally {
+    removing.value = false
   }
 }
 
@@ -268,15 +307,24 @@ watch(
   { immediate: true },
 )
 
-watch(selectedStandId, () => {
+watch([selectedStandId, () => props.eventId], () => {
+  ++colRequest
+  colVersion.value = null
+  colSeats.value = []
+  ++tableRequest
+  tableVersion.value = null
+  rosters.value = []
   if (!selectedStandId.value) return
   void loadCols()
   if (viewMode.value === 'table') void loadRostersTable()
 }, { immediate: true })
 
 watch(viewMode, (mode) => {
-  if (mode === 'table' && selectedStandId.value) {
+  if (!selectedStandId.value) return
+  if (mode === 'table') {
     void loadRostersTable()
+  } else {
+    void loadCols()
   }
 })
 </script>
@@ -521,7 +569,8 @@ watch(viewMode, (mode) => {
                       size="lg"
                       danger
                       :label="`นำ ${seat.roster.student_name} ออกจาก ${seat.seat_label}`"
-                      @click="removeSeat(seat.row_index, selectedCol, seat.roster.student_name)"
+                      :disabled="removing || colVersion === null"
+                      @click="removeSeat(seat)"
                     />
                   </div>
                 </template>
@@ -627,6 +676,7 @@ watch(viewMode, (mode) => {
                         size="lg"
                         danger
                         :label="`นำ ${r.student_name} ออกจากที่นั่ง`"
+                        :disabled="removing || tableVersion === null"
                         @click="removeRosterRow(r)"
                       />
                     </div>
@@ -671,6 +721,7 @@ watch(viewMode, (mode) => {
                   size="lg"
                   danger
                   :label="`นำ ${r.student_name} ออกจากที่นั่ง`"
+                  :disabled="removing || tableVersion === null"
                   @click="removeRosterRow(r)"
                 />
               </div>

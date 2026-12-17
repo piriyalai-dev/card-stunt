@@ -1,10 +1,14 @@
 import asyncpg
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, HTTPException
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile, HTTPException
+from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field, model_validator
 
 from core.dependencies import get_current_user, get_db_pool
 from core.exceptions import SeatConflictError, SeatStateConflictError
-from models.event_schemas import EventCreate, EventUpdate, EventOut, DuplicateRequest
+from models.event_schemas import (
+    EventCreate, EventUpdate, EventOut, DuplicateRequest, PublishReview,
+    PublishReleaseRequest, PublishReleaseResult,
+)
 from models.stand_schemas import StandCreate, StandUpdate, StandOut
 from models.palette_schemas import PaletteCreate, PaletteOut
 from models.public_schemas import AdminSeatViewOut
@@ -94,11 +98,45 @@ async def duplicate_event(event_id: int, req: DuplicateRequest, user_ctx: dict =
         raise map_err(e)
 
 
+@router.get("/{event_id}/publish-review", response_model=PublishReview)
+async def review_publish(
+    event_id: int, response: Response, user_ctx: dict = Depends(get_current_user),
+    pool: asyncpg.Pool = Depends(get_db_pool),
+) -> dict:
+    uid = ensure_user(user_ctx)
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return await events_service.review_publish(pool, uid, event_id)
+    except Exception as e:
+        raise map_err(e)
+
+
 @router.post("/{event_id}/publish", response_model=EventOut)
 async def publish_event(event_id: int, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
     uid = ensure_user(user_ctx)
     try:
         return await events_service.publish_event(pool, uid, event_id)
+    except Exception as e:
+        raise map_err(e)
+
+
+@router.post("/{event_id}/releases", response_model=PublishReleaseResult)
+async def publish_release(
+    event_id: int, req: PublishReleaseRequest, user_ctx: dict = Depends(get_current_user),
+    pool: asyncpg.Pool = Depends(get_db_pool),
+):
+    uid = ensure_user(user_ctx)
+    try:
+        return await events_service.publish_release(
+            pool, uid, event_id,
+            request_id=req.request_id,
+            expected_review_revision=req.expected_review_revision,
+        )
+    except events_service.ReleaseConflict as e:
+        raise HTTPException(status_code=409, detail={
+            "code": "RELEASE_CHANGED", "message": str(e),
+            "current": jsonable_encoder(e.current),
+        }) from e
     except Exception as e:
         raise map_err(e)
 
@@ -279,8 +317,8 @@ async def assign_seat(event_id: int, stand_id: int, row_index: int, col_index: i
 
 @router.delete("/{event_id}/stands/{stand_id}/seats/{row_index}/{col_index}", response_model=dict)
 async def unassign_seat(event_id: int, stand_id: int, row_index: int, col_index: int,
-                        expected_occupant_roster_id: int | None = Query(None, ge=1),
-                        expected_version: int | None = Query(None, ge=0),
+                        expected_occupant_roster_id: int = Query(..., ge=1),
+                        expected_version: int = Query(..., ge=0),
                         user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
     uid = ensure_user(user_ctx)
     try:
@@ -288,7 +326,6 @@ async def unassign_seat(event_id: int, stand_id: int, row_index: int, col_index:
             pool, uid, event_id, stand_id, row_index, col_index,
             expected_occupant_roster_id=expected_occupant_roster_id,
             expected_version=expected_version,
-            expected_occupant_provided=expected_occupant_roster_id is not None,
         )
         return {"status": "ok"}
     except SeatStateConflictError as e:

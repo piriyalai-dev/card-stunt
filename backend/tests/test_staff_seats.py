@@ -296,7 +296,56 @@ async def test_unassign_seat(client, staff, event_row, stand_row, db_pool, monke
     base = f"/api/v1/events/{event_row['id']}/stands/{stand_row['id']}/seats"
     assert client.put(f"{base}/0/0", json={"pirivoice_user_id": 3001},
                       headers=_auth(staff["token"])).status_code == 200
-    assert client.delete(f"{base}/0/0", headers=_auth(staff["token"])).status_code == 200
+    h = _auth(staff["token"])
+    rid = _seat_rosters(client, event_row["id"], stand_row["id"], 0, staff["token"])[0]["roster"]["id"]
+    version = _event_version(client, event_row["id"], staff["token"])
+    for missing in ({}, {"expected_version": version}, {"expected_occupant_roster_id": rid}):
+        assert client.delete(f"{base}/0/0", params=missing, headers=h).status_code == 422
+    assert _event_version(client, event_row["id"], staff["token"]) == version
+    assert client.delete(f"{base}/0/0", params={
+        "expected_occupant_roster_id": rid, "expected_version": version,
+    }, headers=h).status_code == 200
+    assert _event_version(client, event_row["id"], staff["token"]) == version + 1
     rows = client.get(f"/api/v1/events/{event_row['id']}/stands/{stand_row['id']}/rows/0",
                       headers=_auth(staff["token"])).json()
     assert rows[0]["roster"] is None
+
+
+@pytest.mark.asyncio
+async def test_swap_identity_and_concurrent_stale_removal(client, admin, student, event_row, stand_row,
+                                                         db_pool, monkeypatch):
+    import asyncio
+    from core.exceptions import SeatStateConflictError
+    from services import rosters_service
+
+    _mock_get_user(monkeypatch)
+    eid, sid = event_row["id"], stand_row["id"]
+    base = f"/api/v1/events/{eid}"
+    seat = f"{base}/stands/{sid}/seats/0"
+    h = _auth(admin["token"])
+    for i in range(2):
+        assert client.put(f"{seat}/{i}", headers=h, json={"pirivoice_user_id": 3001+i}).status_code == 200
+    assert client.get(f"{base}/rosters", headers=_auth(student["token"])).status_code == 403
+    rows = client.get(f"{base}/rosters", headers=h).json()
+    assert [(r["pirivoice_user_id"], r["classroom"]) for r in rows] == [(3001, "ม.6/1"), (3002, "ม.6/1")]
+    version = _event_version(client, eid, admin["token"])
+    expected = {"expected_version": version, "expected_occupant_roster_id": rows[1]["id"]}
+
+    async def swap():
+        return await rosters_service.assign_seat(
+            db_pool, admin["id"], eid, sid, 0, 1, 3001, "swap", expected_occupant_provided=True, **expected,
+        )
+
+    results = await asyncio.gather(swap(), swap(), return_exceptions=True)
+    assert sum(isinstance(r, SeatStateConflictError) for r in results) == 1
+    assert sum(isinstance(r, dict) for r in results) == 1
+    assert client.delete(f"{seat}/1", headers=h, params=expected).status_code == 409
+    assert client.delete(f"{seat}/1", headers=h).status_code == 422
+    assert _event_version(client, eid, admin["token"]) == version + 1
+    assert await db_pool.fetchval("SELECT count(*) FROM audit_logs WHERE action='SWAP_SEAT'") == 1
+    moved = client.get(f"{base}/rosters", headers=h).json()
+    assert [r["pirivoice_user_id"] for r in moved] == [3002, 3001]
+    url = f"/api/v1/rosters/{moved[1]['id']}"
+    assert client.delete(url, headers=h).status_code == 409
+    assert client.delete(url, headers=h, params={"expected_version": version + 1}).status_code == 200
+    assert _event_version(client, eid, admin["token"]) == version + 2

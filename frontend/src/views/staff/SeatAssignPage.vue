@@ -9,12 +9,12 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { getEvent } from '@/services/events'
 import { listStands } from '@/services/stands'
 import { listRosters } from '@/services/rosters'
 import {
   assignSeat,
   fetchColSeats,
+  readSeatSnapshot,
   unassignSeat,
   type ColSeat,
 } from '@/services/staffSeats'
@@ -130,12 +130,14 @@ async function fetchSeatBundle(): Promise<{
   seats: ColSeat[]
   rosterList: RosterOut[]
 }> {
-  const [ev, standList, seats, rosterList] = await Promise.all([
-    getEvent(eventId.value, true),
-    listStands(eventId.value),
-    fetchColSeats(eventId.value, standId.value, colIndex.value),
-    listRosters(eventId.value),
-  ])
+  const id = eventId.value
+  const sid = standId.value
+  const col = colIndex.value
+  const { ev, data: [standList, seats, rosterList] } = await readSeatSnapshot(id, () => Promise.all([
+    listStands(id, true),
+    fetchColSeats(id, sid, col),
+    listRosters(id, undefined, true),
+  ]))
   return { ev, standList, seats, rosterList }
 }
 
@@ -172,14 +174,10 @@ async function load(): Promise<void> {
 async function refreshSeatState(keepError: string): Promise<void> {
   selectedUser.value = null
   conflict.value = null
-  try {
-    const bundle = await fetchSeatBundle()
-    if (!active) return
-    applySeatBundle(bundle)
-    error.value = seat.value ? keepError : `${keepError} — ไม่พบตำแหน่งที่นั่งนี้`
-  } catch {
-    error.value = keepError
-  }
+  seat.value = null
+  event.value = null
+  await load()
+  if (active && seat.value) error.value = keepError
 }
 
 async function handleSeatWriteError(e: unknown, fallbackMessage: string): Promise<void> {
@@ -266,15 +264,15 @@ async function submitSwap(): Promise<void> {
 
 async function removeOccupant(): Promise<void> {
   const occ = seat.value?.roster
-  if (!occ || saving.value) return
+  const version = eventVersion.value
+  if (!occ || saving.value || version === null) return
   if (!window.confirm(`ถอด ${occ.student_name} ออกจากที่นั่งนี้?`)) return
   saving.value = true
   error.value = ''
   try {
-    const version = eventVersion.value
     await unassignSeat(eventId.value, standId.value, rowIndex.value, colIndex.value, {
       expected_occupant_roster_id: occ.id,
-      ...(version !== null ? { expected_version: version } : {}),
+      expected_version: version,
     })
     if (active) await router.push(backTarget.value)
   } catch (e) {
@@ -304,6 +302,7 @@ onMounted(load)
     <div v-else-if="!seat" class="rounded-card border border-line bg-surface p-6 text-center">
       <i class="bi bi-exclamation-circle text-3xl text-warn" aria-hidden="true" />
       <p class="mt-2 text-body text-ink-2">{{ error || 'ไม่พบตำแหน่งที่นั่งนี้' }}</p>
+      <button type="button" class="mr-3 min-h-[48px] font-semibold text-brand" @click="load">ลองใหม่</button>
       <RouterLink :to="backTarget" class="mt-4 inline-block rounded-control bg-brand px-4 py-2 text-sm font-bold text-white">
         กลับหน้าจัดที่นั่ง
       </RouterLink>
@@ -337,7 +336,7 @@ onMounted(load)
           <button
             type="button"
             class="mt-3 min-h-[48px] w-full rounded-control border border-danger text-sm font-semibold text-danger disabled:opacity-50"
-            :disabled="saving"
+            :disabled="saving || eventVersion === null"
             @click="removeOccupant"
           >
             นำออกจากที่นั่ง

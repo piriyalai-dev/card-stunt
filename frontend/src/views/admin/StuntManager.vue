@@ -12,7 +12,7 @@ import { useEventContext } from '@/composables/eventContext'
 import { STUNT_STATUS } from '@/constants/status'
 import { errorMessage, formatDateTime } from '@/lib/format'
 import { nextStuntCode } from '@/lib/stuntCode'
-import * as eventsService from '@/services/events'
+import PublishReview from '@/components/PublishReview.vue'
 import * as standsService from '@/services/stands'
 import * as stuntsService from '@/services/stunts'
 import { useAuthStore } from '@/stores/auth'
@@ -20,8 +20,7 @@ import type { Side, StandOut, StuntCreate, StuntOut, StuntStatus } from '@/types
 
 const authStore = useAuthStore()
 const router = useRouter()
-const ctx = useEventContext()
-const event = ctx?.event
+const event = useEventContext()?.event
 
 const canPublish = computed(() => authStore.hasPermission('PUBLISH_STUNTS'))
 
@@ -109,7 +108,6 @@ const formError = ref('')
 const duplicateTarget = ref<StuntOut | null>(null)
 const duplicateCode = ref('')
 const deleteTarget = ref<StuntOut | null>(null)
-const confirmPublishOpen = ref(false)
 const mainSceneCount = computed(() => stunts.value.filter((stunt) => stunt.stand_id === draft.stand_id && stunt.is_main && stunt.id !== draft.id).length + (draft.is_main ? 1 : 0))
 
 function openDuplicate(stunt: StuntOut) {
@@ -185,7 +183,7 @@ async function saveDraft() {
         owner_name: draft.owner_name.trim() || null,
         section: draft.section.trim(),
         notes: draft.notes.trim(),
-        status: draft.status,
+        ...(draft.status !== 'published' ? { status: draft.status } : {}),
         side: draft.side,
         is_main: draft.is_main,
       })
@@ -309,26 +307,6 @@ function onDrop(target: StuntOut) {
   void persistOrder(ids)
 }
 
-// ── publish ───────────────────────────────────────────────────────
-const publishing = ref(false)
-
-async function publish() {
-  if (!event?.value || !canPublish.value || publishing.value) return
-  publishing.value = true
-  error.value = ''
-  try {
-    await eventsService.publishEvent(event.value.id)
-    await ctx?.reload()
-    await load()
-    confirmPublishOpen.value = false
-    message.value = 'เผยแพร่ทุกฉากแล้ว'
-  } catch (e) {
-    error.value = errorMessage(e)
-  } finally {
-    publishing.value = false
-  }
-}
-
 function openStudio(stunt: StuntOut) {
   router.push({ name: 'stunt-studio', params: { stuntId: stunt.id } })
 }
@@ -376,7 +354,7 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
     </p>
 
     <!-- Row 1: การกระทำหลัก -->
-    <div class="flex items-center gap-2">
+    <div class="flex flex-wrap items-center gap-2">
       <AppButton size="sm" :disabled="stands.length === 0" @click="openCreate">
         <template #icon><i class="bi bi-plus-lg" aria-hidden="true" /></template>
         สร้างฉาก
@@ -405,19 +383,10 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
       </button>
     </div>
 
-    <!-- เผยแพร่ (เฉพาะเมื่อมีฉากรอ) -->
-    <AppCard v-if="canPublish && draftCount > 0" :padded="true" class="border-ok-line bg-ok-soft">
-      <div class="flex flex-wrap items-center gap-3">
-        <div class="min-w-0 flex-1">
-          <div class="text-sm font-semibold text-ink-1">{{ draftCount }} ฉากรอเผยแพร่</div>
-          <div class="mt-0.5 text-caption text-ink-2">ผู้ชมจะเห็นเวอร์ชันใหม่ทันทีหลังเผยแพร่</div>
-        </div>
-        <AppButton size="sm" :loading="publishing" @click="confirmPublishOpen = true">
-          <template #icon><i class="bi bi-send" aria-hidden="true" /></template>
-          เผยแพร่ทุกฉาก
-        </AppButton>
-      </div>
-    </AppCard>
+    <div v-if="canPublish && event" class="flex flex-wrap items-center justify-between gap-2">
+      <p v-if="!loading && !error" class="text-sm text-ink-2">{{ draftCount }} ฉากรอเผยแพร่ในงานนี้</p>
+      <PublishReview :event-id="event.id" />
+    </div>
 
     <p v-if="stands.length === 0" class="rounded-control border border-warn/30 bg-warn-soft px-3 py-2 text-caption text-warn">
       ยังไม่มีแสตน — ไปที่แท็บ "ตั้งค่าแสตน" เพื่อสร้างก่อน แล้วจึงสร้างฉากได้
@@ -496,7 +465,7 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
         <div v-if="draft.id !== null">
           <label class="block text-caption font-semibold text-ink-2 mb-1">สถานะ</label>
           <select v-model="draft.status" class="field">
-            <option v-for="opt in statusOptions" :key="opt.key" :value="opt.key">{{ opt.label }}</option>
+            <option v-for="opt in statusOptions" :key="opt.key" :value="opt.key" :disabled="opt.key === 'published'">{{ opt.label }}</option>
           </select>
         </div>
         <div class="sm:col-span-2">
@@ -520,7 +489,7 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
           v-for="(stunt, index) in stunts"
           :key="stunt.id"
           draggable="true"
-          class="flex items-center gap-3 rounded-control border border-line bg-surface px-3 py-2"
+          class="flex flex-wrap items-center gap-3 rounded-control border border-line bg-surface px-3 py-2 [overflow-wrap:anywhere]"
           :class="draggingId === stunt.id ? 'opacity-50' : ''"
           @dragstart="onDragStart(stunt)"
           @dragover.prevent
@@ -534,7 +503,7 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
             class="h-9 w-14 shrink-0 text-xs"
           />
           <span class="font-mono text-[13px] font-semibold text-ink-2">{{ stunt.code }}</span>
-          <div class="min-w-0 flex-1">
+          <div class="min-w-0 flex-[1_1_8rem]">
             <p class="truncate">{{ stunt.title }}</p>
             <p class="hidden truncate text-caption text-ink-3 sm:block">
               <span v-if="stunt.owner_name">เจ้าของ: {{ stunt.owner_name }} · </span>เพิ่มโดย {{ stunt.created_by_name || '—' }}
@@ -556,17 +525,17 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
 
     <!-- มุมมองกลุ่ม -->
     <template v-else-if="!loading && stunts.length > 0">
-      <section v-for="group in groups" :key="group.label" class="space-y-2">
+      <section v-for="group in groups" :key="group.label" class="space-y-2 [overflow-wrap:anywhere]">
         <h3 class="text-caption font-bold text-ink-2">{{ group.label }}</h3>
-        <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
           <AppCard v-for="stunt in group.items" :key="stunt.id" :padded="true" class="flex flex-col">
-            <div class="flex items-start gap-3">
+            <div class="flex flex-wrap items-start gap-3">
               <StuntThumb
                 :code="stunt.code"
                 :preview-url="stunt.preview_url"
-                class="h-16 w-28 shrink-0 text-sm"
+                class="h-16 w-28 max-w-full shrink-0 text-sm"
               />
-              <div class="min-w-0 flex-1">
+              <div class="min-w-0 flex-[1_1_8rem]">
                 <div class="flex items-start justify-between gap-2">
                   <h4 class="min-w-0 truncate font-semibold">
                     <span class="mr-1 font-mono text-caption font-bold text-ink-3">{{ stunt.code }}</span>{{ stunt.title }}
@@ -576,7 +545,7 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
                 <p class="mt-0.5 text-caption text-ink-2">
                   {{ standName(stunt.stand_id) }} · {{ stunt.grid_width }}×{{ stunt.grid_height }}
                 </p>
-                <div class="mt-1.5 flex items-center gap-2">
+                <div class="mt-1.5 flex flex-wrap items-center gap-2">
                   <span
                     class="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold"
                     :class="stunt.side === 'A' ? 'bg-brand-tint text-brand' : 'bg-canvas text-ink-2'"
@@ -606,7 +575,7 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
               <p>แก้ล่าสุด {{ formatDateTime(stunt.updated_at) }}<span v-if="stunt.updated_by_name"> โดย {{ stunt.updated_by_name }}</span></p>
             </div>
 
-            <div class="mt-3 flex gap-2">
+            <div class="mt-3 flex flex-wrap gap-2">
               <AppButton size="sm" @click="openStudio(stunt)">เปิด Studio</AppButton>
               <AppButton size="sm" variant="secondary" @click="openConvert(stunt)">แปลงรูป</AppButton>
             </div>
@@ -629,11 +598,6 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
       <p class="mb-3 text-sm">ลบฉาก {{ deleteTarget?.code }} · {{ deleteTarget?.title }} พร้อมประวัติการแก้ไข</p>
       <p v-if="error" class="mb-2 text-sm text-danger" role="alert">{{ error }}</p>
       <AppButton variant="danger" :loading="saving" @click="removeStunt">ยืนยันลบฉาก</AppButton>
-    </AppModal>
-    <AppModal v-model="confirmPublishOpen" title="เผยแพร่ทุกฉาก">
-      <p class="mb-3 text-sm">เผยแพร่ {{ stunts.length }} ฉาก รวม {{ draftCount }} ฉากที่รอเผยแพร่ ผู้ชมจะเห็นเวอร์ชันใหม่ทันที</p>
-      <p v-if="error" class="mb-2 text-sm text-danger" role="alert">{{ error }}</p>
-      <AppButton :loading="publishing" @click="publish">ยืนยันเผยแพร่</AppButton>
     </AppModal>
   </div>
 </template>

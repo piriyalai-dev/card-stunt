@@ -167,3 +167,67 @@ test('mobile 390×844: Wrapping Mini-Map 33 หลักไม่ล้นจอ
   )
   expect(noOverflow).toBe(true)
 })
+
+test('นำออกจากหลักต้องส่งผู้ครองและรุ่นที่เห็น และตรวจใหม่เมื่อ 409', async ({ page }) => {
+  await mockStaffSeatsApi(page, { occupiedSeat: { row: 0, col: 0 } })
+  let deleted: URL | undefined
+  await page.route('**/seats/0/0*', route => {
+    if (route.request().method() !== 'DELETE') return route.fallback()
+    deleted = new URL(route.request().url())
+    return route.fulfill({ status: 409, json: { detail: { code: 'SEAT_STATE_CHANGED' } } })
+  })
+  await page.goto('/admin/events/1/roster?tab=seats&stand=11&col=0')
+  page.once('dialog', d => void d.accept())
+  await page.getByRole('button', { name: /นำ เด็ก หนึ่ง ออกจาก/ }).click()
+  await expect(page.getByText(/กรุณาตรวจชื่อใหม่ก่อนนำออก/)).toBeVisible()
+  expect(deleted?.searchParams.get('expected_version')).toBe('4')
+  expect(deleted?.searchParams.get('expected_occupant_roster_id')).toBe('1')
+  await expect(page.getByText('นำออกจากที่นั่งแล้ว')).toHaveCount(0)
+})
+
+test('หลัง 409 ต้องรอข้อมูลคอลัมน์ใหม่ และปิดการยืนยันเมื่อโหลดไม่สำเร็จ', async ({ page }) => {
+  await mockStaffSeatsApi(page, { swapSeats: true, staleSwapOnce: true })
+  await page.goto('/admin/events/1/roster/assign/11/0/1')
+  await page.getByPlaceholder(/พิมพ์ชื่อ/).fill('เด็ก หนึ่ง')
+  await page.getByRole('button', { name: /เด็ก หนึ่ง/ }).click()
+  let resume!: () => void
+  const hold = new Promise<void>(resolve => { resume = resolve })
+  await page.route('**/stands/11/cols/1', async route => {
+    await hold
+    await route.fulfill({ status: 500, json: { detail: 'โหลดคอลัมน์ไม่ได้' } })
+  }, { times: 1 })
+  const pending = page.waitForRequest('**/stands/11/cols/1')
+  const swap = page.getByRole('button', { name: 'ยืนยันสลับที่นั่ง' })
+  await swap.click()
+  await pending
+  try {
+    await expect(swap).toHaveCount(0)
+    await expect(page.getByPlaceholder(/พิมพ์ชื่อ/)).toHaveCount(0)
+  } finally {
+    resume()
+  }
+  await expect(page.getByText('โหลดคอลัมน์ไม่ได้')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'นำออกจากที่นั่ง' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'ลองใหม่' }).click()
+  await expect(page.getByPlaceholder(/พิมพ์ชื่อ/)).toBeVisible()
+  await expect(swap).toHaveCount(0)
+})
+
+test('ตารางรายชื่อส่งรุ่นเดิมและไม่ลบซ้ำหลังเปลี่ยนตัวสำรอง', async ({ page }) => {
+  await mockStaffSeatsApi(page, { occupiedSeat: { row: 0, col: 0 } })
+  let attempts = 0
+  await page.route('**/rosters/1*', route => {
+    if (route.request().method() !== 'DELETE') return route.fallback()
+    attempts++
+    const url = new URL(route.request().url())
+    expect(url.searchParams.get('expected_version')).toBe('4')
+    return route.fulfill({ status: 409, json: { detail: 'กรุณาตรวจชื่อผู้ขึ้นแทน' } })
+  })
+  await page.goto('/admin/events/1/roster?tab=seats&stand=11')
+  await page.getByRole('button', { name: 'ตารางรายชื่อ' }).click()
+  page.once('dialog', d => void d.accept())
+  await page.getByRole('button', { name: 'นำ เด็ก หนึ่ง ออกจากที่นั่ง' }).click()
+  await expect(page.getByText('กรุณาตรวจชื่อผู้ขึ้นแทน')).toBeVisible()
+  await expect(page.getByText('นำออกจากที่นั่งแล้ว')).toHaveCount(0)
+  expect(attempts).toBe(1)
+})

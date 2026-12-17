@@ -1,8 +1,8 @@
 import api from './api'
 import type { StandCreate, StandOut, StandResize, StandUpdate, StandZone } from '@/types/domain'
 
-export async function listStands(eventId: number): Promise<StandOut[]> {
-  return (await api.get(`/api/v1/events/${eventId}/stands`)) as unknown as StandOut[]
+export async function listStands(eventId: number, fresh = false): Promise<StandOut[]> {
+  return (await api.get(`/api/v1/events/${eventId}/stands`, { noCache: fresh })) as unknown as StandOut[]
 }
 
 export async function getStand(standId: number): Promise<StandOut> {

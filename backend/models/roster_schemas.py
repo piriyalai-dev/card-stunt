@@ -22,6 +22,8 @@ class RosterUpdate(BaseModel):
 class RosterOut(BaseModel):
     id: int
     event_id: int
+    pirivoice_user_id: int | None
+    classroom: str | None
     stand_id: int
     row_index: int
     col_index: int

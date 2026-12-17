@@ -3,11 +3,10 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
-import AppModal from '@/components/ui/AppModal.vue'
 import QrCode from '@/components/QrCode.vue'
 import { useEventContext } from '@/composables/eventContext'
 import { errorMessage, formatDate, formatDateTime, formatNumber } from '@/lib/format'
-import * as eventsService from '@/services/events'
+import PublishReview from '@/components/PublishReview.vue'
 import * as palettesService from '@/services/palettes'
 import * as standsService from '@/services/stands'
 import * as stuntsService from '@/services/stunts'
@@ -16,13 +15,10 @@ import type { PaletteOut, StandOut, StuntOut } from '@/types/domain'
 
 const authStore = useAuthStore()
 const router = useRouter()
-const ctx = useEventContext()
-const event = ctx?.event
+const event = useEventContext()?.event
 
 const loading = ref(true)
 const error = ref('')
-const actionError = ref('')
-const actionMessage = ref('')
 
 const stands = ref<StandOut[]>([])
 const palettes = ref<PaletteOut[]>([])
@@ -74,7 +70,6 @@ const stats = computed(() => {
   }
 })
 
-const contentCount = computed(() => stats.value.stunts)
 const sideReadiness = computed(() => (['A', 'B'] as const).map((side) => {
   const id = side === 'A' ? event?.value?.palette_a_id : event?.value?.palette_b_id
   const palette = palettes.value.find((entry) => entry.id === id)
@@ -142,28 +137,6 @@ onMounted(() => {
   void load()
 })
 
-// ── เผยแพร่ ───────────────────────────────────────────────────────
-const publishing = ref(false)
-const confirmPublishOpen = ref(false)
-
-async function publish() {
-  if (!event?.value) return
-  confirmPublishOpen.value = false
-  publishing.value = true
-  actionError.value = ''
-  actionMessage.value = ''
-  try {
-    await eventsService.publishEvent(event.value.id)
-    await ctx?.reload()
-    await load()
-    actionMessage.value = 'เผยแพร่แล้ว — ลิงก์ผู้ชมพร้อมใช้งาน'
-  } catch (e) {
-    actionError.value = errorMessage(e)
-  } finally {
-    publishing.value = false
-  }
-}
-
 function go(name: string) {
   if (!event?.value) return
   router.push({ name, params: { eventId: event.value.id } })
@@ -175,23 +148,10 @@ function go(name: string) {
     <p v-if="error" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">
       {{ error }}
     </p>
-    <p
-      v-if="actionError"
-      class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger"
-    >
-      {{ actionError }}
-    </p>
-    <p
-      v-if="actionMessage"
-      class="rounded-control border border-ok-line bg-ok-soft px-3 py-2 text-caption text-ok-strong"
-    >
-      {{ actionMessage }}
-    </p>
-
     <!-- สถานะเผยแพร่ (เด่นที่สุด) -->
     <AppCard :padded="true">
       <div class="flex flex-wrap items-center gap-3">
-        <div class="min-w-0 flex-1">
+        <div class="min-w-0 flex-[1_1_12rem] [overflow-wrap:anywhere]">
           <div class="text-sm font-semibold">
             <span v-if="event.published_version > 0" class="text-ok-strong">
               เผยแพร่แล้ว v.{{ event.published_version }}
@@ -200,15 +160,7 @@ function go(name: string) {
           </div>
           <div class="mt-0.5 text-caption text-ink-2">อัปเดตล่าสุด {{ formatDateTime(event.updated_at) }}</div>
         </div>
-        <AppButton
-          v-if="canPublish"
-          :loading="publishing"
-          :disabled="contentCount === 0"
-          @click="confirmPublishOpen = true"
-        >
-          <template #icon><i class="bi bi-send" aria-hidden="true" /></template>
-          เผยแพร่ทุกฉาก
-        </AppButton>
+        <PublishReview v-if="canPublish" :event-id="event.id" />
       </div>
     </AppCard>
 
@@ -313,18 +265,18 @@ function go(name: string) {
       <p class="mb-3 text-caption text-ink-2">นักเรียนเปิดลิงก์นี้บนมือถือเพื่อดูโพยของตัวเอง</p>
       <div class="flex flex-wrap items-center gap-4">
         <QrCode ref="qrRef" :value="viewerUrl" :size="160" />
-        <div class="min-w-0 flex-1">
+        <div class="min-w-0 flex-[1_1_16rem]">
           <code class="block truncate rounded-control bg-canvas px-3 py-2 text-sm">{{ viewerUrl }}</code>
           <div class="mt-2 flex flex-wrap gap-2">
-            <AppButton size="sm" variant="secondary" @click="copyViewerUrl">
+            <AppButton size="sm" variant="secondary" class="!h-auto min-h-[48px] max-w-full !whitespace-normal py-2" @click="copyViewerUrl">
               <template #icon><i class="bi bi-clipboard" aria-hidden="true" /></template>
               คัดลอกลิงก์
             </AppButton>
-            <AppButton size="sm" variant="secondary" @click="downloadQr">
+            <AppButton size="sm" variant="secondary" class="!h-auto min-h-[48px] max-w-full !whitespace-normal py-2" @click="downloadQr">
               <template #icon><i class="bi bi-download" aria-hidden="true" /></template>
               ดาวน์โหลด QR (PNG)
             </AppButton>
-            <AppButton size="sm" variant="text" @click="openViewer">
+            <AppButton size="sm" variant="text" class="!h-auto min-h-[48px] max-w-full !whitespace-normal py-2" @click="openViewer">
               <template #icon><i class="bi bi-box-arrow-up-right" aria-hidden="true" /></template>
               เปิด
             </AppButton>
@@ -335,17 +287,5 @@ function go(name: string) {
     </AppCard>
 
     <p v-if="loading" class="text-caption text-ink-3">กำลังโหลดข้อมูลงาน…</p>
-
-    <AppModal v-model="confirmPublishOpen" title="ยืนยันเผยแพร่ทุกฉาก">
-      <p class="text-sm text-ink-2">
-        เผยแพร่ทุกฉาก ({{ formatNumber(stats.stunts) }} ฉาก) ให้ผู้ชมเห็น และเริ่ม live ที่ฉากแรก
-      </p>
-      <template #footer>
-        <div class="flex justify-end gap-2">
-          <AppButton variant="secondary" @click="confirmPublishOpen = false">ยกเลิก</AppButton>
-          <AppButton :loading="publishing" @click="publish">ยืนยันเผยแพร่</AppButton>
-        </div>
-      </template>
-    </AppModal>
   </div>
 </template>

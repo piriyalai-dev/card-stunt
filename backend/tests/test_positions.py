@@ -190,11 +190,18 @@ async def test_swap_reserve_seated(admin, client, db_pool, event_row, stand_row,
     )
     assert res.status_code == 200, res.text
 
+    old_version = await db_pool.fetchval("SELECT version FROM events WHERE id=$1", event_id)
+    row_id = await db_pool.fetchval(
+        "SELECT id FROM seat_rosters WHERE event_id=$1 AND pirivoice_user_id=1001 AND deleted_at IS NULL", event_id,
+    )
     res = client.post(
         f"/api/v1/events/{event_id}/positions/swap",
         json={"seated_user_id": 1001, "reserve_user_id": 1002}, headers=headers,
     )
     assert res.status_code == 200, res.text
+
+    for params in ({}, {"expected_version": old_version}):
+        assert client.delete(f"/api/v1/rosters/{row_id}", headers=headers, params=params).status_code == 409
 
     async with db_pool.acquire() as conn:
         seat = await conn.fetchrow(

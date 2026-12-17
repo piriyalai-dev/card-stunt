@@ -29,6 +29,63 @@ export interface EventOut {
   updated_at: string
 }
 
+export interface PublishReviewScene {
+  id: number
+  code: string
+  title: string
+  side: Side
+  status: StuntStatus
+  stand_id: number
+  stand_name: string | null
+  preview_url: string | null
+  queue_number: number | null
+}
+
+export type PublishReviewDiffKind =
+  | 'scene_added' | 'scene_removed' | 'scene_changed' | 'scene_reordered'
+  | 'queue_changed' | 'stands_changed' | 'palettes_changed' | 'settings_changed'
+
+export interface PublishReviewDifference {
+  kind: PublishReviewDiffKind
+  stunt_id: number | null
+  code: string | null
+  title: string | null
+}
+
+export interface PublishReview extends Pick<EventOut,
+  'name' | 'published_version' | 'public_access_enabled' | 'viewer_locked' |
+  'viewer_access_start' | 'viewer_access_end'
+> {
+  event_id: number
+  as_of: string
+  projected_version: number | null
+  live_viewer_locked: boolean
+  field_state?: 'legacy' | 'unknown' | 'open' | 'closed'
+  queue_source: 'library' | 'existing'
+  queue_count: number
+  invalid_queue_count: number
+  palettes: { side: Side; name: string | null; color_count: number }[]
+  scenes: PublishReviewScene[]
+  snapshot_digest: string
+  review_revision: string
+  baseline_release_id: string | null
+  comparison_available: boolean
+  differences: PublishReviewDifference[]
+}
+
+export interface PublishReleaseBody {
+  request_id: string
+  expected_review_revision: string
+}
+
+export interface PublishReleaseResult {
+  release_id: string
+  event_id: number
+  published_version: number
+  content_hash: string
+  published_at: string
+}
+
 export interface EventCreate {
   name: string
   slug?: string | null

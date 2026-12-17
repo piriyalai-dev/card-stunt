@@ -9,6 +9,7 @@ from core.grid import (
     validate_blocked_seats, validate_geometry,
 )
 from core.logger import AuditLogger
+from services.field_runs_service import lock_content
 from core.rbac import require_event_permission
 
 
@@ -61,6 +62,7 @@ async def create_stand(pool: asyncpg.Pool, actor_id: int, event_id: int, data: d
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_STANDS")
+            await lock_content(conn, event_id)
             from services.events_service import _bump_version
             await _bump_version(conn, event_id)
             try:
@@ -95,6 +97,7 @@ async def update_stand(pool: asyncpg.Pool, actor_id: int, stand_id: int, data: d
             if not row:
                 raise NotFoundError("ไม่พบ stand")
             await require_event_permission(conn, actor_id, row["event_id"], "MANAGE_STANDS")
+            await lock_content(conn, row["event_id"])
             sets, params = [], []
             for col in ("name", "seat_aspect_ratio", "row_direction", "col_direction",
                         "row_label_style", "col_label_style", "row_label_prefix", "col_label_prefix"):
@@ -125,6 +128,7 @@ async def resize_stand(pool: asyncpg.Pool, actor_id: int, stand_id: int, data: d
             if not row:
                 raise NotFoundError("ไม่พบ stand")
             await require_event_permission(conn, actor_id, row["event_id"], "MANAGE_STANDS")
+            await lock_content(conn, row["event_id"])
             old_g = _geometry(row)
             new_g = StandGeometry(
                 rows=data["rows"], cols=data["cols"],
@@ -183,6 +187,7 @@ async def set_blocked(pool: asyncpg.Pool, actor_id: int, stand_id: int, blocked:
             if not row:
                 raise NotFoundError("ไม่พบ stand")
             await require_event_permission(conn, actor_id, row["event_id"], "MANAGE_STANDS")
+            await lock_content(conn, row["event_id"])
             g = _geometry(row)
             validate_blocked_seats(blocked, g)
             # กัน blocked ทับ roster ที่มีคนนั่ง
@@ -218,6 +223,7 @@ async def set_zones(pool: asyncpg.Pool, actor_id: int, stand_id: int, zones: lis
             if not row:
                 raise NotFoundError("ไม่พบ stand")
             await require_event_permission(conn, actor_id, row["event_id"], "MANAGE_STANDS")
+            await lock_content(conn, row["event_id"])
             g = _geometry(row)
             blocked = json.loads(row["blocked_seats"]) if isinstance(row["blocked_seats"], str) else (row["blocked_seats"] or [])
             norm = normalize_zones(zones, g, blocked)

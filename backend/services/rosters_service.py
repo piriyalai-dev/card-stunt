@@ -11,9 +11,10 @@ from core.logger import AuditLogger
 from core.ratelimit import check_rate_limit
 from core.rbac import require_event_permission
 from services import pirivoice_client, sso_service
+from services.events_service import _bump_version
 
-ROSTER_COLS = "id, event_id, stand_id, row_index, col_index, row_label, seat_label, student_code, student_name, note, created_at, updated_at"
-# readiness ต้องใช้ pirivoice_user_id เพื่อจับคู่ presence identity — ROSTER_COLS ไม่มีฟิลด์นี้
+ROSTER_COLS = "id, event_id, stand_id, row_index, col_index, row_label, seat_label, student_code, student_name, pirivoice_user_id, classroom, note, created_at, updated_at"
+# readiness ต้องใช้ pirivoice_user_id เพื่อจับคู่ presence identity
 ROSTER_IDENTITY_COLS = (
     "id, stand_id, row_index, col_index, row_label, seat_label,"
     " student_code, student_name, pirivoice_user_id"
@@ -76,6 +77,7 @@ async def create_roster(pool: asyncpg.Pool, actor_id: int, event_id: int, data: 
                 )
             except asyncpg.UniqueViolationError:
                 raise ConflictError("ที่นั่งนี้มีนักเรียนอยู่แล้ว (หรือ student_code ซ้ำ)")
+            await _bump_version(conn, event_id)
             await AuditLogger("rosters").log(
                 conn, "CREATE_ROSTER", str(actor_id), "web",
                 user_id=actor_id, entity_type="roster", entity_id=str(rid),
@@ -95,6 +97,10 @@ async def update_roster(pool: asyncpg.Pool, actor_id: int, roster_id: int, data:
                 raise NotFoundError("ไม่พบ roster")
             await require_event_permission(conn, actor_id, row["event_id"], "MANAGE_ROSTERS")
             await _lock_event_seat_state(conn, row["event_id"])
+            if not await conn.fetchval(
+                "SELECT id FROM seat_rosters WHERE id=$1 AND deleted_at IS NULL FOR UPDATE", roster_id,
+            ):
+                raise NotFoundError("ไม่พบ roster")
             sets, params = [], []
             for col in ("student_code", "student_name", "note"):
                 if data.get(col) is not None:
@@ -107,6 +113,7 @@ async def update_roster(pool: asyncpg.Pool, actor_id: int, roster_id: int, data:
                     await conn.execute(f"UPDATE seat_rosters SET {', '.join(sets)} WHERE id = ${len(params)}", *params)
                 except asyncpg.UniqueViolationError:
                     raise ConflictError("student_code ซ้ำใน event นี้")
+                await _bump_version(conn, row["event_id"])
             await AuditLogger("rosters").log(
                 conn, "UPDATE_ROSTER", str(actor_id), "web",
                 user_id=actor_id, entity_type="roster", entity_id=str(roster_id), new_values=data,
@@ -115,7 +122,9 @@ async def update_roster(pool: asyncpg.Pool, actor_id: int, roster_id: int, data:
     return dict(out)
 
 
-async def delete_roster(pool: asyncpg.Pool, actor_id: int, roster_id: int) -> None:
+async def delete_roster(
+    pool: asyncpg.Pool, actor_id: int, roster_id: int, *, expected_version: int | None = None,
+) -> None:
     async with pool.acquire() as conn:
         async with conn.transaction():
             row = await conn.fetchrow(
@@ -124,8 +133,18 @@ async def delete_roster(pool: asyncpg.Pool, actor_id: int, roster_id: int) -> No
             if not row:
                 raise NotFoundError("ไม่พบ roster")
             await require_event_permission(conn, actor_id, row["event_id"], "MANAGE_ROSTERS")
-            await _lock_event_seat_state(conn, row["event_id"])
+            version = await _lock_event_seat_state(conn, row["event_id"])
+            current = await conn.fetchrow(
+                "SELECT pirivoice_user_id FROM seat_rosters WHERE id=$1 AND deleted_at IS NULL FOR UPDATE", roster_id,
+            )
+            if not current:
+                raise NotFoundError("ไม่พบ roster")
+            # A reserve can replace a linked occupant in place, retaining the roster id.
+            # Legacy manual CSV rows have no linked account.
+            if (current["pirivoice_user_id"] is not None or expected_version is not None) and expected_version != version:
+                raise ConflictError("ข้อมูลที่นั่งเปลี่ยนไปแล้ว กรุณาตรวจชื่อใหม่ก่อนนำออก")
             await conn.execute("UPDATE seat_rosters SET deleted_at = NOW() WHERE id = $1", roster_id)
+            await _bump_version(conn, row["event_id"])
             await AuditLogger("rosters").log(
                 conn, "DELETE_ROSTER", str(actor_id), "web",
                 user_id=actor_id, entity_type="roster", entity_id=str(roster_id),
@@ -172,20 +191,22 @@ async def import_roster(pool: asyncpg.Pool, actor_id: int, event_id: int, stand_
                         raise ValidationError("student_name ห้ามว่าง")
                     if not student_code:
                         raise ValidationError("student_code ห้ามว่าง — นักเรียนจะดูโพยที่นั่งของตัวเองไม่ได้")
-                    try:
-                        await conn.execute(
-                            "INSERT INTO seat_rosters (event_id, stand_id, row_index, col_index, row_label,"
-                            " seat_label, student_code, student_name, note)"
-                            " VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-                            event_id, stand_id, row_index, col_index, rl, sl, student_code,
-                            student_name, r.get("note"),
-                        )
+                    rid = await conn.fetchval(
+                        "INSERT INTO seat_rosters (event_id, stand_id, row_index, col_index, row_label,"
+                        " seat_label, student_code, student_name, note)"
+                        " VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING RETURNING id",
+                        event_id, stand_id, row_index, col_index, rl, sl, student_code,
+                        student_name, r.get("note"),
+                    )
+                    if rid is not None:
                         inserted += 1
-                    except asyncpg.UniqueViolationError:
+                    else:
                         errors.append(f"แถว {i + 1}: ที่นั่งซ้ำหรือ student_code ซ้ำ")
                 except ValidationError as e:
                     errors.append(f"แถว {i + 1}: {e}")
 
+            if inserted:
+                await _bump_version(conn, event_id)
             await AuditLogger("rosters").log(
                 conn, "IMPORT_ROSTER", str(actor_id), "web",
                 user_id=actor_id, entity_type="event", entity_id=str(event_id),
@@ -318,7 +339,7 @@ async def _lock_event_seat_state(conn, event_id: int) -> int:
     """Serialize all seat_rosters writers per event (same order before row locks) + read version."""
     await conn.execute("SELECT pg_advisory_xact_lock(73002, $1)", event_id)
     version = await conn.fetchval(
-        "SELECT version FROM events WHERE id = $1 AND deleted_at IS NULL", event_id,
+        "SELECT version FROM events WHERE id = $1 AND deleted_at IS NULL FOR UPDATE", event_id,
     )
     if version is None:
         raise NotFoundError("ไม่พบ event")
@@ -496,7 +517,6 @@ async def assign_seat(
     student_name = identity.get("full_name") or identity.get("username") or f"pv_{pirivoice_user_id}"
     classroom = identity.get("classroom")
 
-    from services.events_service import _bump_version
 
     async with pool.acquire() as conn:
         async with conn.transaction():
@@ -613,16 +633,9 @@ async def assign_seat(
 
 async def unassign_seat(
     pool: asyncpg.Pool, actor_id: int, event_id: int, stand_id: int, row_index: int, col_index: int,
-    *, expected_occupant_roster_id: int | None = None,
-    expected_version: int | None = None,
-    expected_occupant_provided: bool = False,
+    *, expected_occupant_roster_id: int, expected_version: int,
 ) -> None:
-    """ถอดชื่อออกจากตำแหน่งนั้น + bump events.version.
-
-    หากส่ง expected_occupant_roster_id/expected_version มาตรวจสอบ จะคืน 409 SEAT_STATE_CHANGED
-    เมื่อ occupant/เวอร์ชันเปลี่ยนไปจากที่ผู้ใช้เห็น.
-    """
-    from services.events_service import _bump_version
+    """ถอดเฉพาะผู้ครองที่นั่งและเวอร์ชันที่ยืนยันไว้ภายใต้ล็อกเดียวกัน"""
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_ROSTERS")
@@ -632,13 +645,13 @@ async def unassign_seat(
                 " WHERE event_id = $1 AND stand_id = $2 AND row_index = $3 AND col_index = $4 AND deleted_at IS NULL",
                 event_id, stand_id, row_index, col_index,
             )
-            if expected_version is not None and int(expected_version) != current_version:
+            if expected_version != current_version:
                 raise SeatStateConflictError(
                     "ข้อมูลที่นั่งเปลี่ยนไปแล้ว — โหลดใหม่ก่อนยืนยัน",
                     _seat_state_payload(current_version, row),
                 )
             actual_occupant_id = row["id"] if row is not None else None
-            if expected_occupant_provided and expected_occupant_roster_id != actual_occupant_id:
+            if expected_occupant_roster_id != actual_occupant_id:
                 raise SeatStateConflictError(
                     "ที่นั่งเป้าหมายเปลี่ยนจากที่เห็น — โหลดใหม่ก่อนยืนยัน",
                     _seat_state_payload(current_version, row),
