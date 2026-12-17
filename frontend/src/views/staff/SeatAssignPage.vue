@@ -149,8 +149,8 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="mx-auto w-full max-w-xl">
-    <RouterLink :to="backTarget" class="inline-flex items-center gap-1 text-sm font-semibold text-ink-2 hover:text-brand">
+  <div class="mx-auto w-full max-w-xl min-w-0">
+    <RouterLink :to="backTarget" class="inline-flex min-h-[48px] items-center gap-1 text-sm font-semibold text-ink-2 hover:text-brand">
       <i class="bi bi-arrow-left" aria-hidden="true" /> กลับหน้าจัดที่นั่ง
     </RouterLink>
 
@@ -191,14 +191,17 @@ onMounted(load)
               {{ seat.roster.student_code || '—' }}
               <template v-if="seat.roster.classroom"> · {{ seat.roster.classroom }}</template>
             </div>
+            <p class="mt-1.5 text-caption text-ink-2">
+              ต้องนำชื่อเดิมออกจากที่นั่งก่อนจึงจะลงชื่อคนใหม่ได้ (คนใหม่ต้องกดยืนยันความพร้อมเอง)
+            </p>
           </div>
           <button
             type="button"
-            class="mt-3 h-11 w-full rounded-control border border-danger text-sm font-semibold text-danger disabled:opacity-50"
+            class="mt-3 min-h-[48px] w-full rounded-control border border-danger text-sm font-semibold text-danger disabled:opacity-50"
             :disabled="saving"
             @click="removeOccupant"
           >
-            ถอดชื่อออกจากที่นั่งนี้
+            นำออกจากที่นั่ง
           </button>
         </template>
 
@@ -209,17 +212,25 @@ onMounted(load)
           </div>
 
           <div v-if="selectedUser" class="mt-4 rounded-control border border-line bg-canvas px-3 py-3">
-            <div class="flex items-start gap-2">
+            <div class="flex flex-wrap items-start gap-2">
               <i class="bi bi-person-check text-lg text-brand" aria-hidden="true" />
               <div class="min-w-0 flex-1">
                 <div class="truncate text-sm font-bold text-ink-1">{{ userLabel }}</div>
-                <div class="text-caption text-ink-3">พร้อมลงชื่อที่ {{ seatTitle }}</div>
+                <div class="text-caption text-ink-3">
+                  {{ seat.roster ? `ออก: ${seat.roster.student_name} → เข้า: ${selectedUser.full_name || selectedUser.username}` : `พร้อมลงชื่อที่ ${seatTitle}` }}
+                </div>
               </div>
-              <button type="button" class="text-caption font-semibold text-ink-3 hover:text-brand" @click="clearUser">เปลี่ยนคน</button>
+              <button
+                type="button"
+                class="min-h-[48px] px-2 text-caption font-semibold text-ink-2 hover:text-brand"
+                @click="clearUser"
+              >
+                เลือกคนใหม่
+              </button>
             </div>
             <button
               type="button"
-              class="mt-3 h-11 w-full rounded-control bg-brand text-sm font-bold text-white disabled:opacity-50"
+              class="mt-3 min-h-[48px] w-full rounded-control bg-brand text-sm font-bold text-white disabled:opacity-50"
               :disabled="saving"
               @click="submit()"
             >
@@ -243,7 +254,7 @@ onMounted(load)
             <div class="mt-3 space-y-2">
               <button
                 type="button"
-                class="h-11 w-full rounded-control bg-brand text-sm font-bold text-white disabled:opacity-50"
+                class="min-h-[48px] w-full rounded-control bg-brand text-sm font-bold text-white disabled:opacity-50"
                 :disabled="saving"
                 @click="submit('move')"
               >
@@ -251,7 +262,7 @@ onMounted(load)
               </button>
               <button
                 type="button"
-                class="h-11 w-full rounded-control border border-brand text-sm font-bold text-brand disabled:opacity-50"
+                class="min-h-[48px] w-full rounded-control border border-brand text-sm font-bold text-brand disabled:opacity-50"
                 :disabled="saving"
                 @click="submit('swap')"
               >
@@ -259,7 +270,7 @@ onMounted(load)
               </button>
               <button
                 type="button"
-                class="h-11 w-full rounded-control border border-line text-sm font-semibold text-ink-2"
+                class="min-h-[48px] w-full rounded-control border border-line text-sm font-semibold text-ink-2"
                 @click="conflict = null"
               >
                 ยกเลิก

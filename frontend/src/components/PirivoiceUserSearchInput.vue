@@ -88,7 +88,7 @@ onUnmounted(() => {
       v-model="query"
       type="text"
       :placeholder="placeholder"
-      class="h-11 w-full rounded-control border border-line bg-surface px-3 text-body focus:border-brand focus:outline-none"
+      class="min-h-[48px] w-full rounded-control border border-line bg-surface px-3 py-2 text-body focus:border-brand focus:outline-none"
     />
 
     <!-- คำแนะนำก่อนพิมพ์ครบ 2 ตัวอักษร -->
@@ -105,7 +105,7 @@ onUnmounted(() => {
         v-for="user in items"
         :key="user.pirivoice_user_id"
         type="button"
-        class="flex w-full items-center gap-2 px-3 py-2.5 text-left text-body hover:bg-brand-tint"
+        class="flex min-h-[48px] w-full items-center gap-2 px-3 py-2.5 text-left text-body hover:bg-brand-tint"
         @click="pick(user)"
       >
         <i class="bi bi-person text-ink-3" aria-hidden="true" />

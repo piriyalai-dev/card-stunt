@@ -365,3 +365,26 @@ test('badges: สร้าง PDF ป้ายชื่อ A4 แนวนอน
   const download = await downloadPromise
   expect(download.suggestedFilename()).toContain('badges')
 })
+
+test('legacy redirect: ?event=999 ที่ไม่มีอยู่จริงต้องกลับ /admin/home ไม่ fallback ไปงานอื่น', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('pixelstand:app-choice:v1:1', 'pixel')
+  })
+  await mockPositionsApi(page)
+  await page.goto('/admin/students?event=999')
+  await expect(page).toHaveURL(/\/admin\/home$/)
+})
+
+test('students: แสดงคำเตือนชุดไซส์ทั้งงานและสรุปก่อน-หลังในโมดัลสลับกับสำรอง', async ({ page }) => {
+  await mockPositionsApi(page)
+  await page.goto('/admin/events/1/roster?tab=rooms')
+
+  await expect(page.getByText('ชุดไซส์ทั้งงาน (กระทบทุกห้อง)')).toBeVisible()
+  await expect(page.getByText('สมชาย ใจดี').filter({ visible: true })).toBeVisible()
+
+  await page.getByRole('button', { name: 'สลับกับสำรอง' }).filter({ visible: true }).first().click()
+  const modal = page.getByRole('dialog', { name: 'สลับกับคนสำรอง' })
+  await expect(modal).toBeVisible()
+  await expect(modal.getByText(/ออก:\s*สมชาย ใจดี/)).toBeVisible()
+  await expect(modal.getByText(/สถานะความพร้อมของที่นั่งจะรีเซ็ตสำหรับคนใหม่/)).toBeVisible()
+})

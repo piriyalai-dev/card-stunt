@@ -8,20 +8,29 @@ test('staff: จัดที่นั่ง — เลือกหลัก → 
 
   // Wrapping Mini-Map โผล่ (หลัก 1, หลัก 2, หลัก 3)
   await expect(page.getByRole('button', { name: /หลัก 1/ })).toBeVisible()
-  // แถว B1 อยู่บนสุดในหลัก 1 และมีปุ่ม "ลงชื่อ"
+  // แถว B1 อยู่บนสุดในหลัก 1 และมีปุ่ม "จัดคน"
   await expect(page.getByText('B1')).toBeVisible()
 
   await page.getByRole('button', { name: /หลัก 2/ }).click()
   await expect(page.getByText('B2')).toBeVisible()
-  await page.getByRole('button', { name: 'ลงชื่อ' }).first().click()
+  await page.getByRole('button', { name: 'จัดคน', exact: true }).first().click()
   await expect(page).toHaveURL(/events\/1\/roster\/assign\/11\/1\/1/)
 
   await page.getByPlaceholder(/พิมพ์ชื่อ/).fill('เด็ก')
   await page.getByRole('button', { name: /เด็ก หนึ่ง/ }).click()
+  await expect(page.getByRole('button', { name: 'เลือกคนใหม่' })).toBeVisible()
   await page.getByRole('button', { name: 'ลงชื่อที่นี่' }).click()
   await expect(page).toHaveURL(/roster\?tab=seats&stand=11&col=1/)
   await expect(page.getByRole('heading', { name: /หลัก 2/ })).toBeVisible()
   await expect(page.getByText('เด็ก หนึ่ง')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'จัดคนที่นั่งนี้' })).toBeVisible()
+
+  // ค้นหาพิกัดว่าง A02 → ชี้ไปที่นั่งว่าง A2 และเปิดหน้าจัดคนได้
+  await page.getByLabel('ค้นหาตำแหน่งหรือรายชื่อ').fill('A02')
+  await expect(page.getByText('ที่นั่งว่าง')).toBeVisible()
+  const searchCard = page.locator('section').filter({ hasText: 'ที่นั่งว่าง' }).first()
+  await searchCard.getByRole('button', { name: 'จัดคน', exact: true }).first().click()
+  await expect(page).toHaveURL(/events\/1\/roster\/assign\/11\/0\/1/)
 })
 
 test('staff: a legacy seat assignment forwards its context through the event shell', async ({ page }) => {
@@ -37,7 +46,7 @@ test('staff: ชนที่นั่งเดิม → หน้าลงช�
   await mockStaffSeatsApi(page, { conflictOnFirstAssign: true })
   await page.goto('/admin/events/1/roster?tab=seats')
 
-  await page.getByRole('button', { name: 'ลงชื่อ' }).first().click()
+  await page.getByRole('button', { name: 'จัดคน', exact: true }).first().click()
   await page.getByPlaceholder(/พิมพ์ชื่อ/).fill('เด็ก')
   await page.getByRole('button', { name: /เด็ก หนึ่ง/ }).click()
   await page.getByRole('button', { name: 'ลงชื่อที่นี่' }).click()

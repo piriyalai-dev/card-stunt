@@ -2,6 +2,7 @@
 /**
  * 🔀 Smart Redirect สำหรับ route เก่า (`/admin/staff-seats`, `/admin/students`, `/admin/positions/export`)
  * ส่งผู้ใช้ไปยังหน้าใหม่ใน Event Workspace ของงานที่เลือก (หรือ active/งานแรก) โดยอัตโนมัติ
+ * แต่ถ้าระบุ `?event=<id>` เจาะจงแล้วไม่พบงานนั้น ให้กลับหน้างานทั้งหมดเพื่อเลือกใหม่ก่อนเขียน (ห้ามเดาไปงานอื่น)
  */
 import { onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -14,9 +15,20 @@ onMounted(async () => {
   const target = route.meta.redirectTarget as 'roster-seats' | 'roster-rooms' | 'exports' | undefined
   try {
     const events = await listEvents()
-    const qEvent = typeof route.query.event === 'string' ? Number(route.query.event) : NaN
-    const matched = Number.isFinite(qEvent) ? events.find((e) => e.id === qEvent) : undefined
-    const chosen = matched ?? events.find((e) => e.status === 'active') ?? events[0]
+    const rawEvent = typeof route.query.event === 'string' ? route.query.event.trim() : ''
+    let chosen
+    if (rawEvent !== '') {
+      const qEvent = Number(rawEvent)
+      chosen = Number.isInteger(qEvent) && qEvent > 0
+        ? events.find((e) => e.id === qEvent)
+        : undefined
+      if (!chosen) {
+        await router.replace({ name: 'admin-home' })
+        return
+      }
+    } else {
+      chosen = events.find((e) => e.status === 'active') ?? events[0]
+    }
     if (!chosen) {
       await router.replace({ name: 'admin-home' })
       return
