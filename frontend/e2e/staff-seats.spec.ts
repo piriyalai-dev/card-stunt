@@ -42,7 +42,7 @@ test('staff: a legacy seat assignment forwards its context through the event she
   await expect(page.getByPlaceholder(/พิมพ์ชื่อ/)).toBeVisible()
 })
 
-test('staff: ชนที่นั่งเดิม → หน้าลงชื่อแสดงตัวเลือกย้าย → ย้าย', async ({ page }) => {
+test('staff: ชนที่นั่งเดิม → หน้าลงชื่อแสดงตัวเลือกย้าย → ย้าย (conflict_mode=move)', async ({ page }) => {
   await mockStaffSeatsApi(page, { conflictOnFirstAssign: true })
   await page.goto('/admin/events/1/roster?tab=seats')
 
@@ -53,9 +53,29 @@ test('staff: ชนที่นั่งเดิม → หน้าลงช�
 
   await expect(page.getByText('นักเรียนนั่งอยู่แล้ว')).toBeVisible()
 
+  const moveReq = page.waitForRequest(
+    (r) => r.method() === 'PUT' && r.url().includes('/seats/'),
+  )
   await page.getByRole('button', { name: 'ย้ายมาที่นี่' }).click()
+  expect(((await moveReq).postDataJSON() as { conflict_mode?: string }).conflict_mode).toBe('move')
   await expect(page).toHaveURL(/roster\?tab=seats/)
   await expect(page.getByText('เด็ก หนึ่ง')).toBeVisible()
+})
+
+test('staff: ที่นั่งมีคนนั่งอยู่แล้วแสดงเฉพาะนำออก ไม่มีฟอร์มลงชื่อทับซ้อน', async ({ page }) => {
+  await mockStaffSeatsApi(page, { occupiedSeat: { row: 0, col: 0 } })
+  await page.goto('/admin/events/1/roster/assign/11/0/0')
+
+  await expect(page.getByText('เด็ก หนึ่ง').filter({ visible: true }).first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'นำออกจากที่นั่ง' })).toBeVisible()
+  await expect(page.getByText('ค้นชื่อนักเรียนจาก PIRIvoice')).toHaveCount(0)
+  await expect(page.getByPlaceholder(/พิมพ์ชื่อ/)).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'ลงชื่อที่นี่' })).toHaveCount(0)
+  await expect(page.getByText(/ออก:.*เข้า:/)).toHaveCount(0)
+
+  page.once('dialog', (d) => void d.accept())
+  await page.getByRole('button', { name: 'นำออกจากที่นั่ง' }).click()
+  await expect(page).toHaveURL(/roster\?tab=seats&stand=11&col=0/)
 })
 
 test('mobile 390×844: Wrapping Mini-Map 33 หลักไม่ล้นจอแนวนอนและเลือกหลัก 33 ได้', async ({ page }) => {

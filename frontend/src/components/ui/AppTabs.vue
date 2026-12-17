@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { computed } from 'vue'
 import type { AppTabOption } from './types'
 
 /**
@@ -7,7 +6,8 @@ import type { AppTabOption } from './types'
  *
  * 🔴 **เกิน 4 ตัวให้ใช้ `AppChip` แถวเลื่อนแทน** ไม่ใช่ยัดลง `AppTabs` —
  *    แท็บ 5–6 ตัวบนจอ 360dp ทำให้ป้ายตกบรรทัดที่สอง (ปัญหาจริงในหน้ารายงาน 4 แท็บ
- *    และหน้ากิจกรรม 6 แท็บวันนี้) ⇒ จำนวนเท่ากันทุกช่อง + `whitespace-nowrap` บังคับโดยโครงสร้าง
+ *    และหน้ากิจกรรม 6 แท็บวันนี้) ⇒ ปุ่ม `shrink-0` คงความกว้างตามเนื้อหาและเลื่อนแนวนอน
+ *    ภายในแถวเมื่อจอแคบ (ไม่บีบให้ข้อความแท็บซ้อนกัน) ส่วนจอกว้างให้ `grow` เติมเต็มแถว
  *
  * ⚠️ ไม่มีไอคอนโดยเจตนา — ไอคอนกินความกว้างจนต้องตัดคำ และไม่ได้ช่วยให้เข้าใจมากขึ้น
  *    เมื่อป้ายเป็นภาษาไทยที่อ่านออกอยู่แล้ว
@@ -19,14 +19,11 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{ 'update:modelValue': [key: string] }>()
-
-const columns = computed(() => `repeat(${props.tabs.length}, minmax(0, 1fr))`)
 </script>
 
 <template>
   <div
-    class="grid max-w-full overflow-x-auto border-b border-line"
-    :style="{ gridTemplateColumns: columns }"
+    class="flex w-full max-w-full overflow-x-auto border-b border-line"
     role="tablist"
   >
     <button
@@ -35,7 +32,7 @@ const columns = computed(() => `repeat(${props.tabs.length}, minmax(0, 1fr))`)
       type="button"
       role="tab"
       :aria-selected="tab.key === props.modelValue"
-      class="-mb-px flex min-h-12 items-center justify-center gap-1.5 border-b-2 px-2 text-sm font-semibold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-selection"
+      class="-mb-px flex min-h-12 min-w-max shrink-0 grow basis-auto items-center justify-center gap-1.5 border-b-2 px-3 text-sm font-semibold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-selection"
       :class="
         tab.key === props.modelValue
           ? 'border-brand text-brand'

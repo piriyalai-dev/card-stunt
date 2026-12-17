@@ -11,7 +11,7 @@ test('event workspace: เปิดตรวจโพยรายที่นั
     }
   })
 
-  await mockAdminSeatViewerApi(page)
+  await mockAdminSeatViewerApi(page, { draftStunt: true })
   await page.goto('/admin/events/1')
 
   const navLink = page.getByRole('link', { name: 'ตรวจป้ายรายที่นั่ง' })
@@ -46,13 +46,31 @@ test('event workspace: เปิดตรวจโพยรายที่นั
   await expect(page.getByRole('heading', { name: 'แถว B · ที่นั่ง 2', exact: true })).toBeVisible()
   await expect(page.getByText('นางสาว ทดสอบ')).toBeVisible()
 
-  // เปิดโหมดรวมร่าง → ต้องขึ้นป้ายเตือนค้าง
+  // เปิดโหมดรวมร่าง → ต้องขึ้นป้ายเตือนค้าง + ฉากร่าง (ID บวก) ขึ้นป้าย "ฉบับร่าง"
   await page.getByLabel('รวมฉากที่ยังไม่เผยแพร่').check()
   await expect(page.getByText(/รวมร่าง · ดูอย่างเดียว\s*·\s*ฉบับ v\.3/)).toBeVisible()
   await expect(page.getByRole('status')).toContainText('ยังไม่เผยแพร่จริงให้นักเรียน')
+  const cueSection = page.locator('section').first()
+  await expect(cueSection.getByText('ฉบับร่าง', { exact: true })).toHaveCount(0)
+  await page.getByLabel('เลือกฉาก').selectOption('2')
+  await expect(page.getByText('D1 ฉากร่างทดสอบ', { exact: true })).toBeVisible()
+  await expect(cueSection.getByText('ฉบับร่าง', { exact: true })).toBeVisible()
 
   // ไม่มีการยิง telemetry ฝั่งนักเรียนเลย
   expect(telemetryRequests).toEqual([])
+})
+
+test('event workspace: listRosters 500 แจ้งเตือนแต่ยังค้นพิกัดผ่าน stands ได้ / 403 ไม่กวน', async ({ page }) => {
+  await mockAdminSeatViewerApi(page, { rosterErrorStatus: 500 })
+  await page.goto('/admin/events/1/seat-viewer')
+  await expect(page.getByRole('heading', { name: 'แถว A · ที่นั่ง 1' })).toBeVisible()
+  await expect(page.getByText(/โหลดรายชื่อนักเรียนไม่ได้/)).toBeVisible()
+
+  await page.unroute('**/api/v1/**')
+  await mockAdminSeatViewerApi(page, { rosterErrorStatus: 403 })
+  await page.goto('/admin/events/1/seat-viewer')
+  await expect(page.getByRole('heading', { name: 'แถว A · ที่นั่ง 1' })).toBeVisible()
+  await expect(page.getByText(/โหลดรายชื่อนักเรียนไม่ได้/)).toHaveCount(0)
 })
 
 test('event workspace: เลือกช่องปิดและเปิด deep-link ?standId&row&col', async ({ page }) => {

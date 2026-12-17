@@ -104,6 +104,8 @@ function clearUser(): void {
 
 async function submit(conflictMode?: 'move' | 'swap'): Promise<void> {
   if (!selectedUser.value || saving.value) return
+  // ก่อนมี atomic replace: ที่นั่งที่มีคนนั่งแล้วต้องนำออกก่อน (backend ตอบ 409)
+  if (seat.value?.roster) return
   saving.value = true
   error.value = ''
   try {
@@ -183,10 +185,10 @@ onMounted(load)
           ที่นั่งนี้ถูกปิด (blocked) — แก้ได้ที่หน้าตั้งค่าแสตน
         </p>
 
-        <!-- มีคนนั่งแล้ว -->
+        <!-- มีคนนั่งแล้ว: ก่อนมี atomic replace แสดงเฉพาะถอดออก (ซ่อนฟอร์มลงชื่อใหม่) -->
         <template v-if="!seat.is_blocked && seat.roster">
           <div class="mt-4 rounded-control border border-brand bg-brand-tint px-3 py-3">
-            <div class="text-sm font-bold text-ink-1">{{ seat.roster.student_name }}</div>
+            <div class="font-bold text-ink-1">{{ seat.roster.student_name }}</div>
             <div class="text-caption text-ink-2">
               {{ seat.roster.student_code || '—' }}
               <template v-if="seat.roster.classroom"> · {{ seat.roster.classroom }}</template>
@@ -205,7 +207,7 @@ onMounted(load)
           </button>
         </template>
 
-        <template v-if="!seat.is_blocked">
+        <template v-if="!seat.is_blocked && !seat.roster">
           <div class="mt-4">
             <label class="mb-1 block text-caption font-semibold text-ink-2">ค้นชื่อนักเรียนจาก PIRIvoice</label>
             <PirivoiceUserSearchInput scope="students" @select="pickUser" />
@@ -215,10 +217,8 @@ onMounted(load)
             <div class="flex flex-wrap items-start gap-2">
               <i class="bi bi-person-check text-lg text-brand" aria-hidden="true" />
               <div class="min-w-0 flex-1">
-                <div class="truncate text-sm font-bold text-ink-1">{{ userLabel }}</div>
-                <div class="text-caption text-ink-3">
-                  {{ seat.roster ? `ออก: ${seat.roster.student_name} → เข้า: ${selectedUser.full_name || selectedUser.username}` : `พร้อมลงชื่อที่ ${seatTitle}` }}
-                </div>
+                <div class="break-words text-sm font-bold text-ink-1">{{ userLabel }}</div>
+                <div class="text-caption text-ink-3">พร้อมลงชื่อที่ {{ seatTitle }}</div>
               </div>
               <button
                 type="button"

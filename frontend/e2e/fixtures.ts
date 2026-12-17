@@ -294,7 +294,7 @@ export async function mockAdminApi(page: Page): Promise<AdminMock> {
 /** Staff Seat Manager — mock list/cols-summary/cols/seats + PIRIvoice search */
 export async function mockStaffSeatsApi(
   page: Page,
-  opts: { conflictOnFirstAssign?: boolean; colsCount?: number } = {},
+  opts: { conflictOnFirstAssign?: boolean; colsCount?: number; occupiedSeat?: { row: number; col: number } } = {},
 ): Promise<void> {
   const colsCount = opts.colsCount ?? 3
   // แสตน mock = 2 แถว (A ล่าง, B บน) × N หลัก ⇒ หลักละ 2 ที่ (บน→ล่าง = B, A)
@@ -314,7 +314,9 @@ export async function mockStaffSeatsApi(
   }
 
   let firstAssign = true
-  let assignedSeat: { row: number; col: number } | null = null
+  let assignedSeat: { row: number; col: number } | null = opts.occupiedSeat
+    ? { ...opts.occupiedSeat }
+    : null
 
   const seatAt = (row: number, col: number) => {
     const roster =
@@ -381,13 +383,28 @@ export async function mockStaffSeatsApi(
         roster: { id: 1, pirivoice_user_id: 3001, student_code: '3001', student_name: 'เด็ก หนึ่ง', classroom: 'ม.6/1', note: null },
       })
     }
-    if (method === 'DELETE' && path.includes('/seats/')) return fulfillJson(route, { status: 'ok' })
+    if (method === 'DELETE' && path.includes('/seats/')) {
+      assignedSeat = null
+      return fulfillJson(route, { status: 'ok' })
+    }
     return fulfillJson(route, { detail: `not mocked: ${method} ${path}` }, 404)
   })
 }
 
 /** Admin Seat Viewer — mock events/stands + /seats/{row}/{col}/viewer */
-export async function mockAdminSeatViewerApi(page: Page): Promise<void> {
+export async function mockAdminSeatViewerApi(
+  page: Page,
+  opts: { draftStunt?: boolean; rosterErrorStatus?: number } = {},
+): Promise<void> {
+  const draftStunt = {
+    ...stuntsAdmin[1]!,
+    id: 103,
+    code: 'D1',
+    title: 'ฉากร่างทดสอบ',
+    status: 'draft' as const,
+    side: 'B' as const,
+  }
+  const stuntsList = opts.draftStunt ? [...stuntsAdmin, draftStunt] : stuntsAdmin
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request()
     const url = new URL(request.url())
@@ -402,8 +419,14 @@ export async function mockAdminSeatViewerApi(page: Page): Promise<void> {
     if (method === 'GET' && path === '/api/v1/events/1') return fulfillJson(route, eventAdmin)
     if (method === 'GET' && path === '/api/v1/events/1/stands') return fulfillJson(route, [standAdmin])
     if (method === 'GET' && path === '/api/v1/events/1/palettes') return fulfillJson(route, [])
-    if (method === 'GET' && path === '/api/v1/events/1/stunts') return fulfillJson(route, stuntsAdmin)
+    if (method === 'GET' && path === '/api/v1/events/1/stunts') return fulfillJson(route, stuntsList)
     if (method === 'GET' && path === '/api/v1/events/1/live') return fulfillJson(route, liveState(101))
+    if (method === 'GET' && path === '/api/v1/events/1/rosters') {
+      if (opts.rosterErrorStatus) {
+        return fulfillJson(route, { detail: 'roster error' }, opts.rosterErrorStatus)
+      }
+      return fulfillJson(route, [roster])
+    }
 
     const seatMatch = path.match(/^\/api\/v1\/events\/1\/stands\/11\/seats\/(\d+)\/(\d+)\/viewer$/)
     if (method === 'GET' && seatMatch) {
@@ -426,6 +449,13 @@ export async function mockAdminSeatViewerApi(page: Page): Promise<void> {
         })
       }
       const isSecondSeat = rowIndex === 1 && colIndex === 1
+      const includeUnpublished = url.searchParams.get('include_unpublished') === 'true'
+      const baseStunts = isSecondSeat
+        ? [
+            { id: 101, code: '01', title: 'เปิดตัว', notes: 'ยกค้าง 8 จังหวะ', side: 'A', plate: plate(2) },
+            { id: 102, code: '02', title: 'โลโก้โรงเรียน', notes: null, side: 'B', plate: plate(1) },
+          ]
+        : seat.stunts
       return fulfillJson(route, {
         ...seat,
         row_index: rowIndex,
@@ -435,12 +465,10 @@ export async function mockAdminSeatViewerApi(page: Page): Promise<void> {
         student: isSecondSeat
           ? { student_code: '10002', student_name: 'นางสาว ทดสอบ' }
           : seat.student,
-        stunts: isSecondSeat
-          ? [
-              { id: 101, code: '01', title: 'เปิดตัว', notes: 'ยกค้าง 8 จังหวะ', side: 'A', plate: plate(2) },
-              { id: 102, code: '02', title: 'โลโก้โรงเรียน', notes: null, side: 'B', plate: plate(1) },
-            ]
-          : seat.stunts,
+        stunts:
+          opts.draftStunt && includeUnpublished
+            ? [...baseStunts, { id: 103, code: 'D1', title: 'ฉากร่างทดสอบ', notes: null, side: 'B', plate: plate(1) }]
+            : baseStunts,
         is_blocked: false,
       })
     }

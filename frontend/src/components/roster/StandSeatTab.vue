@@ -6,7 +6,7 @@
  * - Mini-Map ใช้ Wrapping Grid เห็นครบทุกหลักบนมือถือ
  * - โหมด "ตารางรายชื่อ" แก้ไข/จัดคน/นำออกรายคนได้
  */
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppEmptyState from '@/components/ui/AppEmptyState.vue'
@@ -137,6 +137,15 @@ async function loadCol(): Promise<void> {
   } finally {
     loadingColSeats.value = false
   }
+  await nextTick()
+  scrollToHighlighted()
+}
+
+function scrollToHighlighted(): void {
+  const hl = highlightedSeat.value
+  if (!hl || hl.standId !== selectedStandId.value || hl.colIndex !== selectedCol.value) return
+  const row = document.querySelector(`[data-seat-row="${hl.rowIndex}"]`)
+  row?.scrollIntoView({ block: 'center', behavior: 'smooth' })
 }
 
 async function loadRostersTable(): Promise<void> {
@@ -178,6 +187,7 @@ function jumpToHit(hit: SeatSearchHit): void {
     colIndex: hit.colIndex,
   }
   viewMode.value = 'columns'
+  coordQuery.value = ''
   selectedCol.value = hit.colIndex
   if (selectedStandId.value !== hit.standId) {
     selectedStandId.value = hit.standId
@@ -208,7 +218,8 @@ function openSeatViewer(row: number, col: number, standIdOverride?: number): voi
 
 async function removeSeat(row: number, col: number, name?: string): Promise<void> {
   if (!selectedStandId.value || !props.canEdit) return
-  if (name && !window.confirm(`นำ ${name} ออกจากที่นั่งนี้?`)) return
+  const prompt = name ? `นำ ${name} ออกจากที่นั่งนี้?` : 'นำนักเรียนออกจากที่นั่งนี้?'
+  if (!window.confirm(prompt)) return
   error.value = ''
   try {
     await unassignSeat(props.eventId, selectedStandId.value, row, col)
@@ -310,30 +321,32 @@ watch(viewMode, (mode) => {
           <div
             v-for="hit in coordHits"
             :key="`${hit.standId}:${hit.rowIndex}:${hit.colIndex}`"
+            :data-search-hit="`${hit.standId}:${hit.rowIndex}:${hit.colIndex}`"
             class="flex flex-wrap items-center gap-2 px-3 py-2"
           >
             <button
               type="button"
-              class="flex min-h-[48px] min-w-0 flex-1 items-center gap-2.5 text-left hover:text-brand"
+              class="flex min-h-[48px] min-w-[min(100%,11rem)] flex-1 items-start gap-2.5 text-left hover:text-brand"
               @click="jumpToHit(hit)"
             >
               <span class="min-w-[48px] shrink-0 rounded-control bg-canvas px-2 py-1 text-center font-mono text-sm font-bold text-ink-1">
                 {{ hit.seatCode }}
               </span>
               <span class="min-w-0 flex-1">
-                <span class="block truncate text-sm font-semibold text-ink-1">
+                <span class="block break-words text-sm font-semibold text-ink-1">
                   {{ hit.isBlocked ? 'ช่องปิด / บันได' : hit.roster ? hit.roster.student_name : 'ที่นั่งว่าง' }}
                 </span>
-                <span class="block truncate text-caption text-ink-2">
+                <span class="block break-words text-caption text-ink-2">
                   {{ hit.standName }}{{ hit.roster?.student_code ? ` · ${hit.roster.student_code}` : '' }}
                 </span>
               </span>
             </button>
-            <div class="flex shrink-0 items-center gap-1">
+            <div class="flex min-w-0 max-w-full flex-wrap items-center gap-1">
               <AppButton
                 v-if="canViewStunts && !hit.isBlocked"
                 size="lg"
                 variant="secondary"
+                class="!h-auto !min-h-12 !max-w-full !whitespace-normal !px-3 text-center"
                 @click="openSeatViewer(hit.rowIndex, hit.colIndex, hit.standId)"
               >
                 ตรวจโพย
@@ -342,6 +355,7 @@ watch(viewMode, (mode) => {
                 v-if="canEdit && !hit.isBlocked"
                 size="lg"
                 variant="secondary"
+                class="!h-auto !min-h-12 !max-w-full !whitespace-normal !px-3 text-center"
                 @click="openAssign(hit.rowIndex, hit.colIndex, hit.standId)"
               >
                 {{ hit.roster ? 'จัดคนที่นั่งนี้' : 'จัดคน' }}
@@ -459,6 +473,7 @@ watch(viewMode, (mode) => {
               <div
                 v-for="seat in colSeats"
                 :key="seat.row_index"
+                :data-seat-row="seat.row_index"
                 class="flex flex-wrap items-center gap-2 py-2.5 first:pt-0 last:pb-0"
                 :class="
                   highlightedSeat
@@ -477,17 +492,18 @@ watch(viewMode, (mode) => {
                 </template>
 
                 <template v-else-if="seat.roster">
-                  <div class="min-w-0 flex-1">
-                    <div class="truncate text-sm font-semibold text-ink-1">{{ seat.roster.student_name }}</div>
-                    <div class="truncate text-[11px] text-ink-3">
+                  <div class="min-w-[min(100%,11rem)] flex-1">
+                    <div class="break-words text-sm font-semibold text-ink-1">{{ seat.roster.student_name }}</div>
+                    <div class="break-words text-[11px] text-ink-3">
                       {{ seat.roster.student_code || '' }}{{ seat.roster.classroom ? ` · ${seat.roster.classroom}` : '' }}
                     </div>
                   </div>
-                  <div v-if="canEdit || canViewStunts" class="flex max-w-full flex-wrap items-center gap-1">
+                  <div v-if="canEdit || canViewStunts" class="flex min-w-0 max-w-full flex-wrap items-center gap-1">
                     <AppButton
                       v-if="canEdit"
                       size="lg"
                       variant="secondary"
+                      class="!h-auto !min-h-12 !max-w-full !whitespace-normal !px-3 text-center"
                       @click="openAssign(seat.row_index, selectedCol)"
                     >
                       จัดคนที่นั่งนี้
@@ -511,8 +527,8 @@ watch(viewMode, (mode) => {
                 </template>
 
                 <template v-else>
-                  <span class="flex-1 text-sm text-ink-3">ว่าง</span>
-                  <div class="flex max-w-full flex-wrap items-center gap-1">
+                  <span class="min-w-[min(100%,11rem)] flex-1 text-sm text-ink-3">ว่าง</span>
+                  <div class="flex min-w-0 max-w-full flex-wrap items-center gap-1">
                     <IconButton
                       v-if="canViewStunts"
                       icon="bi-book"
@@ -524,6 +540,7 @@ watch(viewMode, (mode) => {
                       v-if="canEdit"
                       size="lg"
                       variant="secondary"
+                      class="!h-auto !min-h-12 !max-w-full !whitespace-normal !px-3 text-center"
                       @click="openAssign(seat.row_index, selectedCol)"
                     >
                       <template #icon><i class="bi bi-person-plus" aria-hidden="true" /></template>
@@ -622,20 +639,21 @@ watch(viewMode, (mode) => {
           <!-- Mobile Card List -->
           <div class="divide-y divide-line md:hidden">
             <div v-for="r in filteredRosters" :key="r.id" class="flex flex-wrap items-center gap-2 py-2.5">
-              <div class="min-w-0 flex-1">
-                <div class="flex items-baseline gap-2">
+              <div class="min-w-[min(100%,11rem)] flex-1">
+                <div class="flex flex-wrap items-baseline gap-2">
                   <span class="text-sm font-semibold text-brand">
                     {{ r.row_label || `แถว ${r.row_index + 1}` }} · {{ r.seat_label || r.col_index + 1 }}
                   </span>
                   <span class="font-mono text-xs text-ink-3">{{ r.student_code || '—' }}</span>
                 </div>
-                <div class="truncate text-sm font-medium text-ink-1">{{ r.student_name }}</div>
+                <div class="break-words text-sm font-medium text-ink-1">{{ r.student_name }}</div>
               </div>
-              <div v-if="canEdit || canViewStunts" class="flex shrink-0 items-center gap-1">
+              <div v-if="canEdit || canViewStunts" class="flex min-w-0 max-w-full flex-wrap items-center gap-1">
                 <AppButton
                   v-if="canEdit"
                   size="lg"
                   variant="secondary"
+                  class="!h-auto !min-h-12 !max-w-full !whitespace-normal !px-3 text-center"
                   @click="openAssign(r.row_index, r.col_index)"
                 >
                   จัดคนที่นั่งนี้

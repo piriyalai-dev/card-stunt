@@ -120,4 +120,24 @@ describe('searchStandSeats', () => {
     expect(byName[0]?.seatCode).toBe('E17')
     expect(byName[0]?.roster?.student_code).toBe('69001')
   })
+
+  it('ไม่ตัดศูนย์นำหน้าในขั้นค้นหา roster บนแสตนที่มี prefix หรือไม่ใช่ alpha × numeric', () => {
+    // A01 ต้องไม่ถูกตัดเป็น A1 แล้วไปแมตช์ PA1 บนแสตนที่มี prefix แถว
+    const prefixed = makeStand({ id: 12, row_label_prefix: 'P' })
+    const prefixedRoster = makeRoster({ id: 2, stand_id: 12, row_index: 0, col_index: 0, row_label: 'PA', seat_label: '1' })
+    const prefixedHits = searchStandSeats('A01', [prefixed], [prefixedRoster])
+    expect(prefixedHits.some((h) => h.seatCode.includes('A1'))).toBe(false)
+
+    // numeric × numeric ต้องไม่เดาตัด 0 (A01 ไม่ใช่พิกัด)
+    const numericRows = makeStand({ id: 13, row_label_style: 'numeric', col_label_style: 'numeric' })
+    const numericRoster = makeRoster({ id: 3, stand_id: 13, row_index: 0, col_index: 0, row_label: 'A', seat_label: '1' })
+    const numericHits = searchStandSeats('A01', [numericRows], [numericRoster])
+    expect(numericHits).toHaveLength(0)
+
+    // แสตนปกติยังตัด 0 ได้ในขั้น roster (A01 → A1)
+    const plain = makeStand({ id: 14 })
+    const plainRoster = makeRoster({ id: 4, stand_id: 14, row_index: 0, col_index: 0, row_label: 'A', seat_label: '1' })
+    const plainHits = searchStandSeats('A01', [plain], [plainRoster])
+    expect(plainHits[0]).toMatchObject({ seatCode: 'A1', roster: { id: 4 } })
+  })
 })

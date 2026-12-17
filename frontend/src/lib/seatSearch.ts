@@ -22,6 +22,30 @@ export interface SeatSearchHit {
 }
 
 /**
+ * เงื่อนไขเดียวที่ยอมให้ตัดศูนย์นำหน้าในรหัสหลัก (A01 -> A1):
+ * ต้องเป็นแกน alpha × numeric และไม่มี prefix ทั้งสองแกน
+ */
+export function canStripLeadingZero(stand: Pick<
+  StandOut,
+  'row_label_style' | 'col_label_style' | 'row_label_prefix' | 'col_label_prefix'
+>): boolean {
+  return (
+    stand.row_label_style === 'alpha'
+    && stand.col_label_style === 'numeric'
+    && !stand.row_label_prefix
+    && !stand.col_label_prefix
+  )
+}
+
+function normalizeLeadingZero(queryUpper: string, stand: StandOut): string | null {
+  if (!canStripLeadingZero(stand)) return null
+  const match = /^([A-Z]+)0+(\d+)$/.exec(queryUpper)
+  if (!match) return null
+  const normalized = `${match[1]}${match[2]}`
+  return normalized === queryUpper ? null : normalized
+}
+
+/**
  * แปลงรหัสที่นั่ง (เช่น E17 หรือ A01 -> A1) เป็นพิกัด 0-based
  * แปลงเลขนำหน้าศูนย์เฉพาะเมื่อแกนเป็น alpha × numeric, ไม่มี prefix และระบุพิกัดได้เพียงช่องเดียว
  */
@@ -47,16 +71,8 @@ export function resolveSeatCoordinate(
   if (exactMatches.length === 1) return exactMatches[0]!
   if (exactMatches.length > 1) return null
 
-  const canStripZero =
-    stand.row_label_style === 'alpha'
-    && stand.col_label_style === 'numeric'
-    && !stand.row_label_prefix
-    && !stand.col_label_prefix
-
-  if (!canStripZero) return null
-
-  const normalized = q.replace(/^([A-Z]+)0+(\d+)$/, '$1$2')
-  if (normalized === q) return null
+  const normalized = normalizeLeadingZero(q, stand)
+  if (normalized === null) return null
 
   const normMatches: SeatCoordinateResolution[] = []
   for (let r = 0; r < stand.rows; r += 1) {
@@ -85,8 +101,6 @@ export function searchStandSeats(
 
   const qLower = q.toLowerCase()
   const qUpper = q.toUpperCase().replace(/\s+/g, '')
-  const canStripZero = /^([A-Z]+)0+(\d+)$/.test(qUpper)
-  const qStrippedUpper = canStripZero ? qUpper.replace(/^([A-Z]+)0+(\d+)$/, '$1$2') : qUpper
 
   const rosterByKey = new Map<string, RosterOut>()
   for (const r of rosters) {
@@ -138,9 +152,10 @@ export function searchStandSeats(
     const rowLabel = r.row_label ?? seatLabels(r.row_index, r.col_index, labelStyleOf(stand)).row
     const colLabel = r.seat_label ?? seatLabels(r.row_index, r.col_index, labelStyleOf(stand)).col
     const seatKey = `${rowLabel}${colLabel}`.toUpperCase()
+    const strippedQuery = normalizeLeadingZero(qUpper, stand)
     const matchesRoster =
       seatKey.includes(qUpper)
-      || (canStripZero && seatKey.includes(qStrippedUpper))
+      || (strippedQuery !== null && seatKey.includes(strippedQuery))
       || [r.student_name, r.student_code, r.note]
         .filter(Boolean)
         .some((v) => String(v).toLowerCase().includes(qLower))

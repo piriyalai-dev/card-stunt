@@ -492,7 +492,7 @@ onMounted(init)
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div class="min-w-0 space-y-4">
     <p v-if="error" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">{{ error }}</p>
     <p v-if="actionError" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">{{ actionError }}</p>
     <p v-if="shirtError" class="rounded-control border border-warn/30 bg-warn-soft px-3 py-2 text-caption text-warn">{{ shirtError }}</p>
@@ -517,12 +517,12 @@ onMounted(init)
             </button>
           </div>
 
-          <div class="flex flex-wrap items-center gap-2">
+          <div class="flex min-w-0 max-w-full flex-wrap items-center gap-2">
             <AppButton
               v-if="canExport && selectedLevel"
               size="md"
               variant="secondary"
-              class="!min-h-[48px] !px-3.5"
+              class="!h-auto !min-h-[48px] !max-w-full !whitespace-normal !px-3.5 text-center"
               @click="goExportPositions"
             >
               <template #icon><i class="bi bi-file-earmark-excel" aria-hidden="true" /></template>
@@ -532,7 +532,7 @@ onMounted(init)
               v-if="canExport && selectedLevel && currentRoom"
               size="md"
               variant="secondary"
-              class="!min-h-[48px] !px-3.5"
+              class="!h-auto !min-h-[48px] !max-w-full !whitespace-normal !px-3.5 text-center"
               @click="goBadges"
             >
               <template #icon><i class="bi bi-person-vcard" aria-hidden="true" /></template>
@@ -552,7 +552,7 @@ onMounted(init)
               : 'border-line bg-surface text-ink-2 hover:border-brand/50 hover:text-ink-1'"
             @click="selectedRoomCode = room.room_code"
           >
-            <span class="truncate">{{ room.room_code }}</span>
+            <span class="min-w-0 break-words">{{ room.room_code }}</span>
             <span class="shrink-0 text-[11px] tabular-nums opacity-75">{{ room.students.length }}</span>
           </button>
         </div>
@@ -607,9 +607,9 @@ onMounted(init)
                 <i :class="onlyOnStand ? 'bi bi-check-circle-fill' : 'bi bi-circle'" aria-hidden="true" />
                 เฉพาะคนที่ขึ้นแสตน
               </button>
-              <div v-if="canEdit && shirtSetOptions.length > 0" class="flex min-w-0 max-w-full flex-col gap-1">
+              <div v-if="canEdit && shirtSetOptions.length > 0" class="flex w-full min-w-0 max-w-full flex-col gap-1 sm:w-auto">
                 <select
-                  class="field !min-h-[48px] !w-auto max-w-full min-w-[9rem] !py-2 text-sm"
+                  class="field !min-h-[48px] w-full min-w-0 max-w-full !py-2 text-sm sm:w-auto"
                   :value="selectedShirtSetId ?? ''"
                   :disabled="switchingSet"
                   aria-label="ชุดไซส์ทั้งงาน (กระทบทุกห้อง)"
@@ -746,10 +746,10 @@ onMounted(init)
               :key="`m-${s.pirivoice_user_id ?? s.student_id}-${s.student_no}`"
               class="py-3 first:pt-0 last:pb-0"
             >
-              <div class="flex items-start justify-between gap-2">
-                <div class="min-w-0">
-                  <div class="truncate font-semibold text-ink-1">{{ s.full_name || '—' }}</div>
-                  <div class="text-caption text-ink-3">
+              <div class="flex flex-wrap items-start justify-between gap-2">
+                <div class="min-w-[min(100%,8rem)] flex-1">
+                  <div class="break-words font-semibold text-ink-1">{{ s.full_name || '—' }}</div>
+                  <div class="break-words text-caption text-ink-3">
                     เลขที่ {{ s.student_no ?? '—' }}{{ s.nickname ? ` · ${s.nickname}` : '' }}
                   </div>
                 </div>

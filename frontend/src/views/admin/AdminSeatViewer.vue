@@ -19,8 +19,10 @@ import * as liveService from '@/services/live'
 import * as rostersService from '@/services/rosters'
 import { fetchAdminSeatView } from '@/services/staffSeats'
 import * as standsService from '@/services/stands'
+import * as stuntsService from '@/services/stunts'
 import { useAuthStore } from '@/stores/auth'
-import type { RosterOut, StandOut } from '@/types/domain'
+import type { ApiError } from '@/services/api'
+import type { RosterOut, StandOut, StuntStatus } from '@/types/domain'
 import type { AdminSeatView } from '@/types/public'
 
 const route = useRoute()
@@ -30,6 +32,8 @@ const event = ctx?.event
 
 const stands = ref<StandOut[]>([])
 const rosters = ref<RosterOut[]>([])
+const stuntStatusById = ref<Map<number, StuntStatus>>(new Map())
+const rosterWarning = ref('')
 const quickQuery = ref('')
 const quickSearchInput = ref<HTMLInputElement | null>(null)
 const selectedStandId = ref<number | null>(null)
@@ -81,7 +85,15 @@ const allCues = computed(() =>
     : [],
 )
 const mixCount = computed(() => currentCue.value?.colors.length ?? 0)
-const isCurrentDraft = computed(() => Boolean(currentStunt.value && currentStunt.value.id < 0))
+
+function isDraftStunt(stuntId: number): boolean {
+  const status = stuntStatusById.value.get(stuntId)
+  return status !== undefined && status !== 'published'
+}
+
+const isCurrentDraft = computed(() =>
+  Boolean(currentStunt.value && isDraftStunt(currentStunt.value.id)),
+)
 
 const canStepPrevSeat = computed(() => {
   if (!selectedStand.value) return false
@@ -206,32 +218,65 @@ function onSceneSelect(eventArg: Event): void {
   }
 }
 
+function applyRouteTarget(): void {
+  const queryStandId = parsePositiveId(route.query.standId)
+  const matched = queryStandId ? stands.value.find((s) => s.id === queryStandId) : undefined
+  const preferred = matched ?? stands.value[0] ?? null
+  if (!preferred) {
+    selectedStandId.value = null
+    return
+  }
+  const qRow = parseNonNegInt(route.query.row)
+  const qCol = parseNonNegInt(route.query.col)
+  const hasCoords = qRow !== null && qCol !== null && qRow < preferred.rows && qCol < preferred.cols
+  if (preferred.id === selectedStandId.value) {
+    if (hasCoords) {
+      selectedRow.value = qRow
+      selectedCol.value = qCol
+    }
+  } else {
+    pendingJump = hasCoords ? { row: qRow, col: qCol } : null
+    selectedStandId.value = preferred.id
+  }
+}
+
 async function loadStands(id: number): Promise<void> {
   loadingStands.value = true
   error.value = ''
+  rosterWarning.value = ''
   stands.value = []
   rosters.value = []
+  stuntStatusById.value = new Map()
+  pendingJump = null
   selectedStandId.value = null
   seat.value = null
   try {
-    const [standList, rosterList] = await Promise.all([
+    const [standRes, rosterRes, stuntsRes] = await Promise.allSettled([
       standsService.listStands(id),
-      rostersService.listRosters(id).catch(() => [] as RosterOut[]),
+      rostersService.listRosters(id),
+      stuntsService.listStunts(id),
     ])
-    stands.value = standList
-    rosters.value = rosterList
+    if (standRes.status === 'rejected') throw standRes.reason
+    stands.value = standRes.value
 
-    const queryStandId = parsePositiveId(route.query.standId)
-    const matched = queryStandId ? stands.value.find((s) => s.id === queryStandId) : undefined
-    const preferred = matched ?? stands.value[0] ?? null
-    if (preferred) {
-      const qRow = parseNonNegInt(route.query.row)
-      const qCol = parseNonNegInt(route.query.col)
-      if (qRow !== null && qCol !== null && qRow < preferred.rows && qCol < preferred.cols) {
-        pendingJump = { row: qRow, col: qCol }
+    if (rosterRes.status === 'fulfilled') {
+      rosters.value = rosterRes.value
+    } else {
+      rosters.value = []
+      const reason = rosterRes.reason as ApiError | undefined
+      // 403 = บทบาทนี้มี VIEW_STUNTS แต่ไม่มี VIEW_ROSTERS — เงียบได้ ค้นพิกัดต่อได้ตามปกติ
+      if (reason?.status !== 403) {
+        rosterWarning.value = `โหลดรายชื่อนักเรียนไม่ได้ — ค้นหาได้เฉพาะพิกัด (${errorMessage(reason)})`
       }
     }
-    selectedStandId.value = preferred?.id ?? null
+
+    if (stuntsRes.status === 'fulfilled') {
+      const statusMap = new Map<number, StuntStatus>()
+      for (const s of stuntsRes.value) statusMap.set(s.id, s.status)
+      stuntStatusById.value = statusMap
+    }
+
+    applyRouteTarget()
   } catch (e) {
     error.value = errorMessage(e)
   } finally {
@@ -302,13 +347,22 @@ watch(selectedStandId, (id) => {
     selectedRow.value = 0
     selectedCol.value = 0
   }
-  if (id) void loadSeat()
+  if (!id) seat.value = null
+})
+
+// จุดเดียวที่เรียก loadSeat — สลับแสตน/แถว/หลัก/โหมดรวมร่างใน flush เดียวกันยิงครั้งเดียว
+watch([selectedStandId, selectedRow, selectedCol, includeUnpublished], () => {
+  if (selectedStandId.value) void loadSeat()
   else seat.value = null
 })
 
-watch([selectedRow, selectedCol, includeUnpublished], () => {
-  if (selectedStandId.value) void loadSeat()
-})
+watch(
+  () => [route.query.standId, route.query.row, route.query.col] as const,
+  () => {
+    if (!eventId.value || loadingStands.value || stands.value.length === 0) return
+    applyRouteTarget()
+  },
+)
 
 onMounted(() => {
   if (eventId.value && stands.value.length === 0 && !loadingStands.value) {
@@ -349,6 +403,14 @@ onUnmounted(() => {
       class="rounded-control border border-warn/40 bg-warn-soft px-3 py-2 text-caption font-semibold text-warn"
     >
       กำลังแสดงรวมฉากฉบับร่าง (ยังไม่เผยแพร่จริงให้นักเรียน)
+    </p>
+
+    <p
+      v-if="rosterWarning"
+      role="status"
+      class="rounded-control border border-warn/40 bg-warn-soft px-3 py-2 text-caption font-semibold text-warn"
+    >
+      {{ rosterWarning }}
     </p>
 
     <p
@@ -437,7 +499,7 @@ onUnmounted(() => {
               :colors="colors"
               :show-codes="true"
               :gap="4"
-              code-class="text-xl sm:text-2xl"
+              code-class="min-w-0 text-[clamp(12px,5.5vw,22px)] tabular-nums"
             />
           </div>
 
@@ -534,12 +596,20 @@ onUnmounted(() => {
           :key="cue.stunt.id"
           class="space-y-2 rounded-control border border-line p-3"
         >
-          <div class="flex items-center justify-between gap-2">
-            <span class="font-display text-sm font-bold text-ink-1">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="min-w-0 break-words font-display text-sm font-bold text-ink-1">
               {{ String(cue.index + 1).padStart(2, '0') }} · {{ cue.stunt.code }} {{ cue.stunt.title }}
             </span>
-            <span class="rounded-full bg-canvas px-2 py-0.5 text-caption font-semibold text-ink-2">
-              ด้าน {{ cue.stunt.side }}
+            <span class="flex shrink-0 flex-wrap items-center gap-1">
+              <span
+                v-if="isDraftStunt(cue.stunt.id)"
+                class="rounded-full bg-warn-soft px-2 py-0.5 text-caption font-semibold text-warn"
+              >
+                ฉบับร่าง
+              </span>
+              <span class="rounded-full bg-canvas px-2 py-0.5 text-caption font-semibold text-ink-2">
+                ด้าน {{ cue.stunt.side }}
+              </span>
             </span>
           </div>
           <div class="mx-auto max-w-[16rem]">
