@@ -15,7 +15,7 @@ import PirivoiceUserSearchInput from '@/components/PirivoiceUserSearchInput.vue'
 import {
   assignSeat,
   fetchColsSummary,
-  fetchColSeats,
+  fetchVersionedColumn,
   unassignSeat,
   type ColSeat,
   type ColSummary,
@@ -82,9 +82,25 @@ async function loadColsSummary(): Promise<void> {
   }
 }
 
+const colVersion = ref<number | null>(null)
+let colRequest = 0
+
 async function loadCol(): Promise<void> {
-  if (!selectedEventId.value || !selectedStandId.value) return
-  colSeats.value = await fetchColSeats(selectedEventId.value, selectedStandId.value, selectedCol.value)
+  const request = ++colRequest
+  const id = selectedEventId.value
+  const sid = selectedStandId.value
+  const col = selectedCol.value
+  colSeats.value = []
+  colVersion.value = null
+  if (!id || !sid) return
+  try {
+    const { seats, version } = await fetchVersionedColumn(id, sid, col)
+    if (request !== colRequest || id !== selectedEventId.value || sid !== selectedStandId.value || col !== selectedCol.value) return
+    colSeats.value = seats
+    colVersion.value = version
+  } catch (e) {
+    if (request === colRequest) error.value = e instanceof Error ? e.message : 'โหลดข้อมูลไม่สำเร็จ'
+  }
 }
 
 async function reloadAll(): Promise<void> {
@@ -153,18 +169,27 @@ async function onPickUser(user: PirivoiceUserSearchItem): Promise<void> {
 }
 
 async function resolveConflict(mode: 'move' | 'swap'): Promise<void> {
-  if (!conflict.value || !assignTarget.value || !selectedEventId.value || !selectedStandId.value) return
+  if (!conflict.value || !assignTarget.value || !selectedEventId.value || !selectedStandId.value || colVersion.value === null) return
+  const occupant = colSeats.value.find(s => s.row_index === assignTarget.value?.row)?.roster ?? null
   assigning.value = true
   try {
     await assignSeat(selectedEventId.value, selectedStandId.value, assignTarget.value.row, assignTarget.value.col, {
       pirivoice_user_id: conflict.value.pirivoice_user_id,
       conflict_mode: mode,
+      expected_occupant_roster_id: occupant?.id ?? null,
+      expected_version: colVersion.value,
     })
     conflict.value = null
     closeAssign()
     await reloadAll()
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'ไม่สำเร็จ'
+    const err = e as ApiError
+    error.value = err.message || (e instanceof Error ? e.message : 'ไม่สำเร็จ')
+    if (err.status === 409) {
+      conflict.value = null
+      closeAssign()
+      await loadCol()
+    }
   } finally {
     assigning.value = false
   }
@@ -177,7 +202,18 @@ function cancelConflict(): void {
 async function removeSeat(row: number, col: number): Promise<void> {
   closeSeatMenu()
   if (!selectedEventId.value || !selectedStandId.value) return
-  await unassignSeat(selectedEventId.value, selectedStandId.value, row, col)
+  const occupant = colSeats.value.find(s => s.row_index === row)?.roster
+  if (!occupant || colVersion.value === null) return
+  try {
+    await unassignSeat(selectedEventId.value, selectedStandId.value, row, col, {
+      expected_occupant_roster_id: occupant.id,
+      expected_version: colVersion.value,
+    })
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : 'นำชื่อออกไม่สำเร็จ'
+    await loadCol()
+    return
+  }
   await reloadAll()
 }
 

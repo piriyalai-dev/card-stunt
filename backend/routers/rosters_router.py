@@ -1,5 +1,5 @@
 import asyncpg
-from fastapi import APIRouter, Depends, File, UploadFile, Form
+from fastapi import APIRouter, Depends, Query
 
 from core.dependencies import get_current_user, get_db_pool
 from models.roster_schemas import RosterCreate, RosterUpdate, RosterOut
@@ -29,10 +29,11 @@ async def update_roster(roster_id: int, req: RosterUpdate, user_ctx: dict = Depe
 
 
 @router.delete("/{roster_id}", response_model=dict)
-async def delete_roster(roster_id: int, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
+async def delete_roster(roster_id: int, expected_version: int | None = Query(None, ge=0),
+                        user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
     uid = ensure_user(user_ctx)
     try:
-        await rosters_service.delete_roster(pool, uid, roster_id)
+        await rosters_service.delete_roster(pool, uid, roster_id, expected_version=expected_version)
         return {"status": "ok"}
     except Exception as e:
         raise map_err(e)

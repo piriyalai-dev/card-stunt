@@ -5,6 +5,7 @@ import asyncpg
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.logger import AuditLogger
 from core.rbac import require_permission, require_event_permission
+from services.field_runs_service import lock_content
 
 PALETTE_COLS = "id, event_id, name, description, is_default, created_at, updated_at"
 
@@ -15,6 +16,7 @@ async def _require_palette_perm(conn, actor_id: int, event_id, perm: str) -> Non
         await require_permission(conn, actor_id, perm)
     else:
         await require_event_permission(conn, actor_id, event_id, perm)
+        await lock_content(conn, event_id)
 
 
 async def _resolve_palette_event_id(conn, palette_id: int):

@@ -1,4 +1,5 @@
 import api from './api'
+import { getEvent } from './events'
 import type { AdminSeatView } from '@/types/public'
 
 const BASE = '/api/v1/events'
@@ -58,11 +59,26 @@ export async function fetchRowSeats(eventId: number, standId: number, rowIndex: 
 }
 
 export async function fetchColsSummary(eventId: number, standId: number): Promise<ColSummary[]> {
-  return (await api.get(`${BASE}/${eventId}/stands/${standId}/cols-summary`)) as unknown as ColSummary[]
+  return (await api.get(`${BASE}/${eventId}/stands/${standId}/cols-summary`, { noCache: true })) as unknown as ColSummary[]
 }
 
 export async function fetchColSeats(eventId: number, standId: number, colIndex: number): Promise<ColSeat[]> {
-  return (await api.get(`${BASE}/${eventId}/stands/${standId}/cols/${colIndex}`)) as unknown as ColSeat[]
+  return (await api.get(`${BASE}/${eventId}/stands/${standId}/cols/${colIndex}`, { noCache: true })) as unknown as ColSeat[]
+}
+
+/** Read fresh seat inputs between matching event versions, never across a write. */
+export async function readSeatSnapshot<T>(eventId: number, read: () => Promise<T>) {
+  const ev = await getEvent(eventId, true)
+  const data = await read()
+  if ((await getEvent(eventId, true)).version !== ev.version) {
+    throw new Error('ข้อมูลที่นั่งเปลี่ยนระหว่างโหลด กรุณาลองใหม่')
+  }
+  return { ev, data }
+}
+
+export async function fetchVersionedColumn(eventId: number, standId: number, colIndex: number) {
+  const { ev, data } = await readSeatSnapshot(eventId, () => fetchColSeats(eventId, standId, colIndex))
+  return { seats: data, version: ev.version }
 }
 
 export async function assignSeat(
@@ -88,11 +104,11 @@ export async function unassignSeat(
   standId: number,
   rowIndex: number,
   colIndex: number,
-  opts?: { expected_occupant_roster_id?: number; expected_version?: number },
+  opts: { expected_occupant_roster_id: number; expected_version: number },
 ): Promise<void> {
   await api.delete(
     `${BASE}/${eventId}/stands/${standId}/seats/${rowIndex}/${colIndex}`,
-    opts ? { params: opts } : undefined,
+    { params: opts },
   )
 }
 

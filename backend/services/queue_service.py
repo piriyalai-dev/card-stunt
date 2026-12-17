@@ -3,6 +3,7 @@ import asyncpg
 from core.exceptions import NotFoundError, ValidationError
 from core.logger import AuditLogger
 from core.live_stream import hub
+from services.field_runs_service import lock_content
 from core.rbac import require_event_permission
 from services import live_service
 
@@ -61,6 +62,7 @@ async def set_queue(pool: asyncpg.Pool, actor_id: int, event_id: int, order: lis
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "CONTROL_LIVE")
+            await lock_content(conn, event_id)
             await _ensure_event(conn, event_id)
             valid = {
                 r["id"] for r in await conn.fetch(
@@ -87,6 +89,7 @@ async def insert_stunt(pool: asyncpg.Pool, actor_id: int, event_id: int, stunt_i
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "CONTROL_LIVE")
+            await lock_content(conn, event_id)
             await _ensure_event(conn, event_id)
             ok = await conn.fetchval(
                 "SELECT 1 FROM stunts WHERE id = $1 AND event_id = $2 AND deleted_at IS NULL", stunt_id, event_id,
@@ -113,6 +116,7 @@ async def remove_stunt(pool: asyncpg.Pool, actor_id: int, event_id: int, stunt_i
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "CONTROL_LIVE")
+            await lock_content(conn, event_id)
             await _ensure_event(conn, event_id)
             rows = [r["stunt_id"] for r in await _queue_rows(conn, event_id)]
             if stunt_id not in rows:

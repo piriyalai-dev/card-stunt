@@ -10,6 +10,10 @@ from core.rbac import require_event_permission, require_permission
 
 
 def map_err(e: Exception) -> HTTPException:
+    if isinstance(e, asyncpg.RaiseError) and e.message == "PIXEL_FIELD_LOCKED":
+        return HTTPException(status_code=409, detail={
+            "code": "FIELD_RUN_LOCKED", "message": "งานนี้ยังไม่อนุญาตให้แก้ไข กรุณาตรวจรอบสนามอีกครั้ง",
+        })
     if isinstance(e, NotFoundError):
         return HTTPException(status_code=404, detail=str(e))
     if isinstance(e, ForbiddenError):

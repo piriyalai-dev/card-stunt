@@ -3,8 +3,9 @@ import type { RosterOut } from '@/types/domain'
 
 const BASE = '/api/v1'
 
-export async function listRosters(eventId: number, standId?: number): Promise<RosterOut[]> {
+export async function listRosters(eventId: number, standId?: number, fresh = false): Promise<RosterOut[]> {
   return (await api.get(`${BASE}/events/${eventId}/rosters`, {
+    noCache: fresh,
     params: standId ? { stand_id: standId } : undefined,
   })) as unknown as RosterOut[]
 }
@@ -37,6 +38,6 @@ export async function importRoster(
   })) as unknown as { inserted: number; errors: string[]; total: number }
 }
 
-export async function deleteRoster(rosterId: number): Promise<void> {
-  await api.delete(`${BASE}/rosters/${rosterId}`)
+export async function deleteRoster(rosterId: number, expectedVersion: number): Promise<void> {
+  await api.delete(`${BASE}/rosters/${rosterId}`, { params: { expected_version: expectedVersion } })
 }

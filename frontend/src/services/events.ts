@@ -1,5 +1,7 @@
 import api from './api'
-import type { EventCreate, EventOut, EventUpdate } from '@/types/domain'
+import type {
+  EventCreate, EventOut, EventUpdate, PublishReview, PublishReleaseBody, PublishReleaseResult,
+} from '@/types/domain'
 
 const BASE = '/api/v1/events'
 
@@ -23,8 +25,14 @@ export async function deleteEvent(eventId: number): Promise<void> {
   await api.delete(`${BASE}/${eventId}`)
 }
 
-export async function publishEvent(eventId: number): Promise<EventOut> {
-  return (await api.post(`${BASE}/${eventId}/publish`)) as unknown as EventOut
+export async function getPublishReview(eventId: number): Promise<PublishReview> {
+  return (await api.get(`${BASE}/${eventId}/publish-review`, { noCache: true })) as unknown as PublishReview
+}
+
+export async function publishRelease(
+  eventId: number, body: PublishReleaseBody,
+): Promise<PublishReleaseResult> {
+  return (await api.post(`${BASE}/${eventId}/releases`, body)) as unknown as PublishReleaseResult
 }
 
 export async function duplicateEvent(

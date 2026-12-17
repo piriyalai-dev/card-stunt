@@ -75,6 +75,10 @@ async def init_db(pool: asyncpg.Pool):
                     live_is_active BOOLEAN NOT NULL DEFAULT FALSE,
                     live_viewer_locked BOOLEAN NOT NULL DEFAULT FALSE,
                     live_seq BIGINT NOT NULL DEFAULT 0,
+                    field_state TEXT NOT NULL DEFAULT 'legacy' CHECK (field_state IN ('legacy','unknown','closed','open')),
+                    field_revision BIGINT NOT NULL DEFAULT 0 CHECK (field_revision >= 0),
+                    field_release_id UUID,
+                    field_queue_revision BIGINT NOT NULL DEFAULT 0 CHECK (field_queue_revision >= 0),
                     live_updated_at TIMESTAMPTZ,
                     live_updated_by INT REFERENCES users(id) ON DELETE SET NULL,
                     created_by INT REFERENCES users(id) ON DELETE SET NULL,
@@ -83,6 +87,65 @@ async def init_db(pool: asyncpg.Pool):
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     deleted_at TIMESTAMPTZ
                 );
+            """)
+
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS field_grants (
+                    id BIGSERIAL PRIMARY KEY,
+                    event_id INT NOT NULL REFERENCES events(id),
+                    user_id INT NOT NULL REFERENCES users(id),
+                    scope TEXT NOT NULL CHECK (scope = 'conductor'),
+                    expires_at TIMESTAMPTZ,
+                    revoked_at TIMESTAMPTZ,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    deleted_at TIMESTAMPTZ
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS uq_field_grant_active
+                    ON field_grants(event_id,user_id,scope) WHERE revoked_at IS NULL AND deleted_at IS NULL;
+
+                CREATE TABLE IF NOT EXISTS field_runs (
+                    run_id UUID PRIMARY KEY,
+                    event_id INT NOT NULL REFERENCES events(id),
+                    conductor_id INT NOT NULL REFERENCES users(id),
+                    release_id UUID NOT NULL,
+                    published_version INT NOT NULL CHECK (published_version > 0),
+                    queue_revision BIGINT NOT NULL CHECK (queue_revision >= 0),
+                    revision BIGINT NOT NULL CHECK (revision > 0),
+                    start_request_id UUID NOT NULL,
+                    end_request_id UUID,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    ended_at TIMESTAMPTZ,
+                    deleted_at TIMESTAMPTZ,
+                    UNIQUE(event_id,run_id),
+                    UNIQUE(event_id,start_request_id),
+                    UNIQUE(event_id,end_request_id),
+                    CHECK ((ended_at IS NULL) = (end_request_id IS NULL))
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS uq_field_run_open ON field_runs(event_id)
+                    WHERE ended_at IS NULL AND deleted_at IS NULL;
+
+                CREATE TABLE IF NOT EXISTS release_manifests (
+                    release_id UUID PRIMARY KEY,
+                    event_id INT NOT NULL REFERENCES events(id),
+                    published_version INT NOT NULL CHECK (published_version > 0),
+                    content_hash TEXT NOT NULL CHECK (content_hash ~ '^[0-9a-f]{64}$'),
+                    items JSONB NOT NULL CHECK (jsonb_typeof(items) = 'array'),
+                    queue JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(queue) = 'array'),
+                    settings JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(settings) = 'object'),
+                    stand_geometry_hash TEXT NOT NULL CHECK (stand_geometry_hash ~ '^[0-9a-f]{64}$'),
+                    palette_hash TEXT NOT NULL CHECK (palette_hash ~ '^[0-9a-f]{64}$'),
+                    request_id UUID,
+                    review_revision TEXT,
+                    created_by INT REFERENCES users(id) ON DELETE SET NULL,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    UNIQUE (event_id, release_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_release_manifests_event_latest
+                    ON release_manifests(event_id, published_version DESC, created_at DESC);
+                CREATE UNIQUE INDEX IF NOT EXISTS uq_release_manifest_request
+                    ON release_manifests(event_id, request_id) WHERE request_id IS NOT NULL;
             """)
 
             # ── 3. stands ───────────────────────────────────────────

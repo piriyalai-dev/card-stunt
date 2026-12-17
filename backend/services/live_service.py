@@ -3,6 +3,7 @@ import asyncpg
 from core.exceptions import NotFoundError, ValidationError
 from core.logger import AuditLogger
 from core.live_stream import hub
+from services.field_runs_service import lock_content
 from core.rbac import require_event_permission
 
 
@@ -77,6 +78,7 @@ async def advance(pool: asyncpg.Pool, actor_id: int, event_id: int, action: str,
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "CONTROL_LIVE")
+            await lock_content(conn, event_id, legacy_only=True)
             row = await conn.fetchrow(
                 "SELECT live_stunt_id FROM events WHERE id = $1 AND deleted_at IS NULL FOR UPDATE", event_id,
             )
@@ -131,6 +133,7 @@ async def set_viewer_lock(pool: asyncpg.Pool, actor_id: int, event_id: int, lock
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "CONTROL_LIVE")
+            await lock_content(conn, event_id, legacy_only=True)
             row = await conn.fetchrow(
                 f"SELECT {_LIVE_FIELDS} FROM events WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
                 event_id,

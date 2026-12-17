@@ -1,10 +1,13 @@
+from typing import Literal, Optional
+from uuid import UUID
+
 import asyncpg
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field, StrictBool
-from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi.encoders import jsonable_encoder
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from core.dependencies import get_current_user, get_db_pool
-from services import live_service
+from services import field_runs_service, live_service
 from routers._common import map_err, ensure_user
 
 router = APIRouter(prefix="/events", tags=["Live"])
@@ -60,3 +63,63 @@ async def set_viewer_lock(
         return await live_service.set_viewer_lock(pool, uid, event_id, req.locked)
     except Exception as e:
         raise map_err(e)
+
+
+class FieldRunCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: UUID
+    expected_revision: int = Field(ge=0, strict=True)
+    release_id: UUID
+    queue_revision: int = Field(ge=0, strict=True)
+
+
+class EndFieldRun(FieldRunCommand):
+    action: Literal["end"]
+
+
+class FieldRunState(BaseModel):
+    event_id: int
+    state: Literal["legacy", "unknown", "open", "closed"]
+    revision: int
+    run_id: UUID | None
+    conductor_id: int | None
+    release_id: UUID | None
+    queue_revision: int
+    published_version: int
+
+
+@router.get("/{event_id}/field/runs/current", response_model=FieldRunState)
+async def current_field_run(event_id: int, response: Response, user_ctx: dict = Depends(get_current_user),
+                            pool: asyncpg.Pool = Depends(get_db_pool)):
+    uid = ensure_user(user_ctx)
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return await field_runs_service.get_state(pool, uid, event_id)
+    except Exception as e:
+        raise map_err(e)
+
+
+async def _transition(pool, uid, event_id, req, run_id=None):
+    try:
+        return await field_runs_service.transition(
+            pool, uid, event_id, run_id=run_id, **req.model_dump(exclude={"action"}),
+        )
+    except field_runs_service.FieldRunConflict as e:
+        raise HTTPException(status_code=409, detail={
+            "code": "FIELD_RUN_CHANGED", "message": str(e), "current": jsonable_encoder(e.current),
+        }) from e
+    except Exception as e:
+        raise map_err(e)
+
+
+@router.post("/{event_id}/field/runs", response_model=FieldRunState)
+async def start_field_run(event_id: int, req: FieldRunCommand, user_ctx: dict = Depends(get_current_user),
+                          pool: asyncpg.Pool = Depends(get_db_pool)):
+    return await _transition(pool, ensure_user(user_ctx), event_id, req)
+
+
+@router.patch("/{event_id}/field/runs/{run_id}", response_model=FieldRunState)
+async def end_field_run(event_id: int, run_id: UUID, req: EndFieldRun, user_ctx: dict = Depends(get_current_user),
+                        pool: asyncpg.Pool = Depends(get_db_pool)):
+    return await _transition(pool, ensure_user(user_ctx), event_id, req, run_id)

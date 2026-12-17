@@ -9,6 +9,7 @@ from core.config import settings
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.logger import AuditLogger
 from core.ratelimit import check_rate_limit
+from services.field_runs_service import lock_content
 from core.rbac import require_event_permission
 
 STUNT_COLS = (
@@ -116,6 +117,7 @@ async def create_stunt(pool: asyncpg.Pool, actor_id: int, event_id: int, data: d
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_STUNTS")
+            await lock_content(conn, event_id)
             stand_id = data.get("stand_id")
             if not stand_id:
                 stand_id = await conn.fetchval(
@@ -201,6 +203,7 @@ async def copy_stunt(
     async with pool.acquire() as conn, conn.transaction():
         await require_event_permission(conn, actor_id, source_event_id, "VIEW_STUNTS")
         await require_event_permission(conn, actor_id, event_id, "MANAGE_STUNTS")
+        await lock_content(conn, event_id)
         source = await conn.fetchrow("""
             SELECT s.*, st.sub_rows, st.sub_cols,
                    CASE WHEN s.side = 'A' THEN e.palette_a_id ELSE e.palette_b_id END AS palette_id
@@ -268,6 +271,7 @@ async def update_stunt(pool: asyncpg.Pool, actor_id: int, stunt_id: int, data: d
             if not row:
                 raise NotFoundError("ไม่พบ stunt")
             await require_event_permission(conn, actor_id, row["event_id"], "MANAGE_STUNTS")
+            await lock_content(conn, row["event_id"])
             sets, params = [], []
             for col in ("code", "title", "section", "notes", "order_index", "status", "side", "is_main"):
                 if data.get(col) is not None:
@@ -310,6 +314,7 @@ async def delete_stunt(pool: asyncpg.Pool, actor_id: int, stunt_id: int) -> None
             if not row:
                 raise NotFoundError("ไม่พบ stunt")
             await require_event_permission(conn, actor_id, row["event_id"], "MANAGE_STUNTS")
+            await lock_content(conn, row["event_id"])
             from services.events_service import _bump_version
             await _bump_version(conn, row["event_id"])
             await conn.execute("UPDATE stunts SET deleted_at = NOW() WHERE id = $1", stunt_id)
@@ -326,6 +331,7 @@ async def reorder_stunts(pool: asyncpg.Pool, actor_id: int, event_id: int, order
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_STUNTS")
+            await lock_content(conn, event_id)
             existing = {
                 r["id"] for r in await conn.fetch(
                     "SELECT id FROM stunts WHERE event_id = $1 AND deleted_at IS NULL", event_id,
@@ -357,6 +363,7 @@ async def update_grid(pool: asyncpg.Pool, actor_id: int, stunt_id: int, data: di
             if not row:
                 raise NotFoundError("ไม่พบ stunt")
             await require_event_permission(conn, actor_id, row["event_id"], "MANAGE_STUNTS")
+            await lock_content(conn, row["event_id"])
 
             # palette มาจาก event ตาม side ของฉาก (ชุดสีระดับงาน)
             if row["side"] == "A":
@@ -476,6 +483,7 @@ async def restore_revision(pool: asyncpg.Pool, actor_id: int, stunt_id: int, rev
             if not stunt:
                 raise NotFoundError("ไม่พบ stunt")
             await require_event_permission(conn, actor_id, stunt["event_id"], "MANAGE_REVISIONS")
+            await lock_content(conn, stunt["event_id"])
             rev = await conn.fetchrow(
                 "SELECT * FROM stunt_revisions WHERE id = $1 AND stunt_id = $2", revision_id, stunt_id,
             )
@@ -503,10 +511,11 @@ async def upload_reference(pool: asyncpg.Pool, actor_id: int, stunt_id: int, con
         settings.BULK_OP_RATE_LIMIT_MAX, settings.BULK_OP_RATE_LIMIT_WINDOW_SECONDS,
     )
     stunt = await get_stunt(pool, stunt_id)
-    paths = await media.save_reference(stunt_id, content, filename)
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, stunt["event_id"], "MANAGE_STUNTS")
+            await lock_content(conn, stunt["event_id"])
+            paths = await media.save_reference(stunt_id, content, filename)
             from services.events_service import _bump_version
             await _bump_version(conn, stunt["event_id"])
             await conn.execute(

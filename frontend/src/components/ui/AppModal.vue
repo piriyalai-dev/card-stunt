@@ -121,7 +121,7 @@ onBeforeUnmount(() => {
         >
           <div class="flex shrink-0 items-start gap-3 border-b border-line bg-surface px-4 py-3 sm:px-5 sm:py-4">
             <div class="min-w-0 flex-1">
-              <h2 v-if="props.title" class="truncate font-display text-title-m font-bold text-ink-1">
+              <h2 v-if="props.title" class="line-clamp-2 break-words font-display text-title-m font-bold text-ink-1">
                 {{ props.title }}
               </h2>
               <p v-if="props.description" class="mt-0.5 text-caption text-ink-2">
@@ -131,7 +131,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               aria-label="ปิด"
-              class="-mr-1 -mt-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-ink-2 transition-colors hover:bg-canvas hover:text-ink-1"
+              class="-mr-1 -mt-1 flex h-12 w-12 shrink-0 items-center justify-center rounded-control text-ink-2 transition-colors hover:bg-canvas hover:text-ink-1"
               @click="close"
             >
               <i class="bi bi-x-lg text-lg" aria-hidden="true" />

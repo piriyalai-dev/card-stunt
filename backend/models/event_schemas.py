@@ -1,7 +1,8 @@
 from datetime import date, datetime
-from typing import Optional
+from typing import Literal, Optional
+from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class EventCreate(BaseModel):
@@ -48,6 +49,73 @@ class EventOut(BaseModel):
     live_is_active: bool = False
     created_at: datetime
     updated_at: datetime
+
+
+class PublishReviewScene(BaseModel):
+    id: int
+    code: str
+    title: str
+    side: Literal["A", "B"]
+    status: Literal["draft", "ready", "published"]
+    stand_id: int
+    stand_name: str | None
+    preview_url: str | None
+    queue_number: int | None
+
+
+class PublishReviewPalette(BaseModel):
+    side: Literal["A", "B"]
+    name: str | None
+    color_count: int
+
+
+class PublishReviewDifference(BaseModel):
+    kind: Literal[
+        "scene_added", "scene_removed", "scene_changed", "scene_reordered",
+        "queue_changed", "stands_changed", "palettes_changed", "settings_changed",
+    ]
+    stunt_id: int | None
+    code: str | None
+    title: str | None
+
+
+class PublishReview(BaseModel):
+    field_state: Literal["legacy", "unknown", "open", "closed"]
+    event_id: int
+    name: str
+    as_of: datetime
+    published_version: int
+    projected_version: int | None
+    public_access_enabled: bool
+    viewer_locked: bool
+    live_viewer_locked: bool
+    viewer_access_start: datetime | None
+    viewer_access_end: datetime | None
+    queue_source: Literal["library", "existing"]
+    queue_count: int
+    invalid_queue_count: int
+    palettes: list[PublishReviewPalette]
+    scenes: list[PublishReviewScene]
+    snapshot_digest: str
+    review_revision: str
+    baseline_release_id: str | None
+    comparison_available: bool
+    differences: list[PublishReviewDifference]
+
+
+class PublishReleaseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: UUID
+    expected_review_revision: str = Field(..., pattern=r"^[0-9a-f]{64}$")
+
+
+class PublishReleaseResult(BaseModel):
+    release_id: UUID
+    event_id: int
+    published_version: int
+    content_hash: str
+    published_at: datetime
 
 
 class DuplicateRequest(BaseModel):
