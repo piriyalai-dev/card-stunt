@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test'
-import { liveState, mockPublicApi, myEvents } from './fixtures'
+import { expect, test, type Page } from '@playwright/test'
+import { authUser, liveState, mockPublicApi, myEvents } from './fixtures'
 
 test.beforeEach(async ({ page }) => {
   await mockPublicApi(page)
@@ -93,11 +93,11 @@ test('viewer: ปุ่มกลับใน iframe ส่ง PIXEL_EXIT ไป�
   await expect(frame.getByTestId('focus-code')).toBeVisible()
 })
 
-test('viewer follows fresh live cues and keeps SSE + manual scene when auto-switch is off', async ({ page }) => {
+async function mockCueStream(page: Page): Promise<void> {
   await page.addInitScript(() => {
     const fetchOriginal = window.fetch.bind(window)
     window.fetch = async (input, init) => {
-      if (typeof input !== 'string' || !input.endsWith('/sport69/live')) return fetchOriginal(input, init)
+      if (typeof input !== 'string' || !new URL(input, location.href).pathname.endsWith('/sport69/live')) return fetchOriginal(input, init)
       const state = window as Window & { connections?: number }
       state.connections = (state.connections ?? 0) + 1
       const stream = new ReadableStream({ start(controller) {
@@ -114,11 +114,19 @@ test('viewer follows fresh live cues and keeps SSE + manual scene when auto-swit
       return new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } })
     }
   })
+}
+
+function sendCue(page: Page, state: ReturnType<typeof liveState> & { viewer_locked?: boolean; live_seq?: number }) {
+  return page.evaluate((detail) => window.dispatchEvent(new CustomEvent('test-live-state', { detail })), state)
+}
+
+const cueConnections = (page: Page) => page.evaluate(() => Reflect.get(window, 'connections'))
+
+test('viewer follows fresh live cues and keeps SSE + manual scene when auto-switch is off', async ({ page }) => {
+  await mockCueStream(page)
   await page.goto('/e/sport69')
-  const sendState = (id: number | null) => page.evaluate((state) => {
-    window.dispatchEvent(new CustomEvent('test-live-state', { detail: state }))
-  }, liveState(id))
-  const connections = () => page.evaluate(() => Reflect.get(window, 'connections'))
+  const sendState = (id: number | null) => sendCue(page, liveState(id))
+  const connections = () => cueConnections(page)
   await expect.poll(connections).toBe(1)
   await sendState(102)
   await expect(page.getByTestId('focus-code')).toHaveText('ด้าน B')
@@ -196,4 +204,53 @@ test('ผู้ชม: cache ออฟไลน์ไม่ครบ → เต�
   await page.getByRole('button', { name: 'ปิดโหมดโฟกัส' }).click()
   await expect(page.getByText(/ข้อมูลออฟไลน์ไม่ครบ/)).toBeVisible()
   await expect(page.getByText('เปิดตัว').first()).toBeVisible()
+})
+
+test('a live lock brings a student from the event picker to the exact cue', async ({ page }) => {
+  const student = { ...authUser, role: 'student', is_admin: false, permissions: [] }
+  await page.route('**/api/v1/auth/refresh', (route) =>
+    route.fulfill({ json: { access_token: 'e2e-token', user: student } }),
+  )
+  await page.route('**/api/v1/auth/me', (route) => route.fulfill({ json: student }))
+  await mockCueStream(page)
+  await page.goto('/e')
+  await expect(page.getByText('งานที่คุณมีชื่ออยู่ (2)')).toBeVisible()
+  await expect.poll(() => cueConnections(page)).toBe(1)
+  await sendCue(page, { ...liveState(102), viewer_locked: true, live_seq: 1 })
+  await expect(page).toHaveURL(/\/e\/sport69$/)
+  await expect(page.getByText('ล็อกหน้าจออยู่')).toBeVisible()
+  await expect(page.getByTestId('focus-code')).toHaveText('ด้าน B')
+  await expect.poll(() => cueConnections(page)).toBe(2)
+
+  await sendCue(page, { ...liveState(101), viewer_locked: true, live_seq: 2 })
+  await expect(page.getByTestId('focus-code')).toHaveText('ด้าน A')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('focus-code')).toHaveText('ด้าน A')
+  await expect(page.getByRole('button', { name: 'กลับ PIRIvoice' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'ฉากถัดไป' })).toHaveCount(0)
+
+  await sendCue(page, { ...liveState(101), viewer_locked: false, live_seq: 3 })
+  await sendCue(page, { ...liveState(102), viewer_locked: true, live_seq: 2 })
+  await expect(page.getByText('ล็อกหน้าจออยู่')).toHaveCount(0)
+  await page.getByRole('button', { name: 'ฉากถัดไป' }).click()
+  await expect(page.getByTestId('focus-code')).toHaveText('ด้าน B')
+})
+
+test('a live lock overrides manual browsing and restores the auto-switch setting on unlock', async ({ page }) => {
+  await mockCueStream(page)
+  await page.goto('/e/sport69')
+  await expect.poll(() => cueConnections(page)).toBe(1)
+  await page.getByRole('button', { name: 'สลับฉากอัตโนมัติ', exact: true }).click()
+  await page.getByRole('button', { name: 'ปิดโหมดโฟกัส' }).click()
+  await expect(page.getByRole('heading', { name: 'แถว A · ที่นั่ง 1' })).toBeVisible()
+
+  await sendCue(page, { ...liveState(102), viewer_locked: true, live_seq: 1 })
+  await expect(page.getByText('ล็อกหน้าจออยู่')).toBeVisible()
+  await expect(page.getByTestId('focus-code')).toHaveText('ด้าน B')
+
+  await sendCue(page, { ...liveState(102), viewer_locked: false, live_seq: 2 })
+  await expect(page.getByRole('button', { name: 'สลับฉากอัตโนมัติ', exact: true })).toHaveAttribute('aria-pressed', 'false')
+  await page.getByRole('button', { name: 'ปิดโหมดโฟกัส' }).click()
+  await expect(page.getByRole('heading', { name: 'แถว A · ที่นั่ง 1' })).toBeVisible()
 })

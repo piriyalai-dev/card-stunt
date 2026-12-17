@@ -135,6 +135,7 @@ async def test_viewer_sse_snapshot(client, admin, student, event_row, stand_row,
         assert "event: snapshot" in data
         assert "current_stunt_id" in data
         assert "live_seq" in data
+        assert json.loads(data.split("data: ", 1)[1])["viewer_locked"] is False
         # payload ตัด stunt_ids/event_id (ล็อกดาวน์)
         assert "stunt_ids" not in data
         assert "slug" not in data
@@ -143,3 +144,43 @@ async def test_viewer_sse_snapshot(client, admin, student, event_row, stand_row,
         await asyncio.wait_for(task, timeout=5)
         await app.state.db_pool.close()
         app.state.db_pool = prev
+
+
+@pytest.mark.asyncio
+async def test_viewer_lock_persists_and_follows_live_cue(
+    client, admin, student, event_row, stand_row, palette_row, db_pool,
+):
+    from services.live_service import get_live_state_viewer
+
+    event_id = event_row["id"]
+    live_path = f"/api/v1/events/{event_id}/live"
+    lock_path = f"{live_path}/viewer-lock"
+    headers = {"Authorization": f"Bearer {admin['token']}"}
+    student_token = client.post("/api/v1/auth/test-session", json={"user_id": student["id"]}).json()["access_token"]
+    assert client.put(lock_path, json={"locked": True}, headers=headers).status_code == 400
+    await _publish(client, admin, event_row, stand_row, palette_row, count=2)
+    initial = client.get(live_path, headers=headers).json()
+
+    forbidden = client.put(lock_path, json={"locked": True}, headers={"Authorization": f"Bearer {student_token}"})
+    assert forbidden.status_code == 403
+    assert not await db_pool.fetchval("SELECT live_viewer_locked FROM events WHERE id = $1", event_id)
+
+    response = client.put(lock_path, json={"locked": True}, headers=headers)
+    assert response.status_code == 200, response.text
+    locked = response.json()
+    assert locked["current_stunt_id"] == initial["current_stunt_id"]
+    assert locked["live_seq"] == initial["live_seq"] + 1
+    assert await db_pool.fetchval("SELECT live_viewer_locked FROM events WHERE id = $1", event_id)
+    assert (await get_live_state_viewer(db_pool, event_id))["viewer_locked"] is True
+    repeated = client.put(lock_path, json={"locked": True}, headers=headers).json()
+    assert repeated["live_seq"] == locked["live_seq"]
+
+    advanced = client.post(f"{live_path}/advance", json={"action": "next"}, headers=headers).json()
+    viewer_state = await get_live_state_viewer(db_pool, event_id)
+    assert viewer_state["viewer_locked"] is True
+    assert viewer_state["current_stunt_id"] == advanced["current_stunt_id"] != locked["current_stunt_id"]
+
+    unlocked = client.put(lock_path, json={"locked": False}, headers=headers).json()
+    assert not await db_pool.fetchval("SELECT live_viewer_locked FROM events WHERE id = $1", event_id)
+    assert unlocked["live_seq"] == advanced["live_seq"] + 1
+    assert (await get_live_state_viewer(db_pool, event_id))["viewer_locked"] is False

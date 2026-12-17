@@ -96,7 +96,8 @@ async function load(): Promise<void> {
 async function refreshState(): Promise<void> {
   if (!event?.value || busy.value) return
   try {
-    live.value = await liveService.getLive(event.value.id)
+    const state = await liveService.getLive(event.value.id)
+    if (!busy.value && (state.live_seq ?? 0) >= (live.value?.live_seq ?? 0)) live.value = state
   } catch {
     // poll เงียบ ๆ — หลุดแล้วรอบหน้าลองใหม่
   }
@@ -113,6 +114,20 @@ async function advance(action: 'next' | 'prev' | 'goto', stuntId?: number): Prom
         ? 'เลื่อนคิวแล้ว — ผู้ชมที่เปิดอยู่จะตามภายในไม่กี่วินาที'
         : 'อัปเดตคิวแล้ว',
     )
+  } catch (e) {
+    error.value = errorMessage(e)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function toggleViewerLock(): Promise<void> {
+  if (!event?.value || !live.value || busy.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    live.value = await liveService.setViewerLock(event.value.id, !live.value.viewer_locked)
+    showToast(live.value.viewer_locked ? 'ล็อกหน้าจอผู้ชมแล้ว' : 'ปลดล็อกหน้าจอผู้ชมแล้ว')
   } catch (e) {
     error.value = errorMessage(e)
   } finally {
@@ -302,6 +317,19 @@ onUnmounted(() => {
     <!-- โหมด 1: ควบคุมสด -->
     <template v-else-if="mode === 'live'">
       <AppCard :padded="true">
+        <div v-if="live" class="mb-3 flex flex-wrap items-center gap-2">
+          <AppButton
+            variant="secondary"
+            :disabled="busy || (!live.viewer_locked && (!live.is_active || currentIndex === null))"
+            @click="toggleViewerLock"
+          >
+            <i :class="live.viewer_locked ? 'bi bi-unlock' : 'bi bi-lock'" aria-hidden="true" />
+            {{ live.viewer_locked ? 'ปลดล็อกหน้าจอผู้ชม' : 'ล็อกหน้าจอผู้ชม' }}
+          </AppButton>
+          <span class="text-caption text-ink-2">
+            {{ live.viewer_locked ? 'ล็อกอยู่ ผู้ชมจะตามคิวสดของงานนี้' : 'เมื่อเปิดล็อก ผู้ชมจะถูกพากลับมาที่คิวปัจจุบัน' }}
+          </span>
+        </div>
         <p v-if="queue.length === 0" class="rounded-control bg-warn-soft p-3 text-caption text-warn">
           คิวยังว่าง — สลับไปแท็บ “จัดลำดับคิว” เพื่อเพิ่มฉาก แล้วเผยแพร่งานก่อนคุมคิวสด
         </p>
@@ -385,7 +413,7 @@ onUnmounted(() => {
             </AppButton>
           </div>
 
-          <p class="mt-2 text-[11px] text-ink-3">
+          <p v-if="!live?.viewer_locked" class="mt-2 text-[11px] text-ink-3">
             ผู้ชมที่เปิดหน้าโฟกัสจะเลื่อนตามอัตโนมัติ (SSE) · ถ้าผู้ชมปิด “ตามคิวสด” ไว้ เขาจะยังเลื่อนเองได้
           </p>
         </template>

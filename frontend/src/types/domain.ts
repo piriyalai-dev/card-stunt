@@ -294,6 +294,7 @@ export interface LiveAdminState {
   total: number
   published_version: number
   is_active: boolean
+  viewer_locked?: boolean
   live_seq?: number
   stunt_ids: number[]
 }

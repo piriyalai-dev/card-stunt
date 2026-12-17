@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { authUser, eventAdmin, mockAdminApi } from './fixtures'
+import { authUser, eventAdmin, liveState, mockAdminApi } from './fixtures'
 
 test('audit search debounces text and discards an older response', async ({ page }) => {
   await mockAdminApi(page)
@@ -156,6 +156,24 @@ test('staff: คุมคิวสดแยกโหมดกับจัดล�
   await expect(page.getByRole('button', { name: 'ถัดไป' })).toBeHidden()
   await expect(page.getByAltText('พรีวิวฉาก 01').first()).toBeVisible()
 })
+
+test('staff can lock and unlock student screens from live control', async ({ page }) => {
+  await mockAdminApi(page)
+  const changes: boolean[] = []
+  await page.route('**/api/v1/events/1/live/viewer-lock', (route) => {
+    expect(route.request().method()).toBe('PUT')
+    const { locked } = route.request().postDataJSON() as { locked: boolean }
+    changes.push(locked)
+    return route.fulfill({ json: { ...liveState(101), viewer_locked: locked, live_seq: changes.length } })
+  })
+
+  await page.goto('/admin/events/1/live')
+  await page.getByRole('button', { name: 'ล็อกหน้าจอผู้ชม', exact: true }).click()
+  await page.getByRole('button', { name: 'ปลดล็อกหน้าจอผู้ชม', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'ล็อกหน้าจอผู้ชม', exact: true })).toBeEnabled()
+  expect(changes).toEqual([true, false])
+})
+
 
 test('stunts: หน้าฉากแสดงพรีวิวภาพพิกเซลจริงทั้งมุมมองกลุ่มและเรียงลำดับ', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 })

@@ -6,9 +6,9 @@
  *
  * - ล็อกอินผ่าน SSO (PIRIvoice) · ที่นั่งผูกกับ identity ของบัญชี ⇒ เห็นเฉพาะที่นั่งตัวเอง
  * - ข้อมูล my-seat ถูก cache ลง localStorage ⇒ เปิดออฟไลน์กลางสนามได้หลังเคยเปิดออนไลน์
- * - SSE live sync เป็น "ของแถม": หลุดได้โดยผู้ใช้ยังเลื่อนเองได้ (ห้าม block UI)
+ * - เมื่อคิวสดล็อก ให้แสดงฉากล่าสุดต่อระหว่างรอเชื่อมต่อใหม่
  */
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, inject, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppCredits from '@/components/AppCredits.vue'
 import CueList from '@/components/viewer/CueList.vue'
@@ -16,6 +16,7 @@ import FocusMode from '@/components/viewer/FocusMode.vue'
 import WatermarkOverlay from '@/components/viewer/WatermarkOverlay.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import StagingBanner from '@/components/StagingBanner.vue'
+import { viewerCueLockKey } from '@/composables/viewerCueLock'
 import { roleLabel } from '@/constants/roles'
 import { errorMessage } from '@/lib/format'
 import { exitToHost } from '@/services/hostBridge'
@@ -45,6 +46,7 @@ import type { LiveState, MyEvent, PublicSeat, ViewerMeta } from '@/types/public'
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+const cueLock = inject(viewerCueLockKey, undefined)
 
 /** scroll container ภายใน (document ไม่เลื่อน — แบบ PIRIvoice MainLayout) */
 const scrollEl = ref<HTMLElement | null>(null)
@@ -61,6 +63,12 @@ const view = ref<'list' | 'focus'>('list')
 const focusIndex = ref(0)
 const liveStuntId = ref<number | null>(null)
 const liveActive = ref(false)
+const lockState = computed(() => cueLock?.stateFor(slug.value))
+const viewerLocked = computed(() => lockState.value?.viewer_locked === true)
+const lockedCueIndex = computed(() => {
+  const id = liveStuntId.value ?? lockState.value?.current_stunt_id
+  return seat.value?.stunts.findIndex((scene) => scene.id === id) ?? -1
+})
 const liveConnected = ref(false)
 const liveSeq = ref(0)
 const receivedSeq = ref(0)
@@ -208,9 +216,12 @@ async function loadSeat(): Promise<void> {
       seat.value = null
       cacheComplete.value = false
       stopLive()
+      cueLock?.remove(currentSlug)
       closeFocus()
     }
     seatError.value = errorMessage(e)
+  } finally {
+    if (seatLoad === controller) seatLoad = null
   }
 }
 
@@ -220,6 +231,7 @@ function openFocus(index: number): void {
 }
 
 function closeFocus(): void {
+  if (viewerLocked.value) return
   view.value = 'list'
   // ห้ามกระชากกลับเข้าโฟกัสเองหลังผู้ใช้ปิด — ต้องกด "กลับโหมดแข่งขัน"
   autoFocusDismissed.value = true
@@ -281,7 +293,7 @@ function stopLive(): void {
 function applyLiveState(state: LiveState, kind: LiveStateKind = 'live'): void {
   const seq = Number(state.live_seq ?? 0)
   receivedSeq.value = nextReceivedSeq(receivedSeq.value, seq)
-  if (!shouldApplyLiveState(kind, seq, lastAppliedLiveSeq.value)) {
+  if (seq < (lockState.value?.live_seq ?? 0) || !shouldApplyLiveState(kind, seq, lastAppliedLiveSeq.value)) {
     scheduleAck()
     return
   }
@@ -289,6 +301,10 @@ function applyLiveState(state: LiveState, kind: LiveStateKind = 'live'): void {
   liveSeq.value = seq
   liveStuntId.value = state.current_stunt_id
   liveActive.value = state.is_active
+  cueLock?.update(slug.value, state)
+  if (viewerLocked.value && !seatLoad && seat.value && state.published_version > seat.value.published_version) {
+    void refreshData()
+  }
   scheduleAck()
 }
 
@@ -478,6 +494,7 @@ function startLive(): void {
 }
 
 function toggleFollowLive(): void {
+  if (viewerLocked.value) return
   followLive.value = !followLive.value
   if (followLive.value) {
     // เปิด follow = กลับสู่โหมดแข่งขันอย่างชัดเจน
@@ -492,13 +509,18 @@ function toggleFollowLive(): void {
 }
 
 watch(
-  [followLive, liveActive, liveStuntId, seat, autoFocusDismissed],
+  [viewerLocked, lockedCueIndex, followLive, liveActive, liveStuntId, seat, autoFocusDismissed],
   () => {
+    if (viewerLocked.value && seat.value) {
+      openFocus(lockedCueIndex.value)
+      return
+    }
     if (view.value !== 'list' || autoFocusDismissed.value) return
     if (!followLive.value || !liveActive.value || liveStuntId.value === null || !seat.value) return
     const found = seat.value.stunts.findIndex((s) => s.id === liveStuntId.value)
     if (found >= 0) openFocus(found)
   },
+  { immediate: true },
 )
 
 // ACK เมื่อง "ฉากที่กำลังแสดง"เปลี่ยน (manual/auto/live-seq) — ไม่ ACK ต่อ animation frame
@@ -830,6 +852,7 @@ onUnmounted(() => {
         :live-stunt-id="liveStuntId"
         :live-active="liveActive"
         :follow-live="followLive"
+        :viewer-locked="viewerLocked"
         :connection="connectionState"
         @update:index="focusIndex = $event"
         @toggle-follow="toggleFollowLive"
