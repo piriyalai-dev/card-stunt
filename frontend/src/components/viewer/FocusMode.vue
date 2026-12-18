@@ -256,31 +256,35 @@ onUnmounted(() => {
       {{ connectionNotice }}
     </div>
 
-    <div v-if="$slots.field" class="shrink-0 border-b border-line bg-canvas">
-      <slot name="field" />
-    </div>
-
-    <!-- current cue -->
+    <!-- current cue · book ตาม preview student() -->
     <main
       class="flex min-h-0 flex-1 flex-col items-center justify-center px-4 py-4"
       @touchstart="onTouchStart"
       @touchend="onTouchEnd"
     >
-      <p v-if="viewerLocked && !current" class="mb-3 text-center text-caption text-ink-2">
-        กำลังรอข้อมูลคิวปัจจุบัน
-      </p>
-      <p v-if="current" class="mb-3 text-center text-caption font-semibold text-ink-2">
-        ฉาก {{ index + 1 }}/{{ seat.stunts.length }} · {{ current.code }} {{ current.title }} · ด้าน {{ current.side }}
-      </p>
+      <div class="w-full max-w-[28rem] text-center">
+        <p v-if="viewerLocked && !current" class="mb-3 text-center text-caption text-ink-2">
+          กำลังรอข้อมูลคิวปัจจุบัน
+        </p>
+        <p v-if="current" class="text-caption font-semibold text-ink-2">
+          {{ viewerLocked ? 'คิวปัจจุบัน' : 'กำลังดู' }} · ฉาก {{ index + 1 }}/{{ seat.stunts.length }}
+        </p>
 
-      <div class="w-full max-w-[min(88vw,24rem)]">
-        <PlateGrid v-if="cue" :plate="cue.plate" :colors="colors" :show-codes="true" :gap="4" code-class="text-xl sm:text-2xl" />
-      </div>
-
-      <div class="mt-4 text-center">
-        <div data-testid="focus-code" class="font-display text-6xl font-extrabold leading-none text-ink-1">
+        <div data-testid="focus-code" class="mt-1 font-display text-number font-bold leading-tight text-ink-1">
           ด้าน {{ current?.side ?? '—' }}
         </div>
+        <p class="mt-0.5 truncate font-display text-body font-bold text-ink-1">
+          {{ current ? `${current.code} ${current.title}` : '' }}
+        </p>
+
+        <div class="mx-auto mt-3 w-full max-w-[min(88vw,24rem)]">
+          <PlateGrid v-if="cue" :plate="cue.plate" :colors="colors" :show-codes="true" :gap="4" code-class="text-xl sm:text-2xl" />
+        </div>
+
+        <p class="mt-2 truncate font-display text-title-m font-bold text-ink-1">
+          {{ current ? `${current.code} ${current.title}` : '' }}
+        </p>
+
         <p v-if="mixCount > 1" class="mt-1 text-caption text-ink-2">
           ใช้ {{ mixCount }} สี —
           <span v-for="(color, i) in cue?.colors ?? []" :key="color.id">
@@ -288,8 +292,12 @@ onUnmounted(() => {
           </span>
         </p>
         <p v-if="current?.notes" class="mt-1 text-caption text-ink-2">{{ current.notes }}</p>
-      </div>
 
+        <!-- pair: ปุ่มพร้อม + ขอความช่วยเหลือ -->
+        <div v-if="$slots.field" class="mt-3">
+          <slot name="field" />
+        </div>
+      </div>
     </main>
 
     <!-- next cue preview + controls -->

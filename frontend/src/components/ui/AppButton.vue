@@ -58,8 +58,8 @@ const SIZE: Record<'sm' | 'md' | 'lg', string> = {
   // ⚠️ `sm` สูง 36px (ต่ำกว่าเกณฑ์ 44dp) ⇒ ใช้ `after:` ถ่าง *พื้นที่กด* ออก ±4px
   //    ให้ได้ 44px โดยไม่ทำให้ปุ่มดูใหญ่ — สำหรับ toolbar ที่แถวมี padding ของตัวเองอยู่แล้ว
   sm: "h-9 px-3 text-[13px] rounded-control after:absolute after:inset-x-0 after:-inset-y-1 after:content-['']",
-  md: 'h-11 px-4 text-sm rounded-control', // 44px
-  lg: 'h-12 px-5 text-body rounded-control',
+  md: 'h-12 px-4 text-sm rounded-control', // 48px (ตรง preview min-height:48px)
+  lg: 'h-[54px] px-5 text-body rounded-control', // 54px (ปุ่มส่งหลัก)
 }
 
 const VARIANT: Record<'primary' | 'secondary' | 'text' | 'danger' | 'light', string> = {
