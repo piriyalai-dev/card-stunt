@@ -342,6 +342,19 @@ async def init_db(pool: asyncpg.Pool):
             """)
 
             # ── 11b. field assignments / dispatches / requests / changes ──
+            # `dispatches.fk_dispatch_stunt` อ้าง `stunts(id, event_id)` — DB ที่มีอยู่แล้ว
+            # อาจยังไม่มี `uq_stunts_id_event` (เพิ่มใน migration 043 ซึ่งรันหลัง schema creation
+            # ตามลำดับ init_db) จึงต้องเพิ่ม constraint นี้แบบ idempotent ก่อนสร้าง dispatches.
+            await conn.execute("""
+                DO $$ BEGIN
+                    IF NOT EXISTS (
+                        SELECT 1 FROM pg_constraint WHERE conname = 'uq_stunts_id_event'
+                    ) THEN
+                        ALTER TABLE stunts ADD CONSTRAINT uq_stunts_id_event UNIQUE (id, event_id);
+                    END IF;
+                END $$;
+            """)
+
             await conn.execute("""
                 CREATE TABLE IF NOT EXISTS assignments (
                     assignment_id UUID PRIMARY KEY,
