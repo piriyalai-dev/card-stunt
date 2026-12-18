@@ -1,12 +1,28 @@
 """Server-owned pilot control. Only the release writer can attest a release, never the client."""
+import hashlib
+import json
 from uuid import UUID, uuid4
 
 import asyncpg
 
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError
 from core.logger import AuditLogger
-from core.rbac import require_event_permission
-from services import dispatch_queue
+from core.rbac import require_event_permission, require_field_grant
+from services import dispatch_queue, field_assignments_service, release_service
+
+
+def _hash(payload: dict) -> str:
+    canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _jsonable(state: dict) -> dict:
+    """Stringify UUID values so the state dict is JSON-serializable for field_requests."""
+    out = dict(state)
+    for key in ("run_id", "release_id"):
+        if out.get(key) is not None:
+            out[key] = str(out[key])
+    return out
 
 
 class FieldRunConflict(ConflictError):
@@ -53,15 +69,10 @@ async def _current(conn, actor_id: int, event_id: int, *, write: bool) -> dict:
     """, event_id)
     if not event:
         raise NotFoundError("ไม่พบงาน")
-    grant = await conn.fetchval("""
-        SELECT id FROM field_grants WHERE event_id=$1 AND user_id=$2 AND scope='conductor'
-          AND deleted_at IS NULL AND revoked_at IS NULL
-          AND (expires_at IS NULL OR expires_at > clock_timestamp()) FOR SHARE
-    """, event_id, actor_id)
-    if not grant:
-        raise ForbiddenError("ไม่มีสิทธิ์คุมรอบสนามของงานนี้")
+    await require_field_grant(conn, actor_id, event_id, "conductor", lock=True)
     run = await conn.fetchrow("""
-        SELECT run_id, conductor_id, revision, release_id, queue_revision, published_version
+        SELECT run_id, conductor_id, revision, release_id, queue_revision, published_version,
+               collect, help_enabled
         FROM field_runs WHERE event_id=$1 AND ended_at IS NULL AND deleted_at IS NULL
     """, event_id)
     state = dict(event)
@@ -75,6 +86,8 @@ async def _current(conn, actor_id: int, event_id: int, *, write: bool) -> dict:
     )
     state["run_id"] = run["run_id"] if run else None
     state["conductor_id"] = run["conductor_id"] if run else None
+    state["collect"] = bool(run["collect"]) if run else False
+    state["help_enabled"] = bool(run["help_enabled"]) if run else False
     return state
 
 
@@ -120,6 +133,7 @@ async def get_state(pool: asyncpg.Pool, actor_id: int, event_id: int) -> dict:
 async def transition(
     pool: asyncpg.Pool, actor_id: int, event_id: int, *, request_id: UUID,
     expected_revision: int, release_id: UUID, queue_revision: int, run_id: UUID | None = None,
+    collect: bool = True, help_enabled: bool = False,
 ) -> dict:
     """Start or end only. No dispatch, viewer writes or attendance side effects."""
     async with pool.acquire() as conn, conn.transaction():
@@ -149,6 +163,12 @@ async def transition(
         if ending:
             if state["state"] != "open" or state["run_id"] != run_id:
                 raise FieldRunConflict(state)
+            # Close the live dispatch pointer; member rows stay active inside the
+            # closed dispatch so historical totals remain readable.
+            await conn.execute("""
+                UPDATE dispatches SET closed_at=now(), updated_at=now()
+                WHERE event_id=$1 AND run_id=$2 AND closed_at IS NULL AND deleted_at IS NULL
+            """, event_id, run_id)
             await conn.execute("""
                 UPDATE field_runs SET ended_at=now(), updated_at=now(), end_request_id=$3, revision=$4
                 WHERE event_id=$1 AND run_id=$2 AND ended_at IS NULL AND deleted_at IS NULL
@@ -158,13 +178,20 @@ async def transition(
                 raise FieldRunConflict(state)
             if not await dispatch_queue.has_complete_effective_queue(conn, event_id):
                 raise FieldRunConflict(state)
+            if not await release_service.matches_release(conn, event_id, release_id, state["published_version"]):
+                raise FieldRunConflict(state)
+            # Validate the seated layout and materialize assignment generations
+            # inside the same event lock before a run can open.
+            await field_assignments_service.reconcile_assignments(
+                conn, event_id, actor_id, reason="run_start",
+            )
             run_id = uuid4()
             await conn.execute("""
                 INSERT INTO field_runs (run_id, event_id, conductor_id, release_id, published_version,
-                                        queue_revision, revision, start_request_id)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+                                        queue_revision, revision, collect, help_enabled, start_request_id)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
             """, run_id, event_id, actor_id, release_id, state["published_version"],
-                queue_revision, revision, request_id)
+                queue_revision, revision, collect, help_enabled, request_id)
         await conn.execute(
             "UPDATE events SET field_state=$2, field_revision=$3 WHERE id=$1",
             event_id, "closed" if ending else "open", revision,
@@ -175,4 +202,78 @@ async def transition(
             new_values={"event_id": event_id, "revision": revision, "request_id": str(request_id),
                         "release_id": str(release_id), "queue_revision": queue_revision},
         )
-        return await _current(conn, actor_id, event_id, write=True)
+        result = await _current(conn, actor_id, event_id, write=True)
+    # Notify viewers/staff after commit (best effort, never fails the lifecycle call).
+    try:
+        from core import field_stream
+        from core.live_stream import hub
+        from services import live_service
+        live_state = await live_service.get_live_state(pool, event_id)
+        await hub.publish(event_id, live_service._viewer_payload(live_state))
+        await field_stream.publish_dirty(event_id)
+    except Exception:  # noqa: BLE001
+        pass
+    return result
+
+
+async def configure(
+    pool: asyncpg.Pool, actor_id: int, event_id: int, *, request_id: UUID,
+    expected_revision: int, release_id: UUID, queue_revision: int, run_id: UUID,
+    collect: bool, help_enabled: bool,
+) -> dict:
+    """Toggle collect/help intake flags on the open run under the same event lock + revision CAS.
+
+    Bumps both field_runs.revision and events.field_revision together so the
+    effective_field_state guard never drifts while the run stays open.
+    """
+    async with pool.acquire() as conn, conn.transaction():
+        state = await _current(conn, actor_id, event_id, write=True)
+        if state["conductor_id"] not in (None, actor_id):
+            raise ForbiddenError("ผู้คุมรอบนี้เท่านั้นที่ปรับรอบได้")
+        if state["release_id"] != release_id or state["queue_revision"] != queue_revision:
+            raise FieldRunConflict(state)
+        if state["state"] != "open" or state["run_id"] != run_id:
+            raise FieldRunConflict(state)
+        body_hash = _hash({
+            "collect": bool(collect), "help_enabled": bool(help_enabled),
+            "expected_revision": int(expected_revision), "run_id": str(run_id),
+        })
+        prior = await conn.fetchrow("""
+            SELECT body_hash, result_ref FROM field_requests
+            WHERE event_id=$1 AND actor_id=$2 AND operation='run_configure' AND request_id=$3
+        """, event_id, actor_id, request_id)
+        if prior is not None:
+            if prior["body_hash"] != body_hash:
+                raise ConflictError("request_id นี้ถูกใช้กับคำขออื่นแล้ว")
+            stored = prior["result_ref"]
+            return json.loads(stored) if isinstance(stored, str) else stored
+        if state["revision"] != expected_revision:
+            raise FieldRunConflict(state)
+        revision = expected_revision + 1
+        await conn.execute("""
+            UPDATE field_runs SET collect=$3, help_enabled=$4, revision=$5, updated_at=now()
+            WHERE event_id=$1 AND run_id=$2 AND ended_at IS NULL AND deleted_at IS NULL
+        """, event_id, run_id, collect, help_enabled, revision)
+        await conn.execute(
+            "UPDATE events SET field_revision=$2 WHERE id=$1", event_id, revision,
+        )
+        await AuditLogger("field_runs").log(
+            conn, "CONFIGURE_FIELD_RUN", str(actor_id), "web",
+            user_id=actor_id, entity_type="field_run", entity_id=str(run_id),
+            old_values={"collect": bool(state["collect"]), "help_enabled": bool(state["help_enabled"]),
+                        "revision": int(expected_revision)},
+            new_values={"collect": bool(collect), "help_enabled": bool(help_enabled),
+                        "revision": revision, "request_id": str(request_id)},
+        )
+        result = await _current(conn, actor_id, event_id, write=True)
+        await conn.execute("""
+            INSERT INTO field_requests (event_id, actor_id, operation, request_id, body_hash, result_ref)
+            VALUES ($1,$2,'run_configure',$3,$4,$5::jsonb)
+        """, event_id, actor_id, request_id, body_hash,
+            json.dumps(_jsonable(result), ensure_ascii=False))
+    try:
+        from core import field_stream
+        await field_stream.publish_dirty(event_id)
+    except Exception:  # noqa: BLE001
+        pass
+    return result

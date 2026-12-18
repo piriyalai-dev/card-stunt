@@ -13,6 +13,8 @@ import { useRoute, useRouter } from 'vue-router'
 import AppCredits from '@/components/AppCredits.vue'
 import CueList from '@/components/viewer/CueList.vue'
 import FocusMode from '@/components/viewer/FocusMode.vue'
+import FieldReadyBar from '@/components/viewer/FieldReadyBar.vue'
+import FieldHelpPanel from '@/components/viewer/FieldHelpPanel.vue'
 import WatermarkOverlay from '@/components/viewer/WatermarkOverlay.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import StagingBanner from '@/components/StagingBanner.vue'
@@ -26,6 +28,8 @@ import {
   loadMySeat,
   subscribeLive,
   fetchMyEvents,
+  fetchFieldSelf,
+  putFieldReady,
   PublicApiError,
   sendCueAck,
   sendPresencePong,
@@ -41,7 +45,7 @@ import {
   shouldSendFinalAck,
 } from '@/lib/liveSync'
 import { useAuthStore } from '@/stores/auth'
-import type { LiveState, MyEvent, PublicSeat, ViewerMeta } from '@/types/public'
+import type { FieldSelf, LiveState, MyEvent, PublicSeat, ViewerMeta } from '@/types/public'
 
 const route = useRoute()
 const router = useRouter()
@@ -71,9 +75,15 @@ const lockedCueIndex = computed(() => {
 })
 const liveConnected = ref(false)
 const liveSeq = ref(0)
+const liveDispatch = ref<string | null>(null)
+const fieldSelf = ref<FieldSelf | null>(null)
+const fieldBusy = ref(false)
+const fieldMessage = ref('')
+let fieldLoadGeneration = 0
 const receivedSeq = ref(0)
 const appliedSeq = ref(0)
 const lastAppliedLiveSeq = ref(0)
+const lastRunRevision = ref(0)
 const presence = ref<{
   sid: string
   ptoken: string
@@ -202,6 +212,7 @@ async function loadSeat(): Promise<void> {
     offline.value = result.offline
     savedAt.value = result.saved_at
     cacheComplete.value = result.cache_complete
+    void loadFieldSelf()
     if (view.value === 'focus') {
       const nextIndex = result.data.stunts.findIndex((scene) => scene.id === selected)
       if (nextIndex < 0) closeFocus()
@@ -215,6 +226,7 @@ async function loadSeat(): Promise<void> {
     if (e instanceof PublicApiError && (e.status === 403 || e.status === 404)) {
       seat.value = null
       cacheComplete.value = false
+      fieldSelf.value = null
       stopLive()
       cueLock?.remove(currentSlug)
       closeFocus()
@@ -279,6 +291,7 @@ function stopLive(): void {
   lastAckKey = ''
   // session ใหม่ = ACK/seq เริ่มนับใหม่ (กัน event ใหม่ที่มี seq ต่ำกว่าถูก ignore)
   liveSeq.value = 0
+  liveDispatch.value = null
   receivedSeq.value = 0
   appliedSeq.value = 0
   lastAppliedLiveSeq.value = 0
@@ -293,14 +306,22 @@ function stopLive(): void {
 function applyLiveState(state: LiveState, kind: LiveStateKind = 'live'): void {
   const seq = Number(state.live_seq ?? 0)
   receivedSeq.value = nextReceivedSeq(receivedSeq.value, seq)
-  if (seq < (lockState.value?.live_seq ?? 0) || !shouldApplyLiveState(kind, seq, lastAppliedLiveSeq.value)) {
+  const runRevision = Number(state.run_revision ?? 0)
+  const contextChanged = state.dispatch !== undefined
+    && (state.dispatch ?? null) !== liveDispatch.value
+  if (seq < (lockState.value?.live_seq ?? 0)
+    || !shouldApplyLiveState(
+      kind, seq, lastAppliedLiveSeq.value, runRevision, lastRunRevision.value, contextChanged,
+    )) {
     scheduleAck()
     return
   }
   if (seq > 0) lastAppliedLiveSeq.value = seq
+  if (runRevision > lastRunRevision.value) lastRunRevision.value = runRevision
   liveSeq.value = seq
   liveStuntId.value = state.current_stunt_id
   liveActive.value = state.is_active
+  if (state.dispatch !== undefined) liveDispatch.value = state.dispatch ?? null
   cueLock?.update(slug.value, state)
   if (viewerLocked.value && !seatLoad && seat.value && state.published_version > seat.value.published_version) {
     void refreshData()
@@ -483,6 +504,11 @@ function startLive(): void {
       if (generation !== liveGeneration) return
       liveConnected.value = true
       streamDropped.value = false
+      void loadFieldSelf()
+    },
+    onOwnChanged() {
+      if (generation !== liveGeneration) return
+      void loadFieldSelf()
     },
     onError() {
       if (generation !== liveGeneration) return
@@ -525,6 +551,84 @@ watch(
 
 // ACK เมื่อง "ฉากที่กำลังแสดง"เปลี่ยน (manual/auto/live-seq) — ไม่ ACK ต่อ animation frame
 watch([displayedStuntId, liveStuntId, liveActive, liveSeq, view, followLive], () => scheduleAck())
+
+function newRequestId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0
+    return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16)
+  })
+}
+
+async function loadFieldSelf(): Promise<void> {
+  if (!slug.value || !seat.value || offline.value) return
+  const currentSlug = slug.value
+  const generation = ++fieldLoadGeneration
+  try {
+    const state = await fetchFieldSelf(currentSlug)
+    if (generation !== fieldLoadGeneration || currentSlug !== slug.value) return
+    fieldSelf.value = state && state.enabled ? state : null
+  } catch {
+    if (generation !== fieldLoadGeneration) return
+    // 403/404/network: ซ่อนแผงยืนยัน ไม่ล้างโพยหลัก
+    fieldSelf.value = null
+  }
+}
+
+const showFieldReady = computed(() => {
+  const fs = fieldSelf.value
+  return !!fs && fs.enabled && !fs.closed && !!fs.dispatch && !!fs.assignment && !!fs.release
+    && !offline.value
+})
+
+const showFieldHelp = computed(() => {
+  const fs = fieldSelf.value
+  if (!fs || !fs.enabled || offline.value) return false
+  // แสดงเมื่อเปิดรับเรื่อง (กดขอความช่วยเหลือได้) หรือยังมีเรื่องค้างให้ติดตาม/ยกเลิก
+  return fs.help_enabled || fs.cases.length > 0
+})
+
+async function sendFieldReady(target: boolean): Promise<void> {
+  const fs = fieldSelf.value
+  if (!fs || fieldBusy.value || !fs.dispatch || !fs.assignment || !fs.release) return
+  if (target === fs.ready) return
+  const dispatch = fs.dispatch
+  const assignment = fs.assignment
+  const release = fs.release
+  const expectedRevision = fs.revision
+  fieldBusy.value = true
+  fieldMessage.value = ''
+  try {
+    const result = await putFieldReady(slug.value, {
+      dispatch, assignment, release, ready: target,
+      expected_revision: expectedRevision, request_id: newRequestId(),
+    })
+    if (result.ok) {
+      const latest = fieldSelf.value
+      if (latest && latest.dispatch === dispatch && latest.assignment === assignment) {
+        fieldSelf.value = { ...latest, ready: result.data.ready, revision: result.data.revision }
+      }
+      fieldMessage.value = result.data.ready
+        ? `ยืนยันแล้ว · คิว ${fs.ordinal ?? ''}`.trim()
+        : 'ถอนความพร้อมแล้ว'
+      return
+    }
+    if (result.status === 409) {
+      fieldMessage.value = 'ข้อมูลเปลี่ยนไปแล้ว กำลังตรวจใหม่'
+      await loadFieldSelf()
+    } else {
+      fieldMessage.value = result.message
+    }
+  } finally {
+    fieldBusy.value = false
+  }
+}
+
+watch(liveDispatch, (dispatch, previous) => {
+  if (dispatch !== previous && fieldSelf.value) void loadFieldSelf()
+})
 
 async function refreshData(reason?: string): Promise<void> {
   if (!slug.value) return
@@ -817,6 +921,25 @@ onUnmounted(() => {
         {{ notice }}
       </div>
 
+      <FieldReadyBar
+        v-if="showFieldReady && view === 'list'"
+        :ordinal="fieldSelf?.ordinal ?? null"
+        :ready="!!fieldSelf?.ready"
+        :busy="fieldBusy"
+        :message="fieldMessage"
+        @confirm="sendFieldReady(true)"
+        @withdraw="sendFieldReady(false)"
+      />
+
+      <FieldHelpPanel
+        v-if="showFieldHelp && view === 'list'"
+        :slug="slug"
+        :cases="fieldSelf?.cases ?? []"
+        :help-enabled="!!fieldSelf?.help_enabled"
+        :disabled="fieldBusy"
+        @changed="loadFieldSelf"
+      />
+
       <div v-if="view === 'list'" class="mx-auto max-w-2xl px-4">
         <div
           v-if="streamDropped"
@@ -858,6 +981,16 @@ onUnmounted(() => {
         @toggle-follow="toggleFollowLive"
         @close="closeFocus"
       >
+        <template v-if="showFieldReady" #field>
+          <FieldReadyBar
+            :ordinal="fieldSelf?.ordinal ?? null"
+            :ready="!!fieldSelf?.ready"
+            :busy="fieldBusy"
+            :message="fieldMessage"
+            @confirm="sendFieldReady(true)"
+            @withdraw="sendFieldReady(false)"
+          />
+        </template>
         <template #navigation>
           <AppButton variant="text" class="!px-2" @click="exitToHost">
             <i class="bi bi-arrow-left" aria-hidden="true" />

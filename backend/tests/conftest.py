@@ -36,6 +36,8 @@ _PUBLIC_TABLES = (
     "frames", "action_tracks", "action_clips", "lyric_clips", "cheering_live",
     "positions", "position_assignments",
     "field_grants", "field_runs", "release_manifests",
+    "assignments", "dispatches", "dispatch_members", "field_requests", "field_changes",
+    "help_cases",
     "attendance_rounds", "attendance_members", "attendance_network_samples",
     "shirt_size_sets", "shirt_sizes", "event_shirt_settings", "student_shirt_sizes",
 )

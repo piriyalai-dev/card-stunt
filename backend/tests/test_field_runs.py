@@ -1,4 +1,4 @@
-"""B1b-2 synthetic pilot. Only fixtures may attest a release until the manifest writer exists."""
+"""Field run lifecycle against guarded releases."""
 import asyncio
 from uuid import UUID, uuid4
 
@@ -8,6 +8,7 @@ import pytest_asyncio
 
 from core.exceptions import ConflictError
 from services import field_runs_service, queue_service
+from tests.test_guarded_publish import allow_publish, publish_reviewed
 from tests.test_publish_review import _headers, _state
 
 pytestmark = pytest.mark.asyncio
@@ -24,8 +25,9 @@ async def pilot(client, db_pool, admin, event_with_palettes, stand_row):
         assert r.status_code == 200, r.text
         ids.append(r.json()["id"])
     assert client.post(f"{base}/publish", headers=h).status_code == 200
-    release = uuid4()
-    await db_pool.execute("UPDATE events SET field_state='closed', field_release_id=$2 WHERE id=$1", eid, release)
+    await db_pool.execute("UPDATE events SET field_state='closed' WHERE id=$1", eid)
+    await allow_publish(db_pool, eid, admin)
+    release = publish_reviewed(client, eid, admin)
     await db_pool.execute("INSERT INTO field_grants(event_id,user_id,scope) VALUES($1,$2,'conductor')", eid, admin["id"])
     return eid, base, h, ids, dict(request_id=str(uuid4()), expected_revision=0, release_id=str(release), queue_revision=0)
 
@@ -36,7 +38,7 @@ async def test_authority_and_lifecycle(pilot, client, db_pool, admin, staff, stu
     for actor in (staff, student):
         assert client.get(f"{runs}/current", headers=_headers(actor)).status_code == 403
         assert client.post(runs, headers=_headers(actor), json=cmd).status_code == 403
-    assert client.post(runs, headers=h, json={**cmd, "collect": True}).status_code == 422
+    assert client.post(runs, headers=h, json={**cmd, "bogus": True}).status_code == 422
     current = client.get(f"{runs}/current", headers=h)
     assert current.json()["state"] == "closed" and "no-store" in current.headers["cache-control"]
     sql = "SELECT live_seq, live_is_active, live_stunt_id, version, published_version FROM events WHERE id=$1"
@@ -226,7 +228,7 @@ async def test_run_state_trigger_soft_deleted_records_and_drift(pilot, db_pool, 
     await db_pool.execute("UPDATE palettes SET deleted_at=now() WHERE id=$1", orphan_pid)
     # Editing palettes invalidated field_release_id while closed; re-attest release in fixture before starting run 2
     assert await db_pool.fetchval("SELECT field_release_id FROM events WHERE id=$1", eid) is None
-    await db_pool.execute("UPDATE events SET field_release_id=$2 WHERE id=$1", eid, UUID(cmd["release_id"]))
+    cmd["release_id"] = publish_reviewed(client, eid, admin)
 
     opened2 = client.post(
         runs, headers=h, json={**cmd, "request_id": str(uuid4()), "expected_revision": 2},
@@ -242,3 +244,82 @@ async def test_run_state_trigger_soft_deleted_records_and_drift(pilot, db_pool, 
         f"{runs}/{opened2['run_id']}", headers=h,
         json={**cmd, "action": "end", "request_id": str(uuid4()), "expected_revision": 3},
     ).status_code == 409
+
+
+@pytest.mark.parametrize("drift", ["queue", "metadata", "missing", "other_event", "version"])
+async def test_start_requires_current_manifest(pilot, client, db_pool, admin, drift):
+    eid, base, h, ids, cmd = pilot
+    if drift == "queue":
+        assert client.put(f"{base}/queue", headers=h, json={"order": ids[::-1]}).status_code == 200
+    elif drift == "metadata":
+        assert client.patch(base, headers=h, json={"name": "changed after release"}).status_code == 200
+    elif drift == "version":
+        # Simulate an inconsistent upgrade without disabling the live guard.
+        await db_pool.execute("UPDATE events SET field_state='legacy' WHERE id=$1", eid)
+        await db_pool.execute("UPDATE events SET published_version=published_version+1 WHERE id=$1", eid)
+        await db_pool.execute("UPDATE events SET field_state='closed' WHERE id=$1", eid)
+    else:
+        rid = uuid4()
+        if drift == "other_event":
+            other = client.post("/api/v1/events", headers=h, json={"name": "Other", "slug": "other-run"})
+            await db_pool.execute("""
+                INSERT INTO release_manifests(release_id,event_id,published_version,content_hash,items,
+                    queue,settings,stand_geometry_hash,palette_hash,created_by,request_id,review_revision)
+                SELECT $1,$2,published_version,content_hash,items,queue,settings,stand_geometry_hash,
+                       palette_hash,created_by,$3,review_revision FROM release_manifests WHERE release_id=$4
+            """, rid, other.json()["id"], uuid4(), UUID(cmd["release_id"]))
+        await db_pool.execute("UPDATE events SET field_release_id=$2 WHERE id=$1", eid, rid)
+        cmd["release_id"] = str(rid)
+    cmd["queue_revision"] = await db_pool.fetchval("SELECT field_queue_revision FROM events WHERE id=$1", eid)
+    before = await _state(db_pool, eid)
+    runs = f"{base}/field/runs"
+    result = client.post(runs, headers=h, json=cmd)
+    assert result.status_code == 409 and result.json()["detail"]["code"] == "FIELD_RUN_CHANGED"
+    assert await _state(db_pool, eid) == before
+    assert not await db_pool.fetchval("SELECT EXISTS(SELECT FROM field_runs WHERE event_id=$1)", eid)
+    cmd.update(release_id=publish_reviewed(client, eid, admin), request_id=str(uuid4()))
+    assert client.post(runs, headers=h, json=cmd).status_code == 200
+
+
+async def test_run_flags_and_configure(pilot, client, db_pool, admin, staff):
+    eid, base, h, _, cmd = pilot
+    runs = f"{base}/field/runs"
+
+    # Start with explicit intake flags (help on, collect off).
+    started = client.post(runs, headers=h, json={**cmd, "collect": False, "help": True})
+    assert started.status_code == 200, started.text
+    opened = started.json()
+    assert opened["state"] == "open" and opened["revision"] == 1
+    assert opened["collect"] is False and opened["help_enabled"] is True
+    run_id = opened["run_id"]
+    url = f"{runs}/{run_id}"
+
+    # Non-conductor cannot configure.
+    assert client.patch(url, headers=_headers(staff), json={
+        **cmd, "action": "configure", "collect": True, "help": True,
+        "request_id": str(uuid4()), "expected_revision": 1,
+    }).status_code == 403
+
+    # Stale expected_revision → 409.
+    assert client.patch(url, headers=h, json={
+        **cmd, "action": "configure", "collect": True, "help": True,
+        "request_id": str(uuid4()), "expected_revision": 0,
+    }).status_code == 409
+
+    # Configure collect back on, keeping help on.
+    cfg = {
+        **cmd, "action": "configure", "collect": True, "help": True,
+        "request_id": str(uuid4()), "expected_revision": 1,
+    }
+    res = client.patch(url, headers=h, json=cfg)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["revision"] == 2 and body["collect"] is True and body["help_enabled"] is True
+
+    # Idempotent replay with the same request_id returns the stored result.
+    assert client.patch(url, headers=h, json=cfg).json() == body
+
+    # The revision bump keeps run.revision == events.field_revision (no drift).
+    assert await db_pool.fetchval("SELECT field_revision FROM events WHERE id=$1", eid) == 2
+    current = client.get(f"{runs}/current", headers=h).json()
+    assert current["state"] == "open" and current["collect"] is True and current["help_enabled"] is True

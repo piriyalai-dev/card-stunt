@@ -22,7 +22,14 @@ def _stunt(client, admin, eid, code, **extra):
     return response.json()["id"]
 
 
-async def _closed(db_pool, eid):
+async def allow_publish(db_pool, eid: int, admin: dict) -> None:
+    await db_pool.execute(
+        "INSERT INTO field_grants(event_id,user_id,scope) VALUES($1,$2,'publish')", eid, admin["id"],
+    )
+
+
+async def _closed(db_pool, eid, admin):
+    await allow_publish(db_pool, eid, admin)
     release_id = uuid4()
     await db_pool.execute(
         "UPDATE events SET field_state='closed', field_release_id=$2 WHERE id=$1", eid, release_id,
@@ -40,13 +47,22 @@ def _release_cmd(review):
     return {"request_id": str(uuid4()), "expected_review_revision": review["review_revision"]}
 
 
+def publish_reviewed(client, eid, actor):
+    response = client.post(
+        f"/api/v1/events/{eid}/releases", headers=_headers(actor),
+        json=_release_cmd(_review(client, eid, actor)),
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["release_id"]
+
+
 async def test_publish_release_creates_manifest_queue_and_is_idempotent(
     client, db_pool, admin, event_with_palettes, stand_row,
 ):
     eid = event_with_palettes["id"]
     first_id = _stunt(client, admin, eid, "P01")
     second_id = _stunt(client, admin, eid, "P02")
-    original_release = await _closed(db_pool, eid)
+    original_release = await _closed(db_pool, eid, admin)
     before = await db_pool.fetchrow("""
         SELECT version, published_version, field_revision, field_queue_revision
         FROM events WHERE id=$1
@@ -122,7 +138,7 @@ async def test_stale_review_blocks_publish_without_partial_writes(
 ):
     eid = event_with_palettes["id"]
     stunt_id = _stunt(client, admin, eid, "P01")
-    await _closed(db_pool, eid)
+    await _closed(db_pool, eid, admin)
     review = _review(client, eid, admin)
     before = await db_pool.fetchrow("""
         SELECT version, published_version, live_is_active, field_release_id
@@ -157,7 +173,7 @@ async def test_stale_review_blocks_publish_without_partial_writes(
 async def test_concurrent_confirm_succeeds_once(client, db_pool, admin, event_with_palettes, stand_row):
     eid = event_with_palettes["id"]
     _stunt(client, admin, eid, "P01")
-    await _closed(db_pool, eid)
+    await _closed(db_pool, eid, admin)
     review = _review(client, eid, admin)
 
     async def confirm():
@@ -180,7 +196,7 @@ async def test_field_run_started_after_review_blocks_confirm(
 ):
     eid = event_with_palettes["id"]
     _stunt(client, admin, eid, "P01")
-    await _closed(db_pool, eid)
+    await _closed(db_pool, eid, admin)
     first = client.post(
         f"/api/v1/events/{eid}/releases", headers=_headers(admin),
         json=_release_cmd(_review(client, eid, admin)),
@@ -213,7 +229,7 @@ async def test_scope_and_legacy_or_open_state_are_refused(
 ):
     eid = event_with_palettes["id"]
     _stunt(client, admin, eid, "P01")
-    await _closed(db_pool, eid)
+    await _closed(db_pool, eid, admin)
     review = _review(client, eid, admin)
     cmd = _release_cmd(review)
     for actor in (staff, student):
@@ -242,7 +258,7 @@ async def test_guard_setting_does_not_leak_after_transaction(
 ):
     eid = event_with_palettes["id"]
     _stunt(client, admin, eid, "P01")
-    await _closed(db_pool, eid)
+    await _closed(db_pool, eid, admin)
     published = client.post(
         f"/api/v1/events/{eid}/releases", headers=_headers(admin),
         json=_release_cmd(_review(client, eid, admin)),
@@ -260,7 +276,7 @@ async def test_invalid_content_and_old_writers_remain_blocked(
 ):
     eid = event_with_palettes["id"]
     stunt_id = _stunt(client, admin, eid, "P01")
-    await _closed(db_pool, eid)
+    await _closed(db_pool, eid, admin)
     response = client.post(
         f"/api/v1/events/{eid}/releases", headers=_headers(admin),
         json=_release_cmd(_review(client, eid, admin)),

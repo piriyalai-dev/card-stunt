@@ -256,6 +256,10 @@ onUnmounted(() => {
       {{ connectionNotice }}
     </div>
 
+    <div v-if="$slots.field" class="shrink-0 border-b border-line bg-canvas">
+      <slot name="field" />
+    </div>
+
     <!-- current cue -->
     <main
       class="flex min-h-0 flex-1 flex-col items-center justify-center px-4 py-4"

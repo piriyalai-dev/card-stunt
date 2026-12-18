@@ -37,9 +37,13 @@ class StreamAtCapacity(RuntimeError):
 class LiveHub:
     """ทะเบียนผู้รับ SSE (keyed ด้วย event_id) + PSUBSCRIBE 1 connection ต่อ replica."""
 
-    def __init__(self, *, channel_prefix: str | None = None, max_subscribers: int | None = None) -> None:
+    def __init__(
+        self, *, channel_prefix: str | None = None, max_subscribers: int | None = None,
+        queue_maxsize: int = _QUEUE_MAXSIZE,
+    ) -> None:
         self._channel_prefix = channel_prefix or settings.REDIS_LIVE_CHANNEL_PREFIX
         self._max_subscribers = max_subscribers or settings.STREAM_MAX_SUBSCRIBERS
+        self._queue_maxsize = max(1, int(queue_maxsize))
         self._subscribers: dict[int, set[asyncio.Queue]] = {}
         self._supervisor: asyncio.Task | None = None
         self._stopping = False
@@ -107,7 +111,7 @@ class LiveHub:
                 raise StreamAtCapacity(f"เปิด stream พร้อมกันเกินเพดาน ({self._max_subscribers})")
             queues = set()
             self._subscribers[event_id] = queues
-        q: asyncio.Queue = asyncio.Queue(maxsize=_QUEUE_MAXSIZE)
+        q: asyncio.Queue = asyncio.Queue(maxsize=self._queue_maxsize)
         queues.add(q)
         return q
 

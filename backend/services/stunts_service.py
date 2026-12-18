@@ -6,11 +6,11 @@ from PIL import Image
 
 from core import cache, media
 from core.config import settings
-from core.exceptions import ConflictError, NotFoundError, ValidationError
+from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.logger import AuditLogger
 from core.ratelimit import check_rate_limit
 from services.field_runs_service import lock_content
-from core.rbac import require_event_permission
+from core.rbac import has_any_field_grant, is_pilot_event, require_event_permission
 
 STUNT_COLS = (
     "id, event_id, stand_id, side, code, title, section, notes, order_index,"
@@ -65,36 +65,61 @@ async def _fetch_stunt(conn: asyncpg.Connection, stunt_id: int, require_alive: b
     )
 
 
-async def list_stunts(pool: asyncpg.Pool, event_id: int) -> list:
-    async with pool.acquire() as conn:
+async def _pilot_stunt_read_mode(conn: asyncpg.Connection, actor_id: int, event_id: int) -> str:
+    """Return 'all' or 'published' for whole-stand stunt reads on pilot events."""
+    await require_event_permission(conn, actor_id, event_id, "VIEW_STUNTS")
+    if not await is_pilot_event(conn, event_id):
+        return "all"
+    if await has_any_field_grant(conn, actor_id, event_id, ("draft.read", "publish")):
+        return "all"
+    if await has_any_field_grant(conn, actor_id, event_id, ("seat.read", "conductor")):
+        return "published"
+    raise ForbiddenError("ไม่มีสิทธิ์สนามสำหรับอ่านฉากของงานนี้")
+
+
+async def list_stunts(pool: asyncpg.Pool, event_id: int, *, actor_id: int | None = None) -> list:
+    async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
+        status_filter = ""
+        if actor_id is not None:
+            mode = await _pilot_stunt_read_mode(conn, actor_id, event_id)
+            if mode == "published":
+                status_filter = " AND s.status = 'published'"
         rows = await conn.fetch(
             f"SELECT {_STUNT_SELECT}{_STUNT_FROM}"
-            " WHERE s.event_id = $1 AND s.deleted_at IS NULL ORDER BY s.order_index, s.id",
+            f" WHERE s.event_id = $1 AND s.deleted_at IS NULL{status_filter} ORDER BY s.order_index, s.id",
             event_id,
         )
         return [_out(dict(r)) for r in rows]
 
 
-async def media_urls(pool: asyncpg.Pool, stunt_id: int) -> dict:
+async def media_urls(pool: asyncpg.Pool, stunt_id: int, *, actor_id: int | None = None) -> dict:
     """Signed URL ของ reference image + thumbnail (หมดอายุตาม MEDIA_SIGNED_TTL_SECONDS)."""
-    async with pool.acquire() as conn:
+    async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
         row = await conn.fetchrow(
-            "SELECT reference_image_path, thumbnail_path FROM stunts"
+            "SELECT event_id, status, reference_image_path, thumbnail_path FROM stunts"
             " WHERE id = $1 AND deleted_at IS NULL", stunt_id,
         )
         if not row:
             raise NotFoundError("ไม่พบ stunt")
+        if actor_id is not None:
+            mode = await _pilot_stunt_read_mode(conn, actor_id, row["event_id"])
+            if mode == "published" and row["status"] != "published":
+                raise ForbiddenError("ไม่มีสิทธิ์สนามสำหรับอ่านฉากร่างของงานนี้")
     return {
         "reference_url": media.signed_url(row["reference_image_path"]),
         "thumbnail_url": media.signed_url(row["thumbnail_path"]),
     }
 
 
-async def get_stunt(pool: asyncpg.Pool, stunt_id: int):
-    async with pool.acquire() as conn:
+async def get_stunt(pool: asyncpg.Pool, stunt_id: int, *, actor_id: int | None = None):
+    async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
         row = await _fetch_stunt(conn, stunt_id, require_alive=True)
         if not row:
             raise NotFoundError("ไม่พบ stunt")
+        if actor_id is not None:
+            mode = await _pilot_stunt_read_mode(conn, actor_id, row["event_id"])
+            if mode == "published" and row["status"] != "published":
+                raise ForbiddenError("ไม่มีสิทธิ์สนามสำหรับอ่านฉากร่างของงานนี้")
         return _out(dict(row))
 
 
@@ -201,7 +226,7 @@ async def copy_stunt(
     if source_event_id == event_id:
         raise ValidationError("เลือกฉากจากโครงการอื่น")
     async with pool.acquire() as conn, conn.transaction():
-        await require_event_permission(conn, actor_id, source_event_id, "VIEW_STUNTS")
+        source_mode = await _pilot_stunt_read_mode(conn, actor_id, source_event_id)
         await require_event_permission(conn, actor_id, event_id, "MANAGE_STUNTS")
         await lock_content(conn, event_id)
         source = await conn.fetchrow("""
@@ -215,6 +240,8 @@ async def copy_stunt(
         """, source_stunt_id, source_event_id)
         if not source:
             raise NotFoundError("ไม่พบฉากต้นทาง")
+        if source_mode == "published" and source["status"] != "published":
+            raise ForbiddenError("ไม่มีสิทธิ์สนามสำหรับคัดลอกฉากร่างของงานนี้")
         target = await conn.fetchrow("""
             SELECT st.event_id, st.rows, st.cols, st.sub_rows, st.sub_cols,
                    CASE WHEN $3::text = 'A' THEN e.palette_a_id ELSE e.palette_b_id END AS palette_id
@@ -403,15 +430,19 @@ async def update_grid(pool: asyncpg.Pool, actor_id: int, stunt_id: int, data: di
             return _out(dict(await _fetch_stunt(conn, stunt_id)))
 
 
-async def get_grid(pool: asyncpg.Pool, stunt_id: int) -> dict:
+async def get_grid(pool: asyncpg.Pool, stunt_id: int, *, actor_id: int | None = None) -> dict:
     """อ่าน grid เต็มสำหรับ Pixel Studio — `StuntOut` ตั้งใจไม่พก payload 1MB มาทุก list."""
-    async with pool.acquire() as conn:
+    async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
         row = await conn.fetchrow(
-            "SELECT grid_width, grid_height, grid_data FROM stunts"
+            "SELECT event_id, status, grid_width, grid_height, grid_data FROM stunts"
             " WHERE id = $1 AND deleted_at IS NULL", stunt_id,
         )
         if not row:
             raise NotFoundError("ไม่พบ stunt")
+        if actor_id is not None:
+            mode = await _pilot_stunt_read_mode(conn, actor_id, row["event_id"])
+            if mode == "published" and row["status"] != "published":
+                raise ForbiddenError("ไม่มีสิทธิ์สนามสำหรับอ่านฉากร่างของงานนี้")
         # ยังไม่เคยบันทึก → คืน array ว่าง (frontend จะสร้าง grid เปล่าตามขนาด)
         return {
             "grid_width": row["grid_width"],
@@ -462,8 +493,17 @@ async def _snapshot_revision(conn, stunt_id, actor_id, note, row):
     )
 
 
-async def list_revisions(pool: asyncpg.Pool, stunt_id: int) -> list:
-    async with pool.acquire() as conn:
+async def list_revisions(pool: asyncpg.Pool, stunt_id: int, *, actor_id: int | None = None) -> list:
+    async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
+        if actor_id is not None:
+            event_id = await conn.fetchval(
+                "SELECT event_id FROM stunts WHERE id = $1 AND deleted_at IS NULL", stunt_id,
+            )
+            if event_id is None:
+                raise NotFoundError("ไม่พบ stunt")
+            mode = await _pilot_stunt_read_mode(conn, actor_id, event_id)
+            if mode != "all":
+                raise ForbiddenError("ไม่มีสิทธิ์สนามสำหรับอ่านประวัติฉากร่างของงานนี้")
         rows = await conn.fetch(
             "SELECT id, revision_no, grid_width, grid_height, note, created_by, created_at"
             " FROM stunt_revisions WHERE stunt_id = $1 ORDER BY revision_no DESC",
@@ -593,15 +633,19 @@ async def render_grid_preview_png(pool: asyncpg.Pool, stunt_id: int, version: st
     return png_bytes
 
 
-async def stats(pool: asyncpg.Pool, stunt_id: int) -> dict:
+async def stats(pool: asyncpg.Pool, stunt_id: int, *, actor_id: int | None = None) -> dict:
     # ⚠️ ต้องดึง grid_data แยก — `STUNT_COLS` ตั้งใจไม่พก payload 1MB ใน list
-    async with pool.acquire() as conn:
+    async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
         row = await conn.fetchrow(
-            "SELECT grid_width, grid_height, grid_data FROM stunts"
+            "SELECT event_id, status, grid_width, grid_height, grid_data FROM stunts"
             " WHERE id = $1 AND deleted_at IS NULL", stunt_id,
         )
-    if not row:
-        raise NotFoundError("ไม่พบ stunt")
+        if not row:
+            raise NotFoundError("ไม่พบ stunt")
+        if actor_id is not None:
+            mode = await _pilot_stunt_read_mode(conn, actor_id, row["event_id"])
+            if mode == "published" and row["status"] != "published":
+                raise ForbiddenError("ไม่มีสิทธิ์สนามสำหรับอ่านฉากร่างของงานนี้")
     data = _json(row["grid_data"]) or []
     c = {}
     filled = 0

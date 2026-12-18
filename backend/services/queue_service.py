@@ -4,7 +4,7 @@ from core.exceptions import NotFoundError, ValidationError
 from core.logger import AuditLogger
 from core.live_stream import hub
 from services.field_runs_service import lock_content
-from core.rbac import require_event_permission
+from core.rbac import require_live_control
 from services import dispatch_queue, live_service
 
 
@@ -51,8 +51,8 @@ async def _publish_live(pool: asyncpg.Pool, event_id: int) -> None:
 
 
 async def get_queue(pool: asyncpg.Pool, actor_id: int, event_id: int) -> list:
-    async with pool.acquire() as conn:
-        await require_event_permission(conn, actor_id, event_id, "CONTROL_LIVE")
+    async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
+        await require_live_control(conn, actor_id, event_id)
         await _ensure_event(conn, event_id)
         return [_item(r) for r in await _queue_rows(conn, event_id)]
 
@@ -60,7 +60,7 @@ async def get_queue(pool: asyncpg.Pool, actor_id: int, event_id: int) -> list:
 async def get_effective_queue(pool: asyncpg.Pool, actor_id: int, event_id: int) -> dict:
     """Read-only server projection of what the live queue can actually send."""
     async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
-        await require_event_permission(conn, actor_id, event_id, "CONTROL_LIVE")
+        await require_live_control(conn, actor_id, event_id)
         event = await conn.fetchrow(
             "SELECT id, live_stunt_id, live_is_active, live_seq, published_version"
             " FROM events WHERE id = $1 AND deleted_at IS NULL AND project_mode = 'card_stunt'",
@@ -110,7 +110,7 @@ async def set_queue(pool: asyncpg.Pool, actor_id: int, event_id: int, order: lis
     """แทนทั้งคิวด้วย `order` (เป็น subset ของฉากได้ — เลือกเฉพาะที่จะแสดงจริง)."""
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_event_permission(conn, actor_id, event_id, "CONTROL_LIVE")
+            await require_live_control(conn, actor_id, event_id, write=True)
             await lock_content(conn, event_id)
             await _ensure_event(conn, event_id)
             valid = {
@@ -137,7 +137,7 @@ async def insert_stunt(pool: asyncpg.Pool, actor_id: int, event_id: int, stunt_i
     """แทรก stunt เข้าคิวที่ตำแหน่ง `position` (0-based) แล้ว renumber ตำแหน่งให้ต่อเนื่อง."""
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_event_permission(conn, actor_id, event_id, "CONTROL_LIVE")
+            await require_live_control(conn, actor_id, event_id, write=True)
             await lock_content(conn, event_id)
             await _ensure_event(conn, event_id)
             ok = await conn.fetchval(
@@ -164,7 +164,7 @@ async def insert_stunt(pool: asyncpg.Pool, actor_id: int, event_id: int, stunt_i
 async def remove_stunt(pool: asyncpg.Pool, actor_id: int, event_id: int, stunt_id: int) -> list:
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_event_permission(conn, actor_id, event_id, "CONTROL_LIVE")
+            await require_live_control(conn, actor_id, event_id, write=True)
             await lock_content(conn, event_id)
             await _ensure_event(conn, event_id)
             rows = [r["stunt_id"] for r in await _queue_rows(conn, event_id)]

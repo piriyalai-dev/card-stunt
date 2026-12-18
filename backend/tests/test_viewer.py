@@ -27,7 +27,7 @@ async def test_my_seat_etag_304(client, student, admin, event_row, stand_row, db
     r1 = client.get("/api/v1/viewer/events/sport69/my-seat", headers=_auth(student["token"]))
     assert r1.status_code == 200, r1.text
     etag = r1.headers["ETag"]
-    assert etag == f'W/"sport69-v1-u{student["id"]}"'
+    assert etag == f'W/"sport69-v1-u{student["id"]}-s{stand_row["id"]}-0-0"'
 
     r2 = client.get("/api/v1/viewer/events/sport69/my-seat",
                     headers={**_auth(student["token"]), "If-None-Match": etag})

@@ -160,6 +160,29 @@ export function invalidateForMutation(url: string | undefined): void {
   }
 }
 
+/**
+ * เมื่อคำขอถูกปฏิเสธสิทธิ์ (403) ให้ล้าง cache ของงานหรือ resource นั้นทันที
+ * เพื่อป้องกันข้อมูลเก่าก่อนถูกถอนสิทธิ์ค้างอยู่ใน memory cache
+ */
+export function invalidateForForbidden(url: string | undefined): void {
+  if (!url) return;
+  const eventMatch = /^(\/api\/(?:v\d+\/)?events\/\d+)(?:\/|$|\?|#)/.exec(url);
+  if (eventMatch?.[1]) {
+    const prefix = eventMatch[1];
+    for (const [key, entry] of store) {
+      if (
+        entry.url === prefix ||
+        entry.url.startsWith(`${prefix}/`) ||
+        entry.url.startsWith(`${prefix}?`)
+      ) {
+        store.delete(key);
+      }
+    }
+    return;
+  }
+  invalidateForMutation(url);
+}
+
 export function clearQueryCache(): void {
   store.clear();
   syncedAt.clear();

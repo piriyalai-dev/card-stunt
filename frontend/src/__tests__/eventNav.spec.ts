@@ -116,6 +116,8 @@ describe('Single-source navigation & RBAC parity', () => {
       'event-stadium',
       'event-readiness',
       'event-attendance',
+      'event-field-issues',
+      'event-field',
     ])
     expect(new Set([...bottomNames, ...moreNames])).toEqual(new Set(sidebarNames))
     expect(sidebarNames).not.toContain('event-stands')

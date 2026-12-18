@@ -21,7 +21,7 @@ from core.config import settings
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.logger import AuditLogger
 from core.ratelimit import check_rate_limit
-from core.rbac import require_event_permission
+from core.rbac import is_pilot_event, require_event_permission, require_field_grant
 from services import export_builders, export_sheet
 
 logger = logging.getLogger("EXPORTS")
@@ -70,6 +70,28 @@ def _viewer_origin(value: str | None) -> str | None:
     return None
 
 
+async def _require_export_grants(
+    conn: asyncpg.Connection, actor_id: int, event_id: int, *,
+    fmt: str | None = None, stunt_ids: list[int] | None = None, lock: bool = False,
+) -> None:
+    await require_event_permission(conn, actor_id, event_id, "EXPORT")
+    if not await is_pilot_event(conn, event_id):
+        return
+    await require_event_permission(conn, actor_id, event_id, "VIEW_STUNTS")
+    await require_field_grant(conn, actor_id, event_id, "seat.read", lock=lock)
+    if fmt in ("pdf", "csv", "zip"):
+        await require_event_permission(conn, actor_id, event_id, "VIEW_ROSTERS")
+        await require_field_grant(conn, actor_id, event_id, "roster.read", lock=lock)
+    if fmt in ("pdf", "sheet") and stunt_ids:
+        has_unpublished = await conn.fetchval(
+            "SELECT 1 FROM stunts WHERE event_id = $1 AND deleted_at IS NULL"
+            " AND id = ANY($2::int[]) AND status <> 'published' LIMIT 1",
+            event_id, stunt_ids,
+        )
+        if has_unpublished:
+            await require_field_grant(conn, actor_id, event_id, "draft.read", lock=lock)
+
+
 # ── create / list / retry ───────────────────────────────────────────
 
 async def create_export(pool: asyncpg.Pool, actor_id: int, event_id: int, data: dict) -> dict:
@@ -82,7 +104,9 @@ async def create_export(pool: asyncpg.Pool, actor_id: int, event_id: int, data: 
     )
     async with pool.acquire() as conn:
         async with conn.transaction():
-            await require_event_permission(conn, actor_id, event_id, "EXPORT")
+            await _require_export_grants(
+                conn, actor_id, event_id, fmt=data["format"], lock=True,
+            )
             ok = await conn.fetchval("SELECT 1 FROM events WHERE id = $1 AND deleted_at IS NULL", event_id)
             if not ok:
                 raise NotFoundError("ไม่พบ event")
@@ -126,6 +150,10 @@ async def create_export(pool: asyncpg.Pool, actor_id: int, event_id: int, data: 
                 if len(found) != len(sheet_stunt_ids):
                     raise ValidationError("มีโค้ดที่เลือกไม่อยู่ในงาน/แสตนนี้ หรือถูกลบไปแล้ว")
 
+            await _require_export_grants(
+                conn, actor_id, event_id, fmt=data["format"],
+                stunt_ids=sheet_stunt_ids, lock=True,
+            )
             jid = await conn.fetchval(
                 "INSERT INTO export_jobs"
                 " (event_id, stand_id, format, scope, requested_by, viewer_origin, sheet_stunt_ids, pdf_color_mode)"
@@ -151,8 +179,8 @@ async def create_export(pool: asyncpg.Pool, actor_id: int, event_id: int, data: 
 
 
 async def list_exports(pool: asyncpg.Pool, actor_id: int, event_id: int, limit: int = 100) -> list:
-    async with pool.acquire() as conn:
-        await require_event_permission(conn, actor_id, event_id, "EXPORT")
+    async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
+        await _require_export_grants(conn, actor_id, event_id)
         rows = await conn.fetch(
             f"SELECT {EXPORT_COLS} FROM export_jobs"
             " WHERE event_id = $1 AND deleted_at IS NULL ORDER BY id DESC LIMIT $2",
@@ -162,14 +190,17 @@ async def list_exports(pool: asyncpg.Pool, actor_id: int, event_id: int, limit: 
 
 
 async def get_export(pool: asyncpg.Pool, job_id: int, actor_id: int | None = None):
-    async with pool.acquire() as conn:
+    async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
         row = await conn.fetchrow(
             f"SELECT {EXPORT_COLS} FROM export_jobs WHERE id = $1 AND deleted_at IS NULL", job_id,
         )
         if not row:
             raise NotFoundError("ไม่พบ export job")
         if actor_id is not None:
-            await require_event_permission(conn, actor_id, row["event_id"], "EXPORT")
+            await _require_export_grants(
+                conn, actor_id, row["event_id"],
+                fmt=row["format"], stunt_ids=row["sheet_stunt_ids"],
+            )
         return dict(row)
 
 
@@ -177,11 +208,15 @@ async def retry_export(pool: asyncpg.Pool, actor_id: int, job_id: int) -> dict:
     async with pool.acquire() as conn:
         async with conn.transaction():
             row = await conn.fetchrow(
-                "SELECT id, status, event_id FROM export_jobs WHERE id = $1 AND deleted_at IS NULL", job_id,
+                "SELECT id, status, event_id, format, sheet_stunt_ids"
+                " FROM export_jobs WHERE id = $1 AND deleted_at IS NULL", job_id,
             )
             if not row:
                 raise NotFoundError("ไม่พบ export job")
-            await require_event_permission(conn, actor_id, row["event_id"], "EXPORT")
+            await _require_export_grants(
+                conn, actor_id, row["event_id"],
+                fmt=row["format"], stunt_ids=row["sheet_stunt_ids"], lock=True,
+            )
             if row["status"] == "running":
                 raise ConflictError("งานนี้กำลังสร้างไฟล์อยู่ — รอให้เสร็จก่อน")
             await conn.execute(
@@ -199,13 +234,16 @@ async def retry_export(pool: asyncpg.Pool, actor_id: int, job_id: int) -> dict:
 
 async def _export_file(conn: asyncpg.Connection, actor_id: int, job_id: int) -> ExportFile:
     row = await conn.fetchrow(
-        "SELECT j.status, j.file_path, j.format, j.event_id, e.slug"
+        "SELECT j.status, j.file_path, j.format, j.event_id, j.sheet_stunt_ids, e.slug"
         " FROM export_jobs j JOIN events e ON e.id = j.event_id AND e.deleted_at IS NULL"
         " WHERE j.id = $1 AND j.deleted_at IS NULL", job_id,
     )
     if not row:
         raise NotFoundError("ไม่พบ export job")
-    await require_event_permission(conn, actor_id, row["event_id"], "EXPORT")
+    await _require_export_grants(
+        conn, actor_id, row["event_id"],
+        fmt=row["format"], stunt_ids=row["sheet_stunt_ids"],
+    )
     if row["status"] != "done" or not row["file_path"]:
         raise ConflictError("export ยังไม่เสร็จ — ลองใหม่เมื่อสถานะเป็น done")
 

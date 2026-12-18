@@ -15,7 +15,7 @@ from core.exceptions import NotFoundError, ServiceUnavailableError, ValidationEr
 from core.grid import StandGeometry, seat_labels
 from core.logger import AuditLogger
 from core.natural_sort import natural_key
-from core.rbac import require_event_permission
+from core.rbac import is_pilot_event, require_event_permission, require_field_grant
 from services import badge_render, export_builders, pirivoice_client, sso_service
 from services.export_sheet import PdfRenderError
 
@@ -121,8 +121,11 @@ async def build_badges_pdf(
     position_ids = [int(pid) for pid in (position_ids or [])]
     selected_ids = set(position_ids)
 
-    async with pool.acquire() as conn:
+    async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
         await require_event_permission(conn, actor_id, event_id, "EXPORT")
+        if await is_pilot_event(conn, event_id):
+            await require_event_permission(conn, actor_id, event_id, "VIEW_ROSTERS")
+            await require_field_grant(conn, actor_id, event_id, "roster.read")
 
         event = await conn.fetchrow(
             "SELECT id, slug, name, event_date FROM events"

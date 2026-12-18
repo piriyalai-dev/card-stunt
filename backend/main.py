@@ -12,6 +12,7 @@ from core.config import settings
 from core.init_db import init_db
 from core.request_context import set_audit_context, clear_audit_context
 from core.live_stream import hub
+from core.field_stream import hub as field_hub, own_hub as field_own_hub
 from core.client_ip import client_ip
 from core.stand.rollout import verify_031_activation_ready
 from services.pirivoice_client import client as pirivoice_client
@@ -21,7 +22,7 @@ from routers import (
     stunts_router, rosters_router, exports_router, live_router,
     audit_router, version_router, media_router, queue_router, viewer_router,
     attendance_router, pirivoice_users_router, positions_router, presence_router,
-    shirt_sizes_router, badges_router,
+    shirt_sizes_router, badges_router, field_router,
 )
 from routers.stand import stand_router
 
@@ -45,11 +46,15 @@ async def lifespan(app: FastAPI):
 
     # 📡 เปิด live sync hub (Redis Pub/Sub) — `start()` ไม่ raise ถ้าต่อไม่ได้ (live sync เป็นของที่ทำให้เร็วขึ้น)
     await hub.start()
+    await field_hub.start()
+    await field_own_hub.start()
 
     yield
 
     logger.info("🛑 Shutting down...")
     await hub.stop()
+    await field_hub.stop()
+    await field_own_hub.stop()
     await pirivoice_client.close()
     await app.state.db_pool.close()
     logger.info("✅ Database Pool Closed.")
@@ -219,6 +224,7 @@ app.include_router(stunts_router.router, prefix="/api/v1")
 app.include_router(rosters_router.router, prefix="/api/v1")
 app.include_router(exports_router.router, prefix="/api/v1")
 app.include_router(live_router.router, prefix="/api/v1")
+app.include_router(field_router.router, prefix="/api/v1")
 app.include_router(queue_router.router, prefix="/api/v1")
 app.include_router(viewer_router.router, prefix="/api/v1")
 app.include_router(pirivoice_users_router.router, prefix="/api/v1")

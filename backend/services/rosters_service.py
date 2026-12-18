@@ -9,8 +9,8 @@ from core.exceptions import ConflictError, NotFoundError, PayloadTooLargeError, 
 from core.grid import StandGeometry, is_blocked, seat_labels, normalize_blocked
 from core.logger import AuditLogger
 from core.ratelimit import check_rate_limit
-from core.rbac import require_event_permission
-from services import pirivoice_client, sso_service
+from core.rbac import require_event_permission, require_pilot_grant
+from services import field_assignments_service, pirivoice_client, sso_service
 from services.events_service import _bump_version
 
 ROSTER_COLS = "id, event_id, stand_id, row_index, col_index, row_label, seat_label, student_code, student_name, pirivoice_user_id, classroom, note, created_at, updated_at"
@@ -33,18 +33,29 @@ async def list_roster_identities(pool: asyncpg.Pool, event_id: int) -> list:
     return [dict(r) for r in rows]
 
 
-async def get_roster(pool: asyncpg.Pool, roster_id: int) -> dict:
-    async with pool.acquire() as conn:
+async def get_roster(pool: asyncpg.Pool, roster_id: int, *, actor_id: int | None = None) -> dict:
+    async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
         row = await conn.fetchrow(
             f"SELECT {ROSTER_COLS} FROM seat_rosters WHERE id = $1 AND deleted_at IS NULL", roster_id,
         )
         if not row:
             raise NotFoundError("ไม่พบ roster")
+        if actor_id is not None:
+            await require_event_permission(conn, actor_id, row["event_id"], "VIEW_ROSTERS")
+            await require_pilot_grant(
+                conn, actor_id, row["event_id"], "roster.read",
+                seat=(row["stand_id"], row["row_index"], row["col_index"]),
+            )
         return dict(row)
 
 
-async def list_rosters(pool: asyncpg.Pool, event_id: int, stand_id=None) -> list:
-    async with pool.acquire() as conn:
+async def list_rosters(
+    pool: asyncpg.Pool, event_id: int, stand_id=None, *, actor_id: int | None = None,
+) -> list:
+    async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
+        if actor_id is not None:
+            await require_event_permission(conn, actor_id, event_id, "VIEW_ROSTERS")
+            await require_pilot_grant(conn, actor_id, event_id, "roster.read")
         if stand_id:
             rows = await conn.fetch(
                 f"SELECT {ROSTER_COLS} FROM seat_rosters WHERE event_id = $1 AND stand_id = $2 AND deleted_at IS NULL"
@@ -59,10 +70,12 @@ async def list_rosters(pool: asyncpg.Pool, event_id: int, stand_id=None) -> list
 
 
 async def create_roster(pool: asyncpg.Pool, actor_id: int, event_id: int, data: dict) -> dict:
+    effects = None
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_ROSTERS")
             await _lock_event_seat_state(conn, event_id)
+            await require_pilot_grant(conn, actor_id, event_id, "roster.manage", lock=True)
             row = await _validate_seat(conn, event_id, data["stand_id"], data["row_index"], data["col_index"])
             g = _geom(row)
             rl, sl = seat_labels(data["row_index"], data["col_index"], g,
@@ -83,11 +96,16 @@ async def create_roster(pool: asyncpg.Pool, actor_id: int, event_id: int, data: 
                 user_id=actor_id, entity_type="roster", entity_id=str(rid),
                 new_values={"stand_id": data["stand_id"], "row": data["row_index"], "col": data["col_index"]},
             )
+            effects = await field_assignments_service.reconcile_assignments(
+                conn, event_id, actor_id, reason="roster_create",
+            )
             out = await conn.fetchrow(f"SELECT {ROSTER_COLS} FROM seat_rosters WHERE id = $1", rid)
+    await field_assignments_service.publish_effects(event_id, effects)
     return dict(out)
 
 
 async def update_roster(pool: asyncpg.Pool, actor_id: int, roster_id: int, data: dict) -> dict:
+    effects = None
     async with pool.acquire() as conn:
         async with conn.transaction():
             row = await conn.fetchrow(
@@ -97,6 +115,7 @@ async def update_roster(pool: asyncpg.Pool, actor_id: int, roster_id: int, data:
                 raise NotFoundError("ไม่พบ roster")
             await require_event_permission(conn, actor_id, row["event_id"], "MANAGE_ROSTERS")
             await _lock_event_seat_state(conn, row["event_id"])
+            await require_pilot_grant(conn, actor_id, row["event_id"], "roster.manage", lock=True)
             if not await conn.fetchval(
                 "SELECT id FROM seat_rosters WHERE id=$1 AND deleted_at IS NULL FOR UPDATE", roster_id,
             ):
@@ -118,13 +137,18 @@ async def update_roster(pool: asyncpg.Pool, actor_id: int, roster_id: int, data:
                 conn, "UPDATE_ROSTER", str(actor_id), "web",
                 user_id=actor_id, entity_type="roster", entity_id=str(roster_id), new_values=data,
             )
+            effects = await field_assignments_service.reconcile_assignments(
+                conn, row["event_id"], actor_id, reason="roster_update",
+            )
             out = await conn.fetchrow(f"SELECT {ROSTER_COLS} FROM seat_rosters WHERE id = $1", roster_id)
+    await field_assignments_service.publish_effects(row["event_id"], effects)
     return dict(out)
 
 
 async def delete_roster(
     pool: asyncpg.Pool, actor_id: int, roster_id: int, *, expected_version: int | None = None,
 ) -> None:
+    effects = None
     async with pool.acquire() as conn:
         async with conn.transaction():
             row = await conn.fetchrow(
@@ -134,6 +158,7 @@ async def delete_roster(
                 raise NotFoundError("ไม่พบ roster")
             await require_event_permission(conn, actor_id, row["event_id"], "MANAGE_ROSTERS")
             version = await _lock_event_seat_state(conn, row["event_id"])
+            await require_pilot_grant(conn, actor_id, row["event_id"], "roster.manage", lock=True)
             current = await conn.fetchrow(
                 "SELECT pirivoice_user_id FROM seat_rosters WHERE id=$1 AND deleted_at IS NULL FOR UPDATE", roster_id,
             )
@@ -149,6 +174,10 @@ async def delete_roster(
                 conn, "DELETE_ROSTER", str(actor_id), "web",
                 user_id=actor_id, entity_type="roster", entity_id=str(roster_id),
             )
+            effects = await field_assignments_service.reconcile_assignments(
+                conn, row["event_id"], actor_id, reason="roster_delete",
+            )
+    await field_assignments_service.publish_effects(row["event_id"], effects)
 
 
 async def import_roster(pool: asyncpg.Pool, actor_id: int, event_id: int, stand_id: int, content: bytes, filename: str) -> dict:
@@ -166,10 +195,12 @@ async def import_roster(pool: asyncpg.Pool, actor_id: int, event_id: int, stand_
 
     inserted = 0
     errors = []
+    effects = None
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_ROSTERS")
             await _lock_event_seat_state(conn, event_id)
+            await require_pilot_grant(conn, actor_id, event_id, "roster.manage", lock=True)
             stand = await conn.fetchrow(
                 "SELECT * FROM stands WHERE id = $1 AND event_id = $2 AND deleted_at IS NULL", stand_id, event_id,
             )
@@ -212,6 +243,10 @@ async def import_roster(pool: asyncpg.Pool, actor_id: int, event_id: int, stand_
                 user_id=actor_id, entity_type="event", entity_id=str(event_id),
                 new_values={"stand_id": stand_id, "inserted": inserted, "errors": len(errors)},
             )
+            effects = await field_assignments_service.reconcile_assignments(
+                conn, event_id, actor_id, reason="roster_import",
+            )
+    await field_assignments_service.publish_effects(event_id, effects)
     return {"inserted": inserted, "errors": errors, "total": len(rows)}
 
 
@@ -355,8 +390,9 @@ def _seat_state_payload(version: int, occupant) -> dict:
 
 async def rows_summary(pool: asyncpg.Pool, actor_id: int, event_id: int, stand_id: int) -> list:
     """รายการทุกแถวของแสตน — total_seats / blocked_count / assigned_count."""
-    async with pool.acquire() as conn:
+    async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
         await require_event_permission(conn, actor_id, event_id, "VIEW_ROSTERS")
+        await require_pilot_grant(conn, actor_id, event_id, "roster.read")
         stand = await _get_stand(conn, event_id, stand_id)
         g = _geom(stand)
         blocked = set(tuple(b) for b in normalize_blocked(_blocked(stand)))
@@ -386,8 +422,9 @@ async def cols_summary(pool: asyncpg.Pool, actor_id: int, event_id: int, stand_i
 
     แสตนจริงมีหลักมากกว่าแถว (default 33×9) ⇒ หน้างานดูแลกันเป็น "หลัก" (1 คน/หลัก)
     """
-    async with pool.acquire() as conn:
+    async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
         await require_event_permission(conn, actor_id, event_id, "VIEW_ROSTERS")
+        await require_pilot_grant(conn, actor_id, event_id, "roster.read")
         stand = await _get_stand(conn, event_id, stand_id)
         g = _geom(stand)
         blocked = set(tuple(b) for b in normalize_blocked(_blocked(stand)))
@@ -416,8 +453,9 @@ async def col_seats(pool: asyncpg.Pool, actor_id: int, event_id: int, stand_id: 
     """ทุกตำแหน่งในหลักนั้น เรียงจากแถวบนสุดลงมา (ตาม row_direction) —
     row_index / seat_label (เต็ม เช่น A1) / is_blocked / roster|null.
     """
-    async with pool.acquire() as conn:
+    async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
         await require_event_permission(conn, actor_id, event_id, "VIEW_ROSTERS")
+        await require_pilot_grant(conn, actor_id, event_id, "roster.read")
         stand = await _get_stand(conn, event_id, stand_id)
         g = _geom(stand)
         if not (0 <= col_index < g.cols):
@@ -449,8 +487,9 @@ async def col_seats(pool: asyncpg.Pool, actor_id: int, event_id: int, stand_id: 
 
 async def row_seats(pool: asyncpg.Pool, actor_id: int, event_id: int, stand_id: int, row_index: int) -> list:
     """ทุกตำแหน่งในแถวนั้นเรียงตาม col_index — col_index / seat_label / is_blocked / roster|null."""
-    async with pool.acquire() as conn:
+    async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
         await require_event_permission(conn, actor_id, event_id, "VIEW_ROSTERS")
+        await require_pilot_grant(conn, actor_id, event_id, "roster.read")
         stand = await _get_stand(conn, event_id, stand_id)
         g = _geom(stand)
         if not (0 <= row_index < g.rows):
@@ -510,6 +549,11 @@ async def assign_seat(
         if not expected_occupant_provided:
             raise ValidationError("ต้องระบุ expected_occupant_roster_id (null หากที่นั่งว่าง)")
 
+    async with pool.acquire() as conn:
+        await require_event_permission(conn, actor_id, event_id, "MANAGE_ROSTERS")
+        await require_pilot_grant(conn, actor_id, event_id, "roster.manage")
+
+    effects = None
     identity = await pirivoice_client.client.get_user(pirivoice_user_id)
     if identity is None:
         raise NotFoundError("ไม่พบผู้ใช้ใน PIRIvoice")
@@ -522,6 +566,7 @@ async def assign_seat(
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_ROSTERS")
             current_version = await _lock_event_seat_state(conn, event_id)
+            await require_pilot_grant(conn, actor_id, event_id, "roster.manage", lock=True)
             stand = await _get_stand(conn, event_id, stand_id)
             g = _geom(stand)
             if not (0 <= row_index < g.rows and 0 <= col_index < g.cols):
@@ -622,11 +667,15 @@ async def assign_seat(
                 event_id, pirivoice_user_id,
             )
 
+            effects = await field_assignments_service.reconcile_assignments(
+                conn, event_id, actor_id, reason=f"seat_{conflict_mode}",
+            )
             row = await conn.fetchrow(
                 f"SELECT {_ROSTER_VIEW_COLS} FROM seat_rosters"
                 " WHERE event_id = $1 AND stand_id = $2 AND row_index = $3 AND col_index = $4 AND deleted_at IS NULL",
                 event_id, stand_id, row_index, col_index,
             )
+    await field_assignments_service.publish_effects(event_id, effects)
     return {"row_index": row_index, "col_index": col_index, "stand_id": stand_id,
             "roster": _roster_view(row) if row else None}
 
@@ -636,10 +685,12 @@ async def unassign_seat(
     *, expected_occupant_roster_id: int, expected_version: int,
 ) -> None:
     """ถอดเฉพาะผู้ครองที่นั่งและเวอร์ชันที่ยืนยันไว้ภายใต้ล็อกเดียวกัน"""
+    effects = None
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_ROSTERS")
             current_version = await _lock_event_seat_state(conn, event_id)
+            await require_pilot_grant(conn, actor_id, event_id, "roster.manage", lock=True)
             row = await conn.fetchrow(
                 f"SELECT {_ROSTER_VIEW_COLS} FROM seat_rosters"
                 " WHERE event_id = $1 AND stand_id = $2 AND row_index = $3 AND col_index = $4 AND deleted_at IS NULL",
@@ -665,3 +716,7 @@ async def unassign_seat(
                 user_id=actor_id, entity_type="roster", entity_id=str(row["id"]),
                 new_values={"stand_id": stand_id, "row": row_index, "col": col_index},
             )
+            effects = await field_assignments_service.reconcile_assignments(
+                conn, event_id, actor_id, reason="seat_unassign",
+            )
+    await field_assignments_service.publish_effects(event_id, effects)

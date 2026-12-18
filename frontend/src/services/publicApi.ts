@@ -5,7 +5,10 @@
  * ⇒ ใช้ fetch ตรง ๆ กับ endpoint viewer (ต้องล็อกอินด้วย Bearer) เพื่อคุม offline fallback
  *    เอง ไม่ให้ interceptor เด้งผู้ชมออกกลางสนาม
  */
-import type { LiveState, MyEvent, PublicSeat, PublicVersion } from '@/types/public'
+import type {
+  FieldReadyResult, FieldSelf, HelpCase, LiveState, MyEvent, OwnChangedPayload, PublicSeat,
+  PublicVersion,
+} from '@/types/public'
 import { accessToken } from './token'
 import {
   cacheKeys,
@@ -223,9 +226,11 @@ export interface LiveHandlers {
   onState: (state: LiveState, kind?: LiveStateKind) => void
   onOpen?: () => void
   onError?: () => void
+  onForbidden?: (status: number) => void
   onHello?: (hello: PresenceHello) => void
   onProbe?: (probe: PresenceProbe) => void
   onSync?: (sync: PresenceSync) => void
+  onOwnChanged?: (payload: OwnChangedPayload) => void
 }
 
 function parseJson<T>(raw: string): T | null {
@@ -271,6 +276,11 @@ export function parseSseFrame(frame: string, handlers: LiveHandlers): void {
     if (line.startsWith('data:')) dataLines.push(line.slice(5).replace(/^ /, ''))
   }
   if (!dataLines.length) return
+  if (eventName === 'own.changed') {
+    const own = parseJson<OwnChangedPayload>(dataLines.join('\n'))
+    if (own) handlers.onOwnChanged?.(own)
+    return
+  }
   const state = parseJson<LiveState>(dataLines.join('\n'))
   if (!state) return
   const kind: LiveStateKind =
@@ -316,6 +326,14 @@ export function subscribeLive(slug: string, handlers: LiveHandlers, watchOnly = 
           return
         }
         stopped = true
+        handlers.onError?.()
+        return
+      }
+      if (res.status === 403 || res.status === 404) {
+        removeCache(cacheKeys.mySeat(slug))
+        removeCache(cacheKeys.meta(slug))
+        stopped = true
+        handlers.onForbidden?.(res.status)
         handlers.onError?.()
         return
       }
@@ -437,4 +455,181 @@ export function sendCueAck(slug: string, payload: CueAckPayload): Promise<Teleme
     `/api/v1/viewer/events/${encodeURIComponent(slug)}/cue-ack`,
     payload,
   )
+}
+
+
+// ── pilot field ready (member only) ────────────────────────────────
+
+/** GET field/self — null เมื่องานนี้ไม่ได้เปิดโหมดสนาม (404) */
+export async function fetchFieldSelf(slug: string, signal?: AbortSignal): Promise<FieldSelf | null> {
+  try {
+    const response = await fetch(
+      `${apiBase()}/api/v1/viewer/events/${encodeURIComponent(slug)}/field/self`,
+      { signal, headers: { Accept: 'application/json', ...authHeaders() }, cache: 'no-store' },
+    )
+    if (response.status === 401) {
+      const ok = await tryRefreshToken()
+      if (!ok) throw new PublicApiError('หมดเซสชัน', 401)
+      const retry = await fetch(
+        `${apiBase()}/api/v1/viewer/events/${encodeURIComponent(slug)}/field/self`,
+        { signal, headers: { Accept: 'application/json', ...authHeaders() }, cache: 'no-store' },
+      )
+      if (retry.status === 404) return null
+      if (!retry.ok) throw await parseError(retry)
+      return (await retry.json()) as FieldSelf
+    }
+    if (response.status === 404) return null
+    if (!response.ok) throw await parseError(response)
+    return (await response.json()) as FieldSelf
+  } catch (error) {
+    if (error instanceof PublicApiError) throw error
+    if (error instanceof Error && error.name === 'AbortError') throw error
+    throw new PublicApiError('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้')
+  }
+}
+
+export type FieldReadyResponse =
+  | { ok: true; data: FieldReadyResult }
+  | { ok: false; status: number; message: string }
+
+export async function putFieldReady(
+  slug: string,
+  payload: {
+    dispatch: string
+    assignment: string
+    release: string
+    ready: boolean
+    expected_revision: number
+    request_id: string
+  },
+): Promise<FieldReadyResponse> {
+  const url = `${apiBase()}/api/v1/viewer/events/${encodeURIComponent(slug)}/field/ready`
+  async function send(): Promise<Response> {
+    return fetch(url, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...authHeaders() },
+      body: JSON.stringify(payload),
+      cache: 'no-store',
+    })
+  }
+  try {
+    let response = await send()
+    if (response.status === 401) {
+      const ok = await tryRefreshToken()
+      if (ok) response = await send()
+    }
+    if (response.ok) {
+      return { ok: true, data: (await response.json()) as FieldReadyResult }
+    }
+    let message = 'ส่งคำขอยืนยันไม่สำเร็จ'
+    try {
+      const body = (await response.json()) as { detail?: unknown }
+      if (typeof body.detail === 'string') message = body.detail
+      else if (body.detail && typeof body.detail === 'object') {
+        const d = body.detail as { message?: string; code?: string }
+        if (d.message) message = d.message
+      }
+    } catch {
+      /* non-json */
+    }
+    return { ok: false, status: response.status, message }
+  } catch {
+    return { ok: false, status: 0, message: 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้' }
+  }
+}
+
+// ── pilot field help cases (member only) ────────────────────────────
+
+export type IssueResult =
+  | { ok: true; data: HelpCase & { mine: boolean } }
+  | { ok: false; status: number; message: string }
+
+async function sendIssue(
+  method: 'POST' | 'PATCH',
+  url: string,
+  payload: Record<string, unknown>,
+): Promise<IssueResult> {
+  async function send(): Promise<Response> {
+    return fetch(url, {
+      method,
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...authHeaders() },
+      body: JSON.stringify(payload),
+      cache: 'no-store',
+    })
+  }
+  try {
+    let response = await send()
+    if (response.status === 401) {
+      const ok = await tryRefreshToken()
+      if (ok) response = await send()
+    }
+    if (response.ok) {
+      return { ok: true, data: (await response.json()) as HelpCase & { mine: boolean } }
+    }
+    let message = 'ดำเนินการเรื่องช่วยเหลือไม่สำเร็จ'
+    try {
+      const body = (await response.json()) as { detail?: unknown }
+      if (typeof body.detail === 'string') message = body.detail
+      else if (body.detail && typeof body.detail === 'object') {
+        const d = body.detail as { message?: string }
+        if (d.message) message = d.message
+      }
+    } catch {
+      /* non-json */
+    }
+    return { ok: false, status: response.status, message }
+  } catch {
+    return { ok: false, status: 0, message: 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้' }
+  }
+}
+
+export function createFieldIssue(
+  slug: string,
+  payload: { category: string; request_id: string },
+): Promise<IssueResult> {
+  return sendIssue(
+    'POST',
+    `${apiBase()}/api/v1/viewer/events/${encodeURIComponent(slug)}/field/issues`,
+    payload,
+  )
+}
+
+export function transitionFieldIssue(
+  slug: string,
+  caseId: string,
+  payload: { action: 'cancel' | 'note'; expected_revision: number; request_id: string; note?: string },
+): Promise<IssueResult> {
+  return sendIssue(
+    'PATCH',
+    `${apiBase()}/api/v1/viewer/events/${encodeURIComponent(slug)}/field/issues/${encodeURIComponent(caseId)}`,
+    payload,
+  )
+}
+
+export async function fetchFieldIssues(
+  slug: string,
+  signal?: AbortSignal,
+): Promise<HelpCase[]> {
+  try {
+    const response = await fetch(
+      `${apiBase()}/api/v1/viewer/events/${encodeURIComponent(slug)}/field/issues`,
+      { signal, headers: { Accept: 'application/json', ...authHeaders() }, cache: 'no-store' },
+    )
+    if (response.status === 401) {
+      const ok = await tryRefreshToken()
+      if (!ok) throw new PublicApiError('หมดเซสชัน', 401)
+      const retry = await fetch(
+        `${apiBase()}/api/v1/viewer/events/${encodeURIComponent(slug)}/field/issues`,
+        { signal, headers: { Accept: 'application/json', ...authHeaders() }, cache: 'no-store' },
+      )
+      if (!retry.ok) throw await parseError(retry)
+      return ((await retry.json()) as { cases: HelpCase[] }).cases
+    }
+    if (!response.ok) throw await parseError(response)
+    return ((await response.json()) as { cases: HelpCase[] }).cases
+  } catch (error) {
+    if (error instanceof PublicApiError) throw error
+    if (error instanceof Error && error.name === 'AbortError') throw error
+    throw new PublicApiError('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้')
+  }
 }

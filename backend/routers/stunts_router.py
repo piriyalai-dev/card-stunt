@@ -6,7 +6,7 @@ from core.dependencies import get_current_user, get_db_pool
 from core.exceptions import ForbiddenError, NotFoundError, ValidationError
 from models.stunt_schemas import StuntUpdate, StuntOut, GridUpdate, GridOut, RevisionOut, StuntStats
 from services import stunts_service
-from routers._common import map_err, ensure_user, require_stunt_view
+from routers._common import map_err, ensure_user
 
 router = APIRouter(prefix="/stunts", tags=["Stunts"])
 
@@ -40,9 +40,8 @@ async def preview_stunt(
 @router.get("/{stunt_id}", response_model=StuntOut)
 async def get_stunt(stunt_id: int, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
     uid = ensure_user(user_ctx)
-    await require_stunt_view(pool, uid, stunt_id, "VIEW_STUNTS")
     try:
-        return await stunts_service.get_stunt(pool, stunt_id)
+        return await stunts_service.get_stunt(pool, stunt_id, actor_id=uid)
     except Exception as e:
         raise map_err(e)
 
@@ -69,9 +68,8 @@ async def delete_stunt(stunt_id: int, user_ctx: dict = Depends(get_current_user)
 @router.get("/{stunt_id}/media-urls", response_model=dict)
 async def media_urls(stunt_id: int, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
     uid = ensure_user(user_ctx)
-    await require_stunt_view(pool, uid, stunt_id, "VIEW_STUNTS")
     try:
-        return await stunts_service.media_urls(pool, stunt_id)
+        return await stunts_service.media_urls(pool, stunt_id, actor_id=uid)
     except Exception as e:
         raise map_err(e)
 
@@ -79,9 +77,8 @@ async def media_urls(stunt_id: int, user_ctx: dict = Depends(get_current_user), 
 @router.get("/{stunt_id}/grid", response_model=GridOut)
 async def get_grid(stunt_id: int, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
     uid = ensure_user(user_ctx)
-    await require_stunt_view(pool, uid, stunt_id, "VIEW_STUNTS")
     try:
-        return await stunts_service.get_grid(pool, stunt_id)
+        return await stunts_service.get_grid(pool, stunt_id, actor_id=uid)
     except Exception as e:
         raise map_err(e)
 
@@ -98,9 +95,8 @@ async def update_grid(stunt_id: int, req: GridUpdate, user_ctx: dict = Depends(g
 @router.get("/{stunt_id}/revisions", response_model=list[RevisionOut])
 async def list_revisions(stunt_id: int, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
     uid = ensure_user(user_ctx)
-    await require_stunt_view(pool, uid, stunt_id, "VIEW_STUNTS")
     try:
-        return await stunts_service.list_revisions(pool, stunt_id)
+        return await stunts_service.list_revisions(pool, stunt_id, actor_id=uid)
     except Exception as e:
         raise map_err(e)
 
@@ -127,8 +123,7 @@ async def upload_reference(stunt_id: int, file: UploadFile = File(...), user_ctx
 @router.get("/{stunt_id}/stats", response_model=StuntStats)
 async def stats(stunt_id: int, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
     uid = ensure_user(user_ctx)
-    await require_stunt_view(pool, uid, stunt_id, "VIEW_STUNTS")
     try:
-        return await stunts_service.stats(pool, stunt_id)
+        return await stunts_service.stats(pool, stunt_id, actor_id=uid)
     except Exception as e:
         raise map_err(e)

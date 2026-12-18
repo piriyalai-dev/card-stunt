@@ -173,6 +173,18 @@ const router = createRouter({
           meta: eventRouteMeta('event-live'),
         },
         {
+          path: 'field-issues',
+          name: 'event-field-issues',
+          component: () => import('@/views/staff/FieldIssuesView.vue'),
+          meta: eventRouteMeta('event-field-issues'),
+        },
+        {
+          path: 'field',
+          name: 'event-field',
+          component: () => import('@/views/staff/FieldDeskView.vue'),
+          meta: eventRouteMeta('event-field'),
+        },
+        {
           path: 'readiness',
           name: 'event-readiness',
           component: () => import('@/views/admin/StudentReadiness.vue'),

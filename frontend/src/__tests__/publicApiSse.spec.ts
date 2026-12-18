@@ -7,7 +7,7 @@ import type {
   PresenceProbe,
   PresenceSync,
 } from '@/services/publicApi'
-import type { LiveState } from '@/types/public'
+import type { LiveState, OwnChangedPayload } from '@/types/public'
 
 function handlers() {
   return {
@@ -15,6 +15,7 @@ function handlers() {
     onHello: vi.fn<(hello: PresenceHello) => void>(),
     onProbe: vi.fn<(probe: PresenceProbe) => void>(),
     onSync: vi.fn<(sync: PresenceSync) => void>(),
+    onOwnChanged: vi.fn<(payload: OwnChangedPayload) => void>(),
   } satisfies LiveHandlers
 }
 
@@ -49,6 +50,14 @@ describe('parseSseFrame', () => {
 
     parseSseFrame(`: sync ${JSON.stringify({ live: state })}`, h)
     expect(h.onSync).toHaveBeenCalledTimes(1)
+    expect(h.onState).not.toHaveBeenCalled()
+  })
+
+  it('routes own.changed frames to onOwnChanged only', () => {
+    const h = handlers()
+    parseSseFrame(`event: own.changed\ndata: ${JSON.stringify({ dispatch: 'd2', assignment: 'a4', ready: true, revision: 1 })}`, h)
+    expect(h.onOwnChanged).toHaveBeenCalledTimes(1)
+    expect(h.onOwnChanged.mock.calls[0]?.[0]).toMatchObject({ dispatch: 'd2', ready: true, revision: 1 })
     expect(h.onState).not.toHaveBeenCalled()
   })
 

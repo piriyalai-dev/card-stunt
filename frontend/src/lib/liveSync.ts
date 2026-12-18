@@ -12,10 +12,18 @@ export function shouldApplyLiveState(
   kind: LiveStateKind,
   seq: number,
   lastAppliedSeq: number,
+  runRevision = 0,
+  lastRunRevision = 0,
+  contextChanged = false,
 ): boolean {
   if (!Number.isFinite(seq) || seq <= 0) return true
   if (kind === 'snapshot') return seq >= lastAppliedSeq
-  return seq > lastAppliedSeq
+  if (seq > lastAppliedSeq) return true
+  if (seq < lastAppliedSeq) return false
+  // Same live_seq but the pilot dispatch was cleared/replaced (e.g. run ended or restarted).
+  if (contextChanged) return true
+  // Same live_seq but a newer pilot dispatch revision (e.g. restart the same cue).
+  return Number.isFinite(runRevision) && runRevision > 0 && runRevision > lastRunRevision
 }
 
 export function nextReceivedSeq(current: number, seq: number | undefined): number {

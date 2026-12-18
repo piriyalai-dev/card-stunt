@@ -191,8 +191,10 @@ async def create_palette(event_id: int, req: PaletteCreate, user_ctx: dict = Dep
 @router.get("/{event_id}/stunts", response_model=list[StuntOut])
 async def list_stunts(event_id: int, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
     uid = ensure_user(user_ctx)
-    await require_event_view(pool, uid, event_id, "VIEW_STUNTS")
-    return await stunts_service.list_stunts(pool, event_id)
+    try:
+        return await stunts_service.list_stunts(pool, event_id, actor_id=uid)
+    except Exception as e:
+        raise map_err(e)
 
 
 @router.post("/{event_id}/stunts", response_model=StuntOut)
@@ -231,8 +233,10 @@ async def reorder_stunts(event_id: int, req: ReorderRequest, user_ctx: dict = De
 @router.get("/{event_id}/rosters", response_model=list[RosterOut])
 async def list_rosters(event_id: int, stand_id: int | None = None, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
     uid = ensure_user(user_ctx)
-    await require_event_view(pool, uid, event_id, "VIEW_ROSTERS")
-    return await rosters_service.list_rosters(pool, event_id, stand_id)
+    try:
+        return await rosters_service.list_rosters(pool, event_id, stand_id, actor_id=uid)
+    except Exception as e:
+        raise map_err(e)
 
 
 @router.post("/{event_id}/rosters", response_model=RosterOut)

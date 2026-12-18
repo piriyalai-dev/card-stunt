@@ -9,6 +9,7 @@ import {
   clearQueryCache,
   deleteCacheEntry,
   getCacheEntry,
+  invalidateForForbidden,
   invalidateForMutation,
   isCacheableData,
   isCurrentEntry,
@@ -185,6 +186,10 @@ api.interceptors.response.use(
             );
           }
         }
+      }
+
+      if (error.response.status === 403) {
+        invalidateForForbidden(error.config?.url);
       }
 
       let detail = error.response.data?.detail || 'เกิดข้อผิดพลาดจาก API';

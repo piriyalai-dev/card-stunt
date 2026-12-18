@@ -13,15 +13,24 @@ import AppCard from '@/components/ui/AppCard.vue'
 import AppTabs from '@/components/ui/AppTabs.vue'
 import IconButton from '@/components/ui/IconButton.vue'
 import type { AppTabOption } from '@/components/ui/types'
+import FieldSeatMap from '@/components/field/FieldSeatMap.vue'
+import type { FieldMapLayer } from '@/components/field/FieldSeatMap.vue'
 import { useEventContext } from '@/composables/eventContext'
 import { useFieldGuard } from '@/composables/useFieldGuard'
+import { alphaLabel } from '@/lib/geometry'
 import { errorMessage, naturalSortBy } from '@/lib/format'
+import * as fieldService from '@/services/field'
+import type { StaffIssue } from '@/services/field'
 import * as liveService from '@/services/live'
 import * as queueService from '@/services/queue'
+import * as readinessService from '@/services/readiness'
+import * as standsService from '@/services/stands'
 import * as stuntsService from '@/services/stunts'
 import type {
-  DispatchSkipReason, EffectiveQueue, EffectiveQueueItem, LiveAdminState, LiveQueueItem, StuntOut,
+  DispatchSkipReason, EffectiveQueue, EffectiveQueueItem, FieldSeatMap as FieldSeatMapData,
+  FieldSnapshot, LiveAdminState, LiveQueueItem, StandOut, StuntOut,
 } from '@/types/domain'
+import type { EventReadiness } from '@/types/presence'
 
 const ctx = useEventContext()
 const event = ctx?.event
@@ -35,6 +44,39 @@ const liveControlMessage = computed(() =>
     ? 'งานนำร่อง: รอบสนามปิดแล้ว — ยังใช้คุมคิวสดแบบเดิมไม่ได้จนกว่าจะเปิดขั้นถัดไป'
     : '',
 )
+
+// แถบยอด + รายการร่วมจะแสดงเฉพาะเมื่องานนี้เปิดโหมดสนามจริง (ไม่ใช่ legacy)
+const showFieldDashboard = computed(() =>
+  !legacyOnly.value && (fieldState.value === 'open' || fieldState.value === 'closed'),
+)
+const requiredCount = computed(() => fieldSnapshot.value?.required ?? null)
+const readyCount = computed(() => fieldSnapshot.value?.ready ?? null)
+const unreadyCount = computed(() => fieldSnapshot.value?.unready ?? null)
+const readyPct = computed(() => {
+  const r = readyCount.value
+  const d = requiredCount.value
+  if (r === null || d === null || d === 0) return null
+  return Math.round((100 * r) / d)
+})
+const waitingCount = computed(() => fieldIssues.value.filter((i) => i.status === 'waiting').length)
+const claimedCount = computed(() => fieldIssues.value.filter((i) => i.status === 'claimed').length)
+const topIssues = computed(() =>
+  fieldIssues.value
+    .filter((i) => i.status === 'waiting' || i.status === 'claimed')
+    .slice(0, 3),
+)
+
+function issueSeatLabel(seat: StaffIssue['seat']): string {
+  if (!seat) return 'ไม่ระบุที่นั่ง'
+  return `${alphaLabel(seat.row)}${seat.col + 1}`
+}
+
+function issueWaitText(issue: StaffIssue): string {
+  if (issue.status !== 'waiting' || !issue.opened_at) return ''
+  const ms = Date.now() - new Date(issue.opened_at).getTime()
+  if (ms < 0) return ''
+  return `รอ ${Math.floor(ms / 60000)} นาที`
+}
 
 const mode = ref<'live' | 'queue'>('live')
 const tabs: AppTabOption[] = [
@@ -53,6 +95,20 @@ const error = ref('')
 const toast = ref('')
 let toastTimer: number | null = null
 let pollTimer: number | null = null
+
+// ── แถบยอด + รายการร่วม + ผัง (field) — conductor อ่านอย่างเดียว (B4-1/2) ──
+const fieldSnapshot = ref<FieldSnapshot | null>(null)
+const fieldIssues = ref<StaffIssue[]>([])
+const stands = ref<StandOut[]>([])
+const fieldSeatMap = ref<FieldSeatMapData | null>(null)
+const readiness = ref<EventReadiness | null>(null)
+const mapLayer = ref<FieldMapLayer>('ready')
+const MAP_LAYER_OPTIONS: Array<{ key: FieldMapLayer; label: string }> = [
+  { key: 'ready', label: 'ความพร้อม' },
+  { key: 'connection', label: 'เชื่อมต่อ' },
+  { key: 'issues', label: 'ขอช่วย' },
+]
+let unsubscribeField: (() => void) | undefined
 
 const SKIP_LABELS: Record<DispatchSkipReason, string> = {
   draft: 'ร่าง',
@@ -348,6 +404,85 @@ watch(nextItem, (item) => {
   )
 })
 
+async function loadFieldSnapshot(): Promise<void> {
+  if (!event?.value) return
+  try {
+    const snap = await fieldService.fetchFieldSnapshot(event.value.id)
+    if (snap.event_id === event.value.id) fieldSnapshot.value = snap
+  } catch {
+    /* conductor ที่ไม่มี grant field.read → dashboard ซ่อนเอง */
+  }
+}
+
+async function loadFieldIssues(): Promise<void> {
+  if (!event?.value) return
+  try {
+    const result = await fieldService.listFieldIssues(event.value.id, {})
+    fieldIssues.value = result.items
+  } catch {
+    /* ignore — รายการเป็นส่วนเสริมของยอด */
+  }
+}
+
+async function loadFieldMap(): Promise<void> {
+  if (!event?.value) return
+  const id = event.value.id
+  try {
+    const [s, m] = await Promise.all([
+      standsService.listStands(id),
+      fieldService.fetchFieldMap(id),
+    ])
+    stands.value = s
+    if (m.event_id === id) fieldSeatMap.value = m
+  } catch {
+    /* ignore — ผังเป็นส่วนเสริมของยอด */
+  }
+}
+
+async function loadReadiness(): Promise<void> {
+  if (!event?.value) return
+  try {
+    const r = await readinessService.fetchReadiness(event.value.id, null)
+    readiness.value = r.data
+  } catch {
+    /* ignore — ชั้น "เชื่อมต่อ" โหลดไม่ขึ้นก็ยังดูชั้นอื่นได้ */
+  }
+}
+
+watch(showFieldDashboard, (active) => {
+  if (active && event?.value) {
+    void loadFieldSnapshot()
+    void loadFieldIssues()
+    void loadFieldMap()
+    if (!unsubscribeField) {
+      const id = event.value.id
+      unsubscribeField = fieldService.subscribeFieldStream(id, {
+        onSnapshot: (p) => {
+          if (p.event_id === id) fieldSnapshot.value = p
+        },
+        onReadySummary: (p) => {
+          if (p.event_id === id) fieldSnapshot.value = p
+        },
+        onIssueChanged: () => void loadFieldIssues(),
+      })
+    }
+  } else if (!active) {
+    if (unsubscribeField) {
+      unsubscribeField()
+      unsubscribeField = undefined
+    }
+    fieldSnapshot.value = null
+    fieldIssues.value = []
+    fieldSeatMap.value = null
+    readiness.value = null
+  }
+}, { immediate: true })
+
+// ชั้น "เชื่อมต่อ" โหลด e/readiness เฉพาะเมื่อเปิดดู (ไม่โหลดตั้งแต่ต้น)
+watch(mapLayer, (layer) => {
+  if (layer === 'connection' && !readiness.value) void loadReadiness()
+})
+
 onMounted(async () => {
   await load()
   pollTimer = window.setInterval(() => void refreshState(), 8000)
@@ -356,6 +491,10 @@ onMounted(async () => {
 onUnmounted(() => {
   if (pollTimer) window.clearInterval(pollTimer)
   if (toastTimer) window.clearTimeout(toastTimer)
+  if (unsubscribeField) {
+    unsubscribeField()
+    unsubscribeField = undefined
+  }
 })
 </script>
 
@@ -407,6 +546,8 @@ onUnmounted(() => {
 
     <!-- โหมด 1: ควบคุมสด -->
     <template v-else-if="mode === 'live'">
+      <div class="grid gap-4" :class="showFieldDashboard ? 'xl:grid-cols-[minmax(0,55fr)_minmax(0,45fr)]' : 'xl:grid-cols-1'">
+        <div class="space-y-4">
       <AppCard :padded="true">
         <div v-if="live" class="mb-3 flex flex-wrap items-center gap-2">
           <AppButton
@@ -575,6 +716,111 @@ onUnmounted(() => {
           </li>
         </ol>
       </AppCard>
+
+      <!-- ผังแสตน 3 ชั้น (conductor · ตรง preview "plan") -->
+      <AppCard v-if="showFieldDashboard" :padded="true">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="font-display text-title-m font-bold text-ink-1">ผังแสตน</h3>
+          <div class="flex flex-wrap gap-1" role="group" aria-label="เลือกชั้นข้อมูลผัง">
+            <button
+              v-for="opt in MAP_LAYER_OPTIONS"
+              :key="opt.key"
+              type="button"
+              class="rounded-full px-3 py-1.5 text-sm font-semibold transition-colors"
+              :class="mapLayer === opt.key ? 'bg-brand-tint text-brand' : 'bg-canvas text-ink-2 hover:text-ink-1'"
+              :aria-pressed="mapLayer === opt.key"
+              @click="mapLayer = opt.key"
+            >
+              {{ opt.label }}
+            </button>
+          </div>
+        </div>
+        <div v-if="stands.length > 0" class="mt-3 space-y-4">
+          <FieldSeatMap
+            v-for="stand in stands"
+            :key="stand.id"
+            :stand="stand"
+            :seat-map="fieldSeatMap"
+            :readiness="readiness"
+            :layer="mapLayer"
+          />
+        </div>
+        <p v-else class="mt-3 text-caption text-ink-3">ยังไม่มีแสตน</p>
+      </AppCard>
+        </div>
+
+        <!-- แถบยอด + รายการร่วม (conductor อ่านอย่างเดียว · ตรง preview desk) -->
+        <div v-if="showFieldDashboard" class="space-y-4">
+          <AppCard :padded="true">
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="font-display text-title-m font-bold text-ink-1">ความพร้อม</h3>
+              <span class="text-caption text-ink-3">
+                คิว {{ fieldSnapshot?.ordinal != null ? fieldSnapshot.ordinal : '—' }}
+              </span>
+            </div>
+            <div
+              v-if="requiredCount === null"
+              class="mt-3 rounded-control bg-canvas px-3 py-2 text-center text-caption text-ink-3"
+            >
+              {{ fieldSnapshot?.collect === false ? 'ปิดรับยืนยัน' : 'ยังไม่มีข้อมูลการยืนยัน' }}
+            </div>
+            <template v-else>
+              <div class="mt-2 flex items-baseline gap-2">
+                <span class="text-[28px] font-bold tabular-nums text-ink-1">{{ readyCount }}</span>
+                <span class="text-caption text-ink-2">/ {{ requiredCount }} คน</span>
+                <span v-if="readyPct !== null" class="ml-auto font-semibold tabular-nums text-ok-strong">{{ readyPct }}%</span>
+              </div>
+              <div class="mt-2 h-2 w-full rounded-full bg-canvas">
+                <div class="h-full rounded-full bg-ok-bright" :style="{ width: `${readyPct ?? 0}%` }" />
+              </div>
+              <div class="mt-2 flex items-center justify-between">
+                <span class="text-caption text-ink-2">ยังไม่ยืนยัน</span>
+                <span class="font-bold tabular-nums text-ink-1">{{ unreadyCount }} คน</span>
+              </div>
+            </template>
+          </AppCard>
+
+          <AppCard :padded="true">
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="font-display text-title-m font-bold text-ink-1">ขอความช่วยเหลือ</h3>
+            </div>
+            <div class="mt-2 flex items-center gap-4 text-sm">
+              <span class="inline-flex items-center gap-1.5 font-semibold text-ink-1">
+                <span class="h-1.5 w-1.5 rounded-full bg-warn" aria-hidden="true" />
+                รอรับ <span class="tabular-nums">{{ waitingCount }}</span>
+              </span>
+              <span class="inline-flex items-center gap-1.5 text-ink-2">
+                <span class="h-1.5 w-1.5 rounded-full bg-ink-3" aria-hidden="true" />
+                กำลังช่วย <span class="tabular-nums">{{ claimedCount }}</span>
+              </span>
+            </div>
+            <div v-if="topIssues.length === 0" class="mt-3 text-caption text-ink-3">
+              ไม่มีเรื่องช่วยเหลือ
+            </div>
+            <div v-else class="mt-2 divide-y divide-line">
+              <div
+                v-for="issue in topIssues"
+                :key="issue.case"
+                class="flex items-center gap-3 py-2 first:pt-0 last:pb-0"
+              >
+                <span
+                  class="grid h-11 min-w-[3rem] shrink-0 place-items-center rounded-control bg-canvas px-2 text-sm font-bold tabular-nums text-ink-1"
+                >
+                  {{ issueSeatLabel(issue.seat) }}
+                </span>
+                <span class="min-w-0 flex-1">
+                  <span class="block text-sm font-semibold text-ink-1">
+                    {{ issue.status === 'waiting' ? 'รอรับ' : 'กำลังช่วย' }}
+                  </span>
+                  <span v-if="issue.status === 'waiting'" class="block text-caption text-ink-3">
+                    {{ issueWaitText(issue) }}
+                  </span>
+                </span>
+              </div>
+            </div>
+          </AppCard>
+        </div>
+      </div>
     </template>
 
     <!-- โหมด 2: จัดลำดับคิว (แก้ไขลำดับโดยไม่เสี่ยงสลับฉากสด) -->
