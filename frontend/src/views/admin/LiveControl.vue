@@ -49,6 +49,12 @@ const liveControlMessage = computed(() =>
 const showFieldDashboard = computed(() =>
   !legacyOnly.value && (fieldState.value === 'open' || fieldState.value === 'closed'),
 )
+const roundBadge = computed(() => {
+  if (fieldState.value === 'open') return { label: 'รอบเปิด', cls: 'bg-ok-tint text-ok-strong' }
+  if (fieldState.value === 'closed') return { label: 'ปิดรอบ', cls: 'bg-canvas text-ink-2' }
+  if (fieldState.value === 'unknown') return { label: 'ไม่ทราบสถานะ', cls: 'bg-warn-soft text-warn' }
+  return null
+})
 const requiredCount = computed(() => fieldSnapshot.value?.required ?? null)
 const readyCount = computed(() => fieldSnapshot.value?.ready ?? null)
 const unreadyCount = computed(() => fieldSnapshot.value?.unready ?? null)
@@ -531,14 +537,20 @@ onUnmounted(() => {
       </div>
     </Transition>
 
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <div>
-        <h2 class="font-display text-title-l font-bold text-ink-1">คิวสดวันแข่ง</h2>
-        <p class="text-caption text-ink-2">
-          {{ mode === 'live' ? 'โหมดควบคุมสด — กดปุ่ม “แสดง” หรือ “ถัดไป” เพื่อเปลี่ยนฉากให้ผู้ชม' : 'โหมดจัดลำดับคิว — ปรับลำดับได้ปลอดภัยโดยไม่เปลี่ยนฉากสด' }}
-        </p>
-      </div>
+    <div class="flex flex-wrap items-center gap-3">
+      <h2 class="font-display text-title-l font-bold text-ink-1">คุมคิวสด</h2>
+      <span
+        v-if="roundBadge"
+        class="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[13px] font-semibold"
+        :class="roundBadge.cls"
+      >
+        <span class="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" />
+        {{ roundBadge.label }}
+      </span>
     </div>
+    <p class="text-caption text-ink-2">
+      {{ mode === 'live' ? 'โหมดควบคุมสด — กดปุ่ม “แสดง” หรือ “ถัดไป” เพื่อเปลี่ยนฉากให้ผู้ชม' : 'โหมดจัดลำดับคิว — ปรับลำดับได้ปลอดภัยโดยไม่เปลี่ยนฉากสด' }}
+    </p>
 
     <AppTabs :tabs="tabs" :model-value="mode" @update:model-value="(k) => (mode = k === 'queue' ? 'queue' : 'live')" />
 
@@ -643,13 +655,13 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <!-- ก่อนหน้า / ถัดไป -->
-          <div class="mt-3 grid grid-cols-2 gap-2">
-            <AppButton size="lg" variant="secondary" :disabled="busy || !canRunLive || !canPrev" @click="advance('prev')">
-              <i class="bi bi-chevron-left" aria-hidden="true" /> ก่อนหน้า
+          <!-- ส่งคิวก่อน / ส่งคิวถัดไป (38/62, สูง 54px) -->
+          <div class="mt-3 grid grid-cols-[38fr_62fr] gap-2">
+            <AppButton size="lg" variant="secondary" class="!h-[54px]" :disabled="busy || !canRunLive || !canPrev" @click="advance('prev')">
+              <i class="bi bi-caret-left-fill" aria-hidden="true" /> ส่งคิวก่อน
             </AppButton>
-            <AppButton size="lg" :disabled="busy || !canRunLive || !canNext" @click="advance('next')">
-              ถัดไป <i class="bi bi-chevron-right" aria-hidden="true" />
+            <AppButton size="lg" class="!h-[54px]" :disabled="busy || !canRunLive || !canNext" @click="advance('next')">
+              ส่งคิวถัดไป <i class="bi bi-caret-right-fill" aria-hidden="true" />
             </AppButton>
           </div>
 
@@ -766,7 +778,7 @@ onUnmounted(() => {
             </div>
             <template v-else>
               <div class="mt-2 flex items-baseline gap-2">
-                <span class="text-[28px] font-bold tabular-nums text-ink-1">{{ readyCount }}</span>
+                <span class="text-number font-bold tabular-nums text-ink-1">{{ readyCount }}</span>
                 <span class="text-caption text-ink-2">/ {{ requiredCount }} คน</span>
                 <span v-if="readyPct !== null" class="ml-auto font-semibold tabular-nums text-ok-strong">{{ readyPct }}%</span>
               </div>

@@ -206,7 +206,7 @@ const menuItems = computed<DropdownItem[]>(() => {
     <!-- sidebar (desktop) -->
     <aside
       v-if="event"
-      class="hidden w-56 shrink-0 flex-col border-r border-line bg-surface lg:sticky lg:top-0 lg:flex lg:h-screen"
+      class="hidden w-[212px] shrink-0 flex-col border-r border-line bg-surface lg:sticky lg:top-0 lg:flex lg:h-screen"
     >
       <div class="flex h-14 items-center gap-2.5 border-b border-line px-4">
         <div class="grid h-8 w-8 shrink-0 place-items-center rounded-control bg-brand font-display font-extrabold text-white">P</div>
@@ -336,7 +336,7 @@ const menuItems = computed<DropdownItem[]>(() => {
             : 'pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))]'
         "
       >
-        <div class="mx-auto w-full max-w-5xl min-w-0 px-3 py-4 sm:px-6 sm:py-5 lg:px-8">
+        <div class="mx-auto w-full max-w-6xl min-w-0 px-4 py-4 sm:px-6 sm:py-5 lg:px-8">
           <div v-if="loading && event?.id !== eventId" class="space-y-3">
             <div class="h-8 w-56 rounded-control bg-canvas skeleton-shimmer" />
             <div class="h-40 rounded-card border border-line bg-surface skeleton-shimmer" />

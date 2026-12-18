@@ -63,7 +63,7 @@ const menuItems = computed<DropdownItem[]>(() => {
     :class="isLargeFont ? 'min-h-[100dvh]' : 'h-[100dvh] overflow-hidden overscroll-none'"
   >
     <!-- sidebar (desktop) -->
-    <aside class="hidden w-56 shrink-0 flex-col border-r border-line bg-surface lg:flex">
+    <aside class="hidden w-[212px] shrink-0 flex-col border-r border-line bg-surface lg:flex">
       <div class="flex h-14 items-center gap-2.5 border-b border-line px-4">
         <div class="grid h-8 w-8 shrink-0 place-items-center rounded-control bg-brand font-display font-extrabold text-white">P</div>
         <div class="min-w-0 leading-tight">
@@ -138,7 +138,7 @@ const menuItems = computed<DropdownItem[]>(() => {
 
       <!-- overscroll-contain: กัน scroll ทะลุไปทั้งหน้า (mobile) -->
       <main class="min-w-0 flex-1" :class="isLargeFont ? '' : 'overflow-y-auto overscroll-contain'">
-        <div class="mx-auto w-full max-w-5xl min-w-0 px-3 py-4 sm:px-6 sm:py-5 lg:px-8">
+        <div class="mx-auto w-full max-w-6xl min-w-0 px-4 py-4 sm:px-6 sm:py-5 lg:px-8">
           <RouterView />
         </div>
       </main>
