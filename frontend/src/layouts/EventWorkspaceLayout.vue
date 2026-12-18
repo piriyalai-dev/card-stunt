@@ -4,9 +4,7 @@ import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { provideEventContext } from '@/composables/eventContext'
 import { useShellLayout } from '@/composables/useShellLayout'
 import {
-  EVENT_NAV_ITEMS,
   getEventSidebarGroups,
-  hasEventNavAccess,
   resolveEventWorkspaceParent,
 } from '@/constants/nav'
 import { EVENT_STATUS } from '@/constants/status'
@@ -19,10 +17,8 @@ import { useAuthStore } from '@/stores/auth'
 import { exitToHost } from '@/services/hostBridge'
 import { setAppChoice } from '@/lib/appChoice'
 import AppButton from '@/components/ui/AppButton.vue'
-import AppDropdown from '@/components/ui/AppDropdown.vue'
 import EventBottomNav from '@/components/EventBottomNav.vue'
 import EventMoreSheet from '@/components/EventMoreSheet.vue'
-import type { DropdownItem } from '@/components/ui/types'
 import type { EventOut } from '@/types/domain'
 
 /**
@@ -174,26 +170,6 @@ onBeforeUnmount(() => {
     document.documentElement.style.scrollPaddingBottom = ''
   }
 })
-
-// เมนู ⋮ บนหัวมือถือ — สร้างจาก EVENT_NAV_ITEMS เดียวกันเพื่อไม่ให้สิทธิ์ต่างจาก sidebar/เพิ่มเติม
-const menuItems = computed<DropdownItem[]>(() => {
-  const secondary: DropdownItem[] = EVENT_NAV_ITEMS.filter(
-    (item) =>
-      item.moreSection !== undefined
-      && hasEventNavAccess(item, (permission) => authStore.hasPermission(permission)),
-  ).map((item) => ({
-    label: item.desktopLabel,
-    icon: item.icon,
-    to: { name: item.name, params: { eventId: eventId.value } },
-  }))
-  if (publicPath.value) {
-    secondary.push({ label: 'เปิดหน้าผู้ชม', icon: 'bi-box-arrow-up-right', onClick: openPublic })
-  }
-  secondary.push({ label: 'สลับไประบบแสตนเชียร์', icon: 'bi-music-note-beamed', onClick: switchToStand })
-  secondary.push({ label: 'กลับ PIRIvoice', icon: 'bi-arrow-left', onClick: goBackToPirivoice })
-  secondary.push({ label: 'ออกจากระบบ', icon: 'bi-box-arrow-right', danger: true, onClick: handleLogout })
-  return secondary
-})
 </script>
 
 <template>
@@ -324,7 +300,6 @@ const menuItems = computed<DropdownItem[]>(() => {
             {{ statusMeta.label }}
           </span>
         </div>
-        <AppDropdown :items="menuItems" label="เมนูเพิ่มเติม" />
       </header>
 
       <!-- จองพื้นที่ล่างเมื่อมี fixed bottom nav · ลดเหลือปกติเมื่ออยู่ใน rail/flow mode -->
