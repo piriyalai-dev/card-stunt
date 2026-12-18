@@ -14,7 +14,7 @@ from core.config import settings
 from core.exceptions import ForbiddenError, NotFoundError, ValidationError
 from core.grid import StandGeometry, is_blocked, seat_labels, extract_plate
 from core.logger import AuditLogger
-from core.rbac import require_event_permission
+from core.rbac import has_field_grant, require_event_permission, require_field_grant
 from services.attendance_service import record_viewer_activity
 
 
@@ -306,11 +306,15 @@ async def live_presence_context(pool: asyncpg.Pool, user_id: int, slug: str) -> 
         ident = presence.identity_key(roster["pirivoice_user_id"], roster["student_code"])
         if not ident:
             raise ForbiddenError("NOT_IN_ROSTER")
+        from services.field_assignments_service import subject_key as _subject_key
         return {
             "event_id": int(ev["id"]),
             "slug": ev["slug"],
             "user_id": int(user_id),
             "identity": ident,
+            "subject_key": _subject_key(
+                roster["pirivoice_user_id"], roster["student_code"], roster["id"],
+            ),
             "stand_id": roster["stand_id"],
             "row_index": roster["row_index"],
             "col_index": roster["col_index"],
@@ -331,7 +335,7 @@ async def admin_seat_view(
 
     ไม่บังคับ public_access_enabled หรือ viewer_locked และไม่ต้องมีชื่อนักเรียนใน seat_rosters
     """
-    async with pool.acquire() as conn:
+    async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
         await require_event_permission(conn, actor_id, event_id, "VIEW_STUNTS")
         ev = await conn.fetchrow(
             "SELECT * FROM events WHERE id = $1 AND deleted_at IS NULL AND project_mode = 'card_stunt'",
@@ -339,6 +343,15 @@ async def admin_seat_view(
         )
         if not ev:
             raise NotFoundError("ไม่พบ event")
+        show_roster = True
+        if ev["field_state"] != "legacy":
+            target = (stand_id, row_index, col_index)
+            await require_field_grant(conn, actor_id, event_id, "seat.read", seat=target)
+            if include_unpublished:
+                await require_field_grant(conn, actor_id, event_id, "draft.read", seat=target)
+            show_roster = await has_field_grant(conn, actor_id, event_id, "roster.read", seat=target)
+            if show_roster:
+                await require_event_permission(conn, actor_id, event_id, "VIEW_ROSTERS")
         stand = await conn.fetchrow(
             "SELECT * FROM stands WHERE id = $1 AND event_id = $2 AND deleted_at IS NULL",
             stand_id, event_id,
@@ -358,7 +371,7 @@ async def admin_seat_view(
             " WHERE event_id = $1 AND stand_id = $2 AND row_index = $3 AND col_index = $4"
             " AND deleted_at IS NULL ORDER BY id LIMIT 1",
             event_id, stand_id, row_index, col_index,
-        )
+        ) if show_roster else None
         if is_blocked(row_index, col_index, _jsonb(stand["blocked_seats"])):
             rl, sl = seat_labels(
                 row_index, col_index, g,

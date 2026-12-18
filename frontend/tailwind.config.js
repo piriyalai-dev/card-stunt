@@ -42,8 +42,8 @@ export default {
         canvas: '#F5F6F8',
         /** พื้นการ์ด/แถบ (ขาว) */
         surface: '#FFFFFF',
-        /** เส้นขอบ 1px */
-        line: '#DCE0E6',
+        /** เส้นขอบ 1px (ตรง preview --line) */
+        line: '#DEE3E9',
         /**
          * สีตัวอักษร 3 ระดับ — **ทุกตัวผ่าน WCAG AA (≥ 4.5:1) บนทุกพื้นของระบบ**
          *
@@ -62,9 +62,9 @@ export default {
          *    ถ้าต้องการแยกชั้นให้ชัดกว่านี้ **อย่าไปจาง `ink-3` ลง** ให้ **เข้ม `ink-2` ขึ้น** แทน
          */
         ink: {
-          1: '#20242C', // เนื้อหาหลัก / หัวข้อ
-          2: '#626B78', // รอง / คำอธิบาย (>= 4.8:1 บนขาว)
-          3: '#626B78', // เมตาดาตา / เวลา (คง >= 4.8:1 WCAG AA)
+          1: '#182232', // เนื้อหาหลัก / หัวข้อ (ตรง preview --ink)
+          2: '#556174', // รอง / คำอธิบาย (ตรง preview --muted)
+          3: '#556174', // เมตาดาตา / เวลา (ตรง preview --muted)
         },
         /**
          * สถานะ: สำเร็จ — **สเกลเดียวจบ ทุกค่ามีที่มา**
@@ -114,8 +114,8 @@ export default {
         },
         /** สถานะ: เลือกและโฟกัสคีย์บอร์ด — แยกจากสีแบรนด์และสีอุปกรณ์ */
         selection: { DEFAULT: '#2563EB', soft: '#EAF2FF' },
-        /** สถานะ: เตือน / ใกล้ครบกำหนด */
-        warn: { DEFAULT: '#A66313', soft: '#FFF4DF' },
+        /** สถานะ: เตือน / ใกล้ครบกำหนด (ตรง preview --warn) */
+        warn: { DEFAULT: '#914700', soft: '#FFF4DF' },
         /** สถานะ: ผิดพลาด / อันตราย (ต่างจาก `brand` ที่เป็นสีแบรนด์) */
         danger: { DEFAULT: '#B42332', soft: '#FDECEE' },
       },
@@ -125,8 +125,8 @@ export default {
        * `sheet` ใช้กับ bottom sheet ที่ติดขอบล่างเท่านั้น
        */
       borderRadius: {
-        card: '10px',
-        control: '8px',
+        card: '15px',
+        control: '11px',
         sheet: '20px',
       },
 
@@ -144,10 +144,12 @@ export default {
        * ⚠️ ภาษาไทยต้องการ `letter-spacing: 0` และ **ห้าม `uppercase`** (ไม่มีตัวพิมพ์ใหญ่)
        */
       fontSize: {
-        caption: ['12px', { lineHeight: '18px' }],
+        caption: ['14px', { lineHeight: '21px' }],
         body: ['16px', { lineHeight: '26px' }],
         'title-m': ['18px', { lineHeight: '28px' }],
-        'title-l': ['22px', { lineHeight: '32px' }],
+        'title-l': ['23px', { lineHeight: '32px' }],
+        // ตัวเลขยอดหลัก (preview `.number` 1.875rem/1.4) — ใช้กับยอดพร้อม/รอรับ ฯลฯ
+        number: ['30px', { lineHeight: '42px' }],
       },
     },
   },

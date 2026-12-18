@@ -194,6 +194,9 @@ async def test_review_binds_field_state_and_fails_closed(
     url = f"/api/v1/events/{eid}/publish-review"
     headers = _headers(admin)
     legacy = client.get(url, headers=headers).json()
+    await db_pool.execute(
+        "INSERT INTO field_grants(event_id,user_id,scope) VALUES($1,$2,'publish')", eid, admin["id"],
+    )
 
     await db_pool.execute("UPDATE events SET published_version=1 WHERE id=$1", eid)
     release_id = uuid4()

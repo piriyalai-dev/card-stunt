@@ -2,10 +2,8 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AppCredits from '@/components/AppCredits.vue'
-import AppButton from '@/components/ui/AppButton.vue'
-import AppCard from '@/components/ui/AppCard.vue'
-import AppChip from '@/components/ui/AppChip.vue'
-import AppEmptyState from '@/components/ui/AppEmptyState.vue'
+import PixelIcon from '@/components/pixel/PixelIcon.vue'
+import PixelTitle from '@/components/pixel/PixelTitle.vue'
 import StagingBanner from '@/components/StagingBanner.vue'
 import { EVENT_STATUS } from '@/constants/status'
 import { errorMessage, formatDate, formatNumber } from '@/lib/format'
@@ -112,131 +110,139 @@ function openEvent(event: EventOut) {
     `6rem` = top bar 56px + `py-5` ของ DashboardLayout (40px) · `lg:` ไม่มี top bar ⇒ 2.5rem
     ⚠️ ค่าพวกนี้ต้องขยับตามถ้า DashboardLayout เปลี่ยนความสูง top bar / padding
   -->
-  <div class="flex min-h-[calc(100dvh-6rem)] flex-col lg:min-h-[calc(100dvh-2.5rem)]">
+  <div class="pixel-ref adminHome flex min-h-[calc(100dvh-6rem)] flex-col lg:min-h-[calc(100dvh-2.5rem)]">
     <StagingBanner />
 
-    <!-- Header: ชื่อหน้า + สรุปสั้น 1 บรรทัด + CTA -->
-    <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-      <div class="min-w-0">
-        <h2 class="text-title-l font-bold text-ink-1">งานทั้งหมด</h2>
-        <p class="mt-0.5 truncate text-sm text-ink-2">
-          สวัสดี {{ authStore.displayName }}
-          <span v-if="!loading && events.length > 0" class="text-ink-3">
-            · {{ formatNumber(counts.total) }} งาน · ใช้งาน {{ formatNumber(counts.active) }} · เผยแพร่ {{ formatNumber(counts.published) }}
-          </span>
-        </p>
-      </div>
-      <AppButton v-if="canManage" @click="openCreate">
-        <template #icon><i class="bi bi-plus-lg" aria-hidden="true" /></template>
-        สร้างงานใหม่
-      </AppButton>
-    </div>
+    <!-- Header: ชื่อหน้า + CTA -->
+    <PixelTitle title="งานทั้งหมด">
+      <template v-if="canManage" #actions>
+        <button type="button" class="primary slim" @click="openCreate">
+          <PixelIcon name="plus" />สร้างงานใหม่
+        </button>
+      </template>
+    </PixelTitle>
+
+    <p class="small adminGreeting">
+      สวัสดี {{ authStore.displayName }}
+      <span v-if="!loading && events.length > 0">
+        · {{ formatNumber(counts.total) }} งาน · ใช้งาน {{ formatNumber(counts.active) }} · เผยแพร่ {{ formatNumber(counts.published) }}
+      </span>
+    </p>
 
     <!-- ค้นหา + ฟิลเตอร์สถานะ -->
-    <div class="mb-4 flex flex-col gap-2.5 sm:flex-row sm:items-center">
-      <div class="relative sm:w-64">
-        <i class="bi bi-search pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" aria-hidden="true" />
+    <div class="adminFilters">
+      <label class="search adminSearch">
+        <PixelIcon name="search" />
         <input
           v-model="search"
           type="search"
           placeholder="ค้นหาชื่องาน…"
-          class="field !h-11 !pl-9 !py-2"
         />
-      </div>
-      <div class="relative -mx-4 flex-1 px-4 sm:mx-0 sm:px-0">
-        <div class="no-scrollbar flex gap-2 overflow-x-auto py-1">
-          <AppChip label="ทั้งหมด" :active="filter === 'all'" :count="events.length" @click="filter = 'all'" />
-          <AppChip
-            v-for="opt in statusOptions"
-            :key="opt.key"
-            :label="opt.label"
-            :active="filter === opt.key"
-            :count="events.filter((e) => e.status === opt.key).length"
-            @click="filter = opt.key"
-          />
-        </div>
-        <div
-          aria-hidden="true"
-          class="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-canvas to-transparent sm:hidden"
-        />
+      </label>
+      <div class="tabs adminTabs no-scrollbar">
+        <button
+          type="button"
+          :aria-pressed="filter === 'all'"
+          :class="{ selected: filter === 'all' }"
+          @click="filter = 'all'"
+        >
+          ทั้งหมด <span>{{ events.length }}</span>
+        </button>
+        <button
+          v-for="opt in statusOptions"
+          :key="opt.key"
+          type="button"
+          :aria-pressed="filter === opt.key"
+          :class="{ selected: filter === opt.key }"
+          @click="filter = opt.key"
+        >
+          {{ opt.label }} <span>{{ events.filter((e) => e.status === opt.key).length }}</span>
+        </button>
       </div>
     </div>
 
-    <p v-if="error" class="mb-4 rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">
+    <p v-if="error" class="notice errorNotice">
       {{ error }}
     </p>
 
     <!-- ฟอร์มสร้างงาน -->
-    <AppCard v-if="showCreate" class="mb-5" :padded="true">
-      <h3 class="mb-3 font-display text-title-m font-bold">สร้างงานใหม่</h3>
-      <form class="grid gap-3 sm:grid-cols-2" @submit.prevent="submitCreate">
-        <div class="sm:col-span-2">
-          <label class="mb-1 block text-caption font-semibold text-ink-2" for="event-name">ชื่องาน</label>
-          <input id="event-name" v-model="form.name" class="field" placeholder="เช่น กีฬาสี 69" required />
+    <section v-if="showCreate" class="card createCard">
+      <h2>สร้างงานใหม่</h2>
+      <form class="createForm" @submit.prevent="submitCreate">
+        <div class="formField formField--full">
+          <label class="fieldLabel" for="event-name">ชื่องาน</label>
+          <input id="event-name" v-model="form.name" placeholder="เช่น กีฬาสี 69" required />
         </div>
-        <div>
-          <label class="mb-1 block text-caption font-semibold text-ink-2" for="event-slug">slug (ไม่บังคับ)</label>
-          <input id="event-slug" v-model="form.slug" class="field" placeholder="สร้างจากชื่องานถ้าเว้นว่าง" />
+        <div class="formField">
+          <label class="fieldLabel" for="event-slug">slug (ไม่บังคับ)</label>
+          <input id="event-slug" v-model="form.slug" placeholder="สร้างจากชื่องานถ้าเว้นว่าง" />
         </div>
-        <div>
-          <label class="mb-1 block text-caption font-semibold text-ink-2" for="event-date">วันที่จัดงาน</label>
-          <input id="event-date" v-model="form.event_date" type="date" class="field" />
+        <div class="formField">
+          <label class="fieldLabel" for="event-date">วันที่จัดงาน</label>
+          <input id="event-date" v-model="form.event_date" type="date" />
         </div>
-        <div class="sm:col-span-2">
-          <label class="mb-1 block text-caption font-semibold text-ink-2" for="event-desc">รายละเอียด</label>
-          <textarea id="event-desc" v-model="form.description" class="field" rows="2" />
+        <div class="formField formField--full">
+          <label class="fieldLabel" for="event-desc">รายละเอียด</label>
+          <textarea id="event-desc" v-model="form.description" rows="2"></textarea>
         </div>
-        <p v-if="formError" class="sm:col-span-2 text-caption text-danger">{{ formError }}</p>
-        <div class="flex gap-2 sm:col-span-2">
-          <AppButton type="submit" :loading="saving">สร้างงาน</AppButton>
-          <AppButton variant="secondary" @click="showCreate = false">ยกเลิก</AppButton>
+        <p v-if="formError" class="formError formField--full">{{ formError }}</p>
+        <div class="row formActions formField--full">
+          <button type="submit" class="primary" :disabled="saving" :aria-busy="saving || undefined">
+            <i v-if="saving" class="bi bi-arrow-repeat animate-spin" aria-hidden="true" />
+            สร้างงาน
+          </button>
+          <button type="button" @click="showCreate = false">ยกเลิก</button>
         </div>
       </form>
-    </AppCard>
+    </section>
 
     <!-- รายการงาน -->
-    <div v-if="loading" class="grid gap-3 sm:grid-cols-2">
-      <div v-for="n in 2" :key="n" class="h-32 rounded-card border border-line bg-surface skeleton-shimmer" />
+    <div v-if="loading" class="eventGrid">
+      <div v-for="n in 2" :key="n" class="card skeletonCard skeleton-shimmer" aria-hidden="true" />
     </div>
 
-    <AppEmptyState
-      v-else-if="filtered.length === 0"
-      icon="bi-calendar2-week"
-      :title="events.length === 0 ? 'ยังไม่มีงาน' : search.trim() ? 'ไม่พบงานที่ค้นหา' : 'ไม่มีงานในสถานะนี้'"
-      :description="events.length === 0 ? 'สร้างงานแรก แล้วตั้งค่าแสตน/ชุดสี/ฉากได้เลย' : 'ลองล้างคำค้นหาหรือเลือกฟิลเตอร์อื่น'"
-    >
-      <AppButton v-if="canManage && events.length === 0" size="sm" @click="openCreate">สร้างงานแรก</AppButton>
-    </AppEmptyState>
+    <div v-else-if="filtered.length === 0" class="card">
+      <div class="empty">
+        <p class="emptyTitle">
+          {{ events.length === 0 ? 'ยังไม่มีงาน' : search.trim() ? 'ไม่พบงานที่ค้นหา' : 'ไม่มีงานในสถานะนี้' }}
+        </p>
+        <p class="small">
+          {{ events.length === 0 ? 'สร้างงานแรก แล้วตั้งค่าแสตน/ชุดสี/ฉากได้เลย' : 'ลองล้างคำค้นหาหรือเลือกฟิลเตอร์อื่น' }}
+        </p>
+        <button v-if="canManage && events.length === 0" type="button" class="primary slim mt" @click="openCreate">
+          สร้างงานแรก
+        </button>
+      </div>
+    </div>
 
-    <div v-else class="grid gap-3 sm:grid-cols-2">
+    <div v-else class="eventGrid">
       <button
         v-for="event in filtered"
         :key="event.id"
         type="button"
-        class="flex items-center gap-3 rounded-card border border-line bg-surface p-4 text-left transition-colors hover:border-brand/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+        class="eventCard"
         @click="openEvent(event)"
       >
-        <div class="min-w-0 flex-1">
-          <div class="flex items-start justify-between gap-2">
-            <h3 class="truncate font-display text-title-m font-bold">{{ event.name }}</h3>
+        <span class="grow eventMain">
+          <span class="between eventTop">
+            <b class="eventName">{{ event.name }}</b>
             <span
-              class="shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold"
-              :class="EVENT_STATUS[event.status].className"
+              class="pill eventStatus"
+              :class="{ yes: event.status === 'active', warn: event.status === 'archived' }"
             >
               {{ EVENT_STATUS[event.status].label }}
             </span>
-          </div>
-          <p class="mt-0.5 truncate text-caption text-ink-3">
-            {{ formatDate(event.event_date) }}
-          </p>
-          <div class="mt-3 flex items-center gap-4 text-caption text-ink-2">
-            <span v-if="event.published_version > 0" class="text-ok-strong">
-              เผยแพร่แล้ว
-            </span>
-            <span v-else>ยังไม่เผยแพร่</span>
-          </div>
-        </div>
-        <i class="bi bi-chevron-right shrink-0 text-xl text-ink-3" aria-hidden="true" />
+          </span>
+          <span class="eventMeta">
+            <PixelIcon name="clock" />
+            <span>{{ formatDate(event.event_date) }}</span>
+          </span>
+          <span class="eventState">
+            <span v-if="event.published_version > 0" class="pill yes">เผยแพร่แล้ว</span>
+            <span v-else class="pill">ยังไม่เผยแพร่</span>
+          </span>
+        </span>
+        <span class="chev"><PixelIcon name="right" /></span>
       </button>
     </div>
 
@@ -246,3 +252,178 @@ function openEvent(event: EventOut) {
     </div>
   </div>
 </template>
+
+<style scoped>
+.adminHome > .title {
+  margin-bottom: 6px;
+}
+.adminGreeting {
+  margin: 0 0 14px;
+  overflow-wrap: anywhere;
+}
+.adminFilters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 14px;
+  margin-bottom: 16px;
+}
+.adminSearch {
+  flex: 1 1 220px;
+  min-width: 0;
+  max-width: 320px;
+}
+.adminSearch input {
+  flex: 1;
+  min-width: 0;
+}
+.adminHome .adminTabs {
+  flex: 1 1 320px;
+  min-width: 0;
+  margin: 0;
+  overflow-x: auto;
+}
+.adminHome .adminTabs button {
+  flex: none;
+  white-space: nowrap;
+}
+.adminHome .notice.errorNotice {
+  background: #fdecee;
+  color: #a51d36;
+  margin: 10px 0 14px;
+}
+.createCard {
+  margin-bottom: 16px;
+}
+.createForm {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+@media (min-width: 640px) {
+  .createForm {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.formField {
+  min-width: 0;
+}
+.formField--full {
+  grid-column: 1 / -1;
+}
+.fieldLabel {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.createForm textarea {
+  width: 100%;
+  min-height: 76px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid #d8dde4;
+  background: white;
+  resize: vertical;
+}
+.formError {
+  color: #a51d36;
+  font-size: 14px;
+}
+.formActions {
+  gap: 8px;
+}
+.eventGrid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+@media (min-width: 720px) {
+  .eventGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.skeletonCard {
+  min-height: 128px;
+}
+.eventCard {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  width: 100%;
+  min-height: 0;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: white;
+  box-shadow: 0 2px 3px #13244102;
+  text-align: left;
+  font-weight: 400;
+}
+@media (max-width: 960px) {
+  .eventCard {
+    border-radius: 14px;
+    padding: 14px;
+  }
+}
+@media (hover: hover) {
+  .eventCard:hover {
+    background: white;
+    border-color: #c7ced8;
+  }
+}
+.eventMain {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.eventCard .eventTop {
+  align-items: flex-start;
+  gap: 10px;
+}
+.eventStatus {
+  flex: none;
+}
+.eventName {
+  font-size: 17px;
+  line-height: 1.4;
+  font-weight: 700;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.eventMeta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.eventMeta svg {
+  width: 16px;
+  height: 16px;
+}
+.eventState {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.eventCard .chev {
+  margin-left: auto;
+}
+.emptyTitle {
+  margin-bottom: 4px;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+}
+@media (max-width: 640px) {
+  .adminSearch {
+    flex-basis: 100%;
+    max-width: none;
+  }
+}
+</style>

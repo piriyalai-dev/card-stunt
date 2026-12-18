@@ -81,6 +81,12 @@ class Settings(BaseSettings):
     # live sync (SSE) — Redis Pub/Sub multiplexed hub (1 PSUBSCRIBE connection ต่อ replica)
     # channel = f"{REDIS_LIVE_CHANNEL_PREFIX}:{event_id}"
     REDIS_LIVE_CHANNEL_PREFIX: str = "pixelstand:live"
+    # field control (staff/subject invalidations, ready summaries) — separate topic
+    REDIS_FIELD_CHANNEL_PREFIX: str = "pixelstand:field"
+    REDIS_FIELD_OWN_CHANNEL_PREFIX: str = "pixelstand:fieldown"
+    FIELD_SUMMARY_FLUSH_SECONDS: float = 0.25
+    # Help-case intake master switch — run.help_enabled must ALSO be true before any case opens.
+    FIELD_HELP_MASTER_ENABLED: bool = False
     STREAM_HEARTBEAT_SECONDS: float = 20.0
     STREAM_MAX_SUBSCRIBERS: int = 2000
 

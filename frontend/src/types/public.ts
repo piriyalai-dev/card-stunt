@@ -69,6 +69,65 @@ export interface LiveState {
   viewer_locked?: boolean
   /** revision ของ authoritative live state (optional เพื่อรองรับ backend เก่า) */
   live_seq?: number
+  /** pilot field context (optional — มีเฉพาะงานที่เปิดcontrolled field) */
+  run?: string | null
+  dispatch?: string | null
+  run_revision?: number | null
+  release?: string | null
+  ordinal?: number | null
+  next?: number | null
+}
+
+/** GET /viewer/events/{slug}/field/self — สถานะยืนยันของสมาชิกคนนั้น */
+export type HelpCaseCategory = 'lost' | 'torn' | 'no_page' | 'mismatch' | 'other' | 'no_access'
+export type HelpCaseStatus = 'waiting' | 'claimed' | 'resolved' | 'cancelled'
+
+/** เรื่องช่วยเหลือของสมาชิก (ย่อ — จาก field/self.cases และ GET field/issues) */
+export interface HelpCase {
+  case: string
+  status: HelpCaseStatus
+  revision: number
+  category: HelpCaseCategory
+  assignee: number | null
+  opened_at: string | null
+  ended_at: string | null
+}
+
+export interface FieldSelf {
+  enabled: boolean
+  field_state: 'legacy' | 'unknown' | 'open' | 'closed'
+  closed: boolean
+  run: string | null
+  dispatch: string | null
+  ordinal: number | null
+  run_revision: number | null
+  release: string | null
+  assignment: string | null
+  seat: { stand_id: number; row: number; col: number } | null
+  ready: boolean
+  revision: number
+  collect: boolean
+  help_enabled: boolean
+  cases: HelpCase[]
+  as_of: string
+}
+
+export interface OwnChangedPayload {
+  dispatch: string | null
+  assignment: string | null
+  ready: boolean | null
+  revision: number | null
+  release: string | null
+  ordinal: number | null
+  /** เรื่องช่วยเหลือเปลี่ยน — client ควร refetch field/self */
+  case?: string
+  issue_revision?: number
+}
+
+export interface FieldReadyResult {
+  ready: boolean
+  revision: number
+  dispatch: string
 }
 
 /** ลายน้ำไดนามิก (Phase 5.1) — client เติมเวลาปัจจุบันของเครื่องผู้ชมเอง */

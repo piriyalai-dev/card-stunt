@@ -24,9 +24,9 @@ const panel = ref<HTMLElement | null>(null)
 let lastFocused: HTMLElement | null = null
 
 const SIZE_CLASS: Record<'sm' | 'md' | 'lg', string> = {
-  sm: 'sm:max-w-sm',
-  md: 'sm:max-w-lg',
-  lg: 'sm:max-w-2xl',
+  sm: 'sm:w-[min(440px,95vw)] sm:max-w-[440px]',
+  md: 'sm:w-[min(560px,95vw)] sm:max-w-[560px]',
+  lg: 'sm:w-[min(760px,95vw)] sm:max-w-[760px]',
 }
 
 const maxWidthClass = computed(() => SIZE_CLASS[props.size])
@@ -100,11 +100,11 @@ onBeforeUnmount(() => {
     <Transition name="app-modal">
       <div
         v-if="props.modelValue"
-        class="fixed inset-0 z-[60] flex items-end justify-center p-0 sm:items-center sm:p-4"
+        class="fixed inset-0 z-[60] flex items-end justify-center sm:items-center sm:p-4"
       >
         <button
           type="button"
-          class="absolute inset-0 h-full w-full cursor-default bg-ink-1/40"
+          class="absolute inset-0 h-full w-full cursor-default bg-[#18233261]"
           aria-label="ปิดหน้าต่าง"
           tabindex="-1"
           @click="onBackdropClick"
@@ -116,36 +116,29 @@ onBeforeUnmount(() => {
           aria-modal="true"
           :aria-label="props.title"
           tabindex="-1"
-          class="relative flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-sheet border border-line bg-surface shadow-sheet outline-none sm:rounded-card"
+          class="px-modal-panel relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-[20px] bg-white shadow-[0_18px_50px_rgba(15,25,40,0.24)] outline-none sm:rounded-[18px]"
           :class="maxWidthClass"
         >
-          <div class="flex shrink-0 items-start gap-3 border-b border-line bg-surface px-4 py-3 sm:px-5 sm:py-4">
+          <div class="px-modal-head">
             <div class="min-w-0 flex-1">
-              <h2 v-if="props.title" class="line-clamp-2 break-words font-display text-title-m font-bold text-ink-1">
-                {{ props.title }}
-              </h2>
-              <p v-if="props.description" class="mt-0.5 text-caption text-ink-2">
-                {{ props.description }}
-              </p>
+              <h2 v-if="props.title" class="px-modal-title">{{ props.title }}</h2>
+              <p v-if="props.description" class="px-modal-desc">{{ props.description }}</p>
             </div>
             <button
               type="button"
               aria-label="ปิด"
-              class="-mr-1 -mt-1 flex h-12 w-12 shrink-0 items-center justify-center rounded-control text-ink-2 transition-colors hover:bg-canvas hover:text-ink-1"
+              class="px-modal-close"
               @click="close"
             >
-              <i class="bi bi-x-lg text-lg" aria-hidden="true" />
+              <i class="bi bi-x-lg" aria-hidden="true" />
             </button>
           </div>
 
-          <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
+          <div class="pixel-ref min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4">
             <slot />
           </div>
 
-          <div
-            v-if="$slots.footer"
-            class="shrink-0 border-t border-line bg-canvas px-4 py-3 pb-safe sm:px-5"
-          >
+          <div v-if="$slots.footer" class="pixel-ref px-modal-foot">
             <slot name="footer" />
           </div>
         </div>
@@ -155,6 +148,81 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.px-modal-panel {
+  padding: 0 16px max(18px, env(safe-area-inset-bottom));
+  color: var(--ink, #1a2433);
+  font: 16px/1.5 "Noto Sans Thai", Tahoma, system-ui, sans-serif;
+}
+
+@media (min-width: 601px) {
+  .px-modal-panel {
+    padding: 0 20px max(18px, env(safe-area-inset-bottom));
+  }
+}
+
+.px-modal-head {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  min-height: 68px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0 8px;
+  background: white;
+}
+
+.px-modal-title {
+  margin: 0;
+  flex: 1;
+  font-size: 19px;
+  line-height: 1.45;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.px-modal-desc {
+  margin: 2px 0 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: #5a6878;
+}
+
+.px-modal-close {
+  display: inline-flex;
+  width: 48px;
+  min-height: 48px;
+  margin-right: -9px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: #5a6878;
+  cursor: pointer;
+}
+
+.px-modal-close:hover {
+  background: #f0f2f5;
+  color: #1a2433;
+}
+
+.px-modal-close:focus-visible {
+  outline: 3px solid #3b70bd;
+  outline-offset: 2px;
+}
+
+.px-modal-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  padding: 12px 0 0;
+  border-top: 1px solid #e3e6eb;
+  background: white;
+}
+
 .app-modal-enter-active,
 .app-modal-leave-active {
   transition: opacity 0.18s ease;

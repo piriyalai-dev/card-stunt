@@ -1,19 +1,20 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import StuntThumb from '@/components/StuntThumb.vue'
-import AppButton from '@/components/ui/AppButton.vue'
-import AppCard from '@/components/ui/AppCard.vue'
 import AppDropdown from '@/components/ui/AppDropdown.vue'
-import AppEmptyState from '@/components/ui/AppEmptyState.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import type { DropdownItem } from '@/components/ui/types'
+import PixelArt from '@/components/pixel/PixelArt.vue'
+import PixelIcon from '@/components/pixel/PixelIcon.vue'
+import PixelSheet from '@/components/pixel/PixelSheet.vue'
+import PixelTitle from '@/components/pixel/PixelTitle.vue'
 import { useEventContext } from '@/composables/eventContext'
 import { useFieldGuard } from '@/composables/useFieldGuard'
 import { STUNT_STATUS } from '@/constants/status'
 import { errorMessage, formatDateTime } from '@/lib/format'
 import { nextStuntCode } from '@/lib/stuntCode'
 import PublishReview from '@/components/PublishReview.vue'
+import * as queueService from '@/services/queue'
 import * as standsService from '@/services/stands'
 import * as stuntsService from '@/services/stunts'
 import { useAuthStore } from '@/stores/auth'
@@ -38,9 +39,14 @@ function handleMutationError(e: unknown): void {
 }
 
 const canPublish = computed(() => authStore.hasPermission('PUBLISH_STUNTS'))
+const canControlLive = computed(() => authStore.hasPermission('CONTROL_LIVE'))
+const canPalettes = computed(() => authStore.hasPermission('MANAGE_PALETTES'))
+const canStands = computed(() => authStore.hasPermission('MANAGE_STANDS'))
+const canViewStunts = computed(() => authStore.hasPermission('VIEW_STUNTS'))
 
-/** จำนวนฉากที่ยังไม่เผยแพร่ — ใช้แสดง strip "รอเผยแพร่" */
+/** จำนวนฉากที่ยังไม่เผยแพร่ — ใช้แสดงในชุดแสดง */
 const draftCount = computed(() => stunts.value.filter((s) => s.status !== 'published').length)
+const publishedCount = computed(() => stunts.value.filter((s) => s.status === 'published').length)
 
 const stunts = ref<StuntOut[]>([])
 const stands = ref<StandOut[]>([])
@@ -49,8 +55,31 @@ const saving = ref(false)
 const error = ref('')
 const message = ref('')
 
+/** โหมดเรียงลำดับ: เปิด drag handle + ปุ่มขึ้น/ลง */
 const flatMode = ref(false)
-const sideFilter = ref<'ALL' | Side>('ALL')
+const query = ref('')
+type SceneFilter = 'ALL' | 'DRAFT' | 'A' | 'B'
+const sceneFilter = ref<SceneFilter>('ALL')
+
+const queueCount = ref<number | null>(null)
+const queueLive = ref<boolean | null>(null)
+
+async function loadQueueSummary() {
+  if (!event?.value || !canControlLive.value) {
+    queueCount.value = null
+    queueLive.value = null
+    return
+  }
+  try {
+    const effective = await queueService.getEffectiveQueue(event.value.id)
+    queueCount.value = effective.total
+    queueLive.value = effective.live_is_active
+  } catch {
+    // การ์ดชุดแสดงเป็นข้อมูลเสริม — ถ้าโหลดไม่ได้ก็ยังใช้งานคลังฉากได้ตามปกติ
+    queueCount.value = null
+    queueLive.value = null
+  }
+}
 
 async function load() {
   if (!event?.value) return
@@ -64,6 +93,7 @@ async function load() {
     ])
     stunts.value = [...st].sort((a, b) => a.order_index - b.order_index || a.id - b.id)
     stands.value = sd
+    void loadQueueSummary()
   } catch (e) {
     error.value = errorMessage(e)
   } finally {
@@ -77,20 +107,88 @@ function standName(id: number): string {
   return stands.value.find((s) => s.id === id)?.name ?? `#${id}`
 }
 
-const visibleStunts = computed(() =>
-  sideFilter.value === 'ALL' ? stunts.value : stunts.value.filter((s) => s.side === sideFilter.value),
-)
-
-const groups = computed(() => {
-  const map = new Map<string, StuntOut[]>()
-  for (const stunt of visibleStunts.value) {
-    const key = stunt.section?.trim() || 'ไม่มีกลุ่ม'
-    const list = map.get(key) ?? []
-    list.push(stunt)
-    map.set(key, list)
-  }
-  return Array.from(map, ([label, items]) => ({ label, items }))
+const visibleStunts = computed(() => {
+  const q = query.value.trim().toLowerCase()
+  return stunts.value.filter((s) => {
+    const matchesQuery = !q || s.title.toLowerCase().includes(q) || s.code.toLowerCase().includes(q)
+    if (!matchesQuery) return false
+    switch (sceneFilter.value) {
+      case 'DRAFT':
+        return s.status !== 'published'
+      case 'A':
+        return s.side === 'A'
+      case 'B':
+        return s.side === 'B'
+      default:
+        return true
+    }
+  })
 })
+
+const queueSummary = computed(() => {
+  if (!canControlLive.value) return 'ดูรายละเอียดในหน้าคุมคิวสด'
+  if (queueCount.value === null) return 'ยังไม่ทราบจำนวนคิว'
+  return `${queueCount.value} คิว · ${queueLive.value ? 'กำลังแสดง' : 'ยังไม่เริ่มแสดง'}`
+})
+
+const designToolLabel = computed(() => {
+  if (canPalettes.value) return 'ชุดสีและมุมมองแสตน'
+  return 'ผังแสตนและเพลท 5×5'
+})
+const hasDesignTool = computed(() => canPalettes.value || canStands.value)
+
+function goLive() {
+  if (!event?.value || !canControlLive.value) return
+  void router.push({ name: 'event-live', params: { eventId: event.value.id } })
+}
+
+function openDesignTool() {
+  if (!event?.value) return
+  if (canPalettes.value) {
+    void router.push({ name: 'event-palettes', params: { eventId: event.value.id } })
+  } else if (canStands.value) {
+    void router.push({ name: 'event-stands', params: { eventId: event.value.id } })
+  }
+}
+
+// ── detail sheet ──────────────────────────────────────────────────
+const detailTarget = ref<StuntOut | null>(null)
+const detailOpen = computed({
+  get: () => Boolean(detailTarget.value),
+  set: (open: boolean) => {
+    if (!open) detailTarget.value = null
+  },
+})
+
+function openDetail(stunt: StuntOut) {
+  detailTarget.value = stunt
+}
+
+function afterDetail(fn: () => void) {
+  detailTarget.value = null
+  void nextTick(fn)
+}
+
+function detailStudio(stunt: StuntOut) {
+  afterDetail(() => openStudio(stunt))
+}
+function detailConvert(stunt: StuntOut) {
+  afterDetail(() => openConvert(stunt))
+}
+function detailStadium(stunt: StuntOut) {
+  afterDetail(() => openStadium(stunt))
+}
+function detailEdit(stunt: StuntOut) {
+  afterDetail(() => openEdit(stunt))
+}
+function detailDuplicate(stunt: StuntOut) {
+  afterDetail(() => openDuplicate(stunt))
+}
+function detailDelete(stunt: StuntOut) {
+  afterDetail(() => {
+    deleteTarget.value = stunt
+  })
+}
 
 // ── editor (create + edit) ───────────────────────────────────────
 interface Draft {
@@ -329,27 +427,33 @@ function onDrop(target: StuntOut) {
 }
 
 function openStudio(stunt: StuntOut) {
-  router.push({ name: 'stunt-studio', params: { stuntId: stunt.id } })
+  void router.push({ name: 'stunt-studio', params: { stuntId: stunt.id } })
 }
 
 function openConvert(stunt: StuntOut) {
-  router.push({ name: 'event-stunt-convert', params: { eventId: stunt.event_id, stuntId: stunt.id } })
+  void router.push({ name: 'event-stunt-convert', params: { eventId: stunt.event_id, stuntId: stunt.id } })
 }
 
 function openStadium(stunt: StuntOut) {
-  router.push({
+  void router.push({
     name: 'event-stadium',
     params: { eventId: stunt.event_id },
     query: { stunt: String(stunt.id) },
   })
 }
 
-function openUpload() {
-  if (!event?.value || !ensureEditable()) return
-  router.push({ name: 'event-stunt-upload', params: { eventId: event.value.id } })
+function openSeatViewer() {
+  if (!event?.value || !canViewStunts.value) return
+  detailTarget.value = null
+  void router.push({ name: 'event-seat-viewer', params: { eventId: event.value.id } })
 }
 
-/** เมนู `⋮` ของการ์ดฉาก — รวม action รอง (แก้ไข/ทำสำเนา/ลบ) ให้การ์ดเหลือแค่ 2 ปุ่มหลัก */
+function openUpload() {
+  if (!event?.value || !ensureEditable()) return
+  void router.push({ name: 'event-stunt-upload', params: { eventId: event.value.id } })
+}
+
+/** เมนู `⋮` ของแถวฉาก — คง action เดิมทั้งหมด */
 function rowMenu(stunt: StuntOut): DropdownItem[] {
   if (!fieldEditable.value) {
     return [{ label: 'พรีวิว 3D', icon: 'bi-badge-3d', onClick: () => openStadium(stunt) }]
@@ -366,255 +470,357 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
   key,
   ...STUNT_STATUS[key],
 }))
+
+const editorTitle = computed(() => (draft.id === null ? 'สร้างฉากใหม่' : `แก้ไขฉาก ${draft.code}`))
 </script>
 
 <template>
-  <div class="space-y-4">
-    <p v-if="error" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">
-      {{ error }}
-    </p>
-    <p v-if="message" class="rounded-control border border-ok-line bg-ok-soft px-3 py-2 text-caption text-ok-strong">
-      {{ message }}
-    </p>
-    <p
-      v-if="fieldLockedMessage"
-      role="status"
-      class="rounded-control border px-3 py-2 text-caption"
-      :class="fieldEditable ? 'border-warn/30 bg-warn-soft text-warn' : 'border-danger/30 bg-danger-soft text-danger'"
-    >
-      {{ fieldLockedMessage }}
-    </p>
+  <div class="pixel-ref stuntsPage">
+    <PixelTitle title="คลังฉาก">
+      <template #actions>
+        <button
+          type="button"
+          class="primary slim"
+          :disabled="!fieldEditable || stands.length === 0"
+          @click="openCreate"
+        >
+          <PixelIcon name="plus" />สร้างฉาก
+        </button>
+      </template>
+    </PixelTitle>
 
-    <!-- Row 1: การกระทำหลัก -->
-    <div class="flex flex-wrap items-center gap-2">
-      <AppButton size="sm" :disabled="!fieldEditable || stands.length === 0" @click="openCreate">
-        <template #icon><i class="bi bi-plus-lg" aria-hidden="true" /></template>
-        สร้างฉาก
-      </AppButton>
-      <AppButton size="sm" variant="secondary" :disabled="!fieldEditable || stands.length === 0" @click="openUpload">
-        <template #icon><i class="bi bi-image" aria-hidden="true" /></template>
-        อัปโหลดรูป
-      </AppButton>
-      <AppButton size="sm" variant="secondary" class="ml-auto" @click="flatMode = !flatMode">
-        <template #icon><i class="bi" :class="flatMode ? 'bi-grid' : 'bi-list-ol'" aria-hidden="true" /></template>
-        {{ flatMode ? 'มุมมองกลุ่ม' : 'เรียงลำดับ' }}
-      </AppButton>
-    </div>
-
-    <!-- Row 2: ฟิลเตอร์ด้าน (เต็มความกว้าง) -->
-    <div class="grid grid-cols-3 gap-1 rounded-control border border-line bg-surface p-1">
-      <button
-        v-for="opt in (['ALL', 'A', 'B'] as const)"
-        :key="opt"
-        type="button"
-        class="h-11 rounded-[10px] text-sm font-semibold transition-colors"
-        :class="sideFilter === opt ? 'bg-brand text-white' : 'text-ink-2 hover:bg-canvas'"
-        @click="sideFilter = opt"
-      >
-        {{ opt === 'ALL' ? 'ทั้งหมด' : `ด้าน ${opt}` }}
-      </button>
-    </div>
-
-    <div v-if="canPublish && event" class="flex flex-wrap items-center justify-between gap-2">
-      <p v-if="!loading && !error" class="text-sm text-ink-2">{{ draftCount }} ฉากรอเผยแพร่ในงานนี้</p>
-      <PublishReview :event-id="event.id" />
-    </div>
-
-    <p v-if="stands.length === 0" class="rounded-control border border-warn/30 bg-warn-soft px-3 py-2 text-caption text-warn">
-      ยังไม่มีแสตน — ไปที่แท็บ "ตั้งค่าแสตน" เพื่อสร้างก่อน แล้วจึงสร้างฉากได้
+    <p v-if="error" class="notice" role="alert">{{ error }}</p>
+    <p v-if="message" class="notice good" role="status">{{ message }}</p>
+    <p v-if="fieldLockedMessage" class="notice" role="status">{{ fieldLockedMessage }}</p>
+    <p v-if="stands.length === 0" class="notice">
+      ยังไม่มีแสตน — ไปที่ตั้งค่าแสตนเพื่อสร้างก่อน แล้วจึงสร้างฉากได้
     </p>
 
-    <div v-if="loading" class="grid gap-3 sm:grid-cols-2">
-      <div v-for="n in 4" :key="n" class="h-32 rounded-card border border-line bg-surface skeleton-shimmer" />
+    <div class="cols scenesPage">
+      <div class="stack">
+        <div class="card">
+          <div class="filterRow">
+            <label class="search">
+              <PixelIcon name="search" />
+              <input
+                v-model="query"
+                type="search"
+                placeholder="ชื่อหรือรหัส"
+                aria-label="ค้นหาฉาก"
+                autocomplete="off"
+              />
+            </label>
+            <select v-model="sceneFilter" aria-label="กรองฉาก">
+              <option value="ALL">ทั้งหมด</option>
+              <option value="DRAFT">ร่าง</option>
+              <option value="A">ด้าน A</option>
+              <option value="B">ด้าน B</option>
+            </select>
+          </div>
+
+          <div class="between listMeta">
+            <small v-if="!loading">{{ visibleStunts.length }} จาก {{ stunts.length }} ฉาก</small>
+            <small v-else>กำลังโหลดฉาก…</small>
+            <div class="group listTools">
+              <button
+                type="button"
+                class="text"
+                aria-label="อัปโหลดรูป"
+                :disabled="!fieldEditable || stands.length === 0"
+                @click="openUpload"
+              >
+                <PixelIcon name="image" /><span class="toolLabel">อัปโหลดรูป</span>
+              </button>
+              <button
+                type="button"
+                class="text"
+                :aria-pressed="flatMode"
+                :disabled="loading || stunts.length === 0"
+                @click="flatMode = !flatMode"
+              >
+                <PixelIcon :name="flatMode ? 'check' : 'list'" />{{ flatMode ? 'เสร็จสิ้น' : 'เรียงลำดับ' }}
+              </button>
+            </div>
+          </div>
+
+          <div v-if="loading" class="empty" role="status">กำลังโหลดฉาก…</div>
+          <div v-else-if="stunts.length === 0" class="empty">
+            <p>ยังไม่มีฉาก</p>
+            <p class="note">สร้างฉากแรก แล้ววาดพิกเซลด้วยมือหรือแปลงจากรูป</p>
+            <button
+              type="button"
+              class="primary"
+              :disabled="!fieldEditable || stands.length === 0"
+              @click="openCreate"
+            >
+              สร้างฉากแรก
+            </button>
+          </div>
+          <div v-else-if="visibleStunts.length === 0" class="empty">ไม่พบฉาก</div>
+          <div v-else class="library mt">
+            <div
+              v-for="(stunt, index) in visibleStunts"
+              :key="stunt.id"
+              class="entry"
+              :class="{ 'is-dragging': draggingId === stunt.id, 'reorderEntry': flatMode }"
+              :draggable="flatMode && fieldEditable"
+              @dragstart="onDragStart(stunt)"
+              @dragover.prevent
+              @drop="onDrop(stunt)"
+            >
+              <template v-if="flatMode">
+                <span class="num">{{ index + 1 }}</span>
+                <span class="dragHandle" aria-hidden="true">⋮⋮</span>
+              </template>
+
+              <button
+                type="button"
+                class="bare grow sceneOpen"
+                :aria-label="`ดูรายละเอียดฉาก ${stunt.code}`"
+                @click="openDetail(stunt)"
+              >
+                <PixelArt
+                  class="thumb"
+                  :preview-url="stunt.preview_url"
+                  :fallback-url="stunt.thumbnail_path"
+                  :code="stunt.code"
+                  :alt="`พรีวิวฉาก ${stunt.code}`"
+                />
+                <span class="grow">
+                  <b class="cut">{{ stunt.title }}</b>
+                  <small class="cut">{{ stunt.code }} · ด้าน {{ stunt.side }} · {{ STUNT_STATUS[stunt.status].label }}</small>
+                  <small v-if="flatMode" class="cut reorderMeta">
+                    เจ้าของ: {{ stunt.owner_name || '—' }} · เพิ่มโดย {{ stunt.created_by_name || '—' }}
+                  </small>
+                </span>
+              </button>
+
+              <template v-if="flatMode">
+                <div class="reorderBtns">
+                  <button
+                    type="button"
+                    class="text"
+                    :disabled="!fieldEditable || index === 0 || saving"
+                    :aria-label="`เลื่อน ${stunt.code} ขึ้น`"
+                    @click="move(stunt, -1)"
+                  >
+                    ขึ้น
+                  </button>
+                  <button
+                    type="button"
+                    class="text"
+                    :disabled="!fieldEditable || index === visibleStunts.length - 1 || saving"
+                    :aria-label="`เลื่อน ${stunt.code} ลง`"
+                    @click="move(stunt, 1)"
+                  >
+                    ลง
+                  </button>
+                </div>
+              </template>
+
+              <AppDropdown :items="rowMenu(stunt)" :label="`การกระทำสำหรับฉาก ${stunt.code}`">
+                <template #trigger>
+                  <PixelIcon name="more" />
+                </template>
+              </AppDropdown>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="stack">
+        <div class="card">
+          <div class="cardhead">
+            <h2>ชุดแสดง</h2>
+          </div>
+
+          <button
+            type="button"
+            class="item"
+            :disabled="!canControlLive"
+            @click="goLive"
+          >
+            <PixelIcon name="list" />
+            <span class="grow">
+              <b>ชุดคิวแสดง</b>
+              <small>{{ queueSummary }}</small>
+            </span>
+            <span v-if="canControlLive" class="chev"><PixelIcon name="right" /></span>
+          </button>
+
+          <div class="publishBlock">
+            <div class="between">
+              <span class="line">
+                <PixelIcon name="image" />
+                <b>ตรวจการเผยแพร่</b>
+              </span>
+              <small v-if="!loading">{{ publishedCount }} จาก {{ stunts.length }} ฉาก</small>
+            </div>
+            <p v-if="!loading && draftCount > 0" class="note">รอเผยแพร่ {{ draftCount }} ฉาก</p>
+            <PublishReview v-if="canPublish && event && !loading" :event-id="event.id" class="publishAction" />
+            <p v-else-if="!canPublish" class="note">ต้องมีสิทธิ์เผยแพร่จึงตรวจผลได้</p>
+          </div>
+
+          <button
+            type="button"
+            class="item"
+            :disabled="!hasDesignTool"
+            @click="openDesignTool"
+          >
+            <PixelIcon name="grid" />
+            <span class="grow">
+              <b>เครื่องมือออกแบบ</b>
+              <small>{{ designToolLabel }}</small>
+            </span>
+            <span v-if="hasDesignTool" class="chev"><PixelIcon name="right" /></span>
+          </button>
+        </div>
+      </div>
     </div>
 
-    <AppEmptyState
-      v-else-if="stunts.length === 0"
-      icon="bi-easel2"
-      title="ยังไม่มีฉาก"
-      description="สร้างฉากแรก แล้ววาดพิกเซลด้วยมือหรือแปลงจากรูป"
-    >
-      <AppButton size="sm" :disabled="!fieldEditable || stands.length === 0" @click="openCreate">สร้างฉากแรก</AppButton>
-    </AppEmptyState>
+    <!-- รายละเอียดฉาก: metadata + คำสั่งทั้งหมดของฉาก -->
+    <PixelSheet v-model="detailOpen" :title="detailTarget?.title || 'รายละเอียดฉาก'">
+      <template v-if="detailTarget">
+        <PixelArt
+          :preview-url="detailTarget.preview_url"
+          :fallback-url="detailTarget.thumbnail_path"
+          :code="detailTarget.code"
+          :alt="`พรีวิวฉาก ${detailTarget.code}`"
+        />
+        <div class="row mt detailPills">
+          <span class="pill">{{ detailTarget.code }}</span>
+          <span class="pill">ด้าน {{ detailTarget.side }}</span>
+          <span class="pill" :class="detailTarget.status === 'published' ? 'yes' : 'warn'">
+            {{ STUNT_STATUS[detailTarget.status].label }}
+          </span>
+          <span v-if="detailTarget.is_main" class="pill warn">โค้ดหลัก</span>
+        </div>
+        <p class="note">
+          {{ standName(detailTarget.stand_id) }} · {{ detailTarget.grid_width }}×{{ detailTarget.grid_height }}
+          <template v-if="detailTarget.section"> · {{ detailTarget.section }}</template>
+        </p>
+        <p v-if="detailTarget.notes" class="detailNotes">{{ detailTarget.notes }}</p>
+
+        <div class="detailMeta mt">
+          <p v-if="detailTarget.owner_name">เจ้าของ: {{ detailTarget.owner_name }}</p>
+          <p>เพิ่มโดย {{ detailTarget.created_by_name || '—' }}</p>
+          <p>
+            แก้ล่าสุด {{ formatDateTime(detailTarget.updated_at) }}<span v-if="detailTarget.updated_by_name"> โดย {{ detailTarget.updated_by_name }}</span>
+          </p>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="detailActions">
+          <button type="button" class="item" @click="detailStudio(detailTarget!)">
+            <PixelIcon name="edit" />
+            <span class="grow"><b>เปิด Studio</b><small>วาดและแก้ไขภาพพิกเซล</small></span>
+            <span class="chev"><PixelIcon name="right" /></span>
+          </button>
+          <button type="button" class="item" @click="detailConvert(detailTarget!)">
+            <PixelIcon name="image" />
+            <span class="grow"><b>แปลงรูป</b><small>แปลงรูปภาพเป็นพิกเซล</small></span>
+            <span class="chev"><PixelIcon name="right" /></span>
+          </button>
+          <button type="button" class="item" @click="detailStadium(detailTarget!)">
+            <PixelIcon name="grid" />
+            <span class="grow"><b>พรีวิว 3D</b><small>ดูฉากบนแสตนจำลอง</small></span>
+            <span class="chev"><PixelIcon name="right" /></span>
+          </button>
+          <button v-if="canViewStunts && event" type="button" class="item" @click="openSeatViewer">
+            <PixelIcon name="book" />
+            <span class="grow"><b>ตรวจโพยรายที่นั่ง</b><small>ดูภาพฉากบนที่นั่ง</small></span>
+            <span class="chev"><PixelIcon name="right" /></span>
+          </button>
+
+          <template v-if="fieldEditable">
+            <button type="button" class="item" @click="detailEdit(detailTarget!)">
+              <PixelIcon name="edit" />
+              <span class="grow"><b>แก้ไขข้อมูลฉาก</b><small>ชื่อ รหัส ด้าน และสถานะ</small></span>
+              <span class="chev"><PixelIcon name="right" /></span>
+            </button>
+            <button type="button" class="item" @click="detailDuplicate(detailTarget!)">
+              <PixelIcon name="plus" />
+              <span class="grow"><b>ทำสำเนา</b><small>สร้างฉากใหม่จากภาพนี้</small></span>
+              <span class="chev"><PixelIcon name="right" /></span>
+            </button>
+            <button type="button" class="item red" @click="detailDelete(detailTarget!)">
+              <PixelIcon name="x" />
+              <span class="grow"><b>ลบฉาก</b><small>ลบพร้อมประวัติการแก้ไข</small></span>
+              <span class="chev"><PixelIcon name="right" /></span>
+            </button>
+          </template>
+          <p v-else class="note">รอบสนามกำลังเปิดอยู่ — ดูรายละเอียดได้อย่างเดียว</p>
+        </div>
+      </template>
+    </PixelSheet>
 
     <!-- ฟอร์มสร้าง/แก้ไข -->
-    <AppCard v-if="editorOpen" :padded="true">
-      <h3 class="font-display text-title-m font-bold mb-3">
-        {{ draft.id === null ? 'สร้างฉากใหม่' : `แก้ไขฉาก ${draft.code}` }}
-      </h3>
-      <form class="grid gap-3 sm:grid-cols-2" @submit.prevent="saveDraft">
-        <div>
-          <label class="block text-caption font-semibold text-ink-2 mb-1">รหัสฉาก</label>
+    <PixelSheet v-model="editorOpen" :title="editorTitle">
+      <form class="editorForm" @submit.prevent="saveDraft">
+        <label class="fieldLabel">
+          <small>รหัสฉาก</small>
           <input
             v-model="draft.code"
-            class="field"
             placeholder="CODE_01 (เว้นว่างให้ระบบสร้างได้)"
             :required="draft.id !== null"
           />
-        </div>
-        <div>
-          <label class="block text-caption font-semibold text-ink-2 mb-1">ชื่อฉาก</label>
-          <input v-model="draft.title" class="field" placeholder="เปิดตัว" required />
-        </div>
-        <div>
-          <label for="stunt-owner" class="block text-caption font-semibold text-ink-2 mb-1">เจ้าของรูป / ผู้ออกแบบ (ไม่บังคับ)</label>
-          <input id="stunt-owner" v-model="draft.owner_name" class="field" maxlength="120" />
-        </div>
-        <div>
-          <label class="block text-caption font-semibold text-ink-2 mb-1">กลุ่ม/ช่วง</label>
-          <input v-model="draft.section" class="field" placeholder="เช่น เพลงเชียร์ 1" />
-        </div>
-        <div>
-          <label class="block text-caption font-semibold text-ink-2 mb-1">แสตน</label>
-          <select
-            v-model.number="draft.stand_id"
-            class="field"
-            :disabled="draft.id !== null"
-          >
+        </label>
+        <label class="fieldLabel">
+          <small>ชื่อฉาก</small>
+          <input v-model="draft.title" placeholder="เปิดตัว" required />
+        </label>
+        <label class="fieldLabel">
+          <small>เจ้าของรูป / ผู้ออกแบบ (ไม่บังคับ)</small>
+          <input id="stunt-owner" v-model="draft.owner_name" maxlength="120" />
+        </label>
+        <label class="fieldLabel">
+          <small>กลุ่ม/ช่วง</small>
+          <input v-model="draft.section" placeholder="เช่น เพลงเชียร์ 1" />
+        </label>
+        <label class="fieldLabel">
+          <small>แสตน</small>
+          <select v-model.number="draft.stand_id" :disabled="draft.id !== null">
             <option v-for="stand in stands" :key="stand.id" :value="stand.id">
               {{ stand.name }} ({{ stand.rows }}×{{ stand.cols }})
             </option>
           </select>
-        </div>
-        <div>
-          <label class="block text-caption font-semibold text-ink-2 mb-1">ด้าน</label>
-          <select v-model="draft.side" class="field">
+        </label>
+        <label class="fieldLabel">
+          <small>ด้าน</small>
+          <select v-model="draft.side">
             <option value="A">ด้าน A</option>
             <option value="B">ด้าน B</option>
           </select>
+        </label>
+        <div class="checkRow">
+          <input v-model="draft.is_main" type="checkbox" aria-describedby="main-stunt-print-hint" />
+          <label for="main-stunt-print-hint">โค้ดหลัก (ปริ้นท์ลงแผ่น)</label>
         </div>
-        <div class="self-end">
-          <label class="flex items-center gap-2 text-sm">
-            <input v-model="draft.is_main" type="checkbox" class="h-4 w-4" aria-describedby="main-stunt-print-hint" />
-            โค้ดหลัก (ปริ้นท์ลงแผ่น)
-          </label>
-          <p id="main-stunt-print-hint" class="mt-1 text-caption text-ink-3">
-            แสตนนี้มี {{ mainSceneCount }} ฉากหลัก ·
-            ใบโค้ดรายคนใช้ 3 คอลัมน์ × 4 แถว · แผ่นรวมภาพใช้ 2 คอลัมน์ × 6 แถว ·
-            เกิน 12 ขึ้นแผ่นใหม่ (ใบโค้ดรายคนแยกตามคน) · เลือก/จัดลำดับได้ตอน export
-          </p>
-        </div>
-        <div v-if="draft.id !== null">
-          <label class="block text-caption font-semibold text-ink-2 mb-1">สถานะ</label>
-          <select v-model="draft.status" class="field">
+        <p id="main-stunt-print-hint" class="note">
+          แสตนนี้มี {{ mainSceneCount }} ฉากหลัก ·
+          ใบโค้ดรายคนใช้ 3 คอลัมน์ × 4 แถว · แผ่นรวมภาพใช้ 2 คอลัมน์ × 6 แถว ·
+          เกิน 12 ขึ้นแผ่นใหม่ (ใบโค้ดรายคนแยกตามคน) · เลือก/จัดลำดับได้ตอน export
+        </p>
+        <label v-if="draft.id !== null" class="fieldLabel">
+          <small>สถานะ</small>
+          <select v-model="draft.status">
             <option v-for="opt in statusOptions" :key="opt.key" :value="opt.key" :disabled="opt.key === 'published'">{{ opt.label }}</option>
           </select>
-        </div>
-        <div class="sm:col-span-2">
-          <label class="block text-caption font-semibold text-ink-2 mb-1">หมายเหตุ</label>
-          <textarea v-model="draft.notes" class="field" rows="2" placeholder="คำใบ้ให้เด็ก เช่น ยกค้าง 8 จังหวะ" />
-        </div>
-        <p v-if="formError" class="sm:col-span-2 text-caption text-danger">{{ formError }}</p>
-        <div class="sm:col-span-2 flex gap-2">
-          <AppButton type="submit" :loading="saving" :disabled="!fieldEditable">บันทึก</AppButton>
-          <AppButton variant="secondary" @click="editorOpen = false">ยกเลิก</AppButton>
+        </label>
+        <label class="fieldLabel">
+          <small>หมายเหตุ</small>
+          <textarea v-model="draft.notes" rows="2" placeholder="คำใบ้ให้เด็ก เช่น ยกค้าง 8 จังหวะ" />
+        </label>
+        <p v-if="formError" class="red" role="alert">{{ formError }}</p>
+        <div class="sheetFoot group">
+          <button type="submit" class="primary grow" :disabled="saving || !fieldEditable">
+            {{ saving ? 'กำลังบันทึก…' : 'บันทึก' }}
+          </button>
+          <button type="button" class="grow" @click="editorOpen = false">ยกเลิก</button>
         </div>
       </form>
-    </AppCard>
-
-    <!-- โหมดเรียงลำดับ (ลากได้) -->
-    <AppCard v-if="flatMode && stunts.length > 0" :padded="true">
-      <h3 class="font-display text-title-m font-bold mb-1">เรียงลำดับฉาก</h3>
-      <p class="text-caption text-ink-2 mb-3">ลากการ์ดเพื่อจัดลำดับ หรือใช้ปุ่มขึ้น/ลง (ใช้งานได้บนมือถือ)</p>
-      <ul class="space-y-2">
-        <li
-          v-for="(stunt, index) in stunts"
-          :key="stunt.id"
-          draggable="true"
-          class="flex flex-wrap items-center gap-3 rounded-control border border-line bg-surface px-3 py-2 [overflow-wrap:anywhere]"
-          :class="draggingId === stunt.id ? 'opacity-50' : ''"
-          @dragstart="onDragStart(stunt)"
-          @dragover.prevent
-          @drop="onDrop(stunt)"
-        >
-          <span class="w-6 text-center text-caption font-bold text-ink-3 tabular-nums">{{ index + 1 }}</span>
-          <i class="bi bi-grip-vertical text-ink-3" aria-hidden="true" />
-          <StuntThumb
-            :code="stunt.code"
-            :preview-url="stunt.preview_url"
-            class="h-9 w-14 shrink-0 text-xs"
-          />
-          <span class="font-mono text-[13px] font-semibold text-ink-2">{{ stunt.code }}</span>
-          <div class="min-w-0 flex-[1_1_8rem]">
-            <p class="truncate">{{ stunt.title }}</p>
-            <p class="hidden truncate text-caption text-ink-3 sm:block">
-              <span v-if="stunt.owner_name">เจ้าของ: {{ stunt.owner_name }} · </span>เพิ่มโดย {{ stunt.created_by_name || '—' }}
-            </p>
-          </div>
-          <span class="text-caption text-ink-3">{{ stunt.section || 'ไม่มีกลุ่ม' }}</span>
-          <AppButton size="sm" variant="secondary" :disabled="!fieldEditable || index === 0" @click="move(stunt, -1)">ขึ้น</AppButton>
-          <AppButton
-            size="sm"
-            variant="secondary"
-            :disabled="!fieldEditable || index === stunts.length - 1"
-            @click="move(stunt, 1)"
-          >
-            ลง
-          </AppButton>
-        </li>
-      </ul>
-    </AppCard>
-
-    <!-- มุมมองกลุ่ม -->
-    <template v-else-if="!loading && stunts.length > 0">
-      <section v-for="group in groups" :key="group.label" class="space-y-2 [overflow-wrap:anywhere]">
-        <h3 class="text-caption font-bold text-ink-2">{{ group.label }}</h3>
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          <AppCard v-for="stunt in group.items" :key="stunt.id" :padded="true" class="flex flex-col">
-            <div class="flex flex-wrap items-start gap-3">
-              <StuntThumb
-                :code="stunt.code"
-                :preview-url="stunt.preview_url"
-                class="h-16 w-28 max-w-full shrink-0 text-sm"
-              />
-              <div class="min-w-0 flex-[1_1_8rem]">
-                <div class="flex items-start justify-between gap-2">
-                  <h4 class="min-w-0 truncate font-semibold">
-                    <span class="mr-1 font-mono text-caption font-bold text-ink-3">{{ stunt.code }}</span>{{ stunt.title }}
-                  </h4>
-                  <AppDropdown :items="rowMenu(stunt)" :label="`การกระทำสำหรับฉาก ${stunt.code}`" />
-                </div>
-                <p class="mt-0.5 text-caption text-ink-2">
-                  {{ standName(stunt.stand_id) }} · {{ stunt.grid_width }}×{{ stunt.grid_height }}
-                </p>
-                <div class="mt-1.5 flex flex-wrap items-center gap-2">
-                  <span
-                    class="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold"
-                    :class="stunt.side === 'A' ? 'bg-brand-tint text-brand' : 'bg-canvas text-ink-2'"
-                  >
-                    ด้าน {{ stunt.side }}
-                  </span>
-                  <span
-                    class="rounded-full border px-2 py-0.5 text-[11px] font-semibold"
-                    :class="STUNT_STATUS[stunt.status].className"
-                  >
-                    {{ STUNT_STATUS[stunt.status].label }}
-                  </span>
-                  <span
-                    v-if="stunt.is_main"
-                    class="inline-flex items-center rounded-full bg-brand px-2 py-0.5 text-[10px] font-bold text-white"
-                  >
-                    โค้ดหลัก
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <p v-if="stunt.notes" class="mt-2 line-clamp-2 text-caption text-ink-3">{{ stunt.notes }}</p>
-            <div class="mt-1 space-y-0.5 break-words text-[11px] text-ink-3">
-              <p v-if="stunt.owner_name">เจ้าของ: {{ stunt.owner_name }}</p>
-              <p>เพิ่มโดย {{ stunt.created_by_name || '—' }}</p>
-              <p>แก้ล่าสุด {{ formatDateTime(stunt.updated_at) }}<span v-if="stunt.updated_by_name"> โดย {{ stunt.updated_by_name }}</span></p>
-            </div>
-
-            <div class="mt-3 flex flex-wrap gap-2">
-              <AppButton size="sm" @click="openStudio(stunt)">เปิด Studio</AppButton>
-              <AppButton size="sm" variant="secondary" @click="openConvert(stunt)">แปลงรูป</AppButton>
-            </div>
-          </AppCard>
-        </div>
-      </section>
-    </template>
+    </PixelSheet>
 
     <AppModal :model-value="Boolean(duplicateTarget)" title="ทำสำเนาฉาก" @update:model-value="(open) => { if (!open && !saving) duplicateTarget = null }">
       <form class="space-y-3" @submit.prevent="duplicateStunt">
@@ -623,13 +829,156 @@ const statusOptions = (Object.keys(STUNT_STATUS) as StuntStatus[]).map((key) => 
           <input v-model="duplicateCode" class="field mt-1" required :disabled="saving" />
         </label>
         <p v-if="error" class="text-sm text-danger" role="alert">{{ error }}</p>
-        <AppButton type="submit" :disabled="!fieldEditable || !duplicateCode.trim()" :loading="saving">ทำสำเนา</AppButton>
+        <button type="submit" class="btn-primary" :disabled="!fieldEditable || !duplicateCode.trim() || saving">
+          {{ saving ? 'กำลังทำสำเนา…' : 'ทำสำเนา' }}
+        </button>
       </form>
     </AppModal>
     <AppModal :model-value="Boolean(deleteTarget)" title="ลบฉาก" @update:model-value="(open) => { if (!open && !saving) deleteTarget = null }">
       <p class="mb-3 text-sm">ลบฉาก {{ deleteTarget?.code }} · {{ deleteTarget?.title }} พร้อมประวัติการแก้ไข</p>
       <p v-if="error" class="mb-2 text-sm text-danger" role="alert">{{ error }}</p>
-      <AppButton variant="danger" :loading="saving" :disabled="!fieldEditable" @click="removeStunt">ยืนยันลบฉาก</AppButton>
+      <button type="button" class="btn-danger" :disabled="!fieldEditable || saving" @click="removeStunt">
+        {{ saving ? 'กำลังลบ…' : 'ยืนยันลบฉาก' }}
+      </button>
     </AppModal>
   </div>
 </template>
+
+<style scoped>
+.stuntsPage .listMeta {
+  margin-top: 12px;
+  margin-bottom: 2px;
+}
+.sceneOpen {
+  min-width: 0;
+  gap: 10px;
+  padding: 0;
+}
+.listTools {
+  gap: 4px;
+  flex: none;
+  align-items: center;
+}
+.listTools button {
+  flex: none;
+  white-space: nowrap;
+}
+.listMeta small {
+  white-space: nowrap;
+}
+@media (max-width: 600px) {
+  .toolLabel {
+    display: none;
+  }
+}
+.entry :deep(button[aria-haspopup='menu']) {
+  border: 0;
+  background: transparent;
+  width: 48px;
+  min-width: 48px;
+  padding: 0;
+  color: var(--muted);
+}
+.detailPills {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.detailNotes {
+  margin-top: 10px;
+}
+.detailMeta {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.detailActions {
+  margin-top: 4px;
+}
+.publishBlock {
+  padding: 11px 0;
+  border-bottom: 1px solid var(--line);
+}
+.publishBlock .line {
+  gap: 8px;
+}
+.publishBlock .publishAction {
+  margin-top: 8px;
+}
+.publishBlock .publishAction :deep(button) {
+  width: 100%;
+}
+.reorderEntry {
+  gap: 6px;
+}
+.dragHandle {
+  color: var(--muted);
+  font-size: 14px;
+  letter-spacing: -2px;
+  flex: none;
+  cursor: grab;
+}
+.reorderMeta {
+  color: var(--muted);
+}
+.reorderBtns {
+  display: flex;
+  gap: 2px;
+  flex: none;
+}
+.reorderEntry.is-dragging {
+  opacity: 0.5;
+}
+.editorForm {
+  display: grid;
+  gap: 12px;
+  padding-bottom: 2px;
+}
+.fieldLabel {
+  display: block;
+}
+.fieldLabel small {
+  margin-bottom: 4px;
+}
+.editorForm textarea {
+  width: 100%;
+  min-height: 76px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid #d8dde4;
+  background: white;
+  resize: vertical;
+}
+.checkRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.checkRow input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  min-height: 20px;
+  padding: 0;
+  accent-color: var(--red);
+  flex: none;
+}
+.editorForm .sheetFoot {
+  margin-top: 4px;
+}
+.btn-primary,
+.btn-danger {
+  min-height: 48px;
+  border-radius: 10px;
+  padding: 8px 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.btn-primary {
+  background: #a51d36;
+  color: white;
+}
+.btn-danger {
+  background: #b42318;
+  color: white;
+}
+</style>

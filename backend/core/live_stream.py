@@ -37,13 +37,18 @@ class StreamAtCapacity(RuntimeError):
 class LiveHub:
     """ทะเบียนผู้รับ SSE (keyed ด้วย event_id) + PSUBSCRIBE 1 connection ต่อ replica."""
 
-    def __init__(self, *, channel_prefix: str | None = None, max_subscribers: int | None = None) -> None:
+    def __init__(
+        self, *, channel_prefix: str | None = None, max_subscribers: int | None = None,
+        queue_maxsize: int = _QUEUE_MAXSIZE,
+    ) -> None:
         self._channel_prefix = channel_prefix or settings.REDIS_LIVE_CHANNEL_PREFIX
         self._max_subscribers = max_subscribers or settings.STREAM_MAX_SUBSCRIBERS
+        self._queue_maxsize = max(1, int(queue_maxsize))
         self._subscribers: dict[int, set[asyncio.Queue]] = {}
+        self._queue_loops: dict[asyncio.Queue, asyncio.AbstractEventLoop] = {}
         self._supervisor: asyncio.Task | None = None
         self._stopping = False
-        self._publish_conn: aioredis.Redis | None = None
+        self._publish_conns: dict[asyncio.AbstractEventLoop, aioredis.Redis] = {}
         self._stale_dropped = 0
 
     # ── mode ───────────────────────────────────────────────────────
@@ -89,6 +94,7 @@ class LiveHub:
             self._supervisor = None
         await self._close_publish_conn()
         self._subscribers.clear()
+        self._queue_loops.clear()
         logger.info("📡 live stream: stopped")
 
     # ── subscribe / unsubscribe ────────────────────────────────────
@@ -107,11 +113,16 @@ class LiveHub:
                 raise StreamAtCapacity(f"เปิด stream พร้อมกันเกินเพดาน ({self._max_subscribers})")
             queues = set()
             self._subscribers[event_id] = queues
-        q: asyncio.Queue = asyncio.Queue(maxsize=_QUEUE_MAXSIZE)
+        q: asyncio.Queue = asyncio.Queue(maxsize=self._queue_maxsize)
+        try:
+            self._queue_loops[q] = asyncio.get_running_loop()
+        except RuntimeError:
+            pass
         queues.add(q)
         return q
 
     def unsubscribe(self, event_id: int, q: asyncio.Queue) -> None:
+        self._queue_loops.pop(q, None)
         queues = self._subscribers.get(int(event_id))
         if not queues:
             return
@@ -120,15 +131,27 @@ class LiveHub:
             self._subscribers.pop(int(event_id), None)
 
     # ── fan-out ────────────────────────────────────────────────────
+    def _enqueue(self, q: asyncio.Queue, payload: dict) -> None:
+        try:
+            q.put_nowait(payload)
+        except asyncio.QueueFull:
+            self._stale_dropped += 1
+
     def _fanout(self, event_id: int, payload: dict) -> None:
         # อัปเดต authoritative cache ก่อน fan-out — snapshot/probe/sync ทุก session
         # ใน replica นี้จะเห็น state เดียวกันโดยไม่ต้อง query DB ต่อ session
         live_state_cache.update(event_id, payload)
-        for q in self._subscribers.get(int(event_id), ()):
-            try:
-                q.put_nowait(payload)
-            except asyncio.QueueFull:
-                self._stale_dropped += 1
+        try:
+            running_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
+        for q in tuple(self._subscribers.get(int(event_id), ())):
+            target_loop = self._queue_loops.get(q)
+            if target_loop is not None and target_loop is not running_loop:
+                if not target_loop.is_closed():
+                    target_loop.call_soon_threadsafe(self._enqueue, q, payload)
+                continue
+            self._enqueue(q, payload)
 
     async def publish(self, event_id: int, payload: dict) -> None:
         """PUBLISH payload ไปยังทุก replica (รวมตัวเอง) · in-memory = fan-out ตรง ๆ."""
@@ -149,12 +172,20 @@ class LiveHub:
 
     # ── Redis connections ──────────────────────────────────────────
     async def _get_publish_conn(self) -> aioredis.Redis:
-        if self._publish_conn is None:
-            self._publish_conn = aioredis.from_url(settings.REDIS_URL)
-        return self._publish_conn
+        loop = asyncio.get_running_loop()
+        for stale in [l for l in self._publish_conns if l.is_closed()]:
+            self._publish_conns.pop(stale, None)
+        conn = self._publish_conns.get(loop)
+        if conn is None:
+            conn = aioredis.from_url(settings.REDIS_URL)
+            self._publish_conns[loop] = conn
+        return conn
 
     async def _close_publish_conn(self) -> None:
-        conn, self._publish_conn = self._publish_conn, None
+        loop = asyncio.get_running_loop()
+        conn = self._publish_conns.pop(loop, None)
+        for stale in [l for l in self._publish_conns if l.is_closed()]:
+            self._publish_conns.pop(stale, None)
         if conn is None:
             return
         try:

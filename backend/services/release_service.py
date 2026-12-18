@@ -1,10 +1,12 @@
-"""Canonical release snapshots. Read-only until the guarded publish writer exists."""
+"""Canonical snapshots for publish review and field run validation."""
 import hashlib
 import json
 import os
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from uuid import UUID
+
+import asyncpg
 
 from core import media
 from core.exceptions import NotFoundError, ValidationError
@@ -249,6 +251,63 @@ def _valid_manifest(row) -> dict | None:
         "stand_geometry_hash": row["stand_geometry_hash"],
         "palette_hash": row["palette_hash"],
     }
+
+
+async def ensure_release_manifest(conn, event_id: int, actor_id: int) -> UUID:
+    """Create a release manifest for the current published content (legacy events).
+
+    Used when a run starts on an event that was published before guard release
+    existed. Caller holds the event lock and has validated the queue.
+    """
+    from uuid import uuid4
+
+    snapshot = await build_snapshot(conn, event_id)
+    scene_ids = {item["stunt_id"] for item in snapshot["items"]}
+    stand_ids = set(snapshot["stand_ids"])
+    if (not scene_ids or not stand_ids
+            or any(item["stand_id"] not in stand_ids for item in snapshot["items"])):
+        raise ValidationError("ต้องมีแสตนและฉากที่สมบูรณ์ก่อนเปิดรอบ")
+    if not snapshot["queue"] or any(entry["stunt_id"] not in scene_ids for entry in snapshot["queue"]):
+        raise ValidationError("ชุดคิวมีฉากที่เผยแพร่ไม่ได้")
+    published_version = await conn.fetchval(
+        "SELECT published_version FROM events WHERE id=$1", event_id,
+    )
+    if not published_version:
+        raise ValidationError("ยังไม่มีฉบับที่เผยแพร่")
+    release_id = uuid4()
+    await conn.execute("""
+        INSERT INTO release_manifests (
+            release_id, event_id, published_version, content_hash, items, queue,
+            settings, stand_geometry_hash, palette_hash, created_by
+        ) VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7::jsonb,$8,$9,$10)
+    """, release_id, event_id, published_version, snapshot["content_hash"],
+        json.dumps(snapshot["items"], ensure_ascii=False),
+        json.dumps(snapshot["queue"], ensure_ascii=False),
+        json.dumps(snapshot["settings"], ensure_ascii=False),
+        snapshot["stand_geometry_hash"], snapshot["palette_hash"], actor_id)
+    await conn.execute(
+        "UPDATE events SET field_release_id=$2, updated_at=now() WHERE id=$1",
+        event_id, release_id,
+    )
+    return release_id
+
+
+async def matches_release(
+    conn: asyncpg.Connection, event_id: int, release_id: UUID, published_version: int,
+) -> bool:
+    """Caller holds the event lock. A fresh queue revision alone cannot attest a release."""
+    manifest = _valid_manifest(await conn.fetchrow("""
+        SELECT release_id, published_version, content_hash, items, queue, settings,
+               stand_geometry_hash, palette_hash
+        FROM release_manifests
+        WHERE event_id=$1 AND release_id=$2 AND published_version=$3
+    """, event_id, release_id, published_version))
+    if manifest is None:
+        return False
+    current = await build_snapshot(conn, event_id)
+    return all(manifest[key] == current[key] for key in (
+        "content_hash", "items", "queue", "settings", "stand_geometry_hash", "palette_hash",
+    ))
 
 
 async def latest_manifest(conn, event_id: int) -> dict | None:

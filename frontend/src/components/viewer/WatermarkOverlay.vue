@@ -34,7 +34,7 @@ const tiles = Array.from({ length: 24 }, (_, i) => i)
 <template>
   <div
     v-if="enabled !== false"
-    class="pointer-events-none fixed inset-0 z-40 select-none overflow-hidden opacity-[0.07]"
+    class="pointer-events-none fixed inset-0 z-[60] select-none overflow-hidden opacity-[0.07]"
     aria-hidden="true"
   >
     <div class="grid h-full w-full grid-cols-3 grid-rows-8">

@@ -540,52 +540,50 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="flex h-[100dvh] flex-col overflow-hidden bg-canvas font-sans text-ink-1">
+  <div class="stadium-page flex h-[100dvh] flex-col overflow-hidden font-sans">
     <!-- Header -->
-    <header class="flex h-[52px] shrink-0 items-center gap-2 border-b border-line bg-surface px-3 sm:px-4">
+    <header class="pixel-ref stadium-topbar">
       <IconButton
         icon="bi-arrow-left"
         label="กลับภาพรวมงาน"
+        size="lg"
+        class="icon top-icon"
         :to="{ name: 'event-overview', params: { eventId } }"
       />
-      <div class="min-w-0">
-        <h1 class="truncate font-display text-title-m font-bold leading-tight">พรีวิว 3D</h1>
-        <p class="truncate text-caption text-ink-2">
+      <div class="top-title">
+        <h1 class="cut">พรีวิว 3D</h1>
+        <p class="cut top-sub">
           {{ event?.name ?? (loading ? 'กำลังโหลดงาน…' : '—') }}
         </p>
       </div>
 
-      <span
-        v-if="followingLive"
-        class="ml-1 hidden shrink-0 items-center gap-1 rounded-full border border-ok-line bg-ok-soft px-2 py-0.5 text-[11px] font-semibold text-ok-strong sm:inline-flex"
-      >
+      <span v-if="followingLive" class="liveTag top-status">
         <i class="bi bi-broadcast" aria-hidden="true" /> ตามคิวสด
       </span>
-      <span
-        v-else
-        class="ml-1 hidden shrink-0 items-center gap-1 rounded-full border border-line bg-canvas px-2 py-0.5 text-[11px] font-semibold text-ink-2 sm:inline-flex"
-      >
-        เลือกเอง
-      </span>
+      <span v-else class="pill top-status">เลือกเอง</span>
 
-      <div class="ml-auto flex items-center gap-1">
+      <div class="top-actions">
         <IconButton
           :icon="sidebarOpen ? 'bi-layout-sidebar-inset-reverse' : 'bi-layout-sidebar-reverse'"
           :label="sidebarOpen ? 'ซ่อนแผงควบคุม' : 'แสดงแผงควบคุม'"
           :aria-pressed="sidebarOpen"
           aria-controls="stadium-sidebar"
-          class="hidden lg:inline-flex"
+          size="lg"
+          class="icon top-icon hidden lg:inline-flex"
           @click="sidebarOpen = !sidebarOpen"
         />
         <IconButton
           :icon="isFullscreen ? 'bi-fullscreen-exit' : 'bi-fullscreen'"
           :label="isFullscreen ? 'ออกจากเต็มจอ' : 'เต็มจอ'"
+          size="lg"
+          class="icon top-icon"
           @click="toggleFullscreen"
         />
         <IconButton
           icon="bi-sliders"
           label="ตัวเลือกการแสดงผล"
-          class="lg:hidden"
+          size="lg"
+          class="icon top-icon lg:hidden"
           @click="controlsOpen = true"
         />
       </div>
@@ -620,12 +618,12 @@ onBeforeUnmount(() => {
           v-else-if="loadError"
           class="absolute inset-0 grid place-items-center p-6"
         >
-          <div class="max-w-md rounded-card border border-danger/30 bg-danger-soft p-4 text-caption text-danger">
-            <p class="font-semibold">โหลดงานไม่สำเร็จ</p>
-            <p class="mt-1">{{ loadError }}</p>
+          <div class="stadium-card error-card">
+            <p class="card-title">โหลดงานไม่สำเร็จ</p>
+            <p class="card-text">{{ loadError }}</p>
             <button
               type="button"
-              class="mt-3 rounded-control border border-danger/40 bg-white px-3 py-1.5 font-semibold"
+              class="ref-btn primary card-action"
               @click="loadEvent"
             >
               ลองใหม่
@@ -638,16 +636,16 @@ onBeforeUnmount(() => {
           v-else-if="stands.length === 0"
           class="absolute inset-0 grid place-items-center p-6"
         >
-          <div class="max-w-md rounded-card border border-line bg-surface p-5 text-center">
-            <i class="bi bi-grid-3x3-gap text-3xl text-ink-3" aria-hidden="true" />
-            <p class="mt-2 font-display text-title-m font-bold">งานนี้ยังไม่มีแสตน</p>
-            <p class="mt-1 text-caption text-ink-2">
+          <div class="stadium-card center-card">
+            <i class="bi bi-grid-3x3-gap card-icon" aria-hidden="true" />
+            <p class="card-title">งานนี้ยังไม่มีแสตน</p>
+            <p class="card-text">
               สร้างแสตนก่อน แล้วกลับมาพรีวิว 3D อีกครั้ง
             </p>
             <RouterLink
               v-if="auth.hasPermission('MANAGE_STANDS')"
               :to="{ name: 'event-stands', params: { eventId } }"
-              class="mt-4 inline-flex rounded-control bg-brand px-3 py-2 text-caption font-semibold text-white"
+              class="ref-btn primary card-action"
             >
               ไปตั้งค่าแสตน
             </RouterLink>
@@ -659,9 +657,9 @@ onBeforeUnmount(() => {
           v-else-if="architectureErrors.length > 0"
           class="absolute inset-0 grid place-items-center p-6"
         >
-          <div class="max-w-md rounded-card border border-danger/30 bg-danger-soft p-4 text-caption text-danger">
-            <p class="font-semibold">แสตนนี้ยังแสดงผล 3D ไม่ได้</p>
-            <ul class="mt-2 list-disc space-y-1 pl-5">
+          <div class="stadium-card error-card">
+            <p class="card-title">แสตนนี้ยังแสดงผล 3D ไม่ได้</p>
+            <ul class="card-list">
               <li v-for="message in architectureErrors" :key="message">{{ message }}</li>
             </ul>
           </div>
@@ -689,7 +687,7 @@ onBeforeUnmount(() => {
             <p class="mt-1 text-[11px] text-white/50">{{ viewerError.code }}</p>
             <button
               type="button"
-              class="mt-4 rounded-control bg-white px-3 py-2 text-caption font-semibold text-ink-1"
+              class="ref-btn card-action"
               @click="reloadViewer"
             >
               โหลด viewer ใหม่
@@ -701,21 +699,21 @@ onBeforeUnmount(() => {
         <Transition name="toast">
           <div
             v-if="boardInfo"
-            class="absolute bottom-4 right-4 w-max max-w-[260px] rounded-card bg-black/80 p-3 text-white shadow"
+            class="board-card"
             aria-live="polite"
           >
-            <div class="flex items-start justify-between gap-2">
+            <div class="board-head">
               <div class="min-w-0">
-                <p class="truncate text-caption font-semibold">
+                <p class="board-title">
                   หลัก {{ boardInfo.col }} · แถว {{ boardInfo.row }}
                 </p>
-                <p class="text-[11px] text-white/60">
+                <p class="board-sub">
                   ป้าย {{ architecture?.subCols ?? 5 }}×{{ architecture?.subRows ?? 5 }}
                 </p>
               </div>
               <button
                 type="button"
-                class="-mr-1 -mt-1 grid h-7 w-7 shrink-0 place-items-center rounded-full text-white/70 hover:bg-white/10"
+                class="board-close"
                 aria-label="ปิดรายละเอียดป้าย"
                 @click="clearBoardInfo"
               >
@@ -724,18 +722,18 @@ onBeforeUnmount(() => {
             </div>
             <div
               v-if="boardPlate"
-              class="mt-2 grid gap-[2px] overflow-x-auto"
+              class="board-plate"
               :style="{ gridTemplateColumns: `repeat(${plateCols}, 14px)` }"
             >
               <span
                 v-for="(cell, index) in flatPlate"
                 :key="`${index}-${cell.hex}`"
-                class="h-3.5 w-3.5 rounded-[2px] border border-white/25"
+                class="board-cell"
                 :style="{ background: cell.hex }"
                 :title="cell.hex"
               />
             </div>
-            <p v-else class="mt-2 text-[11px] text-white/60">
+            <p v-else class="board-sub board-empty">
               ด้านนี้ยังไม่มีฉากที่โหลดไว้
             </p>
           </div>
@@ -745,7 +743,7 @@ onBeforeUnmount(() => {
       <!-- Desktop controls -->
       <aside
         id="stadium-sidebar"
-        class="hidden w-80 shrink-0 overflow-y-auto border-l border-line bg-surface"
+        class="stadium-sidebar hidden w-80 shrink-0 overflow-y-auto"
         :class="{ 'lg:block': sidebarOpen }"
       >
         <StadiumControls
@@ -810,6 +808,244 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.stadium-page {
+  background: #f6f7f9;
+  color: #1a2433;
+  font-family: "Noto Sans Thai", Tahoma, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── top bar (reference .top: 66px desktop / 54px mobile) ───────── */
+.stadium-topbar {
+  height: 66px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 24px;
+  background: #fff;
+  border-bottom: 1px solid #e3e6eb;
+}
+.stadium-topbar .top-title {
+  flex: 1;
+  min-width: 0;
+}
+.stadium-topbar h1 {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.3;
+  letter-spacing: -0.2px;
+  font-weight: 700;
+  color: #1a2433;
+}
+.stadium-topbar .top-sub {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.35;
+  color: #5a6878;
+}
+.stadium-topbar .top-status {
+  flex: none;
+}
+.stadium-topbar .top-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.stadium-topbar .top-icon {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: #5a6878;
+}
+.stadium-topbar .top-icon:hover {
+  background: #f0f2f5;
+  color: #1a2433;
+}
+.stadium-sidebar {
+  background: #f6f7f9;
+  border-left: 1px solid #e3e6eb;
+}
+
+/* ── viewer overlay cards ───────────────────────────────────────── */
+.stadium-card {
+  width: 100%;
+  max-width: 420px;
+  padding: 18px;
+  border: 1px solid #e3e6eb;
+  border-radius: 16px;
+  background: #fff;
+  color: #1a2433;
+  box-shadow: 0 2px 3px #13244102;
+  font-family: "Noto Sans Thai", Tahoma, system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.stadium-card.center-card {
+  text-align: center;
+}
+.stadium-card.error-card {
+  border-color: #edc4cc;
+}
+.stadium-card .card-icon {
+  display: block;
+  margin: 0 auto;
+  font-size: 30px;
+  color: #7b8795;
+}
+.stadium-card .card-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.stadium-card .card-icon + .card-title {
+  margin-top: 8px;
+}
+.stadium-card.error-card .card-title {
+  color: #8b1e2d;
+}
+.stadium-card .card-text {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: #5a6878;
+}
+.stadium-card .card-list {
+  margin: 10px 0 0;
+  padding-left: 20px;
+  list-style: disc;
+  font-size: 13px;
+  color: #8b1e2d;
+}
+.stadium-card .card-list li + li {
+  margin-top: 4px;
+}
+.card-action {
+  margin-top: 16px;
+}
+.ref-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 8px 16px;
+  border: 1px solid #d8dde4;
+  border-radius: 10px;
+  background: #fff;
+  color: #1a2433;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.ref-btn:hover {
+  background: #f0f2f5;
+}
+.ref-btn.primary {
+  background: #a51d36;
+  border-color: #a51d36;
+  color: #fff;
+}
+.ref-btn.primary:hover {
+  background: #87132a;
+}
+
+/* ── board click inspector ──────────────────────────────────────── */
+.board-card {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  width: max-content;
+  max-width: 260px;
+  padding: 12px 14px;
+  border: 1px solid #e3e6eb;
+  border-radius: 14px;
+  background: #fff;
+  color: #1a2433;
+  box-shadow: 0 10px 28px rgba(15, 25, 40, 0.22);
+  font-family: "Noto Sans Thai", Tahoma, system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.board-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.board-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: #1a2433;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.board-sub {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: #5a6878;
+}
+.board-empty {
+  margin-top: 8px;
+}
+.board-close {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  flex: none;
+  margin: -12px -12px -12px 0;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #5a6878;
+  cursor: pointer;
+}
+.board-close:hover {
+  background: #f0f2f5;
+  color: #1a2433;
+}
+.board-plate {
+  display: grid;
+  gap: 2px;
+  margin-top: 8px;
+  overflow-x: auto;
+}
+.board-cell {
+  display: block;
+  width: 14px;
+  height: 14px;
+  border: 1px solid #d8dde4;
+  border-radius: 2px;
+}
+
+/* ── responsive ─────────────────────────────────────────────────── */
+@media (max-width: 960px) {
+  .stadium-topbar {
+    height: 54px;
+    padding: 0 16px;
+    gap: 8px;
+  }
+  .stadium-topbar h1 {
+    font-size: 15px;
+  }
+  .stadium-topbar .top-sub {
+    font-size: 12px;
+  }
+}
+@media (max-width: 639px) {
+  .stadium-topbar .top-status {
+    display: none;
+  }
+}
+
 .toast-enter-active,
 .toast-leave-active {
   transition: opacity 0.18s ease, transform 0.18s ease;

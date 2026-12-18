@@ -3,10 +3,14 @@ import json
 import logging
 import random
 from datetime import datetime, timezone
+from typing import Literal, Optional
 
 import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse, Response, JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from uuid import UUID
 
 from core import presence
 from core.config import settings
@@ -14,9 +18,10 @@ from core.dependencies import get_db_pool, get_current_user
 from core.exceptions import ServiceUnavailableError
 from core.live_state_cache import live_state_cache
 from core.live_stream import hub
+from core.field_stream import own_hub as field_own_hub
 from models.presence_schemas import CueAckRequest, PresencePongRequest
 from routers._common import map_err
-from services import attendance_service, viewer_service
+from services import attendance_service, field_issues_service, field_ready_service, viewer_service
 
 router = APIRouter(prefix="/viewer", tags=["Viewer"])
 logger = logging.getLogger("VIEWER_PRESENCE")
@@ -36,7 +41,10 @@ async def my_seat(slug: str, request: Request, user_ctx: dict = Depends(get_curr
         seat, published_version = await viewer_service.my_seat(pool, user_ctx["user_id"], slug)
     except Exception as e:
         raise map_err(e)
-    etag = f'W/"{slug}-v{published_version}-u{user_ctx["user_id"]}"'
+    etag = (
+        f'W/"{slug}-v{published_version}-u{user_ctx["user_id"]}'
+        f'-s{seat["stand_id"]}-{seat["row_index"]}-{seat["col_index"]}"'
+    )
     headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers=headers)
@@ -126,12 +134,13 @@ async def live(
     # Background subscriptions listen for lock changes without reporting readiness.
     presence_on = settings.PRESENCE_ENABLED and not watch_only
     session_ctx = None
+    subject_key = None
     try:
+        ctx = await viewer_service.live_presence_context(pool, user_ctx["user_id"], slug)
+        event_id = int(ctx["event_id"])
+        subject_key = ctx.get("subject_key")
         if presence_on:
-            session_ctx = await viewer_service.live_presence_context(pool, user_ctx["user_id"], slug)
-            event_id = int(session_ctx["event_id"])
-        else:
-            event_id = await viewer_service.event_id_for_member(pool, user_ctx["user_id"], slug)
+            session_ctx = ctx
     except Exception as e:
         raise map_err(e)
 
@@ -140,6 +149,11 @@ async def live(
 
     async def event_gen():
         queue = hub.subscribe(event_id)
+        field_queue = None
+        try:
+            field_queue = field_own_hub.subscribe(event_id)
+        except Exception:  # noqa: BLE001 — field stream เต็มไม่ควรทำให้ live SSE หลักพัง
+            field_queue = None
         sid: str | None = None
         session = None
         try:
@@ -193,10 +207,36 @@ async def live(
                 deadline = min(next_probe, next_sync, next_keepalive)
                 timeout = max(0.1, deadline - now)
                 payload = None
+                field_payload = None
+                tasks = [asyncio.ensure_future(queue.get())]
+                if field_queue is not None:
+                    tasks.append(asyncio.ensure_future(field_queue.get()))
                 try:
-                    payload = await asyncio.wait_for(queue.get(), timeout=timeout)
-                except asyncio.TimeoutError:
-                    payload = None
+                    done, pending = await asyncio.wait(
+                        tasks, timeout=timeout, return_when=asyncio.FIRST_COMPLETED,
+                    )
+                except asyncio.CancelledError:
+                    for t in tasks:
+                        t.cancel()
+                    raise
+                for t in done:
+                    if t is tasks[0]:
+                        payload = t.result()
+                    else:
+                        field_payload = t.result()
+                for t in pending:
+                    t.cancel()
+                for t in pending:
+                    try:
+                        await t
+                    except BaseException:  # noqa: BLE001
+                        pass
+
+                if field_payload is not None and subject_key is not None \
+                        and field_payload.get("kind") == "own.changed" \
+                        and field_payload.get("subject_key") == subject_key:
+                    own = {k: v for k, v in field_payload.items() if k not in ("kind", "subject_key")}
+                    yield _sse("own.changed", json.dumps(own, ensure_ascii=False, default=str))
 
                 if payload is not None:
                     live_state_cache.update(event_id, payload)
@@ -291,6 +331,8 @@ async def live(
                     next_keepalive = now + max(1.0, settings.STREAM_HEARTBEAT_SECONDS)
         finally:
             hub.unsubscribe(event_id, queue)
+            if field_queue is not None:
+                field_own_hub.unsubscribe(event_id, field_queue)
             if sid:
                 try:
                     await presence.close_session(sid)
@@ -400,3 +442,111 @@ async def cue_ack(
     if not result.get("ok"):
         raise HTTPException(status_code=409, detail=result.get("reason") or "ack not recorded")
     return Response(status_code=204)
+
+
+class FieldReadyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    dispatch: UUID
+    assignment: UUID
+    release: UUID
+    ready: StrictBool
+    expected_revision: int = Field(ge=0, strict=True)
+    request_id: UUID
+
+
+@router.get("/events/{slug}/field/self")
+async def field_self(slug: str, response: Response, user_ctx: dict = Depends(get_current_user),
+                     pool: asyncpg.Pool = Depends(get_db_pool)):
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return await field_ready_service.get_self(pool, user_ctx["user_id"], slug)
+    except Exception as e:
+        raise map_err(e)
+
+
+@router.put("/events/{slug}/field/ready")
+async def field_ready(slug: str, req: FieldReadyRequest, response: Response,
+                      user_ctx: dict = Depends(get_current_user),
+                      pool: asyncpg.Pool = Depends(get_db_pool)):
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return await field_ready_service.put_self(
+            pool, user_ctx["user_id"], slug,
+            dispatch_id=req.dispatch, assignment_id=req.assignment,
+            release_id=req.release, ready=req.ready,
+            expected_revision=req.expected_revision, request_id=req.request_id,
+        )
+    except field_ready_service.ReadyConflict as e:
+        raise HTTPException(status_code=409, detail={
+            "code": "FIELD_READY_CONFLICT", "message": str(e),
+            "current": jsonable_encoder(e.current),
+        }) from e
+    except Exception as e:
+        raise map_err(e)
+
+
+class IssueCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category: Literal["lost", "torn", "no_page", "mismatch", "other", "no_access"]
+    viewed_stunt: Optional[int] = None
+    request_id: UUID
+
+
+class IssueTransitionOwner(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["cancel", "note"]
+    expected_revision: int = Field(ge=0, strict=True)
+    request_id: UUID
+    reason: Optional[str] = None
+    note: Optional[str] = None
+
+
+@router.post("/events/{slug}/field/issues")
+async def viewer_issue_create(slug: str, req: IssueCreate, response: Response,
+                              user_ctx: dict = Depends(get_current_user),
+                              pool: asyncpg.Pool = Depends(get_db_pool)):
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return await field_issues_service.create_self(
+            pool, user_ctx["user_id"], slug, category=req.category,
+            viewed_stunt=req.viewed_stunt, request_id=req.request_id,
+        )
+    except field_issues_service.IssueConflict as e:
+        raise HTTPException(status_code=409, detail={
+            "code": "ISSUE_CONFLICT", "message": str(e), "current": jsonable_encoder(e.current),
+        }) from e
+    except Exception as e:
+        raise map_err(e)
+
+
+@router.patch("/events/{slug}/field/issues/{case_id}")
+async def viewer_issue_transition(slug: str, case_id: UUID, req: IssueTransitionOwner,
+                                  response: Response, user_ctx: dict = Depends(get_current_user),
+                                  pool: asyncpg.Pool = Depends(get_db_pool)):
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return await field_issues_service.transition_owner(
+            pool, user_ctx["user_id"], slug, case_id, action=req.action,
+            expected_revision=req.expected_revision, request_id=req.request_id,
+            reason=req.reason, note=req.note,
+        )
+    except field_issues_service.IssueConflict as e:
+        raise HTTPException(status_code=409, detail={
+            "code": "ISSUE_CONFLICT", "message": str(e), "current": jsonable_encoder(e.current),
+        }) from e
+    except Exception as e:
+        raise map_err(e)
+
+
+@router.get("/events/{slug}/field/issues")
+async def viewer_issue_list(slug: str, response: Response,
+                            user_ctx: dict = Depends(get_current_user),
+                            pool: asyncpg.Pool = Depends(get_db_pool)):
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return await field_issues_service.list_own_issues(pool, user_ctx["user_id"], slug)
+    except Exception as e:
+        raise map_err(e)

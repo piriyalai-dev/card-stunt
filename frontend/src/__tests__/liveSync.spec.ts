@@ -23,6 +23,18 @@ describe('shouldApplyLiveState', () => {
   it('legacy backend without live_seq keeps old behavior', () => {
     expect(shouldApplyLiveState('live', 0, 99)).toBe(true)
   })
+
+  it('accepts a newer pilot run_revision when live_seq is equal', () => {
+    expect(shouldApplyLiveState('live', 5, 5, 3, 2)).toBe(true)
+    expect(shouldApplyLiveState('live', 5, 5, 2, 2)).toBe(false)
+    expect(shouldApplyLiveState('live', 4, 5, 9, 2)).toBe(false)
+  })
+
+  it('accepts equal seq when the pilot dispatch context changed (run ended)', () => {
+    expect(shouldApplyLiveState('live', 5, 5, 0, 2, true)).toBe(true)
+    expect(shouldApplyLiveState('live', 5, 5, 0, 2, false)).toBe(false)
+    expect(shouldApplyLiveState('live', 4, 5, 0, 2, true)).toBe(false)
+  })
 })
 
 describe('nextReceivedSeq', () => {

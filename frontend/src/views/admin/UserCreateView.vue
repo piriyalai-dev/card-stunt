@@ -7,7 +7,8 @@
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
-import AppButton from '@/components/ui/AppButton.vue'
+import PixelIcon from '@/components/pixel/PixelIcon.vue'
+import PixelTitle from '@/components/pixel/PixelTitle.vue'
 import { ROLE_OPTIONS } from '@/constants/roles'
 import { errorMessage } from '@/lib/format'
 import { canSearchPirivoice } from '@/lib/searchGuard'
@@ -161,49 +162,47 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div>
-    <RouterLink
-      :to="{ name: 'admin-users' }"
-      class="inline-flex items-center gap-1.5 text-sm text-ink-2 hover:text-brand"
-    >
-      <i class="bi bi-arrow-left" aria-hidden="true" /> กลับไปจัดการผู้ใช้
+  <div class="pixel-ref create-page">
+    <RouterLink :to="{ name: 'admin-users' }" class="backLink">
+      <PixelIcon name="left" /> กลับไปจัดการผู้ใช้
     </RouterLink>
 
-    <div class="mb-4 mt-3">
-      <h1 class="font-display text-title-l font-bold text-ink-1">เพิ่มผู้ใช้เข้าสู่ระบบ Pixel Stand</h1>
-      <p class="mt-1 text-sm text-ink-2">ค้นหาบัญชีจากฐานข้อมูล PIRIvoice แล้วกำหนดสิทธิ์การใช้งาน</p>
-    </div>
+    <PixelTitle title="เพิ่มผู้ใช้เข้าสู่ระบบ Pixel Stand" />
+    <p class="page-desc">ค้นหาบัญชีจากฐานข้อมูล PIRIvoice แล้วกำหนดสิทธิ์การใช้งาน</p>
 
-    <div v-if="success" class="mb-4 rounded-control border border-ok-line bg-ok-soft p-3 text-sm text-ok-strong">
-      <div class="flex flex-wrap items-center gap-3">
-        <span class="min-w-0 flex-1"><i class="bi bi-check-circle-fill mr-1" />{{ success }}</span>
-        <AppButton variant="secondary" size="sm" @click="resetForm">เพิ่มคนต่อไป</AppButton>
-        <AppButton size="sm" @click="cancel">กลับไปจัดการผู้ใช้</AppButton>
+    <div v-if="success" class="notice good successBar">
+      <div class="between successInner">
+        <span class="line successText">
+          <PixelIcon name="check" />
+          <span class="grow">{{ success }}</span>
+        </span>
+        <div class="row successActions">
+          <button type="button" class="slim" @click="resetForm">เพิ่มคนต่อไป</button>
+          <button type="button" class="primary slim" @click="cancel">กลับไปจัดการผู้ใช้</button>
+        </div>
       </div>
     </div>
 
-    <div class="grid gap-6 lg:grid-cols-12">
-      <!-- คอลัมน์ซ้าย: ค้นหาและเลือกผู้ใช้ (7/12) -->
-      <section class="lg:col-span-7">
-        <h2 class="mb-2 text-base font-bold text-ink-1">1. ค้นหาและเลือกผู้ใช้จาก PIRIvoice</h2>
+    <div class="cols createCols">
+      <!-- คอลัมน์ซ้าย: ค้นหาและเลือกผู้ใช้ -->
+      <section class="card searchCard">
+        <h2>1. ค้นหาและเลือกผู้ใช้จาก PIRIvoice</h2>
 
-        <div class="relative">
-          <i class="bi bi-search pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" aria-hidden="true" />
+        <label class="search">
+          <PixelIcon name="search" />
           <input
             v-model="query"
             type="text"
             placeholder="พิมพ์ชื่อ, @username, หรือรหัส"
-            class="h-11 w-full rounded-control border border-line bg-surface pl-10 pr-3 text-body focus:border-brand focus:outline-none"
           />
-        </div>
+        </label>
 
-        <div class="mt-2 flex gap-1">
+        <div class="tabs scopeTabs">
           <button
             v-for="f in FILTERS"
             :key="f.key"
             type="button"
-            class="rounded-full px-3 py-1.5 text-xs font-semibold transition-colors"
-            :class="scopeFilter === f.key ? 'bg-brand text-white' : 'bg-surface text-ink-2 hover:bg-brand-tint'"
+            :class="{ selected: scopeFilter === f.key }"
             @click="scopeFilter = f.key"
           >
             {{ f.label }}
@@ -211,121 +210,357 @@ onUnmounted(() => {
         </div>
 
         <!-- ผลการค้นหา Inline List — ไม่ลอยทะลุกรอบ -->
-        <div class="mt-3 overflow-hidden rounded-card border border-line bg-surface">
-          <div v-if="query.trim().length === 0" class="px-4 py-10 text-center text-sm text-ink-3">
+        <div class="resultPanel">
+          <div v-if="query.trim().length === 0" class="empty">
             พิมพ์อย่างน้อย 2 ตัวอักษรเพื่อค้นหาชื่อหรือรหัสจาก PIRIvoice
           </div>
-          <div v-else-if="query.trim().length < 2" class="px-4 py-10 text-center text-sm text-ink-3">
+          <div v-else-if="query.trim().length < 2" class="empty">
             พิมพ์อย่างน้อย 2 ตัวอักษรเพื่อค้นหาชื่อหรือรหัสจาก PIRIvoice
           </div>
-          <div v-else-if="loading" class="divide-y divide-line">
-            <div v-for="n in 3" :key="n" class="flex items-center gap-3 px-3 py-3">
-              <div class="h-9 w-9 shrink-0 rounded-full bg-canvas skeleton-shimmer" />
-              <div class="flex-1 space-y-2">
-                <div class="h-3 w-40 rounded bg-canvas skeleton-shimmer" />
-                <div class="h-3 w-56 rounded bg-canvas skeleton-shimmer" />
-              </div>
+          <div v-else-if="loading" class="resultList">
+            <div v-for="n in 3" :key="n" class="item resultRow skeletonRow">
+              <span class="avatar skeleton-shimmer" />
+              <span class="grow skeletonLines">
+                <span class="skLine skShort skeleton-shimmer" />
+                <span class="skLine skLong skeleton-shimmer" />
+              </span>
             </div>
           </div>
-          <div v-else-if="error" class="px-4 py-10 text-center text-sm text-danger">{{ error }}</div>
-          <div v-else-if="filteredItems.length === 0" class="px-4 py-10 text-center text-sm text-ink-3">
-            ไม่พบผลลัพธ์
-          </div>
-          <div v-else class="max-h-[480px] divide-y divide-line overflow-y-auto">
+          <p v-else-if="error" class="empty error">{{ error }}</p>
+          <div v-else-if="filteredItems.length === 0" class="empty">ไม่พบผลลัพธ์</div>
+          <div v-else class="resultList resultScroll">
             <button
               v-for="u in filteredItems"
               :key="u.pirivoice_user_id"
               type="button"
-              class="flex w-full items-center gap-3 px-3 py-3 text-left transition-colors"
-              :class="
-                isExisting(u)
-                  ? 'cursor-not-allowed bg-canvas text-ink-3'
-                  : selected?.pirivoice_user_id === u.pirivoice_user_id
-                    ? 'bg-brand-tint'
-                    : 'hover:bg-canvas'
-              "
+              class="item resultRow"
+              :class="{
+                existingRow: isExisting(u),
+                selectedRow: !isExisting(u) && selected?.pirivoice_user_id === u.pirivoice_user_id,
+              }"
               :disabled="isExisting(u)"
               @click="select(u)"
             >
-              <span
-                class="grid h-9 w-9 shrink-0 place-items-center rounded-full text-sm font-bold"
-                :class="isExisting(u) ? 'bg-line text-ink-3' : 'bg-brand-tint text-brand'"
-              >
-                {{ initials(u) }}
+              <span class="avatar" :class="{ existingAvatar: isExisting(u) }">{{ initials(u) }}</span>
+              <span class="grow resultText">
+                <b class="cut">{{ name(u) }}</b>
+                <small class="cut">{{ identity(u) }}</small>
               </span>
-              <span class="min-w-0 flex-1">
-                <span
-                  class="block truncate text-sm font-semibold"
-                  :class="isExisting(u) ? 'text-ink-3' : 'text-ink-1'"
-                >
-                  {{ name(u) }}
-                </span>
-                <span class="block truncate text-xs text-ink-3">{{ identity(u) }}</span>
-              </span>
-              <span v-if="isExisting(u)" class="shrink-0 rounded-full border border-line bg-surface px-2 py-0.5 text-[11px] text-ink-3">
-                มีในระบบแล้ว
-              </span>
+              <span v-if="isExisting(u)" class="pill">มีในระบบแล้ว</span>
               <span
                 v-else-if="selected?.pirivoice_user_id === u.pirivoice_user_id"
-                class="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-brand text-white"
+                class="check chosen"
+                aria-hidden="true"
               >
-                <i class="bi bi-check text-xs" aria-hidden="true" />
+                <PixelIcon name="check" />
               </span>
-              <span v-else class="shrink-0 text-xs font-semibold text-brand">เลือก</span>
+              <span v-else class="selectHint">เลือก</span>
             </button>
           </div>
         </div>
       </section>
 
-      <!-- คอลัมน์ขวา: กำหนดสิทธิ์และยืนยัน (5/12 sticky) -->
-      <section ref="rolePanelRef" class="lg:col-span-5">
-        <div class="lg:sticky lg:top-6">
-          <h2 class="mb-2 text-base font-bold text-ink-1">2. กำหนดสิทธิ์และยืนยัน</h2>
+      <!-- คอลัมน์ขวา: กำหนดสิทธิ์และยืนยัน -->
+      <section ref="rolePanelRef" class="rolePanel">
+        <div class="card roleCard">
+          <h2>2. กำหนดสิทธิ์และยืนยัน</h2>
 
-          <div class="rounded-card border border-line bg-surface p-3">
-            <div v-if="selected" class="flex items-center gap-3">
-              <span class="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-brand-tint text-sm font-bold text-brand">
-                {{ initials(selected) }}
-              </span>
-              <div class="min-w-0">
-                <div class="truncate text-sm font-semibold text-ink-1">{{ name(selected) }}</div>
-                <div class="truncate text-xs text-ink-3">{{ identity(selected) }}</div>
+          <div class="selectedCard">
+            <template v-if="selected">
+              <span class="avatar">{{ initials(selected) }}</span>
+              <div class="grow selectedInfo">
+                <b class="cut">{{ name(selected) }}</b>
+                <small class="cut">{{ identity(selected) }}</small>
               </div>
-            </div>
-            <div v-else class="py-2 text-sm text-ink-3">ยังไม่ได้เลือกผู้ใช้</div>
+            </template>
+            <p v-else class="selectedEmpty">ยังไม่ได้เลือกผู้ใช้</p>
           </div>
 
-          <div class="mt-3 space-y-2">
+          <div class="roleList">
             <label
               v-for="opt in ROLE_OPTIONS"
               :key="opt.value"
-              class="flex cursor-pointer items-start gap-3 rounded-control border p-3 transition-colors"
-              :class="role === opt.value ? 'border-brand bg-brand-tint' : 'border-line bg-surface hover:border-brand/40'"
+              class="roleOption"
+              :class="{ selected: role === opt.value }"
             >
               <input v-model="role" type="radio" :value="opt.value" class="sr-only" />
-              <span
-                class="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border text-white"
-                :class="role === opt.value ? 'border-brand bg-brand' : 'border-line bg-surface'"
-              >
-                <i v-if="role === opt.value" class="bi bi-check text-xs" aria-hidden="true" />
+              <span class="check" :class="{ chosen: role === opt.value }" aria-hidden="true">
+                <PixelIcon v-if="role === opt.value" name="check" />
               </span>
-              <span class="min-w-0">
-                <span class="block text-sm font-semibold text-ink-1">{{ opt.label }}</span>
-                <span class="block text-caption text-ink-2">{{ opt.description }}</span>
+              <span class="roleText">
+                <b>{{ opt.label }}</b>
+                <small>{{ opt.description }}</small>
               </span>
             </label>
           </div>
 
-          <p v-if="actionError" class="mt-3 text-sm text-danger">{{ actionError }}</p>
+          <p v-if="actionError" class="formError">{{ actionError }}</p>
 
-          <div class="mt-4 space-y-2">
-            <AppButton block :loading="submitting" :disabled="!selected" @click="submit">
-              <i class="bi bi-person-plus mr-1"></i> เพิ่มผู้ใช้นี้เข้าสู่ระบบ
-            </AppButton>
-            <AppButton block variant="secondary" @click="cancel">ยกเลิก</AppButton>
+          <div class="roleActions">
+            <button
+              type="button"
+              class="primary full"
+              :disabled="!selected || submitting"
+              :aria-busy="submitting || undefined"
+              @click="submit"
+            >
+              <PixelIcon name="plus" />เพิ่มผู้ใช้นี้เข้าสู่ระบบ
+            </button>
+            <button type="button" class="full" @click="cancel">ยกเลิก</button>
           </div>
         </div>
       </section>
     </div>
   </div>
 </template>
+
+<style scoped>
+.create-page {
+  min-width: 0;
+}
+.backLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 48px;
+  color: var(--muted);
+  font-size: 14px;
+  text-decoration: none;
+}
+.backLink:hover {
+  color: var(--red);
+}
+.backLink svg {
+  width: 18px;
+  height: 18px;
+}
+.page-desc {
+  margin: -8px 0 14px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.create-page .successBar {
+  margin: 0 0 14px;
+}
+.create-page .successInner {
+  flex-wrap: wrap;
+  gap: 10px 12px;
+}
+.successText {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.successText svg {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+.successText span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.successActions {
+  flex: none;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.successActions button:not(.primary) {
+  color: var(--ink);
+  background: white;
+}
+.searchCard .search input {
+  flex: 1;
+  min-width: 0;
+}
+.create-page .scopeTabs {
+  margin: 12px 0 10px;
+}
+.resultScroll {
+  max-height: 480px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.create-page .resultRow {
+  padding: 10px 10px;
+  gap: 12px;
+  width: 100%;
+}
+.create-page .resultRow:disabled {
+  opacity: 1;
+}
+.create-page .resultRow.existingRow {
+  cursor: not-allowed;
+  background: #f8f9fb;
+}
+.create-page .resultRow.selectedRow {
+  background: var(--redbg);
+}
+.create-page .resultRow.selectedRow:hover {
+  background: var(--redbg);
+}
+.create-page .resultRow.skeletonRow:hover {
+  background: transparent;
+}
+.create-page .resultText {
+  display: block;
+  min-width: 0;
+}
+.create-page .resultRow b {
+  display: block;
+  font-size: 15px;
+}
+.create-page .resultRow small {
+  display: block;
+  font-size: 13px;
+}
+.create-page .resultRow.existingRow b,
+.create-page .resultRow.existingRow small {
+  color: #7b8795;
+}
+.create-page .existingAvatar {
+  background: #eef1f4;
+  color: #7b8795;
+}
+.create-page .resultRow .pill {
+  flex: none;
+}
+.create-page .selectHint {
+  flex: none;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--red);
+}
+.create-page .resultRow .check svg {
+  width: 14px;
+  height: 14px;
+}
+.skeletonRow {
+  cursor: default;
+}
+.skeletonRow .avatar {
+  background: #eef1f4;
+}
+.skeletonLines {
+  display: grid;
+  gap: 8px;
+}
+.skLine {
+  display: block;
+  height: 12px;
+  border-radius: 6px;
+  background: #edf0f3;
+}
+.skShort {
+  width: 42%;
+}
+.skLong {
+  width: 64%;
+}
+.create-page .empty.error {
+  color: var(--red);
+}
+.rolePanel {
+  min-width: 0;
+}
+@media (min-width: 961px) {
+  .rolePanel {
+    position: sticky;
+    top: 16px;
+  }
+}
+.selectedCard {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 68px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #f8f9fb;
+}
+.selectedInfo {
+  min-width: 0;
+}
+.selectedCard b {
+  display: block;
+  font-size: 15px;
+  color: var(--ink);
+}
+.selectedCard small {
+  display: block;
+  font-size: 13px;
+  color: var(--muted);
+}
+.selectedEmpty {
+  color: var(--muted);
+  font-size: 14px;
+}
+.roleList {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.roleOption {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-height: 48px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: white;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.roleOption:hover {
+  border-color: #b7c0cb;
+}
+.roleOption.selected {
+  border-color: var(--red);
+  background: var(--redbg);
+}
+.roleOption:has(input:focus-visible) {
+  outline: 3px solid #3b70bd;
+  outline-offset: 2px;
+}
+.roleOption .check {
+  margin-top: 1px;
+}
+.roleOption .check svg {
+  width: 14px;
+  height: 14px;
+}
+.roleText {
+  display: block;
+  min-width: 0;
+}
+.roleText b {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.roleText small {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.formError {
+  margin-top: 12px;
+  color: var(--red);
+  font-size: 14px;
+}
+.roleActions {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+@media (max-width: 600px) {
+  .create-page .resultRow {
+    gap: 9px;
+    padding: 10px 8px;
+  }
+}
+</style>

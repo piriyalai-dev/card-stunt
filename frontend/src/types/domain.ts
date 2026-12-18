@@ -355,6 +355,14 @@ export interface LiveAdminState {
   viewer_locked?: boolean
   live_seq?: number
   stunt_ids: number[]
+  field_state?: string
+  run?: string | null
+  dispatch?: string | null
+  run_revision?: number | null
+  release?: string | null
+  ordinal?: number | null
+  next?: number | null
+  replayed?: boolean
 }
 
 export interface LiveQueueItem {
@@ -374,6 +382,74 @@ export interface FieldGuardStatus {
   field_queue_revision: number
   published_version: number
   content_editable: boolean
+}
+
+/** GET /events/{id}/field/snapshot + SSE `snapshot`/`ready.summary` — ยอด D/R/U ของการส่ง */
+export interface FieldSnapshot {
+  event_id: number
+  state: 'legacy' | 'unknown' | 'open' | 'closed'
+  run: string | null
+  dispatch: string | null
+  ordinal: number | null
+  run_revision: number | null
+  release: string | null
+  collect: boolean | null
+  required: number | null
+  ready: number | null
+  unready: number | null
+  cases: number | null
+  rev: number
+  as_of: string
+}
+
+/** หนึ่งที่นั่งในผัง 3 ชั้น (ไม่มีชื่อ/รหัส — projection สำหรับผู้คุม/ทีมเดิน) */
+export interface FieldSeat {
+  stand_id: number
+  row: number
+  col: number
+  required: boolean
+  ready: boolean
+  exception: string | null
+  has_issue: boolean
+}
+
+/** GET /events/{id}/field/map — per-seat projection สำหรับผังแสตน */
+export interface FieldSeatMap {
+  event_id: number
+  state: 'legacy' | 'unknown' | 'open' | 'closed'
+  dispatch: string | null
+  ordinal: number | null
+  collect: boolean | null
+  seats: FieldSeat[]
+  as_of: string
+}
+
+/** GET /events/{id}/field/runs/current — สถานะรอบสนามสำหรับผู้คุม (conductor) */
+export interface FieldRunState {
+  event_id: number
+  state: 'legacy' | 'unknown' | 'open' | 'closed'
+  revision: number
+  run_id: string | null
+  conductor_id: number | null
+  release_id: string | null
+  queue_revision: number
+  published_version: number
+  collect: boolean
+  help_enabled: boolean
+}
+
+/** รายการ field grant (admin) */
+export interface FieldGrant {
+  id: number
+  user_id: number
+  scope: string
+  stand_id: number | null
+  zone_name: string | null
+  expires_at: string | null
+  created_at: string | null
+  username: string | null
+  display_name: string | null
+  stand_name: string | null
 }
 
 export type DispatchSkipReason =

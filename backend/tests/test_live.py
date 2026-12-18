@@ -83,6 +83,65 @@ async def test_hub_capacity():
         h.subscribe(2)
 
 
+@pytest.mark.asyncio
+async def test_hub_cross_loop_publish_and_fanout():
+    """LiveHub ต้อง publish และ fan-out ข้าม event loop ได้โดยไม่ติด loop mismatch."""
+    import concurrent.futures
+    import threading
+    from core.config import settings
+
+    h = LiveHub(channel_prefix="pixelstand:test_cross_loop")
+    ready = threading.Event()
+    stop_ev = threading.Event()
+    bg_loop_holder: list[asyncio.AbstractEventLoop] = []
+
+    def _run_bg():
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        bg_loop_holder.append(loop)
+
+        async def _runner():
+            await h.start()
+            await h.publish(99, {"kind": "warmup"})
+            ready.set()
+            while not stop_ev.is_set():
+                await asyncio.sleep(0.02)
+            await h.stop()
+
+        try:
+            loop.run_until_complete(_runner())
+        finally:
+            loop.close()
+
+    t = threading.Thread(target=_run_bg, daemon=True)
+    t.start()
+    try:
+        assert ready.wait(timeout=5)
+        q = h.subscribe(99)
+        try:
+            if settings.REDIS_URL:
+                await asyncio.sleep(0.1)
+            payload = {"kind": "cross.loop", "n": 1}
+            # Publish from the test loop after the background loop already created a publish conn.
+            await h.publish(99, payload)
+            got = await asyncio.wait_for(q.get(), timeout=5)
+            assert got == payload
+
+            # Also verify cross-loop fanout from background loop -> test loop queue.
+            payload2 = {"kind": "cross.loop", "n": 2}
+            fut: concurrent.futures.Future = asyncio.run_coroutine_threadsafe(
+                h.publish(99, payload2), bg_loop_holder[0],
+            )
+            fut.result(timeout=5)
+            got2 = await asyncio.wait_for(q.get(), timeout=5)
+            assert got2 == payload2
+        finally:
+            h.unsubscribe(99, q)
+    finally:
+        stop_ev.set()
+        t.join(timeout=5)
+
+
 # ── SSE endpoint (raw ASGI driver — TestClient deadlocks) ──────────
 
 class _Sse:
@@ -98,19 +157,22 @@ class _Sse:
             "client": ("test", 50000), "server": ("test", 80),
         }
         self.messages = asyncio.Queue()
-        self._connected = True
+        self._request_sent = False
+        self._disconnected = asyncio.Event()
 
     async def receive(self):
-        if not self._connected:
-            return {"type": "http.disconnect"}
-        await asyncio.sleep(0.05)
-        return {"type": "http.request", "body": b"", "more_body": False}
+        # A GET has one final request body. Subsequent reads wait for disconnect.
+        if not self._request_sent:
+            self._request_sent = True
+            return {"type": "http.request", "body": b"", "more_body": False}
+        await self._disconnected.wait()
+        return {"type": "http.disconnect"}
 
     async def send(self, msg):
         await self.messages.put(msg)
 
     def disconnect(self):
-        self._connected = False
+        self._disconnected.set()
 
 
 @pytest.mark.asyncio
@@ -141,9 +203,12 @@ async def test_viewer_sse_snapshot(client, admin, student, event_row, stand_row,
         assert "slug" not in data
     finally:
         sse.disconnect()
-        await asyncio.wait_for(task, timeout=5)
-        await app.state.db_pool.close()
-        app.state.db_pool = prev
+        try:
+            await asyncio.wait_for(task, timeout=5)
+        finally:
+            pool = app.state.db_pool
+            app.state.db_pool = prev
+            await pool.close()
 
 
 @pytest.mark.asyncio

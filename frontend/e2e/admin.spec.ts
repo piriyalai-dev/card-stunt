@@ -47,8 +47,12 @@ test('staff: ศูนย์ส่งออกไฟล์ + สั่ง export
   const mock = await mockAdminApi(page)
   await page.goto('/admin/events/1/exports')
 
-  await expect(page.getByRole('heading', { name: 'ส่งออกไฟล์' })).toBeVisible()
-  await expect(page.getByText('เสร็จ', { exact: true }).filter({ visible: true })).toHaveCount(1)
+  await expect(page.getByRole('heading', { name: 'พิมพ์และส่งออก' })).toBeVisible()
+  await page.getByRole('button', { name: 'ประวัติ' }).click()
+  const history = page.getByRole('dialog', { name: 'ประวัติไฟล์' })
+  await expect(history).toBeVisible()
+  await expect(history.getByText('เสร็จ', { exact: true })).toHaveCount(1)
+  await history.getByRole('button', { name: 'ปิด' }).click()
 
   const pdfRequest = page.waitForRequest(
     (request) =>
@@ -56,7 +60,10 @@ test('staff: ศูนย์ส่งออกไฟล์ + สั่ง export
       new URL(request.url()).pathname === '/api/v1/events/1/exports',
   )
   await page.getByRole('combobox', { name: 'โหมดสีของใบโค้ดรายคน' }).selectOption('monochrome')
-  await page.getByRole('button', { name: /สร้างใบโค้ดรายคน PDF/ }).click()
+  await page.getByRole('button', { name: 'ตรวจสรุป' }).first().click()
+  const summary = page.getByRole('dialog', { name: 'ใบโค้ดรายคน · PDF' })
+  await expect(summary).toBeVisible()
+  await summary.getByRole('button', { name: /สร้างใบโค้ดรายคน PDF/ }).click()
   const pdfPayload = (await pdfRequest).postDataJSON() as {
     format: string
     stunt_ids: number[]
@@ -66,12 +73,14 @@ test('staff: ศูนย์ส่งออกไฟล์ + สั่ง export
   expect(pdfPayload.pdf_color_mode).toBe('monochrome')
   expect(pdfPayload.stunt_ids).toEqual([101, 102])
   await expect(page.getByText(/สั่งสร้าง ใบโค้ดรายคน \(A4 PDF\) แล้ว/)).toBeVisible()
-  await expect(page.getByText('รอคิว', { exact: true }).filter({ visible: true })).toHaveCount(1)
+
+  await page.getByRole('button', { name: 'ประวัติ' }).click()
+  await expect(history.getByText('รอคิว', { exact: true })).toHaveCount(1)
 
   // จำลอง worker สร้างเสร็จ แล้ว poll รอบถัดไป (2.5 วิ) เห็น done
   mock.setNewJobStatus('done')
-  await expect(page.getByText('เสร็จ', { exact: true }).filter({ visible: true })).toHaveCount(2, { timeout: 15_000 })
-  await expect(page.getByRole('button', { name: 'ดาวน์โหลด', exact: true }).filter({ visible: true })).toHaveCount(2)
+  await expect(history.getByText('เสร็จ', { exact: true })).toHaveCount(2, { timeout: 15_000 })
+  await expect(history.getByRole('button', { name: 'ดาวน์โหลด', exact: true })).toHaveCount(2)
 })
 
 test('ส่ง PDF เข้า Download Manager หลังได้รับสิทธิ์ดาวน์โหลด', async ({ page }) => {
@@ -102,6 +111,9 @@ test('ส่ง PDF เข้า Download Manager หลังได้รับ
   })
 
   await page.goto('/admin/events/1/exports')
+  await page.getByRole('button', { name: 'ประวัติ' }).click()
+  const history = page.getByRole('dialog', { name: 'ประวัติไฟล์' })
+  await expect(history).toBeVisible()
   await page.getByRole('button', { name: 'ดาวน์โหลด', exact: true }).click()
   await expect(page.getByRole('alert').filter({ hasText: 'ขอลิงก์ไม่สำเร็จ', visible: true })).toBeVisible()
   const saving = page.waitForEvent('download')
@@ -115,9 +127,10 @@ test('staff: ใบโค้ด/แผ่นรวมภาพ A4 เลือ�
   await mockAdminApi(page)
   await page.goto('/admin/events/1/exports')
 
-  await expect(page.getByRole('heading', { name: 'ใบโค้ดรายคน & แผ่นรวมภาพ A4' })).toBeVisible()
+  const docSelect = page.getByRole('combobox', { name: 'เอกสาร' })
+  await docSelect.selectOption('sheet')
   // ค่าเริ่มต้น = โค้ดหลักทั้งสอง (01, 02) เรียงตาม order_index
-  await expect(page.getByText('ลำดับบนแผ่น (2)')).toBeVisible()
+  await page.getByRole('tab', { name: /เรียงที่เลือก \(2\)/ }).click()
 
   const requestPromise = page.waitForRequest(
     (request) =>
@@ -125,9 +138,17 @@ test('staff: ใบโค้ด/แผ่นรวมภาพ A4 เลือ�
       new URL(request.url()).pathname === '/api/v1/events/1/exports',
   )
 
-  // ลาก/เลื่อนโค้ด 02 ขึ้นก่อน 01 แล้วค่อยสร้างแผ่น
-  await page.getByRole('button', { name: 'เลื่อนขึ้น 02' }).click()
-  await page.getByRole('button', { name: 'สร้างแผ่นรวมภาพโค้ด PDF' }).click()
+  // เปิดแผงจัดลำดับของ 02 แล้วเลื่อนขึ้นก่อน 01
+  await page.getByRole('button', { name: 'จัดลำดับ 02' }).click()
+  const moveDialog = page.getByRole('dialog', { name: 'จัดลำดับ 02' })
+  await expect(moveDialog).toBeVisible()
+  await moveDialog.getByRole('button', { name: 'ขึ้น', exact: true }).click()
+  await expect(moveDialog).toBeHidden()
+
+  await page.getByRole('button', { name: 'ตรวจสรุป' }).first().click()
+  const summary = page.getByRole('dialog', { name: 'แผ่นรวมภาพ · PDF' })
+  await expect(summary).toBeVisible()
+  await summary.getByRole('button', { name: 'สร้างแผ่นรวมภาพโค้ด PDF' }).click()
 
   const payload = (await requestPromise).postDataJSON() as {
     format: string
@@ -143,18 +164,23 @@ test('staff: คุมคิวสดแยกโหมดกับจัดล�
 
   const nowPlaying = page.getByTestId('now-playing-title')
   await expect(nowPlaying).toContainText('เปิดตัว')
-  // พรีวิวพิกเซลโผล่ในการ์ดบน + รายการคิว
-  await expect(page.getByAltText('พรีวิวฉาก 01').first()).toBeVisible()
-  await expect(page.getByAltText('พรีวิวฉาก 02').first()).toBeVisible()
+  // พรีวิวพิกเซลโผล่ในการ์ดบน + แถวถัดไป
+  await expect(page.locator('.cue .now img')).toBeVisible()
+  await expect(page.locator('.cue .upnext img')).toBeVisible()
+  await expect(page.getByText('คิว 1 / 2')).toBeVisible()
 
-  await page.getByRole('button', { name: 'ถัดไป' }).click()
+  await page.getByRole('button', { name: /ส่งคิวถัดไป/ }).click()
   await expect(nowPlaying).toContainText('โลโก้โรงเรียน')
-  await expect(page.getByText('ฉากที่ 2 จาก 2')).toBeVisible()
+  await expect(page.getByText('คิว 2 / 2')).toBeVisible()
+  await expect(page.getByText('จบชุดคิว').first()).toBeVisible()
+  await expect(page.getByRole('button', { name: /ส่งคิวถัดไป/ })).toBeDisabled()
 
-  // สลับแท็บไป "จัดลำดับคิว" เพื่อตรวจว่าปุ่มคุมสดถูกซ่อน และยังเห็นภาพพรีวิวในแถวคิว
-  await page.getByRole('tab', { name: 'จัดลำดับคิว' }).click()
-  await expect(page.getByRole('button', { name: 'ถัดไป' })).toBeHidden()
-  await expect(page.getByAltText('พรีวิวฉาก 01').first()).toBeVisible()
+  // เครื่องมือรอบถือการจัดลำดับคิวและล็อกหน้าจอ
+  await page.getByRole('button', { name: 'ตั้งค่ารอบ' }).click()
+  const tools = page.getByRole('dialog', { name: 'ตั้งค่ารอบ' })
+  await expect(tools).toBeVisible()
+  await expect(tools.getByText('จัดลำดับคิวแสดง')).toBeVisible()
+  await expect(tools.getByRole('button', { name: 'นำฉาก 01 ออกจากคิว' })).toBeVisible()
 })
 
 test('staff can lock and unlock student screens from live control', async ({ page }) => {
@@ -168,9 +194,12 @@ test('staff can lock and unlock student screens from live control', async ({ pag
   })
 
   await page.goto('/admin/events/1/live')
-  await page.getByRole('button', { name: 'ล็อกหน้าจอผู้ชม', exact: true }).click()
-  await page.getByRole('button', { name: 'ปลดล็อกหน้าจอผู้ชม', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'ล็อกหน้าจอผู้ชม', exact: true })).toBeEnabled()
+  await page.getByRole('button', { name: 'ตั้งค่ารอบ' }).click()
+  const tools = page.getByRole('dialog', { name: 'ตั้งค่ารอบ' })
+  await tools.getByRole('button', { name: 'ล็อกหน้าจอผู้ชม', exact: true }).click()
+  await expect(tools.getByRole('button', { name: 'ปลดล็อกหน้าจอผู้ชม', exact: true })).toBeVisible()
+  await tools.getByRole('button', { name: 'ปลดล็อกหน้าจอผู้ชม', exact: true }).click()
+  await expect(tools.getByRole('button', { name: 'ล็อกหน้าจอผู้ชม', exact: true })).toBeEnabled()
   expect(changes).toEqual([true, false])
 })
 
@@ -182,9 +211,12 @@ test('stunts: หน้าฉากแสดงพรีวิวภาพพิ
 
   await expect(page.getByRole('img', { name: 'พรีวิวฉาก 01' })).toBeVisible()
   await expect(page.getByRole('img', { name: 'พรีวิวฉาก 02' })).toBeVisible()
-  await expect(page.getByText('เจ้าของ: ทีมออกแบบ')).toBeVisible()
-  await expect(page.getByText('เพิ่มโดย ผู้สร้างฉาก')).toBeVisible()
-  await expect(page.getByText(/แก้ล่าสุด .* โดย ผู้แก้ไขฉาก/)).toBeVisible()
+  await page.getByRole('button', { name: 'ดูรายละเอียดฉาก 01' }).click()
+  const detail = page.getByRole('dialog', { name: 'เปิดตัว' })
+  await expect(detail.getByText('เจ้าของ: ทีมออกแบบ')).toBeVisible()
+  await expect(detail.getByText('เพิ่มโดย ผู้สร้างฉาก')).toBeVisible()
+  await expect(detail.getByText(/แก้ล่าสุด .* โดย ผู้แก้ไขฉาก/)).toBeVisible()
+  await detail.getByRole('button', { name: 'ปิด', exact: true }).click()
 
   await page.getByRole('button', { name: 'เรียงลำดับ' }).click()
   await expect(page.getByRole('img', { name: 'พรีวิวฉาก 01' })).toBeVisible()
@@ -229,11 +261,11 @@ test('rbac: staff เข้างานได้และซ่อนเมน�
   )
 
   await page.goto('/admin/events/1/live')
-  await expect(page.getByRole('heading', { name: 'คิวสดวันแข่ง' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'คุมคิวสด' })).toBeVisible()
   // Sidebar แสดงเมนูที่มีสิทธิ์ และซ่อนเมนูที่ไม่มีสิทธิ์
-  await expect(page.getByRole('link', { name: 'จัดที่นั่งและห้องเรียน' })).toBeVisible()
-  await expect(page.getByRole('link', { name: 'ผังแสตนและเพลท 5×5' })).toHaveCount(0)
-  await expect(page.getByRole('link', { name: 'ตั้งค่ากิจกรรม' })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: 'คนและที่นั่ง' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'ตั้งค่าแสตน' })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: 'ตั้งค่างาน' })).toHaveCount(0)
 })
 
 test('mobile shell: staff เห็นสิทธิ์ตรงกันในแถบล่างและเพิ่มเติม + Back ปิดแผ่นได้', async ({ page }) => {
@@ -256,7 +288,7 @@ test('mobile shell: staff เห็นสิทธิ์ตรงกันใน
   )
 
   await page.goto('/admin/events/1/live')
-  await expect(page.getByRole('heading', { name: 'คิวสดวันแข่ง' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'คุมคิวสด' })).toBeVisible()
 
   const nav = page.getByRole('navigation', { name: 'เมนูงาน' })
   await expect(nav.getByRole('link', { name: 'ภาพรวม' })).toBeVisible()

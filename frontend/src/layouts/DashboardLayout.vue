@@ -9,6 +9,7 @@ import { setAppChoice } from '@/lib/appChoice'
 import { exitToHost } from '@/services/hostBridge'
 import { useAuthStore } from '@/stores/auth'
 import AppDropdown from '@/components/ui/AppDropdown.vue'
+import PixelLogo from '@/components/pixel/PixelLogo.vue'
 import type { DropdownItem } from '@/components/ui/types'
 
 /**
@@ -26,6 +27,27 @@ const groups = computed(() =>
 
 const displayName = computed(() => authStore.displayName || '—')
 const roleText = computed(() => roleLabel(authStore.role))
+
+const currentLabel = computed(() => {
+  const fromNav = groups.value.flatMap((g) => g.items).find((i) => i.key && route.name === i.to.name)
+  if (fromNav) return fromNav.label
+  if (route.name === 'admin-users-new') return 'เพิ่มผู้ใช้'
+  return 'งานทั้งหมด'
+})
+
+const mobileItems = computed(() => groups.value.flatMap((g) => g.items))
+
+const MOBILE_LABEL: Record<string, string> = {
+  home: 'งานทั้งหมด',
+  positions: 'ตำแหน่ง',
+  'shirt-sizes': 'ไซส์เสื้อ',
+  users: 'ผู้ใช้',
+  audit: 'บันทึก',
+}
+
+function mobileLabel(item: { key?: string; label: string }): string {
+  return MOBILE_LABEL[item.key ?? ''] ?? item.label
+}
 
 function handleLogout() {
   authStore.logout()
@@ -58,90 +80,124 @@ const menuItems = computed<DropdownItem[]>(() => {
 </script>
 
 <template>
-  <div
-    class="flex min-w-0 bg-canvas font-sans text-ink-1"
-    :class="isLargeFont ? 'min-h-[100dvh]' : 'h-[100dvh] overflow-hidden overscroll-none'"
-  >
-    <!-- sidebar (desktop) -->
-    <aside class="hidden w-56 shrink-0 flex-col border-r border-line bg-surface lg:flex">
-      <div class="flex h-14 items-center gap-2.5 border-b border-line px-4">
-        <div class="grid h-8 w-8 shrink-0 place-items-center rounded-control bg-brand font-display font-extrabold text-white">P</div>
-        <div class="min-w-0 leading-tight">
-          <div class="font-display text-sm font-bold text-ink-1">PIRIvoice</div>
-          <div class="text-[11px] text-ink-2">ระบบแปรอักษรแผ่นป้าย</div>
-        </div>
-      </div>
+  <div class="pixel-shell" :class="{ 'is-flow': isLargeFont }">
+    <aside aria-label="เมนูหลัก">
+      <PixelLogo :to="{ name: 'admin-home' }" />
+      <div class="sectionLabel">พื้นที่ทำงาน</div>
 
-      <nav class="flex-1 overflow-y-auto px-3 py-4" aria-label="เมนูหลัก">
-        <div v-for="g in groups" :key="g.key" class="mb-5">
-          <div class="mb-1 px-2 text-caption font-semibold text-ink-3">{{ g.label }}</div>
+      <nav class="primary-nav" aria-label="เมนูหลัก">
+        <template v-for="g in groups" :key="g.key">
+          <div v-if="g.key !== 'overview'" class="sectionLabel dash-group">{{ g.label }}</div>
           <RouterLink
             v-for="item in g.items"
             :key="item.key"
             :to="item.to"
-            class="flex min-h-[48px] items-center gap-2.5 rounded-control px-2 py-2 text-sm"
-            :class="route.name === item.to.name ? 'bg-brand-tint font-semibold text-brand' : 'text-ink-2 hover:bg-brand-tint hover:text-brand'"
+            class="sideLink"
+            :class="{ active: route.name === item.to.name }"
             :aria-current="route.name === item.to.name ? 'page' : undefined"
           >
             <i :class="['bi', item.icon, 'shrink-0']" aria-hidden="true" />
             <span class="min-w-0 break-words">{{ item.label }}</span>
           </RouterLink>
-        </div>
+        </template>
       </nav>
 
-      <div class="border-t border-line px-4 py-3.5">
-        <div class="px-1">
-          <div class="truncate text-sm font-semibold text-ink-1">{{ displayName }}</div>
-          <div class="text-caption text-ink-2">{{ roleText }}</div>
-        </div>
-        <div class="mt-2.5 space-y-0.5 border-t border-line pt-2.5">
-          <button
-            type="button"
-            class="flex min-h-[48px] w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-sm text-ink-2 transition-colors hover:bg-canvas hover:text-brand"
-            @click="switchToStand"
-          >
-            <i class="bi bi-music-note-beamed shrink-0 text-base" aria-hidden="true" />
-            <span class="min-w-0 break-words">สลับไประบบแสตนเชียร์</span>
-          </button>
-          <button
-            type="button"
-            class="flex min-h-[48px] w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-sm text-ink-2 transition-colors hover:bg-canvas hover:text-brand"
-            @click="goBackToPirivoice"
-          >
-            <i class="bi bi-arrow-left shrink-0 text-base" aria-hidden="true" />
-            <span class="min-w-0 break-words">กลับสู่ PIRIvoice</span>
-          </button>
-          <button
-            type="button"
-            class="flex min-h-[48px] w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-sm text-ink-2 transition-colors hover:bg-danger-soft hover:text-danger"
-            @click="handleLogout"
-          >
-            <i class="bi bi-box-arrow-right shrink-0 text-base" aria-hidden="true" />
-            <span class="min-w-0 break-words">ออกจากระบบ</span>
-          </button>
+      <div class="sideBottom">
+        <button
+          type="button"
+          class="sideLink"
+          @click="switchToStand"
+        >
+          <i class="bi bi-music-note-beamed shrink-0" aria-hidden="true" />
+          <span class="min-w-0 break-words">สลับไประบบแสตนเชียร์</span>
+        </button>
+        <button
+          type="button"
+          class="sideLink"
+          @click="goBackToPirivoice"
+        >
+          <i class="bi bi-arrow-left shrink-0" aria-hidden="true" />
+          <span class="min-w-0 break-words">กลับสู่ PIRIvoice</span>
+        </button>
+        <button
+          type="button"
+          class="sideLink dash-logout"
+          @click="handleLogout"
+        >
+          <i class="bi bi-box-arrow-right shrink-0" aria-hidden="true" />
+          <span class="min-w-0 break-words">ออกจากระบบ</span>
+        </button>
+        <div class="line sideUser">
+          <span class="avatar" aria-hidden="true">{{ (displayName || 'ผ').trim().charAt(0) || 'ผ' }}</span>
+          <span class="min-w-0">
+            <b class="cut">{{ displayName }}</b>
+            <small>{{ roleText }}</small>
+          </span>
         </div>
       </div>
     </aside>
 
-    <!-- main column -->
-    <div class="flex min-w-0 flex-1 flex-col" :class="isLargeFont ? '' : 'overflow-hidden'">
-      <!-- mobile top bar -->
-      <header class="flex min-h-[54px] shrink-0 flex-wrap items-center gap-3 border-b border-line bg-surface px-3 py-1 lg:hidden">
-        <div class="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-brand font-display font-extrabold text-white">P</div>
-        <span class="min-w-0 flex-1 truncate font-display font-bold">Pixel Stand</span>
-        <div class="ml-auto flex items-center">
+    <div class="shell">
+      <header class="top">
+        <div class="line grow">
+          <PixelLogo class="onlyMobile" compact :to="{ name: 'admin-home' }" />
+          <b class="event cut">Pixel Stand</b>
+          <span class="desktop crumb">/</span>
+          <span class="desktop small">{{ currentLabel }}</span>
+        </div>
+        <div class="desktop line">
+          <span class="small">{{ displayName }}</span>
+          <span class="avatar" aria-hidden="true">{{ (displayName || 'ผ').trim().charAt(0) || 'ผ' }}</span>
+        </div>
+        <div class="onlyMobile ml-auto flex items-center">
           <AppDropdown :items="menuItems" label="เมนู">
             <template #trigger><i class="bi bi-person-circle text-[22px]" aria-hidden="true" /></template>
           </AppDropdown>
         </div>
       </header>
 
-      <!-- overscroll-contain: กัน scroll ทะลุไปทั้งหน้า (mobile) -->
-      <main class="min-w-0 flex-1" :class="isLargeFont ? '' : 'overflow-y-auto overscroll-contain'">
-        <div class="mx-auto w-full max-w-5xl min-w-0 px-3 py-4 sm:px-6 sm:py-5 lg:px-8">
+      <main>
+        <div class="pixel-ref">
           <RouterView />
         </div>
       </main>
     </div>
+
+    <nav class="mobileNav" aria-label="เมนูหลัก">
+      <RouterLink
+        v-for="item in mobileItems"
+        :key="item.key"
+        :to="item.to"
+        :class="{ active: route.name === item.to.name }"
+        :aria-current="route.name === item.to.name ? 'page' : undefined"
+      >
+        <i :class="['bi', item.icon]" aria-hidden="true" />
+        <span>{{ mobileLabel(item) }}</span>
+      </RouterLink>
+    </nav>
   </div>
 </template>
+
+<style scoped>
+.primary-nav {
+  display: flex;
+  flex-direction: column;
+}
+.dash-group {
+  margin-top: 16px;
+}
+.dash-logout {
+  color: var(--red);
+}
+.sideLink .bi {
+  width: 21px;
+  font-size: 18px;
+  line-height: 1;
+  text-align: center;
+  flex: none;
+}
+.mobileNav .bi {
+  font-size: 18px;
+  line-height: 1;
+}
+</style>

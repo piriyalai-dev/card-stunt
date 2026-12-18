@@ -8,10 +8,13 @@ from datetime import datetime
 import asyncpg
 
 from core.config import settings
-from core.exceptions import ConflictError, NotFoundError
+from core.exceptions import ConflictError, ForbiddenError, NotFoundError
 from core.grid import normalize_blocked
 from core.logger import AuditLogger
-from core.rbac import require_event_any_permission, require_event_permission
+from core.rbac import (
+    authorized_scope_cells, require_event_any_permission, require_event_permission,
+    require_field_grant,
+)
 from services.attendance_export import build_attendance_xlsx
 from services.presence_service import READINESS_PERMISSIONS
 
@@ -23,16 +26,21 @@ SAMPLE_LIMIT = 60
 
 async def _check_event(
     conn: asyncpg.Connection, actor_id: int, event_id: int, *, manage: bool = False,
-) -> None:
+) -> str:
     if manage:
         await require_event_permission(conn, actor_id, event_id, "CONTROL_LIVE")
     else:
         await require_event_any_permission(conn, actor_id, event_id, READINESS_PERMISSIONS)
-    if not await conn.fetchval("""
-        SELECT 1 FROM events
+    field_state = await conn.fetchval("""
+        SELECT field_state FROM events
         WHERE id = $1 AND project_mode = 'card_stunt' AND deleted_at IS NULL
-    """, event_id):
+    """, event_id)
+    if field_state is None:
         raise NotFoundError("ไม่พบกิจกรรมแปรอักษร")
+    if field_state != "legacy":
+        scope = "conductor" if manage else "attendance.read"
+        await require_field_grant(conn, actor_id, event_id, scope, lock=manage)
+    return field_state
 
 
 async def list_rounds(
@@ -162,8 +170,23 @@ async def _round_snapshot(conn: asyncpg.Connection, event_id: int, round_id: int
 
 async def round_detail(pool: asyncpg.Pool, actor_id: int, event_id: int, round_id: int) -> dict:
     async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
-        await _check_event(conn, actor_id, event_id)
+        field_state = await _check_event(conn, actor_id, event_id)
         detail = await _round_snapshot(conn, event_id, round_id)
+        if field_state != "legacy":
+            can_view_rosters = True
+            try:
+                await require_event_permission(conn, actor_id, event_id, "VIEW_ROSTERS")
+            except ForbiddenError:
+                can_view_rosters = False
+            all_roster, allowed_cells = (
+                await authorized_scope_cells(conn, actor_id, event_id, "roster.read")
+                if can_view_rosters else (False, set())
+            )
+            for member in detail["members"]:
+                cell = (member["stand_id"], member["row_index"], member["col_index"])
+                if not (all_roster or cell in allowed_cells):
+                    member["student_name"] = ""
+                    member["student_code"] = None
         if detail["ended_at"] is not None:
             rows = await conn.fetch("""
                 SELECT roster_id, bool_or(late OR srtt_ms > $2 OR jitter_ms > $3) AS degraded
@@ -183,8 +206,11 @@ async def round_detail(pool: asyncpg.Pool, actor_id: int, event_id: int, round_i
 
 async def export_round(pool: asyncpg.Pool, actor_id: int, event_id: int, round_id: int) -> bytes:
     async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
-        await _check_event(conn, actor_id, event_id)
+        field_state = await _check_event(conn, actor_id, event_id)
         await require_event_permission(conn, actor_id, event_id, "EXPORT")
+        if field_state != "legacy":
+            await require_event_permission(conn, actor_id, event_id, "VIEW_ROSTERS")
+            await require_field_grant(conn, actor_id, event_id, "roster.read")
         detail = await _round_snapshot(conn, event_id, round_id)
         event_name = await conn.fetchval("SELECT name FROM events WHERE id = $1 AND deleted_at IS NULL", event_id)
         samples = await conn.fetch("""

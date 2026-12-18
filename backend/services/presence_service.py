@@ -19,14 +19,18 @@ import asyncpg
 from core import presence
 from core.cache import etag_for
 from core.config import settings
-from core.exceptions import NotFoundError, ServiceUnavailableError
+from core.exceptions import ForbiddenError, NotFoundError, ServiceUnavailableError
 from core.grid import StandGeometry, normalize_blocked, seat_labels
 from core.live_state_cache import live_state_cache
-from core.rbac import require_event_any_permission
+from core.rbac import (
+    authorized_scope_cells, require_event_any_permission, require_event_permission,
+    require_pilot_grant,
+)
 from services import stands_service
-from services.rosters_service import list_roster_identities
+from services.rosters_service import ROSTER_IDENTITY_COLS
 
 READINESS_PERMISSIONS = ("CONTROL_LIVE", "VIEW_ROSTERS")
+PILOT_READINESS_SCOPES = ("field.read", "conductor", "attendance.read")
 MAX_SESSIONS_PER_SEAT = 5
 
 
@@ -178,18 +182,41 @@ async def event_readiness(
 ) -> tuple[dict, str]:
     """คืน (response_body, etag). raise NotFoundError/ForbiddenError."""
     event_id = int(event_id)
-    async with pool.acquire() as conn:
+    async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
         await require_event_any_permission(conn, actor_id, event_id, READINESS_PERMISSIONS)
         ev = await conn.fetchrow(
-            "SELECT id, slug, published_version, live_stunt_id, live_is_active, live_seq"
+            "SELECT id, slug, field_state, published_version, live_stunt_id, live_is_active, live_seq"
             " FROM events WHERE id = $1 AND deleted_at IS NULL",
             event_id,
         )
-    if not ev:
-        raise NotFoundError("ไม่พบ event")
+        if not ev:
+            raise NotFoundError("ไม่พบ event")
+        all_roster = True
+        allowed_roster_cells: set[tuple[int, int, int]] = set()
+        if ev["field_state"] != "legacy":
+            await require_pilot_grant(conn, actor_id, event_id, PILOT_READINESS_SCOPES)
+            can_view_rosters = True
+            try:
+                await require_event_permission(conn, actor_id, event_id, "VIEW_ROSTERS")
+            except ForbiddenError:
+                can_view_rosters = False
+            all_roster, allowed_roster_cells = (
+                await authorized_scope_cells(conn, actor_id, event_id, "roster.read")
+                if can_view_rosters else (False, set())
+            )
+        stand_rows = await conn.fetch(
+            "SELECT * FROM stands WHERE event_id = $1 AND deleted_at IS NULL ORDER BY id",
+            event_id,
+        )
+        roster_rows = await conn.fetch(
+            f"SELECT {ROSTER_IDENTITY_COLS} FROM seat_rosters"
+            " WHERE event_id = $1 AND deleted_at IS NULL"
+            " ORDER BY stand_id, row_index, col_index, id",
+            event_id,
+        )
 
-    stands = await stands_service.list_stands(pool, event_id)
-    rosters = await list_roster_identities(pool, event_id)
+    stands = [stands_service._out(r) for r in stand_rows]
+    rosters = [dict(r) for r in roster_rows]
     now = presence.now_ms()
 
     presence_enabled = bool(settings.PRESENCE_ENABLED)
@@ -312,14 +339,15 @@ async def event_readiness(
             else:
                 state, reason = "unknown", ("no_identity" if identity is None else None)
 
+        show_student = all_roster or cell in allowed_roster_cells
         seats_by_stand[stand_id].append({
             "roster_id": roster["id"],
             "row_index": row,
             "col_index": col,
             "row_label": row_label,
             "seat_label": seat_label,
-            "student_name": roster["student_name"],
-            "student_code": roster["student_code"],
+            "student_name": roster["student_name"] if show_student else "",
+            "student_code": roster["student_code"] if show_student else None,
             "state": state,
             "reason": reason,
             "ever_connected": ever_connected,

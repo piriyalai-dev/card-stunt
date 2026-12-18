@@ -8,9 +8,9 @@
  */
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import AppButton from '@/components/ui/AppButton.vue'
-import AppCard from '@/components/ui/AppCard.vue'
 import AppModal from '@/components/ui/AppModal.vue'
+import PixelIcon from '@/components/pixel/PixelIcon.vue'
+import PixelTitle from '@/components/pixel/PixelTitle.vue'
 import { errorMessage } from '@/lib/format'
 import { ROLE_LABELS, ROLE_OPTIONS } from '@/constants/roles'
 import * as usersService from '@/services/users'
@@ -24,15 +24,16 @@ const error = ref('')
 const actionError = ref('')
 const message = ref('')
 
+// tone map for the reference `.pill` (admin = red tint, designer = green, staff/other = neutral)
 const ROLE_BADGE: Record<string, string> = {
-  admin: 'bg-brand-tint text-brand border-brand/20',
-  designer: 'bg-ok-soft text-ok-strong border-ok-line',
-  staff: 'bg-canvas text-ink-2 border-line',
+  admin: 'role-admin',
+  designer: 'yes',
+  staff: 'role-staff',
 }
 
 /** บทบาทพื้นฐาน/ยังไม่ตั้ง (student/อื่น ๆ) → badge เทาอ่อน ไม่ใช่ช่องว่าง `—` */
 function roleBadge(role: string): string {
-  return ROLE_BADGE[role] ?? 'bg-canvas text-ink-2 border-line'
+  return ROLE_BADGE[role] ?? 'role-staff'
 }
 function roleText(role: string): string {
   return ROLE_LABELS[role] ?? 'ผู้ใช้งานทั่วไป'
@@ -106,122 +107,259 @@ onMounted(load)
 </script>
 
 <template>
-  <div>
-    <!-- header: ชื่อ + subtitle ซ้าย · ปุ่มเพิ่มผู้ใช้ขวา -->
-    <div class="mb-4 flex flex-wrap items-start justify-between gap-3">
-      <div class="min-w-0 flex-1">
-        <h1 class="font-display text-title-l font-bold text-ink-1">จัดการผู้ใช้</h1>
-        <p class="mt-1 text-sm text-ink-2">บัญชีผู้ดูแลระบบแปรอักษร — ค้นชื่อจาก PIRIvoice แล้วตั้ง role</p>
+  <div class="pixel-ref users-page">
+    <!-- header: ชื่อ + subtitle · ปุ่มเพิ่มผู้ใช้ -->
+    <PixelTitle title="จัดการผู้ใช้">
+      <template #actions>
+        <button type="button" class="primary slim" @click="goCreate">
+          <PixelIcon name="plus" />เพิ่มผู้ใช้
+        </button>
+      </template>
+    </PixelTitle>
+    <p class="page-desc">บัญชีผู้ดูแลระบบแปรอักษร — ค้นชื่อจาก PIRIvoice แล้วตั้ง role</p>
+
+    <p v-if="message" class="notice good">{{ message }}</p>
+    <p v-if="actionError" class="notice error">{{ actionError }}</p>
+
+    <section class="card users-card">
+      <div class="cardhead">
+        <h2>รายชื่อผู้ใช้</h2>
+        <small v-if="!loading && !error && users.length">{{ users.length }} บัญชี</small>
       </div>
-      <AppButton @click="goCreate">
-        <template #icon><i class="bi bi-person-plus" aria-hidden="true" /></template>
-        เพิ่มผู้ใช้
-      </AppButton>
-    </div>
 
-    <p v-if="message" class="mb-3 rounded-lg bg-ok-soft px-3 py-2 text-sm text-ok-strong">
-      {{ message }}
-    </p>
-    <p v-if="actionError" class="mb-3 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">
-      {{ actionError }}
-    </p>
+      <div v-if="loading" class="empty">กำลังโหลด…</div>
 
-    <AppCard>
-      <div v-if="loading" class="py-10 text-center text-sm text-ink-2">กำลังโหลด…</div>
+      <p v-else-if="error" class="empty error">{{ error }}</p>
 
-      <p v-else-if="error" class="py-10 text-center text-sm text-danger">{{ error }}</p>
-
-      <div v-else-if="users.length === 0" class="py-10 text-center text-sm text-ink-2">
-        ยังไม่มีผู้ใช้
-      </div>
+      <div v-else-if="users.length === 0" class="empty">ยังไม่มีผู้ใช้</div>
 
       <template v-else>
         <!-- ตารางผู้ใช้ (desktop) -->
-        <table class="hidden w-full text-sm md:table">
+        <table class="users-table">
           <thead>
-            <tr class="border-b border-line text-left text-xs font-semibold text-ink-3">
-              <th class="py-2 pr-3">ผู้ใช้</th>
-              <th class="py-2 pr-3">role</th>
-              <th class="py-2 text-right">จัดการ</th>
+            <tr>
+              <th>ผู้ใช้</th>
+              <th>role</th>
+              <th class="actionsCol">จัดการ</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="u in users" :key="u.id" class="border-b border-line last:border-0">
-              <td class="py-3 pr-3">
-                <div class="font-medium text-ink-1">{{ u.display_name || u.username }}</div>
-                <div class="text-xs text-ink-3">@{{ u.username }}</div>
+            <tr v-for="u in users" :key="u.id">
+              <td class="userCol">
+                <div class="userName">{{ u.display_name || u.username }}</div>
+                <div class="userHandle">@{{ u.username }}</div>
               </td>
-              <td class="py-3 pr-3">
-                <span
-                  class="inline-flex rounded-full border px-2 py-0.5 text-xs font-medium"
-                  :class="roleBadge(u.role)"
-                >
-                  {{ roleText(u.role) }}
-                </span>
+              <td>
+                <span class="pill" :class="roleBadge(u.role)">{{ roleText(u.role) }}</span>
               </td>
-              <td class="py-3 text-right">
-                <AppButton variant="text" size="sm" @click="openEdit(u)">แก้ไข</AppButton>
-                <AppButton variant="danger" size="sm" @click="remove(u)">ลบ</AppButton>
+              <td class="actionsCol">
+                <button type="button" class="text actionBtn" @click="openEdit(u)">แก้ไข</button>
+                <button type="button" class="text actionBtn dangerText" @click="remove(u)">ลบ</button>
               </td>
             </tr>
           </tbody>
         </table>
 
-        <!-- รายชื่อผู้ใช้ (มือถือ — card list) -->
-        <div class="divide-y divide-line md:hidden">
-          <div v-for="u in users" :key="u.id" class="flex items-center gap-2 py-3">
-            <div class="min-w-0 flex-1">
-              <div class="truncate font-medium text-ink-1">{{ u.display_name || u.username }}</div>
-              <div class="text-xs text-ink-3">@{{ u.username }}</div>
-              <span
-                class="mt-1 inline-flex rounded-full border px-2 py-0.5 text-xs font-medium"
-                :class="roleBadge(u.role)"
-              >
-                {{ roleText(u.role) }}
-              </span>
+        <!-- รายชื่อผู้ใช้ (มือถือ — stacked rows) -->
+        <div class="users-mobile">
+          <div v-for="u in users" :key="u.id" class="entry userRow">
+            <div class="grow userInfo">
+              <b class="cut">{{ u.display_name || u.username }}</b>
+              <small class="cut">@{{ u.username }}</small>
+              <span class="pill" :class="roleBadge(u.role)">{{ roleText(u.role) }}</span>
             </div>
-            <div class="flex shrink-0 items-center gap-1">
-              <AppButton variant="text" size="sm" @click="openEdit(u)">แก้ไข</AppButton>
-              <AppButton variant="danger" size="sm" @click="remove(u)">ลบ</AppButton>
+            <div class="userActions">
+              <button type="button" class="text actionBtn" @click="openEdit(u)">แก้ไข</button>
+              <button type="button" class="text actionBtn dangerText" @click="remove(u)">ลบ</button>
             </div>
           </div>
         </div>
       </template>
-    </AppCard>
+    </section>
 
     <!-- edit modal -->
     <AppModal v-model="editOpen" title="แก้ไขผู้ใช้" size="sm">
-      <div class="space-y-3">
-        <label class="block text-xs font-semibold text-ink-2">
-          ชื่อที่แสดง
-          <input
-            v-model="editForm.display_name"
-            type="text"
-            class="field mt-1"
-          />
+      <div class="editForm">
+        <label class="fieldLabel">
+          <small>ชื่อที่แสดง</small>
+          <input v-model="editForm.display_name" type="text" />
         </label>
 
-        <label class="block text-xs font-semibold text-ink-2">
-          Role
-          <select
-            v-model="editForm.role"
-            class="field mt-1"
-          >
+        <label class="fieldLabel">
+          <small>Role</small>
+          <select v-model="editForm.role">
             <option v-for="opt in ROLE_OPTIONS" :key="opt.value" :value="opt.value">
               {{ opt.label }}
             </option>
           </select>
         </label>
 
-        <p v-if="actionError" class="text-sm text-danger">{{ actionError }}</p>
+        <p v-if="actionError" class="formError">{{ actionError }}</p>
       </div>
 
       <template #footer>
-        <div class="flex justify-end gap-2">
-          <AppButton variant="secondary" @click="closeEdit">ยกเลิก</AppButton>
-          <AppButton :loading="saving" @click="saveEdit">บันทึก</AppButton>
+        <div class="modalFoot">
+          <button type="button" @click="closeEdit">ยกเลิก</button>
+          <button
+            type="button"
+            class="primary"
+            :disabled="saving"
+            :aria-busy="saving || undefined"
+            @click="saveEdit"
+          >
+            บันทึก
+          </button>
         </div>
       </template>
     </AppModal>
   </div>
 </template>
+
+<style scoped>
+.users-page {
+  min-width: 0;
+}
+.page-desc {
+  margin: -8px 0 14px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.users-page .notice.error {
+  background: #fdecee;
+  color: var(--red);
+}
+.users-page .empty.error {
+  color: var(--red);
+}
+.users-card .cardhead {
+  margin-bottom: 4px;
+}
+.users-page .pill.role-admin {
+  background: var(--redbg);
+  color: var(--red);
+}
+.users-page .pill.role-staff {
+  background: #f1f3f6;
+  color: #526071;
+}
+.users-table {
+  display: none;
+  width: 100%;
+  border-collapse: collapse;
+}
+.users-mobile {
+  display: block;
+}
+@media (min-width: 768px) {
+  .users-table {
+    display: table;
+  }
+  .users-mobile {
+    display: none;
+  }
+}
+.users-table th {
+  padding: 0 12px 8px 0;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.users-table td {
+  padding: 10px 12px 10px 0;
+  border-top: 1px solid var(--line);
+  vertical-align: middle;
+}
+.users-table th:last-child,
+.users-table td:last-child {
+  padding-right: 0;
+}
+.users-table .actionsCol {
+  text-align: right;
+  white-space: nowrap;
+}
+.userCol {
+  min-width: 0;
+}
+.userName {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.userHandle {
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.users-page .actionBtn {
+  padding: 0 8px;
+  min-height: 48px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  flex: none;
+}
+.users-page .dangerText {
+  color: var(--red);
+}
+.users-page .actionsCol .actionBtn + .actionBtn {
+  margin-left: 2px;
+}
+.users-page .userRow {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.users-page .userInfo {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.userInfo b {
+  display: block;
+  font-size: 15px;
+  color: var(--ink);
+}
+.userInfo small {
+  display: block;
+  font-size: 13px;
+  color: var(--muted);
+}
+.userInfo .pill {
+  justify-self: start;
+  margin-top: 4px;
+}
+.userActions {
+  display: flex;
+  align-items: center;
+  flex: none;
+  margin-left: auto;
+}
+.editForm {
+  display: grid;
+  gap: 12px;
+  padding-bottom: 2px;
+}
+.fieldLabel {
+  display: block;
+}
+.fieldLabel small {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.formError {
+  color: var(--red);
+  font-size: 14px;
+}
+.modalFoot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+</style>

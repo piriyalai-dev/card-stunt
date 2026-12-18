@@ -14,9 +14,12 @@ test('event workspace: เปิดตรวจโพยรายที่นั
   await mockAdminSeatViewerApi(page, { draftStunt: true })
   await page.goto('/admin/events/1')
 
-  const navLink = page.getByRole('link', { name: 'ตรวจป้ายรายที่นั่ง' })
-  await expect(navLink).toBeVisible()
-  await navLink.click()
+  const moreBtn = page.getByRole('button', { name: 'เพิ่มเติม' })
+  await expect(moreBtn).toBeVisible()
+  await moreBtn.click()
+  const sheet = page.getByRole('dialog', { name: 'เพิ่มเติม' })
+  await expect(sheet).toBeVisible()
+  await sheet.getByRole('link', { name: /ตรวจโพยรายที่นั่ง/ }).click()
   await expect(page).toHaveURL(/\/admin\/events\/1\/seat-viewer$/)
 
   // ค่าเริ่มต้น แถว A · ที่นั่ง 1 — ต้องเห็นกริด PlateGrid ทันทีโดยไม่ต้องกด "เปิดโหมดโฟกัส"

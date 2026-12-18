@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AttendanceNetworkModal from '@/components/attendance/AttendanceNetworkModal.vue'
 import AttendanceStandMap from '@/components/attendance/AttendanceStandMap.vue'
+import PixelIcon from '@/components/pixel/PixelIcon.vue'
+import PixelTitle from '@/components/pixel/PixelTitle.vue'
 import AppButton from '@/components/ui/AppButton.vue'
-import AppCard from '@/components/ui/AppCard.vue'
 import AppDropdown from '@/components/ui/AppDropdown.vue'
 import AppModal from '@/components/ui/AppModal.vue'
-import PageHeader from '@/components/ui/PageHeader.vue'
 import type { DropdownItem } from '@/components/ui/types'
 import { useReadinessPoll } from '@/composables/useReadinessPoll'
 import { reasonLabel, STATUS_LABELS } from '@/constants/readiness'
@@ -118,6 +118,12 @@ const canShowAbnormalCount = computed(() =>
     ? Boolean(detail.value?.presence_enabled)
     : Boolean(detail.value?.presence_enabled && readiness.value && !connectionUnavailable.value),
 )
+
+const presentPct = computed(() => {
+  const total = snapshotSummary.value.total
+  if (total <= 0) return null
+  return Math.round((snapshotSummary.value.present / total) * 1000) / 10
+})
 
 const visibleMembers = computed(() => {
   const term = search.value.trim().toLowerCase()
@@ -340,58 +346,64 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="min-w-0 space-y-5">
-    <AppButton variant="text" size="lg" :to="listRoute">
-      <i class="bi bi-arrow-left mr-1" aria-hidden="true" />
-      กลับรายการรอบ
-    </AppButton>
+  <div class="pixel-ref attendance-round">
+    <RouterLink :to="listRoute" class="text back-link">
+      <PixelIcon name="left" />กลับรายการรอบ
+    </RouterLink>
 
-    <div class="flex flex-wrap items-start justify-between gap-3">
-      <PageHeader
-        class="mb-0 min-w-0 flex-1"
-        :title="detail ? attendanceTime(detail.started_at) : 'รายละเอียดรอบเช็กชื่อ'"
-        :description="
-          detail?.ended_at
-            ? `สิ้นสุด ${attendanceTime(detail.ended_at)} · ข้อมูล ณ เปิดรอบ`
-            : (detail ? 'กำลังเปิดรับหลักฐานการเข้าเว็บจากอุปกรณ์' : undefined)
-        "
-      >
-        <template v-if="detail" #actions>
-          <AppButton v-if="auth.hasPermission('EXPORT')" variant="secondary" size="lg" :loading="downloading" @click="exportExcel">
-            ส่งออก Excel
-          </AppButton>
-          <AppButton
-            v-if="canManage && !detail.ended_at"
-            variant="secondary" size="lg" :disabled="stopping || deleting" @click="confirmStop = true"
-          >
-            หยุดรอบที่กำลังเปิด
-          </AppButton>
-          <AppDropdown v-if="canManage && !stopping" :items="menuItems" label="ตัวเลือกรอบเช็กชื่อ" />
-        </template>
-      </PageHeader>
+    <PixelTitle :title="detail ? attendanceTime(detail.started_at) : 'รายละเอียดรอบเช็กชื่อ'">
+      <template v-if="detail" #badge>
+        <span class="pill" :class="{ yes: !isStopped }">
+          {{ isStopped ? 'สิ้นสุดแล้ว' : 'กำลังเช็กชื่อ' }}
+        </span>
+      </template>
+      <template v-if="detail" #actions>
+        <button
+          v-if="auth.hasPermission('EXPORT')"
+          type="button"
+          class="text"
+          :disabled="downloading"
+          @click="exportExcel"
+        >
+          <PixelIcon name="print" />{{ downloading ? 'กำลังส่งออก…' : 'ส่งออก Excel' }}
+        </button>
+        <button
+          v-if="canManage && !detail.ended_at"
+          type="button"
+          :disabled="stopping || deleting"
+          @click="confirmStop = true"
+        >
+          หยุดรอบที่กำลังเปิด
+        </button>
+        <AppDropdown v-if="canManage && !stopping" :items="menuItems" label="ตัวเลือกรอบเช็กชื่อ" />
+      </template>
+    </PixelTitle>
 
-      <span
-        v-if="detail"
-        class="shrink-0 rounded-full border px-3 py-1 text-caption font-semibold"
-        :class="isStopped ? 'border-line bg-canvas text-ink-2' : 'border-ok-line bg-ok-soft text-ok-strong'"
-      >
-        {{ isStopped ? 'สิ้นสุดแล้ว' : 'กำลังเช็กชื่อ' }}
-      </span>
-    </div>
+    <p v-if="detail" class="note round-lead">
+      {{
+        detail.ended_at
+          ? `สิ้นสุด ${attendanceTime(detail.ended_at)} · ข้อมูล ณ เปิดรอบ`
+          : 'กำลังเปิดรับหลักฐานการเข้าเว็บจากอุปกรณ์'
+      }}
+    </p>
 
-    <div v-if="detailError || actionError" role="alert" class="space-y-2 rounded-control bg-danger-soft p-3 text-sm text-danger">
+    <div v-if="detailError || actionError" role="alert" class="notice error-notice">
       <p>{{ actionError || detailError }}</p>
-      <AppButton v-if="detailError && !detail" variant="secondary" size="lg" @click="refreshDetail">ลองใหม่</AppButton>
+      <button v-if="detailError && !detail" type="button" @click="refreshDetail">ลองใหม่</button>
     </div>
-    <p v-else-if="!detail" role="status" class="text-sm text-ink-2">กำลังโหลดข้อมูลรอบ…</p>
+    <section v-else-if="!detail" role="status" class="card">
+      <p class="note">กำลังโหลดข้อมูลรอบ…</p>
+    </section>
 
-    <AppCard v-if="confirmStop" class="space-y-3">
-      <p class="font-semibold">หยุดรอบนี้และปิดการนับการเข้าเว็บ</p>
-      <div class="flex flex-wrap gap-2">
-        <AppButton size="lg" :loading="stopping" @click="stopRound">ยืนยันหยุดรอบ</AppButton>
-        <AppButton variant="secondary" size="lg" :disabled="stopping" @click="confirmStop = false">ยกเลิก</AppButton>
+    <section v-if="confirmStop" class="card confirm-card" aria-label="ยืนยันหยุดรอบ">
+      <p><b>หยุดรอบนี้และปิดการนับการเข้าเว็บ</b></p>
+      <div class="row">
+        <button type="button" class="primary" :disabled="stopping" @click="stopRound">
+          {{ stopping ? 'กำลังหยุด…' : 'ยืนยันหยุดรอบ' }}
+        </button>
+        <button type="button" :disabled="stopping" @click="confirmStop = false">ยกเลิก</button>
       </div>
-    </AppCard>
+    </section>
 
     <AppModal
       :model-value="confirmDelete"
@@ -413,45 +425,61 @@ onBeforeUnmount(() => {
     </AppModal>
 
     <template v-if="detail">
-      <p v-if="!detail.ended_at && !detail.presence_enabled" class="rounded-control bg-warn-soft p-3 text-sm text-warn">
+      <p v-if="!detail.ended_at && !detail.presence_enabled" class="notice">
         รอบนี้ยังนับการเข้าเว็บได้ ระบบวัดปิงขณะนี้ถูกปิดอยู่
       </p>
 
-      <AppCard class="space-y-2">
-        <p class="text-body font-semibold text-ink-1">
+      <section class="card round-summary" aria-label="สรุปรอบเช็กชื่อ">
+        <div class="cardhead">
+          <h2>สรุปการเข้าเว็บในรอบ</h2>
+          <span class="small">{{ isStopped ? 'ภาพ ณ เปิดรอบ' : 'อัปเดตระหว่างรอบ' }}</span>
+        </div>
+
+        <p class="summary-headline">
           พบการเข้าเว็บ {{ snapshotSummary.present }}/{{ snapshotSummary.total }} คน
         </p>
-        <p class="text-caption text-ink-2">
+        <p class="note summary-note">
           ยังไม่พบการเข้าเว็บ {{ snapshotSummary.missing }} คน
           <template v-if="canShowAbnormalCount">
             · ใน {{ snapshotSummary.present }} คนที่พบการเข้าเว็บ พบค่าผิดปกติ {{ snapshotSummary.abnormalInPresent }} คน
           </template>
+          <template v-else-if="detail.presence_enabled">
+            · ยังแสดงจำนวนค่าผิดปกติไม่ได้เพราะข้อมูลการเชื่อมต่อขาดช่วง
+          </template>
         </p>
-      </AppCard>
 
-      <div class="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-4" aria-label="สรุปรอบเช็กชื่อ">
-        <AppCard>
-          <p class="text-caption text-ink-2">มีรายชื่อ (ณ เปิดรอบ)</p>
-          <p class="text-title-m font-bold tabular-nums">{{ snapshotSummary.total }}</p>
-        </AppCard>
-        <AppCard>
-          <p class="text-caption text-ink-2">พบการเข้าเว็บ</p>
-          <p class="text-title-m font-bold tabular-nums text-ok-strong">{{ snapshotSummary.present }}</p>
-        </AppCard>
-        <AppCard>
-          <p class="text-caption text-ink-2">ยังไม่พบการเข้าเว็บ</p>
-          <p class="text-title-m font-bold tabular-nums">{{ snapshotSummary.missing }}</p>
-        </AppCard>
-        <AppCard>
-          <p class="text-caption text-ink-2">พบค่าผิดปกติ (ในกลุ่มเข้าเว็บ)</p>
-          <p class="text-title-m font-bold tabular-nums text-warn">
-            {{ canShowAbnormalCount ? snapshotSummary.abnormalInPresent : '–' }}
-          </p>
-        </AppCard>
-      </div>
+        <div v-if="presentPct !== null" class="bar" aria-hidden="true">
+          <div :style="{ width: `${presentPct}%` }" />
+        </div>
+        <p v-if="presentPct !== null" class="small pct-line">
+          พบการเข้าเว็บ {{ presentPct }}% ของรายชื่อ ณ เปิดรอบ
+        </p>
 
-      <section v-if="detail.stands.length" class="min-w-0 space-y-3" aria-labelledby="attendance-map">
-        <h2 id="attendance-map" class="text-title-m font-bold">ผังแสตนของรอบ</h2>
+        <div class="stat-grid">
+          <div class="stat-cell">
+            <span class="small">มีรายชื่อ (ณ เปิดรอบ)</span>
+            <b>{{ snapshotSummary.total }}</b>
+          </div>
+          <div class="stat-cell stat-ok">
+            <span class="small">พบการเข้าเว็บ</span>
+            <b>{{ snapshotSummary.present }}</b>
+          </div>
+          <div class="stat-cell">
+            <span class="small">ยังไม่พบการเข้าเว็บ</span>
+            <b>{{ snapshotSummary.missing }}</b>
+          </div>
+          <div class="stat-cell" :class="{ 'stat-warn': canShowAbnormalCount && snapshotSummary.abnormalInPresent > 0 }">
+            <span class="small">พบค่าผิดปกติ (ในกลุ่มเข้าเว็บ)</span>
+            <b>{{ canShowAbnormalCount ? snapshotSummary.abnormalInPresent : '–' }}</b>
+          </div>
+        </div>
+      </section>
+
+      <section v-if="detail.stands.length" class="map-section" aria-labelledby="attendance-map">
+        <div class="between map-head">
+          <h2 id="attendance-map">ผังแสตนของรอบ</h2>
+          <span class="small">{{ isStopped ? 'ภาพ ณ เปิดรอบ' : 'อัปเดตระหว่างรอบ' }}</span>
+        </div>
         <AttendanceStandMap
           v-for="stand in detail.stands"
           :key="stand.id"
@@ -466,37 +494,33 @@ onBeforeUnmount(() => {
           @inspect="inspect(stand.id, $event)"
         >
           <template #legend>
-            <p class="text-sm text-ink-2">
+            <p class="note">
               {{ isStopped ? 'ข้อมูลที่บันทึกในรอบนี้ (ไม่นำสถานะสดมาทับ)' : 'การเข้าเว็บในรอบ + การเชื่อมต่อขณะนี้' }}
             </p>
-            <p v-if="connectionUnavailable" role="status" class="text-sm text-warn">
+            <p v-if="connectionUnavailable" role="status" class="notice">
               ข้อมูลการเชื่อมต่อขณะนี้ขาดช่วง
             </p>
           </template>
         </AttendanceStandMap>
       </section>
 
-      <AppCard class="min-w-0 space-y-3">
-        <div class="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 class="text-title-m font-bold">รายชื่อในรอบ</h2>
-          <span class="text-caption text-ink-2 tabular-nums">
-            ตรงตามตัวกรอง {{ visibleMembers.length }} คน
-          </span>
+      <section class="card members-card">
+        <div class="cardhead">
+          <h2>รายชื่อในรอบ</h2>
+          <span class="small">ตรงตามตัวกรอง {{ visibleMembers.length }} คน</span>
         </div>
 
-        <div class="flex flex-wrap gap-2">
-          <input
-            v-model="search"
-            type="search"
-            aria-label="ค้นหานักเรียน"
-            placeholder="ค้นหาชื่อ รหัส หรือที่นั่ง"
-            class="field min-h-[48px] min-w-[160px] flex-1 px-3"
-          />
-          <select
-            v-model="filter"
-            aria-label="กรองสถานะการเข้า"
-            class="field min-h-[48px] min-w-[160px] bg-surface px-3 sm:w-auto"
-          >
+        <div class="member-filters">
+          <label class="search">
+            <PixelIcon name="search" />
+            <input
+              v-model="search"
+              type="search"
+              aria-label="ค้นหานักเรียน"
+              placeholder="ค้นหาชื่อ รหัส หรือที่นั่ง"
+            />
+          </label>
+          <select v-model="filter" aria-label="กรองสถานะการเข้า" class="member-filter">
             <option value="all">ทุกสถานะ</option>
             <option value="present">พบการเข้าเว็บ</option>
             <option value="abnormal">พบค่าผิดปกติ</option>
@@ -504,68 +528,76 @@ onBeforeUnmount(() => {
           </select>
         </div>
 
-        <div v-if="!visibleMembers.length" class="space-y-2 text-sm text-ink-2">
-          <p>{{ members.length ? 'ไม่มีรายชื่อในตัวกรองนี้' : 'รอบนี้ไม่มีรายชื่อที่นั่ง' }}</p>
-          <AppButton
+        <div v-if="!visibleMembers.length" class="empty-block">
+          <p class="empty">{{ members.length ? 'ไม่มีรายชื่อในตัวกรองนี้' : 'รอบนี้ไม่มีรายชื่อที่นั่ง' }}</p>
+          <button
             v-if="members.length && (filter !== 'all' || search.trim())"
-            variant="secondary"
-            size="lg"
+            type="button"
             @click="() => { filter = 'all'; search = '' }"
           >
             ล้างตัวกรอง
-          </AppButton>
+          </button>
         </div>
 
         <template v-else>
-          <div class="max-w-full overflow-x-auto">
-            <table class="w-full text-left text-sm">
-              <thead class="bg-canvas text-ink-2">
-                <tr>
-                  <th scope="col" class="p-2">นักเรียน</th>
-                  <th scope="col" class="p-2">ที่นั่ง</th>
-                  <th scope="col" class="p-2">สถานะ</th>
-                  <th scope="col" class="p-2">เข้าแรก</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="member in displayedMembers" :key="member.roster_id" class="border-b border-line">
-                  <td class="p-1.5">
-                    <button
-                      type="button"
-                      class="inline-flex min-h-[48px] items-center text-left font-semibold text-brand hover:underline"
-                      @click="openMemberModal(member)"
-                    >
-                      {{ member.student_name }}
-                    </button>
-                    <span v-if="member.student_code" class="ml-1.5 font-mono text-caption text-ink-2">{{ member.student_code }}</span>
-                  </td>
-                  <td class="p-2 font-mono text-caption">{{ standNames.get(member.stand_id) }} · {{ attendanceSeat(member) }}</td>
-                  <td class="p-2" :class="member.first_seen_at ? 'text-ok-strong' : 'text-ink-2'">
-                    {{ member.first_seen_at ? 'พบการเข้าเว็บ' : 'ยังไม่พบการเข้าเว็บ' }}
-                    <span
-                      v-if="member.first_seen_at && (statesByRoster.get(member.roster_id) === 'degraded' || statesByRoster.get(member.roster_id) === 'unreachable')"
-                      class="block text-caption font-semibold text-warn"
-                    >
-                      พบค่าผิดปกติ
-                    </span>
-                  </td>
-                  <td class="p-2 text-caption">{{ attendanceTime(member.first_seen_at) }}</td>
-                </tr>
-              </tbody>
-            </table>
+          <div class="member-table" role="table" aria-label="รายชื่อนักเรียนในรอบ">
+            <div class="member-head" role="row">
+              <span role="columnheader">นักเรียน</span>
+              <span role="columnheader">ที่นั่ง</span>
+              <span role="columnheader">สถานะ</span>
+              <span role="columnheader">เข้าแรก</span>
+            </div>
+            <div
+              v-for="member in displayedMembers"
+              :key="member.roster_id"
+              class="member-row"
+              role="row"
+            >
+              <span class="member-cell cell-student" role="cell">
+                <button
+                  type="button"
+                  class="member-name"
+                  @click="openMemberModal(member)"
+                >
+                  {{ member.student_name }}
+                </button>
+                <span v-if="member.student_code" class="member-code">{{ member.student_code }}</span>
+              </span>
+              <span class="member-cell cell-seat" role="cell">
+                <span class="cell-label">ที่นั่ง</span>
+                {{ standNames.get(member.stand_id) }} · {{ attendanceSeat(member) }}
+              </span>
+              <span
+                class="member-cell cell-status"
+                :class="member.first_seen_at ? 'is-present' : 'is-missing'"
+                role="cell"
+              >
+                <span class="cell-label">สถานะ</span>
+                {{ member.first_seen_at ? 'พบการเข้าเว็บ' : 'ยังไม่พบการเข้าเว็บ' }}
+                <span
+                  v-if="member.first_seen_at && (statesByRoster.get(member.roster_id) === 'degraded' || statesByRoster.get(member.roster_id) === 'unreachable')"
+                  class="abnormal"
+                >
+                  พบค่าผิดปกติ
+                </span>
+              </span>
+              <span class="member-cell cell-time" role="cell">
+                <span class="cell-label">เข้าแรก</span>
+                {{ attendanceTime(member.first_seen_at) }}
+              </span>
+            </div>
           </div>
 
-          <AppButton
+          <button
             v-if="visibleMembers.length > visibleLimit"
-            variant="secondary"
-            size="lg"
-            block
+            type="button"
+            class="full mt"
             @click="visibleLimit += PAGE_SIZE"
           >
             ดูเพิ่ม (เหลืออีก {{ visibleMembers.length - visibleLimit }} คน)
-          </AppButton>
+          </button>
         </template>
-      </AppCard>
+      </section>
 
       <AttendanceNetworkModal
         :event-id="eventId"
@@ -578,3 +610,214 @@ onBeforeUnmount(() => {
     </template>
   </div>
 </template>
+
+<style scoped>
+.attendance-round {
+  display: grid;
+  gap: 14px;
+}
+.back-link {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  text-decoration: none;
+  margin-bottom: -4px;
+}
+.attendance-round :deep(.title) {
+  margin-bottom: 0;
+}
+.attendance-round :deep(.title .actions .relative > button) {
+  border: 0;
+  background: none;
+  width: 48px;
+  padding: 0;
+}
+.round-lead {
+  margin: -8px 0 0;
+}
+.error-notice {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  background: #fff0f2;
+  color: var(--red);
+}
+.error-notice p {
+  margin: 0;
+}
+.confirm-card {
+  display: grid;
+  gap: 10px;
+}
+.summary-headline {
+  font-size: 19px;
+  line-height: 1.45;
+  font-weight: 700;
+  margin: 4px 0 2px;
+}
+.summary-note {
+  margin-top: 0;
+}
+.pct-line {
+  margin-top: 4px;
+}
+.round-summary .bar {
+  margin: 10px 0 2px;
+}
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 14px;
+}
+.stat-cell {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: var(--paper);
+  display: grid;
+  gap: 2px;
+}
+.stat-cell b {
+  font-size: 22px;
+  line-height: 1.2;
+}
+.stat-cell.stat-ok b {
+  color: var(--green);
+}
+.stat-cell.stat-warn b {
+  color: var(--amber);
+}
+.stat-cell .small {
+  font-size: 12px;
+  line-height: 1.35;
+}
+.map-section {
+  display: grid;
+  gap: 10px;
+}
+.map-head {
+  gap: 8px;
+  align-items: baseline;
+}
+.members-card {
+  display: grid;
+  gap: 10px;
+}
+.member-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 210px;
+  gap: 8px;
+}
+.member-filter {
+  width: 100%;
+}
+.empty-block {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+.member-table {
+  display: grid;
+  margin-top: 2px;
+}
+.member-head,
+.member-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 0.9fr) minmax(0, 1.1fr) minmax(0, 0.8fr);
+  gap: 10px;
+  align-items: center;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.member-head {
+  border-top: 0;
+  padding: 4px 0 8px;
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.member-row:last-child {
+  padding-bottom: 0;
+}
+.member-cell {
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.cell-label {
+  display: none;
+  font-size: 12px;
+  color: var(--muted);
+  margin-right: 4px;
+}
+.member-name {
+  background: none;
+  border: 0;
+  padding: 0;
+  min-height: 44px;
+  color: var(--red);
+  font-weight: 700;
+  justify-content: flex-start;
+  text-align: left;
+}
+.member-code {
+  display: inline-block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: var(--muted);
+  margin-left: 4px;
+}
+.cell-seat,
+.cell-time {
+  font-size: 13px;
+  color: var(--muted);
+}
+.cell-status.is-present {
+  color: var(--green);
+}
+.cell-status.is-missing {
+  color: var(--muted);
+}
+.abnormal {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--amber);
+}
+@media (max-width: 760px) {
+  .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .member-filters {
+    grid-template-columns: 1fr;
+  }
+  .member-head {
+    display: none;
+  }
+  .member-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr);
+    gap: 2px 10px;
+    align-items: start;
+    padding: 12px 0;
+  }
+  .cell-student {
+    grid-column: 1 / -1;
+  }
+  .cell-label {
+    display: inline;
+  }
+}
+@media (max-width: 359px) {
+  .stat-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .member-row {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

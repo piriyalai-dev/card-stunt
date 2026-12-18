@@ -17,7 +17,7 @@ import asyncpg
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.grid import StandGeometry, seat_labels
 from core.logger import AuditLogger
-from core.rbac import require_event_permission, require_permission
+from core.rbac import is_pilot_event, require_event_permission, require_field_grant, require_permission, require_pilot_grant
 from services import (
     export_builders,
     pirivoice_client,
@@ -396,11 +396,11 @@ async def delete_size(pool: asyncpg.Pool, actor_id: int, size_id: int) -> None:
 # ── event state / settings ─────────────────────────────────────────
 
 async def get_event_state(pool: asyncpg.Pool, actor_id: int, event_id: int) -> dict:
-    async with pool.acquire() as conn:
+    async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
         await require_event_permission(conn, actor_id, event_id, "VIEW_ROSTERS")
         await _ensure_event(conn, event_id)
-        async with conn.transaction(isolation="repeatable_read", readonly=True):
-            return await _state_in_conn(conn, event_id)
+        await require_pilot_grant(conn, actor_id, event_id, "roster.read")
+        return await _state_in_conn(conn, event_id)
 
 
 async def update_event_settings(
@@ -411,6 +411,7 @@ async def update_event_settings(
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_ROSTERS")
             await _ensure_event(conn, event_id)
+            await require_pilot_grant(conn, actor_id, event_id, "roster.manage", lock=True)
             target = await conn.fetchrow(
                 "SELECT id, name FROM shirt_size_sets"
                 " WHERE id = $1 AND deleted_at IS NULL",
@@ -478,6 +479,7 @@ async def set_student_size(
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_ROSTERS")
             await _ensure_event(conn, event_id)
+            await require_pilot_grant(conn, actor_id, event_id, "roster.manage", lock=True)
 
             set_row = await _resolve_active_set(conn, event_id)
             if not set_row:
@@ -589,11 +591,11 @@ async def get_summary(
     if not level:
         raise ValidationError("กรุณาระบุระดับชั้น")
 
-    async with pool.acquire() as conn:
+    async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
         await require_event_permission(conn, actor_id, event_id, "VIEW_ROSTERS")
         await _ensure_event(conn, event_id)
-        async with conn.transaction(isolation="repeatable_read", readonly=True):
-            set_row, sizes, entries = await load_event_shirt_data(conn, event_id)
+        await require_pilot_grant(conn, actor_id, event_id, "roster.read")
+        set_row, sizes, entries = await load_event_shirt_data(conn, event_id)
 
     sizes_out = [_size_out(r) for r in sizes]
     size_ids = [int(r["id"]) for r in sizes]
@@ -691,6 +693,9 @@ async def export_shirt_sizes_xlsx(
         await require_event_permission(conn, actor_id, event_id, "EXPORT")
 
         async with conn.transaction(isolation="repeatable_read", readonly=True):
+            if await is_pilot_event(conn, event_id):
+                await require_event_permission(conn, actor_id, event_id, "VIEW_ROSTERS")
+                await require_field_grant(conn, actor_id, event_id, "roster.read")
             event = await conn.fetchrow(
                 "SELECT id, slug, name FROM events"
                 " WHERE id = $1 AND deleted_at IS NULL",

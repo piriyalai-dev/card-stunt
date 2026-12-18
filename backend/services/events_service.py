@@ -9,7 +9,7 @@ from core.live_state_cache import live_state_cache
 from core.logger import AuditLogger
 from services.field_runs_service import effective_field_state, lock_content
 from services import release_service
-from core.rbac import require_permission, require_event_permission, get_user_role, get_role_info
+from core.rbac import require_field_grant, require_permission, require_event_permission, get_user_role, get_role_info
 
 EVENT_COLUMNS = (
     "id, slug, name, description, event_date, status,"
@@ -189,12 +189,17 @@ async def duplicate_event(pool: asyncpg.Pool, actor_id: int, event_id: int, data
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_EVENTS")
             src = await conn.fetchrow(
-                "SELECT id FROM events"
+                "SELECT id, field_state FROM events"
                 " WHERE id = $1 AND deleted_at IS NULL AND project_mode = 'card_stunt'",
                 event_id,
             )
             if not src:
                 raise NotFoundError("ไม่พบ event")
+            if src["field_state"] != "legacy":
+                await require_event_permission(conn, actor_id, event_id, "VIEW_STUNTS")
+                await require_event_permission(conn, actor_id, event_id, "VIEW_ROSTERS")
+                for scope in ("seat.read", "draft.read", "roster.read"):
+                    await require_field_grant(conn, actor_id, event_id, scope, lock=True)
             slug = data.get("slug") or await _gen_slug(conn, _slugify(data["name"]))
             try:
                 new_id = await conn.fetchval(
@@ -463,6 +468,8 @@ async def review_publish(pool: asyncpg.Pool, actor_id: int, event_id: int) -> di
         """, event_id)
         if event is None:
             raise NotFoundError("ไม่พบ event")
+        if event["field_state"] != "legacy":
+            await require_field_grant(conn, actor_id, event_id, "publish")
         run = await conn.fetchrow("""
             SELECT revision, release_id, queue_revision, published_version
             FROM field_runs WHERE event_id = $1 AND ended_at IS NULL AND deleted_at IS NULL
@@ -669,32 +676,17 @@ async def publish_release(pool: asyncpg.Pool, actor_id: int, event_id: int, *,
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "PUBLISH_STUNTS")
-            prior = await _release_by_request(conn, event_id, request_id)
-            if prior is not None:
-                event = await conn.fetchrow("""
-                    SELECT id, version, published_version, field_state, field_revision,
-                           field_release_id, field_queue_revision
-                    FROM events WHERE id=$1 AND deleted_at IS NULL AND project_mode='card_stunt'
-                """, event_id)
-                if event is None:
-                    raise NotFoundError("ไม่พบ event")
-                run = await conn.fetchrow("""
-                    SELECT revision, release_id, queue_revision, published_version
-                    FROM field_runs WHERE event_id=$1 AND ended_at IS NULL AND deleted_at IS NULL
-                """, event_id)
-                if prior["created_by"] != actor_id or prior["review_revision"] != expected_review_revision:
-                    raise await _release_conflict(conn, event, run)
-                return _release_result(prior)
-
-            await lock_content(conn, event_id)
+            # Lock in the same order as field transitions, including idempotent retries.
             event = await conn.fetchrow("""
                 SELECT id, version, published_version, field_state, field_revision,
                        field_release_id, field_queue_revision
-                FROM events WHERE id=$1 AND deleted_at IS NULL AND project_mode='card_stunt'
+                FROM events WHERE id=$1 AND deleted_at IS NULL AND project_mode='card_stunt' FOR UPDATE
             """, event_id)
             if event is None:
                 raise NotFoundError("ไม่พบ event")
 
+            if event["field_state"] != "legacy":
+                await require_field_grant(conn, actor_id, event_id, "publish", lock=True)
             prior = await _release_by_request(conn, event_id, request_id)
             if prior is not None:
                 run = await conn.fetchrow("""

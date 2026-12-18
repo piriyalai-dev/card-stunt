@@ -6,7 +6,7 @@ from core import presence
 from core.config import settings
 from core.dependencies import get_current_user, get_db_pool
 from core.exceptions import NotFoundError
-from core.rbac import require_event_any_permission
+from core.rbac import require_event_any_permission, require_pilot_grant
 from models.presence_schemas import EventReadinessOut
 from routers._common import ensure_user, map_err
 from services import presence_service
@@ -66,6 +66,9 @@ async def presence_pulse(
         async with pool.acquire() as conn:
             await require_event_any_permission(
                 conn, uid, event_id, presence_service.READINESS_PERMISSIONS,
+            )
+            await require_pilot_grant(
+                conn, uid, event_id, presence_service.PILOT_READINESS_SCOPES,
             )
             exists = await conn.fetchval(
                 "SELECT 1 FROM events WHERE id = $1 AND deleted_at IS NULL", int(event_id),

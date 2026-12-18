@@ -42,10 +42,11 @@ test('field guard closed: คุมคิวสดแบบเดิมถูก
     json: { ...fieldGuardStatus, field_state: 'closed', content_editable: true },
   }))
   await page.goto('/admin/events/1/live')
-  await expect(page.getByText('รอบสนามปิดแล้ว — แก้ไขได้')).toBeVisible()
-  await expect(page.getByText('งานนำร่อง: รอบสนามปิดแล้ว')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'ถัดไป' })).toBeDisabled()
-  await expect(page.getByRole('button', { name: 'ล็อกหน้าจอผู้ชม', exact: true })).toBeDisabled()
+  await expect(page.getByRole('status').filter({ hasText: 'รอบสนามปิดอยู่' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /ส่งคิวถัดไป/ })).toBeDisabled()
+  await page.getByRole('button', { name: 'ตั้งค่ารอบ' }).click()
+  const tools = page.getByRole('dialog', { name: 'ตั้งค่ารอบ' })
+  await expect(tools.getByRole('button', { name: 'ล็อกหน้าจอผู้ชม', exact: true })).toBeDisabled()
 })
 
 test('live control แสดงชุดคิวส่งได้จาก server และรายการที่ข้ามพร้อมเหตุผล', async ({ page }) => {
@@ -72,13 +73,17 @@ test('live control แสดงชุดคิวส่งได้จาก ser
     },
   }))
   await page.goto('/admin/events/1/live')
-  await expect(page.getByText('รายการคิวที่ส่งได้ (2 ฉาก)')).toBeVisible()
   await expect(page.getByText('มีรายการในคิวที่ยังส่งไม่ได้ 2 รายการ')).toBeVisible()
-  await expect(page.getByText('ข้าม · ร่าง')).toBeVisible()
-  await expect(page.getByText('ข้าม · ไม่พบฉาก')).toBeVisible()
-  await expect(page.getByText('ฉากที่ 1 จาก 2')).toBeVisible()
+  await expect(page.getByText('คิว 1 / 2')).toBeVisible()
   await expect(page.getByTestId('now-playing-title')).toContainText('เปิดตัว')
-  await expect(page.getByRole('button', { name: 'ถัดไป' })).toBeEnabled()
+  await expect(page.getByRole('button', { name: /ส่งคิวถัดไป/ })).toBeEnabled()
+
+  await page.getByRole('button', { name: /เลือกคิว/ }).click()
+  const picker = page.getByRole('dialog', { name: 'ชุดคิวแสดง' })
+  await expect(picker).toBeVisible()
+  await expect(picker.getByText('ส่งไม่ได้: ร่าง')).toBeVisible()
+  await expect(picker.getByText('ส่งไม่ได้: ไม่พบฉาก')).toBeVisible()
+  await expect(picker.getByText('เปิดตัว')).toBeVisible()
 })
 
 test('field guard open: แท็บจัดคิวล็อกปุ่มแก้ไขคิว', async ({ page }) => {
@@ -87,10 +92,11 @@ test('field guard open: แท็บจัดคิวล็อกปุ่ม�
     json: { ...fieldGuardStatus, field_state: 'open', content_editable: false },
   }))
   await page.goto('/admin/events/1/live')
-  await page.getByRole('tab', { name: 'จัดลำดับคิว' }).click()
-  await expect(page.getByRole('button', { name: 'เพิ่มเข้าท้ายคิว' })).toBeDisabled()
-  await expect(page.getByRole('button', { name: 'นำฉาก 01 ออกจากคิว' })).toBeDisabled()
-  await expect(page.getByRole('button', { name: 'เลื่อนฉาก 01 ขึ้นหนึ่งลำดับ' })).toBeDisabled()
+  await page.getByRole('button', { name: 'ตั้งค่ารอบ' }).click()
+  const tools = page.getByRole('dialog', { name: 'ตั้งค่ารอบ' })
+  await expect(tools.getByRole('button', { name: 'เพิ่มเข้าท้ายคิว' })).toBeDisabled()
+  await expect(tools.getByRole('button', { name: 'นำฉาก 01 ออกจากคิว' })).toBeDisabled()
+  await expect(tools.getByRole('button', { name: 'เลื่อนฉาก 01 ขึ้นหนึ่งลำดับ' })).toBeDisabled()
 })
 
 test('แก้ไขฉากช่วง race: 409 FIELD_RUN_LOCKED แสดงข้อความและโหลดสถานะล็อกใหม่', async ({ page }) => {
@@ -144,4 +150,66 @@ test('Pixel Studio และตัวแปลงรูปแสดงสถา�
 
   await page.goto('/admin/stunts/101/convert?from=scene')
   await expect(page.getByRole('status').filter({ hasText: 'รอบสนามกำลังเปิดอยู่' })).toBeVisible()
+})
+
+test('งานช่วยเหลือเป็นหน้าเดียว: /field-issues redirect ไป /field และไม่มีเมนูซ้ำ', async ({ page }) => {
+  await mockAdminApi(page)
+  const asOf = new Date().toISOString()
+  await page.route('**/api/v1/events/1/field/issues*', (route) => route.fulfill({
+    json: { items: [], next_cursor: null, can_manage: false, as_of: asOf },
+  }))
+  await page.route('**/api/v1/events/1/field/map*', (route) => route.fulfill({
+    json: { event_id: 1, state: 'legacy', dispatch: null, ordinal: null, collect: false, seats: [], as_of: asOf },
+  }))
+  await page.route('**/api/v1/events/1/field/snapshot*', (route) => route.fulfill({
+    json: { event_id: 1, state: 'legacy', run: null, dispatch: null, ordinal: null, run_revision: 0, release: null, collect: false, required: null, ready: null, unready: null, cases: null, rev: 0, as_of: asOf },
+  }))
+  await page.route('**/api/v1/events/1/field/stream*', (route) => route.fulfill({
+    status: 200, headers: { 'content-type': 'text/event-stream' }, body: ': connected\n\n',
+  }))
+  await page.route('**/api/v1/events/1/queue/effective*', (route) => route.fulfill({
+    json: { event_id: 1, current_stunt_id: null, current_queue_number: null, total: 0, published_version: 3, live_is_active: false, live_seq: 0, items: [] },
+  }))
+  await page.route('**/api/v1/users', (route) => route.fulfill({ json: [] }))
+
+  await page.goto('/admin/events/1/field-issues?foo=1#x')
+  await expect(page).toHaveURL(/\/admin\/events\/1\/field\?foo=1#x$/)
+  await expect(page.getByRole('heading', { name: 'งานช่วยเหลือ' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'เรื่องช่วยเหลือ' })).toHaveCount(0)
+
+  await page.setViewportSize({ width: 360, height: 800 })
+  await page.goto('/admin/events/1')
+  await page.getByRole('button', { name: 'เพิ่มเติม', exact: true }).filter({ visible: true }).first().click()
+  const more = page.getByRole('dialog', { name: 'เพิ่มเติม' })
+  await expect(more.getByRole('link', { name: /งานช่วยเหลือ/ })).toHaveCount(1)
+  await expect(more.getByRole('link', { name: /เรื่องช่วยเหลือ|Help Desk/ })).toHaveCount(0)
+})
+
+test('เริ่มรอบสนามจากรอบที่ปิดอยู่ต้องเปิดรับยืนยันและรับเรื่องช่วยเหลือเป็นค่าเริ่มต้น', async ({ page }) => {
+  await mockAdminApi(page)
+  let posted: { collect?: boolean; help?: boolean } | null = null
+  const closedState = {
+    event_id: 1, state: 'closed', revision: 1, run_id: null, conductor_id: null,
+    release_id: 'rel-1', queue_revision: 0, published_version: 3,
+    collect: false, help_enabled: false,
+  }
+  await page.route('**/api/v1/events/1/field/status', (route) => route.fulfill({
+    json: { ...fieldGuardStatus, field_state: 'closed', content_editable: true },
+  }))
+  await page.route('**/api/v1/events/1/field/runs/current', (route) => route.fulfill({ json: closedState }))
+  await page.route('**/api/v1/events/1/field/runs', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    posted = route.request().postDataJSON()
+    return route.fulfill({
+      json: { ...closedState, state: 'open', revision: 2, run_id: 'run-2', collect: posted?.collect, help_enabled: posted?.help },
+    })
+  })
+  await page.goto('/admin/events/1/live')
+  await page.getByRole('button', { name: 'ตั้งค่ารอบ' }).click()
+  const tools = page.getByRole('dialog', { name: 'ตั้งค่ารอบ' })
+  await expect(tools.getByRole('button', { name: /ปิดรับการยืนยัน/ })).toBeVisible()
+  await expect(tools.getByRole('button', { name: /ปิดรับเรื่องช่วยเหลือ/ })).toBeVisible()
+  await tools.getByRole('button', { name: /เริ่มรอบสนาม/ }).click()
+  await expect.poll(() => posted?.collect).toBe(true)
+  await expect.poll(() => posted?.help).toBe(true)
 })

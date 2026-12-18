@@ -216,14 +216,17 @@ test('students: เห็นรายชื่อ + เลขที่นั่�
   await page.goto('/admin/students')
   await expect(page).toHaveURL(/\/admin\/events\/1\/roster\?tab=rooms/)
 
-  await expect(page.getByRole('heading', { name: 'ที่นั่ง & รายชื่อ' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'คนและที่นั่ง' })).toBeVisible()
   // ห้อง + รายชื่อ + badge ขึ้นนั่ง
   await expect(page.getByRole('button', { name: /ม\.4\/1/ })).toBeVisible()
   await expect(page.getByText('สมชาย ใจดี').filter({ visible: true })).toBeVisible()
   await expect(page.getByText('ขึ้นนั่ง · A1').filter({ visible: true })).toBeVisible()
 
-  // ติ๊ก ฝ่ายดนตรี ให้ 1001 → PUT + message
-  const musicCheckbox = page
+  // เปิดรายละเอียดนักเรียนจากแถวกระชับ แล้วติ๊ก ฝ่ายดนตรี ให้ 1001 → PUT + message
+  await page.getByRole('button', { name: /ดูรายละเอียด สมชาย ใจดี/ }).click()
+  const studentSheet = page.getByRole('dialog', { name: 'สมชาย ใจดี' })
+  await expect(studentSheet).toBeVisible()
+  const musicCheckbox = studentSheet
     .getByRole('checkbox', { name: 'ฝ่ายดนตรี' })
     .filter({ visible: true })
     .first()
@@ -242,7 +245,10 @@ test('students: งานที่ state โหลดไม่สำเร็จ
   await page.goto('/admin/events/2/roster?tab=rooms')
 
   await expect(page.getByText('สมชาย ใจดี').filter({ visible: true })).toBeVisible()
-  const music = page.getByRole('checkbox', { name: 'ฝ่ายดนตรี' }).filter({ visible: true }).first()
+  await page.getByRole('button', { name: /ดูรายละเอียด สมชาย ใจดี/ }).click()
+  const studentSheet = page.getByRole('dialog', { name: 'สมชาย ใจดี' })
+  await expect(studentSheet).toBeVisible()
+  const music = studentSheet.getByRole('checkbox', { name: 'ฝ่ายดนตรี' }).filter({ visible: true }).first()
   await expect(music).toBeDisabled()
   await expect(page.getByText('state boom')).toBeVisible()
 })
@@ -252,7 +258,8 @@ test('export form: เลือกคอลัมน์แล้วกดสร�
   await page.goto('/admin/positions/export?event=1&level=ม.4')
   await expect(page).toHaveURL(/\/admin\/events\/1\/exports/)
 
-  await expect(page.getByRole('heading', { name: 'ส่งออกไฟล์' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'พิมพ์และส่งออก' })).toBeVisible()
+  await expect(page.getByRole('combobox', { name: 'เอกสาร' })).toHaveValue('positions')
   await expect(page.getByRole('heading', { name: 'Excel ตำแหน่ง/ฝ่ายรายห้อง' })).toBeVisible()
   await expect(page.getByText('ข้อมูลนักเรียน')).toBeVisible()
   // ค่าเริ่มต้นมี "เลขที่นั่ง" หลังคอลัมน์ตำแหน่ง/ฝ่าย
@@ -261,7 +268,10 @@ test('export form: เลือกคอลัมน์แล้วกดสร�
   const exportReq = page.waitForRequest(
     (r) => r.method() === 'POST' && r.url().endsWith('/positions/export'),
   )
-  await page.getByRole('button', { name: /สร้างไฟล์ Excel/ }).click()
+  await page.getByRole('button', { name: 'ตรวจสรุป' }).first().click()
+  const summary = page.getByRole('dialog', { name: 'หน้าที่รายห้อง' })
+  await expect(summary).toBeVisible()
+  await summary.getByRole('button', { name: /สร้างไฟล์ Excel/ }).click()
   const exportBody = (await exportReq).postDataJSON() as { level: string; fields: string[] }
   expect(exportBody.level).toBe('ม.4')
   expect(exportBody.fields).toContain('positions_summary')
@@ -283,11 +293,15 @@ test('ดาวน์โหลดใบเช็กชื่อตามหล�
   }))
   await page.goto('/admin/events/1/exports')
 
+  await page.getByRole('combobox', { name: 'เอกสาร' }).selectOption('checklist')
   await page.getByRole('combobox', { name: 'แสตน', exact: true }).selectOption(String(secondStand.id))
+  await page.getByRole('button', { name: 'ตรวจสรุป' }).first().click()
+  const summary = page.getByRole('dialog', { name: 'ใบเช็กชื่อเปล่า' })
+  await expect(summary).toBeVisible()
   const [request, download] = await Promise.all([
     page.waitForRequest((req) => req.method() === 'POST' && req.url().includes('/export-seat-checklist?')),
     page.waitForEvent('download'),
-    page.getByRole('button', { name: 'ดาวน์โหลด Excel', exact: true }).click(),
+    summary.getByRole('button', { name: 'ดาวน์โหลด Excel', exact: true }).click(),
   ])
   expect(new URL(request.url()).searchParams.get('stand_id')).toBe(String(secondStand.id))
   expect(download.suggestedFilename()).toMatch(new RegExp(`-${secondStand.id}-\\d{8}\\.xlsx$`))
@@ -320,8 +334,11 @@ test('shirt sizes: กรองเฉพาะคนขึ้นแสตน + �
   await expect(page.getByText('สมชาย ใจดี').filter({ visible: true })).toBeVisible()
   await expect(page.getByText('สมหญิง รักเรียน').filter({ visible: true })).toHaveCount(0)
 
-  // เลือกไซส์ L ให้ 1001 → PUT /shirt-sizes/entry
-  const sizeSelect = page
+  // เปิดรายละเอียดแล้วเลือกไซส์ L ให้ 1001 → PUT /shirt-sizes/entry
+  await page.getByRole('button', { name: /ดูรายละเอียด สมชาย ใจดี/ }).click()
+  const studentSheet = page.getByRole('dialog', { name: 'สมชาย ใจดี' })
+  await expect(studentSheet).toBeVisible()
+  const sizeSelect = studentSheet
     .getByLabel('ไซส์เสื้อของ สมชาย ใจดี')
     .filter({ visible: true })
     .first()
@@ -332,6 +349,7 @@ test('shirt sizes: กรองเฉพาะคนขึ้นแสตน + �
   const body = (await putReq).postDataJSON() as { size_id: number }
   expect(body.size_id).toBe(92)
   await expect(page.getByText(/อัปเดตไซส์เสื้อของ สมชาย ใจดี แล้ว/)).toBeVisible()
+  await studentSheet.getByRole('button', { name: 'ปิด', exact: true }).click()
 
   // แท็บสรุปภาพรวม
   await page.getByRole('tab', { name: 'สรุปไซส์เสื้อ' }).click()
@@ -343,8 +361,13 @@ test('badges: สร้าง PDF ป้ายชื่อ A4 แนวนอน
   await mockPositionsApi(page)
   await page.goto('/admin/events/1/exports?level=ม.4&room=ม.4/1')
 
+  await expect(page.getByRole('combobox', { name: 'เอกสาร' })).toHaveValue('badges')
   await expect(page.getByRole('heading', { name: 'ป้ายชื่อ (A4 แนวนอน)' })).toBeVisible()
-  const exportButton = page.getByRole('button', { name: /สร้าง PDF ป้ายชื่อ/ })
+  await expect(page.getByRole('combobox', { name: 'ห้อง' })).toHaveValue('ม.4/1')
+  await page.getByRole('button', { name: 'ตรวจสรุป' }).first().click()
+  const summary = page.getByRole('dialog', { name: 'ป้ายชื่อ · PDF' })
+  await expect(summary).toBeVisible()
+  const exportButton = summary.getByRole('button', { name: /สร้าง PDF ป้ายชื่อ/ })
   await expect(exportButton).toBeEnabled()
 
   const req = page.waitForRequest(
@@ -382,7 +405,10 @@ test('students: แสดงคำเตือนชุดไซส์ทั้�
   await expect(page.getByText('ชุดไซส์ทั้งงาน (กระทบทุกห้อง)')).toBeVisible()
   await expect(page.getByText('สมชาย ใจดี').filter({ visible: true })).toBeVisible()
 
-  await page.getByRole('button', { name: 'สลับกับสำรอง' }).filter({ visible: true }).first().click()
+  await page.getByRole('button', { name: /ดูรายละเอียด สมชาย ใจดี/ }).click()
+  const studentSheet = page.getByRole('dialog', { name: 'สมชาย ใจดี' })
+  await expect(studentSheet).toBeVisible()
+  await studentSheet.getByRole('button', { name: 'สลับกับสำรอง' }).click()
   const modal = page.getByRole('dialog', { name: 'สลับกับคนสำรอง' })
   await expect(modal).toBeVisible()
   await expect(modal.getByText(/ออก:\s*สมชาย ใจดี/)).toBeVisible()

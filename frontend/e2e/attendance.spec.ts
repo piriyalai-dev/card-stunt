@@ -106,8 +106,8 @@ test('attendance opens a round, inspects the 2-level stand map, and keeps the st
   })
 
   await page.goto('/admin/events/1')
-  await page.getByRole('button', { name: 'เมนูเพิ่มเติม' }).click()
-  await page.getByRole('menuitem', { name: 'เช็กชื่อนักเรียน' }).click()
+  await page.getByRole('navigation', { name: 'เมนูงาน' }).getByRole('button', { name: 'เพิ่มเติม', exact: true }).click()
+  await page.getByRole('dialog', { name: 'เพิ่มเติม' }).getByRole('link', { name: /เช็กชื่อรายรอบ/ }).click()
   await expect(page.getByText('ยังไม่มีรอบเช็กชื่อ')).toBeVisible()
   await page.getByRole('button', { name: 'เพิ่มรอบเช็กชื่อ' }).click()
 

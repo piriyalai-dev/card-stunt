@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import PixelIcon from '@/components/pixel/PixelIcon.vue'
 
 /**
  * 🪟 แผ่นเลื่อนขึ้นจากขอบล่าง — สำหรับ **เลือก / ยืนยัน / เปิดของรอง**
@@ -99,7 +100,7 @@ onBeforeUnmount(() => {
       <div v-if="props.modelValue" class="fixed inset-0 z-[60] lg:hidden">
         <button
           type="button"
-          class="absolute inset-0 h-full w-full cursor-default bg-ink-1/40"
+          class="sheet-backdrop absolute inset-0 h-full w-full cursor-default"
           aria-label="ปิด"
           tabindex="-1"
           @click="close"
@@ -111,33 +112,21 @@ onBeforeUnmount(() => {
           aria-modal="true"
           :aria-label="props.title"
           tabindex="-1"
-          class="absolute inset-x-0 bottom-0 flex max-h-[85dvh] flex-col rounded-t-sheet bg-surface shadow-sheet outline-none"
+          class="pixel-ref sheet-panel absolute inset-x-0 bottom-0 flex max-h-[85dvh] flex-col outline-none"
         >
           <!-- หัวเรื่อง sticky — ปุ่มปิดต้องกดได้เสมอไม่ว่าจะเลื่อนไปไกลแค่ไหน -->
-          <div class="shrink-0 rounded-t-sheet border-b border-line bg-surface px-4 pt-3 pb-3">
-            <div class="mx-auto mb-3 h-1.5 w-10 rounded-full bg-line" aria-hidden="true" />
-            <div class="flex items-start gap-3">
-              <div class="min-w-0 flex-1">
-                <h2 v-if="props.title" class="truncate text-title-m font-bold text-ink-1">
-                  {{ props.title }}
-                </h2>
-                <p v-if="props.description" class="mt-0.5 text-[13px] leading-relaxed text-ink-2">
-                  {{ props.description }}
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="ปิด"
-                class="-mr-1 -mt-1 flex h-12 w-12 shrink-0 items-center justify-center rounded-control text-ink-2 transition-colors hover:bg-canvas hover:text-ink-1"
-                @click="close"
-              >
-                <i class="bi bi-x-lg text-lg" aria-hidden="true" />
-              </button>
+          <div class="sheetHead line sheet-head">
+            <div class="grow">
+              <h2 v-if="props.title" class="cut">{{ props.title }}</h2>
+              <small v-if="props.description" class="sheet-desc">{{ props.description }}</small>
             </div>
+            <button type="button" aria-label="ปิด" class="icon sheet-close" @click="close">
+              <PixelIcon name="x" />
+            </button>
           </div>
 
           <!-- เนื้อหา — เลื่อนได้ แต่หัวไม่ไป -->
-          <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2 pb-safe">
+          <div class="sheet-body min-h-0 flex-1 overflow-y-auto overscroll-contain">
             <slot />
           </div>
         </div>
@@ -147,6 +136,34 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.sheet-backdrop {
+  background: #18233261;
+}
+.sheet-panel {
+  background: #fff;
+  border-radius: 20px 20px 0 0;
+  box-shadow: 0 -10px 36px rgba(15, 25, 40, 0.18);
+}
+.sheet-panel .sheet-head {
+  flex: none;
+  padding: 4px 16px 8px;
+}
+.sheet-desc {
+  display: block;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--muted, #5a6878);
+  margin-top: 2px;
+}
+.sheet-close {
+  color: var(--muted, #5a6878);
+}
+.sheet-close:hover {
+  color: var(--ink, #1a2433);
+}
+.sheet-body {
+  padding: 2px 16px max(18px, env(safe-area-inset-bottom, 0px));
+}
 .sheet-enter-active,
 .sheet-leave-active {
   transition: opacity 0.25s ease;

@@ -5,11 +5,10 @@ import { provideEventContext } from '@/composables/eventContext'
 import { useShellLayout } from '@/composables/useShellLayout'
 import {
   EVENT_NAV_ITEMS,
-  getEventSidebarGroups,
   hasEventNavAccess,
+  isEventMoreRoute,
   resolveEventWorkspaceParent,
 } from '@/constants/nav'
-import { EVENT_STATUS } from '@/constants/status'
 import { roleLabel } from '@/constants/roles'
 import { errorMessage } from '@/lib/format'
 import { clearSavedRoute, markRestoredBoot, wasRestoredBoot } from '@/lib/routeMemory'
@@ -18,17 +17,17 @@ import type { ApiError } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { exitToHost } from '@/services/hostBridge'
 import { setAppChoice } from '@/lib/appChoice'
-import AppButton from '@/components/ui/AppButton.vue'
-import AppDropdown from '@/components/ui/AppDropdown.vue'
 import EventBottomNav from '@/components/EventBottomNav.vue'
 import EventMoreSheet from '@/components/EventMoreSheet.vue'
-import type { DropdownItem } from '@/components/ui/types'
+import PixelIcon from '@/components/pixel/PixelIcon.vue'
+import PixelLogo from '@/components/pixel/PixelLogo.vue'
 import type { EventOut } from '@/types/domain'
 
 /**
- * 🗂 Event Workspace Shell — single-shell ระดับงาน (sibling ของ DashboardLayout ไม่ซ้อนกัน)
- * เดสก์ท็อป = sidebar เดียว · มือถือ = top bar เดียว + bottom nav 5 ช่อง + แผง "เพิ่มเติม"
- * รายการเมนูและสิทธิ์มาจากแหล่งข้อมูลเดียว (`@/constants/nav`)
+ * Event Workspace Shell — ported from the approved Pixel reference:
+ * desktop sidebar 212px + 66px top bar; mobile 54px top bar + 5-slot bottom nav.
+ * Routes/permissions still come from constants/nav; all secondary routes remain
+ * reachable through the More sheet.
  */
 const route = useRoute()
 const router = useRouter()
@@ -47,9 +46,15 @@ const workspaceParent = computed(() => resolveEventWorkspaceParent(route.name))
 const railMode = computed(() => isShortLandscape.value && !isLargeFont.value)
 const flowMode = computed(() => isLargeFont.value)
 
+const PRIMARY_NAV = [
+  { name: 'event-overview', label: 'ภาพรวม', icon: 'home' },
+  { name: 'event-stunts', label: 'ฉาก', icon: 'image' },
+  { name: 'event-roster', label: 'คนและที่นั่ง', icon: 'people' },
+  { name: 'event-live', label: 'คิวสด', icon: 'live' },
+] as const
+
 let eventRequest = 0
 
-const statusMeta = computed(() => (event.value ? EVENT_STATUS[event.value.status] : null))
 const publicPath = computed(() =>
   event.value && event.value.public_access_enabled && event.value.published_version > 0
     ? `/e/${event.value.slug}`
@@ -58,10 +63,19 @@ const publicPath = computed(() =>
 
 const displayName = computed(() => authStore.displayName || '—')
 const roleText = computed(() => roleLabel(authStore.role))
+const avatarText = computed(() => (authStore.displayName || 'ผ').trim().charAt(0) || 'ผ')
 
-const navGroups = computed(() =>
-  getEventSidebarGroups((permission) => authStore.hasPermission(permission)),
+const primaryNav = computed(() =>
+  PRIMARY_NAV.filter((entry) => {
+    const item = EVENT_NAV_ITEMS.find((nav) => nav.name === entry.name)
+    return !!item && hasEventNavAccess(item, (perm) => authStore.hasPermission(perm))
+  }),
 )
+const canExports = computed(() => {
+  const item = EVENT_NAV_ITEMS.find((nav) => nav.name === 'event-exports')
+  return !!item && hasEventNavAccess(item, (perm) => authStore.hasPermission(perm))
+})
+const moreActive = computed(() => isEventMoreRoute(route.name))
 
 async function reload() {
   const request = ++eventRequest
@@ -174,199 +188,104 @@ onBeforeUnmount(() => {
     document.documentElement.style.scrollPaddingBottom = ''
   }
 })
-
-// เมนู ⋮ บนหัวมือถือ — สร้างจาก EVENT_NAV_ITEMS เดียวกันเพื่อไม่ให้สิทธิ์ต่างจาก sidebar/เพิ่มเติม
-const menuItems = computed<DropdownItem[]>(() => {
-  const secondary: DropdownItem[] = EVENT_NAV_ITEMS.filter(
-    (item) =>
-      item.moreSection !== undefined
-      && hasEventNavAccess(item, (permission) => authStore.hasPermission(permission)),
-  ).map((item) => ({
-    label: item.desktopLabel,
-    icon: item.icon,
-    to: { name: item.name, params: { eventId: eventId.value } },
-  }))
-  if (publicPath.value) {
-    secondary.push({ label: 'เปิดหน้าผู้ชม', icon: 'bi-box-arrow-up-right', onClick: openPublic })
-  }
-  secondary.push({ label: 'สลับไประบบแสตนเชียร์', icon: 'bi-music-note-beamed', onClick: switchToStand })
-  secondary.push({ label: 'กลับ PIRIvoice', icon: 'bi-arrow-left', onClick: goBackToPirivoice })
-  secondary.push({ label: 'ออกจากระบบ', icon: 'bi-box-arrow-right', danger: true, onClick: handleLogout })
-  return secondary
-})
 </script>
 
 <template>
-  <!-- single-shell: ใช้ window scroll ตัวเดียว · sidebar sticky · ไม่มี inner scrollbar ซ้อน -->
   <div
-    class="flex min-h-screen min-w-0 flex-col bg-canvas font-sans text-ink-1 lg:flex-row"
-    :class="railMode && event ? 'pl-[82px]' : ''"
-    :style="{ '--event-nav-h': '4rem' }"
+    class="pixel-shell"
+    :class="{ 'is-rail': railMode && event, 'is-flow': flowMode }"
   >
-    <!-- sidebar (desktop) -->
-    <aside
-      v-if="event"
-      class="hidden w-56 shrink-0 flex-col border-r border-line bg-surface lg:sticky lg:top-0 lg:flex lg:h-screen"
-    >
-      <div class="flex h-14 items-center gap-2.5 border-b border-line px-4">
-        <div class="grid h-8 w-8 shrink-0 place-items-center rounded-control bg-brand font-display font-extrabold text-white">P</div>
-        <div class="min-w-0 leading-tight">
-          <div class="font-display text-sm font-bold text-ink-1">PIRIvoice</div>
-          <div class="text-[11px] text-ink-2">ระบบแปรอักษรแผ่นป้าย</div>
-        </div>
-      </div>
+    <aside v-if="event" aria-label="เมนูหลักของงาน">
+      <PixelLogo :to="{ name: 'admin-home' }" />
+      <div class="sectionLabel">พื้นที่ทำงาน</div>
 
-      <div class="border-b border-line px-3 py-3">
+      <nav class="primary-nav" aria-label="เมนูหลัก">
         <RouterLink
-          :to="{ name: 'admin-home' }"
-          class="flex min-h-[48px] items-center gap-2 rounded-control px-2 py-2 text-sm text-ink-2 hover:bg-brand-tint hover:text-brand"
+          v-for="item in primaryNav"
+          :key="item.name"
+          :to="{ name: item.name, params: { eventId: event.id } }"
+          class="sideLink"
+          :class="{ active: workspaceParent === item.name }"
+          :aria-current="workspaceParent === item.name ? 'page' : undefined"
         >
-          <i class="bi bi-arrow-left shrink-0" aria-hidden="true" />
-          <span class="min-w-0 break-words">กลับงานทั้งหมด</span>
+          <PixelIcon :name="item.icon" />
+          <span>{{ item.label }}</span>
         </RouterLink>
-        <div class="mt-2 px-2">
-          <div class="truncate font-display text-sm font-bold">{{ event.name }}</div>
-          <span
-            v-if="statusMeta"
-            class="mt-1 inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold"
-            :class="statusMeta.className"
-          >
-            {{ statusMeta.label }}
-          </span>
-        </div>
-      </div>
-
-      <nav class="flex-1 overflow-y-auto px-3 py-4" aria-label="เมนูหลักของงาน">
-        <template v-for="(group, gIdx) in navGroups" :key="group.key || `root-${gIdx}`">
-          <div
-            v-if="group.label"
-            class="px-2 pb-1 pt-3 text-caption font-semibold text-ink-3 first:pt-0"
-          >
-            {{ group.label }}
-          </div>
-          <RouterLink
-            v-for="item in group.items"
-            :key="item.name"
-            :to="{ name: item.name, params: { eventId: event.id } }"
-            class="flex min-h-[48px] items-center gap-2.5 rounded-control px-2 py-2 text-sm"
-            :class="
-              workspaceParent === item.name
-                ? 'bg-brand-tint font-semibold text-brand'
-                : 'text-ink-2 hover:bg-brand-tint hover:text-brand'
-            "
-            :aria-current="workspaceParent === item.name ? 'page' : undefined"
-          >
-            <i :class="['bi', item.icon, 'shrink-0']" aria-hidden="true" />
-            <span class="min-w-0 break-words">{{ item.desktopLabel }}</span>
-          </RouterLink>
-        </template>
+        <button
+          type="button"
+          class="sideLink"
+          :class="{ active: moreActive || moreOpen }"
+          aria-haspopup="dialog"
+          :aria-expanded="moreOpen"
+          @click="openMore"
+        >
+          <PixelIcon name="menu" />
+          <span>เพิ่มเติม</span>
+        </button>
       </nav>
 
-      <div class="border-t border-line px-4 py-3.5">
-        <div class="px-1">
-          <div class="truncate text-sm font-semibold text-ink-1">{{ displayName }}</div>
-          <div class="text-caption text-ink-2">{{ roleText }}</div>
-        </div>
-        <div class="mt-2.5 space-y-0.5 border-t border-line pt-2.5">
-          <button
-            type="button"
-            class="flex min-h-[48px] w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-sm text-ink-2 transition-colors hover:bg-canvas hover:text-brand"
-            @click="switchToStand"
-          >
-            <i class="bi bi-music-note-beamed shrink-0 text-base" aria-hidden="true" />
-            <span class="min-w-0 break-words">สลับไประบบแสตนเชียร์</span>
-          </button>
-          <button
-            type="button"
-            class="flex min-h-[48px] w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-sm text-ink-2 transition-colors hover:bg-canvas hover:text-brand"
-            @click="goBackToPirivoice"
-          >
-            <i class="bi bi-arrow-left shrink-0 text-base" aria-hidden="true" />
-            <span class="min-w-0 break-words">กลับสู่ PIRIvoice</span>
-          </button>
-          <button
-            type="button"
-            class="flex min-h-[48px] w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-sm text-ink-2 transition-colors hover:bg-danger-soft hover:text-danger"
-            @click="handleLogout"
-          >
-            <i class="bi bi-box-arrow-right shrink-0 text-base" aria-hidden="true" />
-            <span class="min-w-0 break-words">ออกจากระบบ</span>
-          </button>
-        </div>
+      <div class="sideBottom">
+        <RouterLink
+          v-if="canExports"
+          :to="{ name: 'event-exports', params: { eventId: event.id } }"
+          class="sideLink"
+          :class="{ active: workspaceParent === 'event-exports' }"
+        >
+          <PixelIcon name="print" />
+          <span>พิมพ์และส่งออก</span>
+        </RouterLink>
+        <button type="button" class="line sideUser" aria-haspopup="dialog" @click="openMore">
+          <span class="avatar" aria-hidden="true">{{ avatarText }}</span>
+          <span>
+            <b>{{ displayName }}</b>
+            <small>{{ roleText }}</small>
+          </span>
+        </button>
       </div>
     </aside>
 
-    <!-- main column -->
-    <div class="flex min-w-0 flex-1 flex-col">
-      <!-- top bar (mobile / short landscape เท่านั้น) -->
-      <header
-        v-if="event"
-        class="sticky top-0 z-40 flex shrink-0 items-center gap-1.5 border-b border-line bg-surface px-2 lg:hidden"
-        :class="[
-          railMode ? 'min-h-[49px]' : 'min-h-[54px]',
-          flowMode ? 'flex-wrap py-1' : '',
-        ]"
-      >
-        <RouterLink
-          :to="{ name: 'admin-home' }"
-          class="flex h-12 w-12 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1"
-          aria-label="กลับหน้างานทั้งหมด"
-        >
-          <i class="bi bi-arrow-left text-xl" aria-hidden="true" />
-        </RouterLink>
-        <div class="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
-          <span class="min-w-0 truncate font-display text-sm font-bold">{{ event.name }}</span>
-          <span
-            v-if="statusMeta"
-            class="shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold"
-            :class="statusMeta.className"
-          >
-            {{ statusMeta.label }}
-          </span>
+    <div class="shell">
+      <header v-if="event" class="top">
+        <div class="line grow">
+          <PixelLogo class="onlyMobile" compact :to="{ name: 'admin-home' }" />
+          <b class="event cut">{{ event.name }}</b>
+          <span class="desktop crumb">/</span>
+          <span class="desktop small">แสตนแปรอักษร</span>
         </div>
-        <AppDropdown :items="menuItems" label="เมนูเพิ่มเติม" />
       </header>
 
-      <!-- จองพื้นที่ล่างเมื่อมี fixed bottom nav · ลดเหลือปกติเมื่ออยู่ใน rail/flow mode -->
-      <main
-        class="min-w-0 flex-1 lg:pb-8"
-        :class="
-          !event || flowMode || railMode
-            ? 'pb-6'
-            : 'pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))]'
-        "
-      >
-        <div class="mx-auto w-full max-w-5xl min-w-0 px-3 py-4 sm:px-6 sm:py-5 lg:px-8">
-          <div v-if="loading && event?.id !== eventId" class="space-y-3">
-            <div class="h-8 w-56 rounded-control bg-canvas skeleton-shimmer" />
-            <div class="h-40 rounded-card border border-line bg-surface skeleton-shimmer" />
+      <main>
+        <div v-if="loading && event?.id !== eventId" class="pixel-ref" aria-busy="true">
+          <div class="card" style="min-height: 180px">
+            <p class="note">กำลังโหลดข้อมูลงาน…</p>
           </div>
-
-          <div
-            v-else-if="error"
-            class="flex flex-wrap items-center gap-2 rounded-card border border-danger/30 bg-danger-soft p-4 text-caption text-danger"
-          >
-            <span class="min-w-0 flex-1">{{ error }}</span>
-            <AppButton variant="secondary" size="md" class="min-h-[48px]" @click="reload">ลองใหม่</AppButton>
-            <AppButton variant="secondary" size="md" class="min-h-[48px]" :to="{ name: 'admin-home' }">กลับหน้างานทั้งหมด</AppButton>
-          </div>
-
-          <RouterView v-else-if="event?.id === eventId" :key="workspaceParent === route.name ? eventId : route.path" />
         </div>
+
+        <div v-else-if="error" class="pixel-ref">
+          <div class="card">
+            <div class="between">
+              <p class="red">{{ error }}</p>
+              <div class="row">
+                <button type="button" class="primary" @click="reload">ลองใหม่</button>
+                <RouterLink :to="{ name: 'admin-home' }" class="sideLink">
+                  กลับหน้างานทั้งหมด
+                </RouterLink>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <RouterView v-else-if="event?.id === eventId" :key="workspaceParent === route.name ? eventId : route.path" />
       </main>
     </div>
 
-    <!-- 📱 Bottom nav / compact rail (มือถือและจอเตี้ยแนวนอน) -->
     <EventBottomNav
       v-if="event"
       :event-id="event.id"
       :more-open="moreOpen"
-      :flow-mode="flowMode"
-      :rail-mode="railMode"
       @open-more="openMore"
     />
 
-    <!-- 📋 แผงเพิ่มเติม (มือถือ) -->
     <EventMoreSheet
       v-if="event"
       :model-value="moreOpen"
@@ -383,3 +302,10 @@ const menuItems = computed<DropdownItem[]>(() => {
     />
   </div>
 </template>
+
+<style scoped>
+.primary-nav {
+  display: flex;
+  flex-direction: column;
+}
+</style>

@@ -94,15 +94,20 @@ async def init_db(pool: asyncpg.Pool):
                     id BIGSERIAL PRIMARY KEY,
                     event_id INT NOT NULL REFERENCES events(id),
                     user_id INT NOT NULL REFERENCES users(id),
-                    scope TEXT NOT NULL CHECK (scope = 'conductor'),
+                    scope TEXT NOT NULL CHECK (scope IN (
+                        'conductor','field.read','help.manage','ready.manage','seat.read',
+                        'draft.read','publish','roster.read','roster.manage','attendance.read'
+                    )),
+                    stand_id INT,
+                    zone_name TEXT,
+                    zone_revision BIGINT,
                     expires_at TIMESTAMPTZ,
                     revoked_at TIMESTAMPTZ,
                     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
                     deleted_at TIMESTAMPTZ
                 );
-                CREATE UNIQUE INDEX IF NOT EXISTS uq_field_grant_active
-                    ON field_grants(event_id,user_id,scope) WHERE revoked_at IS NULL AND deleted_at IS NULL;
+                -- Migration 041 installs the zone FK, scope index and checks after stands exists.
 
                 CREATE TABLE IF NOT EXISTS field_runs (
                     run_id UUID PRIMARY KEY,
@@ -112,6 +117,8 @@ async def init_db(pool: asyncpg.Pool):
                     published_version INT NOT NULL CHECK (published_version > 0),
                     queue_revision BIGINT NOT NULL CHECK (queue_revision >= 0),
                     revision BIGINT NOT NULL CHECK (revision > 0),
+                    collect BOOLEAN NOT NULL DEFAULT true,
+                    help_enabled BOOLEAN NOT NULL DEFAULT false,
                     start_request_id UUID NOT NULL,
                     end_request_id UUID,
                     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -168,6 +175,7 @@ async def init_db(pool: asyncpg.Pool):
                     col_label_prefix TEXT NOT NULL DEFAULT '',
                     blocked_seats JSONB NOT NULL DEFAULT '[]',
                     zones JSONB NOT NULL DEFAULT '[]',
+                    field_zone_revision BIGINT NOT NULL DEFAULT 0,
                     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     deleted_at TIMESTAMPTZ,
@@ -233,7 +241,8 @@ async def init_db(pool: asyncpg.Pool):
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     deleted_at TIMESTAMPTZ,
                     CONSTRAINT fk_stunts_stand_event FOREIGN KEY (stand_id, event_id)
-                        REFERENCES stands(id, event_id) ON DELETE CASCADE
+                        REFERENCES stands(id, event_id) ON DELETE CASCADE,
+                    CONSTRAINT uq_stunts_id_event UNIQUE (id, event_id)
                 );
             """)
 
@@ -330,6 +339,209 @@ async def init_db(pool: asyncpg.Pool):
                     CONSTRAINT uq_live_queue_event_position UNIQUE (event_id, position),
                     CONSTRAINT uq_live_queue_event_stunt UNIQUE (event_id, stunt_id)
                 );
+            """)
+
+            # ── 11b. field assignments / dispatches / requests / changes ──
+            # `dispatches.fk_dispatch_stunt` อ้าง `stunts(id, event_id)` — DB ที่มีอยู่แล้ว
+            # อาจยังไม่มี `uq_stunts_id_event` (เพิ่มใน migration 043 ซึ่งรันหลัง schema creation
+            # ตามลำดับ init_db) จึงต้องเพิ่ม constraint นี้แบบ idempotent ก่อนสร้าง dispatches.
+            await conn.execute("""
+                DO $$ BEGIN
+                    IF NOT EXISTS (
+                        SELECT 1 FROM pg_constraint WHERE conname = 'uq_stunts_id_event'
+                    ) THEN
+                        ALTER TABLE stunts ADD CONSTRAINT uq_stunts_id_event UNIQUE (id, event_id);
+                    END IF;
+                END $$;
+            """)
+
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS assignments (
+                    assignment_id UUID PRIMARY KEY,
+                    event_id INT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+                    roster_id INT NOT NULL REFERENCES seat_rosters(id) ON DELETE CASCADE,
+                    subject_key TEXT NOT NULL CHECK (btrim(subject_key) <> ''),
+                    stand_id INT NOT NULL,
+                    row_index INT NOT NULL CHECK (row_index >= 0),
+                    col_index INT NOT NULL CHECK (col_index >= 0),
+                    generation INT NOT NULL CHECK (generation > 0),
+                    valid_from TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    valid_to TIMESTAMPTZ,
+                    reason TEXT,
+                    created_by INT REFERENCES users(id) ON DELETE SET NULL,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    deleted_at TIMESTAMPTZ,
+                    CONSTRAINT fk_assignment_stand_event FOREIGN KEY (stand_id, event_id)
+                        REFERENCES stands(id, event_id) ON DELETE CASCADE,
+                    CONSTRAINT uq_assignment_id_event UNIQUE (assignment_id, event_id),
+                    CONSTRAINT uq_assignment_roster_generation UNIQUE (event_id, roster_id, generation),
+                    CONSTRAINT assignment_valid_range CHECK (valid_to IS NULL OR valid_to >= valid_from)
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS uq_assignment_active_seat
+                    ON assignments(event_id, stand_id, row_index, col_index)
+                    WHERE valid_to IS NULL AND deleted_at IS NULL;
+                CREATE UNIQUE INDEX IF NOT EXISTS uq_assignment_active_subject
+                    ON assignments(event_id, subject_key)
+                    WHERE valid_to IS NULL AND deleted_at IS NULL;
+                CREATE INDEX IF NOT EXISTS idx_assignments_roster_generation
+                    ON assignments(event_id, roster_id, generation);
+                CREATE INDEX IF NOT EXISTS idx_assignments_stand_active
+                    ON assignments(event_id, stand_id)
+                    WHERE valid_to IS NULL AND deleted_at IS NULL;
+
+                CREATE TABLE IF NOT EXISTS dispatches (
+                    dispatch_id UUID PRIMARY KEY,
+                    event_id INT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+                    run_id UUID NOT NULL,
+                    ordinal INT NOT NULL CHECK (ordinal > 0),
+                    stunt_id INT NOT NULL,
+                    release_id UUID NOT NULL,
+                    queue_rev BIGINT NOT NULL CHECK (queue_rev >= 0),
+                    seq_at_send BIGINT NOT NULL CHECK (seq_at_send >= 0),
+                    run_revision BIGINT NOT NULL CHECK (run_revision > 0),
+                    closed_at TIMESTAMPTZ,
+                    created_by INT REFERENCES users(id) ON DELETE SET NULL,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    deleted_at TIMESTAMPTZ,
+                    CONSTRAINT uq_dispatch_id_event UNIQUE (dispatch_id, event_id),
+                    CONSTRAINT fk_dispatch_stunt FOREIGN KEY (stunt_id, event_id)
+                        REFERENCES stunts(id, event_id) ON DELETE CASCADE,
+                    CONSTRAINT fk_dispatch_run FOREIGN KEY (event_id, run_id)
+                        REFERENCES field_runs(event_id, run_id) ON DELETE CASCADE,
+                    CONSTRAINT uq_dispatch_run_ordinal UNIQUE (run_id, ordinal)
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS uq_dispatch_current
+                    ON dispatches(run_id)
+                    WHERE closed_at IS NULL AND deleted_at IS NULL;
+                CREATE INDEX IF NOT EXISTS idx_dispatch_event_run_created
+                    ON dispatches(event_id, run_id, created_at);
+
+                CREATE TABLE IF NOT EXISTS dispatch_members (
+                    event_id INT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+                    dispatch_id UUID NOT NULL,
+                    assignment_id UUID NOT NULL,
+                    subject_key TEXT NOT NULL CHECK (btrim(subject_key) <> ''),
+                    seat_stand_id INT NOT NULL,
+                    seat_row INT NOT NULL CHECK (seat_row >= 0),
+                    seat_col INT NOT NULL CHECK (seat_col >= 0),
+                    seat_snapshot JSONB NOT NULL CHECK (jsonb_typeof(seat_snapshot) = 'object'),
+                    required BOOLEAN NOT NULL DEFAULT true,
+                    channel TEXT NOT NULL DEFAULT 'self' CHECK (channel IN ('self','paper')),
+                    exception_reason TEXT,
+                    exception_by INT REFERENCES users(id) ON DELETE SET NULL,
+                    exception_at TIMESTAMPTZ,
+                    ready BOOLEAN NOT NULL DEFAULT false,
+                    ready_source TEXT CHECK (ready_source IN ('self','paper')),
+                    ready_by INT REFERENCES users(id) ON DELETE SET NULL,
+                    ready_at TIMESTAMPTZ,
+                    revision BIGINT NOT NULL DEFAULT 0 CHECK (revision >= 0),
+                    ended_at TIMESTAMPTZ,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    deleted_at TIMESTAMPTZ,
+                    PRIMARY KEY (dispatch_id, assignment_id),
+                    CONSTRAINT fk_member_dispatch FOREIGN KEY (dispatch_id, event_id)
+                        REFERENCES dispatches(dispatch_id, event_id) ON DELETE CASCADE,
+                    CONSTRAINT fk_member_assignment FOREIGN KEY (assignment_id, event_id)
+                        REFERENCES assignments(assignment_id, event_id) ON DELETE CASCADE,
+                    CONSTRAINT member_ready_source_check CHECK (NOT ready OR ready_source IS NOT NULL),
+                    CONSTRAINT member_exception_check CHECK (
+                        exception_reason IS NULL OR btrim(exception_reason) <> ''
+                    )
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS uq_member_active_seat
+                    ON dispatch_members(dispatch_id, seat_stand_id, seat_row, seat_col)
+                    WHERE ended_at IS NULL AND deleted_at IS NULL;
+                CREATE UNIQUE INDEX IF NOT EXISTS uq_member_active_subject
+                    ON dispatch_members(dispatch_id, subject_key)
+                    WHERE ended_at IS NULL AND deleted_at IS NULL;
+                CREATE INDEX IF NOT EXISTS idx_member_dispatch_state
+                    ON dispatch_members(dispatch_id, required, ready)
+                    WHERE ended_at IS NULL AND deleted_at IS NULL;
+                CREATE INDEX IF NOT EXISTS idx_member_assignment
+                    ON dispatch_members(event_id, assignment_id)
+                    WHERE ended_at IS NULL AND deleted_at IS NULL;
+
+                CREATE TABLE IF NOT EXISTS field_requests (
+                    event_id INT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+                    actor_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    operation TEXT NOT NULL CHECK (btrim(operation) <> ''),
+                    request_id UUID NOT NULL,
+                    body_hash TEXT NOT NULL CHECK (body_hash ~ '^[0-9a-f]{64}$'),
+                    result_ref JSONB NOT NULL DEFAULT '{}'::jsonb,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    PRIMARY KEY (event_id, actor_id, operation, request_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_field_requests_created ON field_requests(created_at);
+
+                CREATE TABLE IF NOT EXISTS field_changes (
+                    change_id BIGSERIAL PRIMARY KEY,
+                    event_id INT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+                    entity TEXT NOT NULL CHECK (btrim(entity) <> ''),
+                    entity_id TEXT NOT NULL CHECK (btrim(entity_id) <> ''),
+                    revision BIGINT NOT NULL CHECK (revision >= 0),
+                    action TEXT NOT NULL,
+                    actor_id INT REFERENCES users(id) ON DELETE SET NULL,
+                    reason TEXT,
+                    visibility TEXT NOT NULL DEFAULT 'staff'
+                        CHECK (visibility IN ('staff','conductor','subject')),
+                    subject_key TEXT,
+                    run_id UUID,
+                    dispatch_id UUID,
+                    payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+                    at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    delivered_at TIMESTAMPTZ,
+                    CONSTRAINT uq_field_change_revision UNIQUE (event_id, entity, entity_id, revision)
+                );
+                CREATE INDEX IF NOT EXISTS idx_field_changes_event_at ON field_changes(event_id, at);
+                CREATE INDEX IF NOT EXISTS idx_field_changes_pending
+                    ON field_changes(delivered_at) WHERE delivered_at IS NULL;
+
+                CREATE TABLE IF NOT EXISTS help_cases (
+                    case_id UUID PRIMARY KEY,
+                    event_id INT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+                    run_id UUID,
+                    owner_id INT REFERENCES users(id) ON DELETE SET NULL,
+                    recorded_by INT NOT NULL REFERENCES users(id),
+                    assignment_id UUID,
+                    seat_stand_id INT,
+                    seat_row INT CHECK (seat_row >= 0),
+                    seat_col INT CHECK (seat_col >= 0),
+                    seat_snapshot JSONB CHECK (jsonb_typeof(seat_snapshot) = 'object'),
+                    opened_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    live_dispatch UUID,
+                    viewed_stunt INT,
+                    category TEXT NOT NULL CHECK (category IN (
+                        'lost','torn','no_page','mismatch','other','no_access'
+                    )),
+                    status TEXT NOT NULL DEFAULT 'waiting'
+                        CHECK (status IN ('waiting','claimed','resolved','cancelled')),
+                    assignee_id INT REFERENCES users(id) ON DELETE SET NULL,
+                    revision BIGINT NOT NULL DEFAULT 0 CHECK (revision >= 0),
+                    ended_at TIMESTAMPTZ,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    deleted_at TIMESTAMPTZ,
+                    CONSTRAINT help_case_assignee_check CHECK (
+                        (status = 'claimed' AND assignee_id IS NOT NULL)
+                        OR (status = 'waiting' AND assignee_id IS NULL)
+                        OR (status IN ('resolved','cancelled'))
+                    ),
+                    CONSTRAINT fk_help_case_run FOREIGN KEY (event_id, run_id)
+                        REFERENCES field_runs(event_id, run_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_help_cases_event_status
+                    ON help_cases(event_id, status, opened_at, case_id);
+                CREATE INDEX IF NOT EXISTS idx_help_cases_owner
+                    ON help_cases(event_id, owner_id);
+                CREATE INDEX IF NOT EXISTS idx_help_cases_assignee
+                    ON help_cases(event_id, assignee_id, status)
+                    WHERE ended_at IS NULL AND deleted_at IS NULL;
+                CREATE UNIQUE INDEX IF NOT EXISTS uq_help_cases_active_owner_category
+                    ON help_cases(event_id, owner_id, category)
+                    WHERE ended_at IS NULL AND deleted_at IS NULL AND owner_id IS NOT NULL;
             """)
 
             # ── 12. sections (ใบเพลง — เฉพาะโหมด cheering_stand) ──

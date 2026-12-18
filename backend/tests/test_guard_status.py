@@ -3,6 +3,8 @@ from uuid import uuid4
 
 import pytest
 
+from tests.test_guarded_publish import allow_publish, publish_reviewed
+
 pytestmark = pytest.mark.asyncio
 
 
@@ -62,10 +64,9 @@ async def test_guard_status_read_only_and_matches_review(
     assert created.status_code == 200, created.text
     assert client.post(f"{base}/publish", headers=headers).status_code == 200
 
-    release = uuid4()
-    await db_pool.execute(
-        "UPDATE events SET field_state='closed', field_release_id=$2 WHERE id=$1", eid, release,
-    )
+    await db_pool.execute("UPDATE events SET field_state='closed' WHERE id=$1", eid)
+    await allow_publish(db_pool, eid, admin)
+    release = publish_reviewed(client, eid, admin)
     before = await _db_state(db_pool, eid)
 
     response = client.get(f"{base}/field/status", headers=_headers(designer))
@@ -260,6 +261,7 @@ async def test_multi_stand_review_publish_and_effective_queue(
     await db_pool.execute(
         "UPDATE events SET field_state='closed', field_release_id=$2 WHERE id=$1", eid, release,
     )
+    await allow_publish(db_pool, eid, admin)
     review = client.get(f"{base}/publish-review", headers=headers).json()
     assert review["queue_source"] == "library" and review["queue_count"] == 3
     assert [(s["code"], s["stand_name"], s["queue_number"]) for s in review["scenes"]] == [
@@ -276,6 +278,9 @@ async def test_multi_stand_review_publish_and_effective_queue(
         "SELECT array_agg(stunt_id ORDER BY position) FROM live_queue WHERE event_id=$1", eid,
     ) == [north_a, south_b, north_c]
 
+    await db_pool.execute(
+        "INSERT INTO field_grants(event_id,user_id,scope) VALUES($1,$2,'conductor')", eid, admin["id"],
+    )
     effective = client.get(f"{base}/queue/effective", headers=headers).json()
     assert effective["total"] == 3
     assert [(i["queue_number"], i["stunt_id"], i["dispatchable"]) for i in effective["items"]] == [

@@ -18,6 +18,7 @@ import {
   unassignSeat,
   type ColSeat,
 } from '@/services/staffSeats'
+import PixelTitle from '@/components/pixel/PixelTitle.vue'
 import PirivoiceUserSearchInput from '@/components/PirivoiceUserSearchInput.vue'
 import type { EventOut, StandOut, RosterOut, PirivoiceUserSearchItem } from '@/types/domain'
 import type { ApiError } from '@/services/api'
@@ -286,201 +287,435 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="mx-auto w-full max-w-xl min-w-0">
-    <RouterLink :to="backTarget" class="inline-flex min-h-[48px] items-center gap-1 text-sm font-semibold text-ink-2 hover:text-brand">
-      <i class="bi bi-arrow-left" aria-hidden="true" /> กลับหน้าจัดที่นั่ง
-    </RouterLink>
-
-    <header class="mt-3 mb-4">
-      <h1 class="font-display text-title-l font-bold text-ink-1">ลงชื่อที่นั่ง</h1>
-      <p class="mt-0.5 text-caption text-ink-2">
+  <div class="pixel-ref assignPage">
+    <div class="assignHeader">
+      <PixelTitle title="ลงชื่อที่นั่ง">
+        <template #actions>
+          <RouterLink :to="backTarget" class="text backLink">
+            <i class="bi bi-arrow-left" aria-hidden="true" /> กลับหน้าจัดที่นั่ง
+          </RouterLink>
+        </template>
+      </PixelTitle>
+      <p class="small assignContext">
         {{ event?.name || 'งาน' }} · {{ stand?.name || 'แสตน' }}
       </p>
-    </header>
-
-    <div v-if="loading" class="py-12 text-center text-ink-3">กำลังโหลด…</div>
-    <div v-else-if="!seat" class="rounded-card border border-line bg-surface p-6 text-center">
-      <i class="bi bi-exclamation-circle text-3xl text-warn" aria-hidden="true" />
-      <p class="mt-2 text-body text-ink-2">{{ error || 'ไม่พบตำแหน่งที่นั่งนี้' }}</p>
-      <button type="button" class="mr-3 min-h-[48px] font-semibold text-brand" @click="load">ลองใหม่</button>
-      <RouterLink :to="backTarget" class="mt-4 inline-block rounded-control bg-brand px-4 py-2 text-sm font-bold text-white">
-        กลับหน้าจัดที่นั่ง
-      </RouterLink>
     </div>
+
+    <div v-if="loading" class="card empty">กำลังโหลด…</div>
+
+    <section v-else-if="!seat" class="card noSeat">
+      <i class="bi bi-exclamation-circle noSeatIcon" aria-hidden="true" />
+      <p class="note">{{ error || 'ไม่พบตำแหน่งที่นั่งนี้' }}</p>
+      <div class="row noSeatActions">
+        <button type="button" class="slim" @click="load">ลองใหม่</button>
+        <RouterLink :to="backTarget" class="primary linkButton">กลับหน้าจัดที่นั่ง</RouterLink>
+      </div>
+    </section>
+
     <template v-else>
-      <div class="rounded-card border border-line bg-surface p-4">
-        <div class="flex items-center justify-between gap-2">
-          <div class="text-caption font-semibold text-ink-3">ตำแหน่งที่เลือก</div>
-          <span class="rounded-full bg-brand-tint px-3 py-1 text-sm font-bold text-brand">{{ seatTitle }}</span>
+      <section class="card seatCard">
+        <div class="cardhead seatHead">
+          <div class="small seatLabel">ตำแหน่งที่เลือก</div>
+          <span class="pill seatPill">{{ seatTitle }}</span>
         </div>
 
-        <p v-if="error" class="mt-3 rounded-control bg-danger-soft px-3 py-2 text-sm text-danger">{{ error }}</p>
+        <p v-if="error" class="notice errorNotice">{{ error }}</p>
 
         <!-- ที่นั่งปิด -->
-        <p v-if="seat.is_blocked" class="mt-4 rounded-control bg-line/40 px-3 py-3 text-sm text-ink-2">
+        <p v-if="seat.is_blocked" class="note blockedNote">
           ที่นั่งนี้ถูกปิด (blocked) — แก้ได้ที่หน้าตั้งค่าแสตน
         </p>
 
         <!-- มีคนนั่งแล้ว: ก่อนมี atomic replace แสดงเฉพาะถอดออก (ซ่อนฟอร์มลงชื่อใหม่) -->
         <template v-if="!seat.is_blocked && seat.roster">
-          <div class="mt-4 rounded-control border border-brand bg-brand-tint px-3 py-3">
-            <div class="font-bold text-ink-1">{{ seat.roster.student_name }}</div>
-            <div class="text-caption text-ink-2">
+          <div class="seatBox">
+            <b class="occupantName">{{ seat.roster.student_name }}</b>
+            <div class="small">
               {{ seat.roster.student_code || '—' }}
               <template v-if="seat.roster.classroom"> · {{ seat.roster.classroom }}</template>
             </div>
-            <p class="mt-1.5 text-caption text-ink-2">
+            <p class="note occupantNote">
               ต้องนำชื่อเดิมออกจากที่นั่งก่อนจึงจะลงชื่อคนใหม่ได้ (คนใหม่ต้องกดยืนยันความพร้อมเอง)
             </p>
           </div>
           <button
             type="button"
-            class="mt-3 min-h-[48px] w-full rounded-control border border-danger text-sm font-semibold text-danger disabled:opacity-50"
+            class="dangerBtn full mt"
             :disabled="saving || eventVersion === null"
             @click="removeOccupant"
           >
             นำออกจากที่นั่ง
           </button>
-
-          <!-- สลับสองคนที่มีที่นั่งอยู่แล้ว: แสดงชื่อ/ที่นั่งก่อน–หลัง + ส่ง expected occupant/version -->
-          <div class="mt-4 rounded-control border border-line bg-canvas p-3">
-            <h2 class="font-display text-title-m font-bold text-ink-1">สลับที่นั่งสองคน</h2>
-            <p class="mt-1 text-caption text-ink-2">
-              สลับกับนักเรียนที่มีที่นั่งอยู่แล้ว — ตรวจสอบชื่อและที่นั่งก่อน–หลังให้ครบก่อนยืนยัน
-            </p>
-            <div class="mt-3">
-              <label class="mb-1 block text-caption font-semibold text-ink-2">ค้นชื่อนักเรียนที่จะสลับ</label>
-              <PirivoiceUserSearchInput scope="students" @select="pickUser" />
-            </div>
-            <div v-if="selectedUser" class="mt-3 rounded-control border border-line bg-surface p-3">
-              <div class="flex flex-wrap items-start gap-2">
-                <i class="bi bi-person-check text-lg text-brand" aria-hidden="true" />
-                <div class="min-w-0 flex-1">
-                  <div class="break-words text-sm font-bold text-ink-1">{{ userLabel }}</div>
-                  <div class="text-caption text-ink-3">
-                    {{
-                      isSameAsOccupant
-                        ? 'นั่งอยู่ที่นี่แล้ว'
-                        : selectedUserRoster
-                          ? `มีที่นั่งอยู่ที่ ${selectedUserSeatLabel}`
-                          : 'ยังไม่มีที่นั่งในงานนี้'
-                    }}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  class="min-h-[48px] px-2 text-caption font-semibold text-ink-2 hover:text-brand"
-                  @click="clearUser"
-                >
-                  เลือกคนใหม่
-                </button>
-              </div>
-              <p
-                v-if="isSameAsOccupant"
-                class="mt-2 rounded-control bg-warn-soft px-3 py-2 text-caption text-warn"
-              >
-                นักเรียนคนนี้เป็นผู้ครองที่นั่งนี้อยู่แล้ว — เลือกนักเรียนคนอื่นที่จะสลับ
-              </p>
-              <p
-                v-else-if="!selectedUserRoster"
-                class="mt-2 rounded-control bg-warn-soft px-3 py-2 text-caption text-warn"
-              >
-                นักเรียนคนนี้ยังไม่มีที่นั่งในงานนี้ จึงสลับไม่ได้ — ต้องนำคนเดิมออกก่อนแล้วจึงลงชื่อแยก
-              </p>
-              <template v-else>
-                <div class="mt-2 space-y-1 rounded-control bg-canvas px-3 py-2 text-caption text-ink-2">
-                  <div data-testid="swap-preview-out">
-                    <strong class="text-ink-1">ออกจาก:</strong>
-                    {{ selectedUser?.full_name || selectedUser?.username }} — {{ selectedUserSeatLabel }}
-                    ({{ selectedUserStandName }})
-                  </div>
-                  <div data-testid="swap-preview-in">
-                    <strong class="text-ink-1">เข้า:</strong>
-                    {{ selectedUser?.full_name || selectedUser?.username }} → {{ seatTitle }}
-                  </div>
-                  <div data-testid="swap-preview-back">
-                    <strong class="text-ink-1">ย้ายกลับ:</strong>
-                    {{ seat.roster.student_name }} → {{ selectedUserSeatLabel }}
-                    ({{ selectedUserStandName }})
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  class="mt-3 min-h-[48px] w-full rounded-control border border-brand text-sm font-bold text-brand disabled:opacity-50"
-                  :disabled="saving || eventVersion === null"
-                  @click="submitSwap"
-                >
-                  {{ saving ? 'กำลังสลับ…' : 'ยืนยันสลับที่นั่ง' }}
-                </button>
-              </template>
-            </div>
-          </div>
         </template>
+      </section>
 
-        <template v-if="!seat.is_blocked && !seat.roster">
-          <div class="mt-4">
-            <label class="mb-1 block text-caption font-semibold text-ink-2">ค้นชื่อนักเรียนจาก PIRIvoice</label>
-            <PirivoiceUserSearchInput scope="students" @select="pickUser" />
-          </div>
-
-          <div v-if="selectedUser" class="mt-4 rounded-control border border-line bg-canvas px-3 py-3">
-            <div class="flex flex-wrap items-start gap-2">
-              <i class="bi bi-person-check text-lg text-brand" aria-hidden="true" />
-              <div class="min-w-0 flex-1">
-                <div class="break-words text-sm font-bold text-ink-1">{{ userLabel }}</div>
-                <div class="text-caption text-ink-3">พร้อมลงชื่อที่ {{ seatTitle }}</div>
+      <!-- สลับสองคนที่มีที่นั่งอยู่แล้ว: แสดงชื่อ/ที่นั่งก่อน–หลัง + ส่ง expected occupant/version -->
+      <section v-if="!seat.is_blocked && seat.roster" class="card">
+        <div class="cardhead">
+          <h2>สลับที่นั่งสองคน</h2>
+        </div>
+        <p class="note swapIntro">
+          สลับกับนักเรียนที่มีที่นั่งอยู่แล้ว — ตรวจสอบชื่อและที่นั่งก่อน–หลังให้ครบก่อนยืนยัน
+        </p>
+        <div class="fieldBlock">
+          <label class="fieldLabel">ค้นชื่อนักเรียนที่จะสลับ</label>
+          <PirivoiceUserSearchInput scope="students" @select="pickUser" />
+        </div>
+        <div v-if="selectedUser" class="resultBox">
+          <div class="row resultTop">
+            <i class="bi bi-person-check resultIcon" aria-hidden="true" />
+            <div class="grow">
+              <div class="userName">{{ userLabel }}</div>
+              <div class="small">
+                {{
+                  isSameAsOccupant
+                    ? 'นั่งอยู่ที่นี่แล้ว'
+                    : selectedUserRoster
+                      ? `มีที่นั่งอยู่ที่ ${selectedUserSeatLabel}`
+                      : 'ยังไม่มีที่นั่งในงานนี้'
+                }}
               </div>
-              <button
-                type="button"
-                class="min-h-[48px] px-2 text-caption font-semibold text-ink-2 hover:text-brand"
-                @click="clearUser"
-              >
-                เลือกคนใหม่
-              </button>
             </div>
             <button
               type="button"
-              class="mt-3 min-h-[48px] w-full rounded-control bg-brand text-sm font-bold text-white disabled:opacity-50"
-              :disabled="saving || eventVersion === null"
-              @click="submit()"
+              class="text newPick"
+              @click="clearUser"
             >
-              {{ saving ? 'กำลังบันทึก…' : 'ลงชื่อที่นี่' }}
+              เลือกคนใหม่
             </button>
           </div>
-
-          <!-- ชนที่นั่งเดิม -->
-          <div v-if="conflict" class="mt-4 rounded-card border border-warn bg-warn-soft/40 p-4">
-            <div class="flex items-start gap-2">
-              <i class="bi bi-exclamation-triangle-fill text-xl text-warn" aria-hidden="true" />
-              <div class="min-w-0 flex-1">
-                <h2 class="font-display text-title-m font-bold text-ink-1">นักเรียนนั่งอยู่แล้ว</h2>
-                <p class="mt-1 text-sm text-ink-2">
-                  {{ selectedUser?.full_name || selectedUser?.username }} นั่งอยู่ที่
-                  แถว {{ conflict.row_label ?? conflict.row_index + 1 }} ที่นั่ง
-                  {{ conflict.seat_label ?? conflict.col_index + 1 }} อยู่แล้ว
-                </p>
+          <p
+            v-if="isSameAsOccupant"
+            class="notice"
+          >
+            นักเรียนคนนี้เป็นผู้ครองที่นั่งนี้อยู่แล้ว — เลือกนักเรียนคนอื่นที่จะสลับ
+          </p>
+          <p
+            v-else-if="!selectedUserRoster"
+            class="notice"
+          >
+            นักเรียนคนนี้ยังไม่มีที่นั่งในงานนี้ จึงสลับไม่ได้ — ต้องนำคนเดิมออกก่อนแล้วจึงลงชื่อแยก
+          </p>
+          <template v-else>
+            <div class="swapPreview">
+              <div data-testid="swap-preview-out">
+                <strong>ออกจาก:</strong>
+                {{ selectedUser?.full_name || selectedUser?.username }} — {{ selectedUserSeatLabel }}
+                ({{ selectedUserStandName }})
+              </div>
+              <div data-testid="swap-preview-in">
+                <strong>เข้า:</strong>
+                {{ selectedUser?.full_name || selectedUser?.username }} → {{ seatTitle }}
+              </div>
+              <div data-testid="swap-preview-back">
+                <strong>ย้ายกลับ:</strong>
+                {{ seat.roster.student_name }} → {{ selectedUserSeatLabel }}
+                ({{ selectedUserStandName }})
               </div>
             </div>
-            <div class="mt-3 space-y-2">
-              <button
-                type="button"
-                class="min-h-[48px] w-full rounded-control bg-brand text-sm font-bold text-white disabled:opacity-50"
-                :disabled="saving || eventVersion === null"
-                @click="submit('move')"
-              >
-                ย้ายมาที่นี่
-              </button>
-              <button
-                type="button"
-                class="min-h-[48px] w-full rounded-control border border-line text-sm font-semibold text-ink-2"
-                @click="conflict = null"
-              >
-                ยกเลิก
-              </button>
+            <button
+              type="button"
+              class="primary full mt"
+              :disabled="saving || eventVersion === null"
+              @click="submitSwap"
+            >
+              {{ saving ? 'กำลังสลับ…' : 'ยืนยันสลับที่นั่ง' }}
+            </button>
+          </template>
+        </div>
+      </section>
+
+      <!-- ที่นั่งว่าง: ค้นชื่อแล้วลงชื่อ -->
+      <section v-if="!seat.is_blocked && !seat.roster" class="card">
+        <div class="cardhead">
+          <h2>ค้นชื่อนักเรียนจาก PIRIvoice</h2>
+        </div>
+        <PirivoiceUserSearchInput scope="students" @select="pickUser" />
+        <div v-if="selectedUser" class="resultBox">
+          <div class="row resultTop">
+            <i class="bi bi-person-check resultIcon" aria-hidden="true" />
+            <div class="grow">
+              <div class="userName">{{ userLabel }}</div>
+              <div class="small">พร้อมลงชื่อที่ {{ seatTitle }}</div>
             </div>
+            <button
+              type="button"
+              class="text newPick"
+              @click="clearUser"
+            >
+              เลือกคนใหม่
+            </button>
           </div>
-        </template>
-      </div>
+          <button
+            type="button"
+            class="primary full mt"
+            :disabled="saving || eventVersion === null"
+            @click="submit()"
+          >
+            {{ saving ? 'กำลังบันทึก…' : 'ลงชื่อที่นี่' }}
+          </button>
+        </div>
+      </section>
+
+      <!-- ชนที่นั่งเดิม -->
+      <section v-if="!seat.is_blocked && !seat.roster && conflict" class="card conflictCard">
+        <div class="cardhead">
+          <div class="line conflictTitle">
+            <i class="bi bi-exclamation-triangle-fill" aria-hidden="true" />
+            <h2>นักเรียนนั่งอยู่แล้ว</h2>
+          </div>
+        </div>
+        <p class="notice conflictText">
+          {{ selectedUser?.full_name || selectedUser?.username }} นั่งอยู่ที่
+          แถว {{ conflict.row_label ?? conflict.row_index + 1 }} ที่นั่ง
+          {{ conflict.seat_label ?? conflict.col_index + 1 }} อยู่แล้ว
+        </p>
+        <div class="conflictActions">
+          <button
+            type="button"
+            class="primary full"
+            :disabled="saving || eventVersion === null"
+            @click="submit('move')"
+          >
+            ย้ายมาที่นี่
+          </button>
+          <button
+            type="button"
+            class="full"
+            @click="conflict = null"
+          >
+            ยกเลิก
+          </button>
+        </div>
+      </section>
     </template>
   </div>
 </template>
+
+<style scoped>
+.assignPage {
+  display: grid;
+  gap: 14px;
+  max-width: 680px;
+  width: 100%;
+  margin: 0 auto;
+  min-width: 0;
+  padding-bottom: 8px;
+}
+.assignHeader {
+  min-width: 0;
+}
+.assignPage .title {
+  margin-bottom: 0;
+}
+.assignContext {
+  margin: -8px 0 0;
+}
+.backLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 48px;
+  text-decoration: none;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.assignPage .backLink:hover {
+  color: var(--ink);
+}
+.assignPage .cardhead {
+  height: auto;
+  min-height: 36px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.assignPage .cardhead h2 {
+  margin: 0;
+  font-size: 17px;
+}
+.assignPage .seatHead {
+  margin-bottom: 0;
+}
+.assignPage .seatLabel {
+  font-weight: 600;
+}
+.assignPage .seatPill {
+  background: var(--redbg);
+  color: var(--red);
+  font-size: 15px;
+  font-weight: 700;
+  padding: 5px 12px;
+  border-radius: 8px;
+  flex: none;
+}
+.seatCard .notice,
+.resultBox .notice {
+  margin: 8px 0 0;
+}
+.assignPage .notice.errorNotice {
+  background: #fdecef;
+  color: #8b1e2d;
+}
+.assignPage .blockedNote {
+  background: #f1f3f6;
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin: 10px 0 0;
+  color: var(--muted);
+}
+.seatBox {
+  background: #f6f7f9;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  margin-top: 12px;
+}
+.occupantName {
+  display: block;
+  font-size: 16px;
+  line-height: 1.4;
+}
+.seatBox .occupantNote {
+  margin: 6px 0 0;
+}
+.dangerBtn {
+  border-color: #e6b7bf;
+  color: var(--red);
+  background: white;
+}
+@media (hover: hover) {
+  .dangerBtn:not(:disabled):hover {
+    background: #fff5f6;
+  }
+}
+.assignPage .swapIntro {
+  margin: 0 0 10px;
+}
+.fieldBlock {
+  min-width: 0;
+}
+.fieldLabel {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.resultBox {
+  margin-top: 12px;
+  background: #f6f7f9;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  min-width: 0;
+}
+.resultBox .resultTop {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.resultIcon {
+  font-size: 20px;
+  line-height: 1.4;
+  color: var(--red);
+  flex: none;
+}
+.resultTop .grow {
+  min-width: 0;
+}
+.userName {
+  font-size: 15px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.resultTop .newPick {
+  flex: none;
+  margin-left: auto;
+  padding: 0 4px;
+}
+.swapPreview {
+  display: grid;
+  gap: 5px;
+  margin-top: 10px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.swapPreview > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.swapPreview strong {
+  color: var(--ink);
+}
+.conflictCard .conflictTitle {
+  gap: 8px;
+}
+.conflictCard .conflictTitle i {
+  font-size: 20px;
+  line-height: 1.4;
+  color: var(--amber);
+  flex: none;
+}
+.conflictCard .conflictText {
+  margin: 0;
+}
+.conflictActions {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+.assignPage .noSeat {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 8px;
+  padding: 28px 16px;
+}
+.noSeatIcon {
+  font-size: 32px;
+  line-height: 1;
+  color: var(--amber);
+}
+.noSeat .noSeatActions {
+  justify-content: center;
+  margin-top: 4px;
+}
+.linkButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 8px 14px;
+  border: 1px solid var(--red);
+  border-radius: 10px;
+  background: var(--red);
+  color: #fff;
+  font-weight: 600;
+  text-decoration: none;
+}
+@media (hover: hover) {
+  .linkButton:hover {
+    background: #87132a;
+  }
+}
+@media (max-width: 600px) {
+  .assignPage .title .row {
+    flex-wrap: wrap;
+  }
+  .assignPage .noSeatActions {
+    width: 100%;
+    flex-direction: column;
+  }
+  .noSeat .noSeatActions > * {
+    width: 100%;
+  }
+}
+</style>

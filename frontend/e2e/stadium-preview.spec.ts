@@ -12,11 +12,13 @@ test.describe('desktop', () => {
     await mockAdminApi(page)
     await page.goto('/admin/events/1')
 
-    const navLink = page
-      .getByRole('link', { name: /มุมมองสนาม 3D/ })
+    await page
+      .getByRole('button', { name: 'เพิ่มเติม', exact: true })
       .filter({ visible: true })
       .first()
-    await navLink.click()
+      .click()
+    const more = page.getByRole('dialog', { name: 'เพิ่มเติม' })
+    await more.getByRole('link', { name: /พรีวิว 3D/ }).click()
     await expect(page).toHaveURL(/\/admin\/events\/1\/stadium$/)
     await expect(page.getByRole('heading', { name: 'พรีวิว 3D' })).toBeVisible()
 

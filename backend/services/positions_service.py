@@ -13,11 +13,11 @@ from openpyxl.utils import get_column_letter
 
 from core.exceptions import ConflictError, NotFoundError, ValidationError
 from core.logger import AuditLogger
-from core.rbac import require_event_permission, require_permission
+from core.rbac import is_pilot_event, require_event_permission, require_field_grant, require_permission, require_pilot_grant
 from core.seed_positions import ensure_system_positions
 from services import (
-    pirivoice_client, position_export, seat_checklist_export, shirt_sizes_service, sso_service,
-    student_directory,
+    field_assignments_service, pirivoice_client, position_export, seat_checklist_export,
+    shirt_sizes_service, sso_service, student_directory,
 )
 
 POSITION_COLS = "id, name, system_key, color, sort_order, note, created_at, updated_at"
@@ -131,6 +131,7 @@ async def list_positions(pool: asyncpg.Pool, actor_id: int, event_id: int | None
         await _ensure_event(conn, event_id)
         # repeatable read — counts/ที่นั่งต้องเห็น snapshot เดียวกัน (กัน swap commit คั่นกลาง)
         async with conn.transaction(isolation="repeatable_read", readonly=True):
+            await require_pilot_grant(conn, actor_id, event_id, "roster.read")
             rows = await conn.fetch(
                 f"""
                 SELECT p.id, p.name, p.system_key, p.color, p.sort_order, p.note,
@@ -252,22 +253,22 @@ async def delete_position(pool: asyncpg.Pool, actor_id: int, position_id: int) -
 # ── state / members ─────────────────────────────────────────────────
 
 async def get_state(pool: asyncpg.Pool, actor_id: int, event_id: int) -> dict:
-    async with pool.acquire() as conn:
+    async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
         await require_event_permission(conn, actor_id, event_id, "VIEW_ROSTERS")
         await _ensure_event(conn, event_id)
-        async with conn.transaction(isolation="repeatable_read", readonly=True):
-            assignments = await conn.fetch(
-                "SELECT pa.pirivoice_user_id, pa.position_id"
-                " FROM position_assignments pa"
-                " JOIN positions p ON p.id = pa.position_id AND p.deleted_at IS NULL"
-                " WHERE pa.event_id = $1 AND pa.deleted_at IS NULL",
-                event_id,
-            )
-            seated = await conn.fetch(
-                "SELECT pirivoice_user_id, student_code, seat_label, classroom"
-                " FROM seat_rosters WHERE event_id = $1 AND deleted_at IS NULL",
-                event_id,
-            )
+        await require_pilot_grant(conn, actor_id, event_id, "roster.read")
+        assignments = await conn.fetch(
+            "SELECT pa.pirivoice_user_id, pa.position_id"
+            " FROM position_assignments pa"
+            " JOIN positions p ON p.id = pa.position_id AND p.deleted_at IS NULL"
+            " WHERE pa.event_id = $1 AND pa.deleted_at IS NULL",
+            event_id,
+        )
+        seated = await conn.fetch(
+            "SELECT pirivoice_user_id, student_code, seat_label, classroom"
+            " FROM seat_rosters WHERE event_id = $1 AND deleted_at IS NULL",
+            event_id,
+        )
     return {
         "assignments": [dict(r) for r in assignments],
         "seated": [dict(r) for r in seated],
@@ -277,9 +278,10 @@ async def get_state(pool: asyncpg.Pool, actor_id: int, event_id: int) -> dict:
 async def list_members(
     pool: asyncpg.Pool, actor_id: int, event_id: int, position_id: int, q: str | None = None,
 ) -> list:
-    async with pool.acquire() as conn:
+    async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
         await require_event_permission(conn, actor_id, event_id, "VIEW_ROSTERS")
         await _ensure_event(conn, event_id)
+        await require_pilot_grant(conn, actor_id, event_id, "roster.read")
         position = await _get_position(conn, position_id)
 
         params: list = [event_id]
@@ -325,12 +327,14 @@ async def add_member(
     # 🔒 เช็คสิทธิ์ก่อนยิง PIRIvoice — กัน user-existence oracle / external IO จากคนไม่มีสิทธิ์
     async with pool.acquire() as conn:
         await require_event_permission(conn, actor_id, event_id, "MANAGE_ROSTERS")
+        await require_pilot_grant(conn, actor_id, event_id, "roster.manage")
 
     snapped = await _identity_or_404(user_id)
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_ROSTERS")
             await _ensure_event(conn, event_id)
+            await require_pilot_grant(conn, actor_id, event_id, "roster.manage", lock=True)
             position = await _get_position(conn, position_id)
             if position["system_key"] == SEATED_KEY:
                 raise ValidationError("ตำแหน่งขึ้นนั่งแก้ไขจากระบบที่นั่งเท่านั้น")
@@ -375,6 +379,7 @@ async def remove_member(
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_ROSTERS")
+            await require_pilot_grant(conn, actor_id, event_id, "roster.manage", lock=True)
             position = await _get_position(conn, position_id)
             if position["system_key"] == SEATED_KEY:
                 raise ValidationError("ตำแหน่งขึ้นนั่งแก้ไขจากระบบที่นั่งเท่านั้น")
@@ -401,6 +406,7 @@ async def set_student_positions(
     # 🔒 เช็คสิทธิ์ก่อนยิง PIRIvoice — กัน user-existence oracle / external IO จากคนไม่มีสิทธิ์
     async with pool.acquire() as conn:
         await require_event_permission(conn, actor_id, event_id, "MANAGE_ROSTERS")
+        await require_pilot_grant(conn, actor_id, event_id, "roster.manage")
 
     snapped = await _identity_or_404(user_id)
 
@@ -408,6 +414,7 @@ async def set_student_positions(
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_ROSTERS")
             await _ensure_event(conn, event_id)
+            await require_pilot_grant(conn, actor_id, event_id, "roster.manage", lock=True)
 
             if desired:
                 rows = await conn.fetch(
@@ -490,11 +497,15 @@ async def swap_reserve_seated(
 
     from services.events_service import _bump_version
 
+    effects = None
     async with pool.acquire() as conn:
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_ROSTERS")
             await _ensure_event(conn, event_id)
             await conn.execute("SELECT pg_advisory_xact_lock(73002, $1)", event_id)
+            await require_pilot_grant(
+                conn, actor_id, event_id, "roster.manage", lock=True, event_lock="FOR UPDATE",
+            )
             reserve_position = await _get_system_position(conn, RESERVE_KEY)
 
             seat = await conn.fetchrow(
@@ -581,6 +592,10 @@ async def swap_reserve_seated(
                     "reserve_user_id": seated_user_id,
                 },
             )
+            effects = await field_assignments_service.reconcile_assignments(
+                conn, event_id, actor_id, reason="reserve_swap",
+            )
+    await field_assignments_service.publish_effects(event_id, effects)
     return {
         "event_id": event_id,
         "seat_label": seat["seat_label"],
@@ -604,6 +619,9 @@ async def export_positions(
         await ensure_system_positions(conn)
 
         async with conn.transaction(isolation="repeatable_read", readonly=True):
+            if await is_pilot_event(conn, event_id):
+                await require_event_permission(conn, actor_id, event_id, "VIEW_ROSTERS")
+                await require_field_grant(conn, actor_id, event_id, "roster.read")
             event = await conn.fetchrow(
                 "SELECT id, slug, name FROM events WHERE id = $1 AND deleted_at IS NULL",
                 event_id,
@@ -699,6 +717,9 @@ async def export_seat_checklist(
     async with pool.acquire() as conn:
         await require_event_permission(conn, actor_id, event_id, "EXPORT")
         async with conn.transaction(isolation="repeatable_read", readonly=True):
+            if await is_pilot_event(conn, event_id):
+                await require_event_permission(conn, actor_id, event_id, "VIEW_ROSTERS")
+                await require_field_grant(conn, actor_id, event_id, "roster.read")
             stand = await conn.fetchrow(
                 """
                 SELECT s.name, s.rows, s.cols, s.row_label_style, s.col_label_style,
