@@ -151,3 +151,36 @@ test('Pixel Studio และตัวแปลงรูปแสดงสถา�
   await page.goto('/admin/stunts/101/convert?from=scene')
   await expect(page.getByRole('status').filter({ hasText: 'รอบสนามกำลังเปิดอยู่' })).toBeVisible()
 })
+
+test('งานช่วยเหลือเป็นหน้าเดียว: /field-issues redirect ไป /field และไม่มีเมนูซ้ำ', async ({ page }) => {
+  await mockAdminApi(page)
+  const asOf = new Date().toISOString()
+  await page.route('**/api/v1/events/1/field/issues*', (route) => route.fulfill({
+    json: { items: [], next_cursor: null, can_manage: false, as_of: asOf },
+  }))
+  await page.route('**/api/v1/events/1/field/map*', (route) => route.fulfill({
+    json: { event_id: 1, state: 'legacy', dispatch: null, ordinal: null, collect: false, seats: [], as_of: asOf },
+  }))
+  await page.route('**/api/v1/events/1/field/snapshot*', (route) => route.fulfill({
+    json: { event_id: 1, state: 'legacy', run: null, dispatch: null, ordinal: null, run_revision: 0, release: null, collect: false, required: null, ready: null, unready: null, cases: null, rev: 0, as_of: asOf },
+  }))
+  await page.route('**/api/v1/events/1/field/stream*', (route) => route.fulfill({
+    status: 200, headers: { 'content-type': 'text/event-stream' }, body: ': connected\n\n',
+  }))
+  await page.route('**/api/v1/events/1/queue/effective*', (route) => route.fulfill({
+    json: { event_id: 1, current_stunt_id: null, current_queue_number: null, total: 0, published_version: 3, live_is_active: false, live_seq: 0, items: [] },
+  }))
+  await page.route('**/api/v1/users', (route) => route.fulfill({ json: [] }))
+
+  await page.goto('/admin/events/1/field-issues?foo=1#x')
+  await expect(page).toHaveURL(/\/admin\/events\/1\/field\?foo=1#x$/)
+  await expect(page.getByRole('heading', { name: 'งานช่วยเหลือ' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'เรื่องช่วยเหลือ' })).toHaveCount(0)
+
+  await page.setViewportSize({ width: 360, height: 800 })
+  await page.goto('/admin/events/1')
+  await page.getByRole('button', { name: 'เพิ่มเติม', exact: true }).filter({ visible: true }).first().click()
+  const more = page.getByRole('dialog', { name: 'เพิ่มเติม' })
+  await expect(more.getByRole('link', { name: /งานช่วยเหลือ/ })).toHaveCount(1)
+  await expect(more.getByRole('link', { name: /เรื่องช่วยเหลือ|Help Desk/ })).toHaveCount(0)
+})

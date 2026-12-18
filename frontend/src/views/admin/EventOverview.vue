@@ -522,13 +522,13 @@ onUnmounted(() => {
           <section class="card tickets">
             <div class="cardhead">
               <h2>ขอความช่วยเหลือ</h2>
-              <button v-if="canNav('event-field-issues')" type="button" class="text" @click="go('event-field-issues')">
+              <button v-if="canNav('event-field')" type="button" class="text" @click="go('event-field')">
                 ดูทั้งหมด<PixelIcon name="right" />
               </button>
             </div>
             <template v-if="issuesState === 'ready'">
               <div class="counts">
-                <button type="button" class="bare amber" @click="canNav('event-field-issues') && go('event-field-issues')">
+                <button type="button" class="bare amber" @click="canNav('event-field') && go('event-field')">
                   <i class="dot" aria-hidden="true" />รอรับ <b>{{ waitingCount }}</b>
                 </button>
                 <span class="bare muted" style="display: inline-flex; align-items: center; gap: 6px">
@@ -540,8 +540,8 @@ onUnmounted(() => {
                 <button
                   type="button"
                   class="bare grow"
-                  :disabled="!canNav('event-field-issues')"
-                  @click="go('event-field-issues')"
+                  :disabled="!canNav('event-field')"
+                  @click="go('event-field')"
                 >
                   <span class="seat">{{ seatLabel(issue.seat) }}</span>
                   <span class="grow">

@@ -262,3 +262,12 @@ async def test_admin_list_sees_full_detail_by_role(pilot, client, admin):
     assert match["seat"]["student_code"] == "10001"
     assert match["status"] == "waiting"
     assert match["opened_at"] is not None
+
+
+async def test_viewer_self_reports_help_disabled_when_master_switch_off(pilot, client, monkeypatch):
+    monkeypatch.setattr(settings, "FIELD_HELP_MASTER_ENABLED", False)
+    r = client.get("/api/v1/viewer/events/sport69/field/self", headers=_headers(pilot["student"]))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["closed"] is False
+    assert body["help_enabled"] is False

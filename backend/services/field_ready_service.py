@@ -9,6 +9,7 @@ from uuid import UUID
 
 import asyncpg
 
+from core.config import settings
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.field_stream import own_changed_payload
 from core.logger import AuditLogger
@@ -127,7 +128,7 @@ async def _own_state(conn, ev, roster, identity_subject: str, owner_id: int) -> 
         return state
     state["closed"] = False
     state["collect"] = bool(run["collect"])
-    state["help_enabled"] = bool(run["help_enabled"])
+    state["help_enabled"] = bool(run["help_enabled"]) and bool(settings.FIELD_HELP_MASTER_ENABLED)
     state["run"] = str(run["run_id"])
     state["release"] = str(run["release_id"])
     if dispatch is not None and run is not None:

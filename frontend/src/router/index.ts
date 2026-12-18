@@ -173,10 +173,16 @@ const router = createRouter({
           meta: eventRouteMeta('event-live'),
         },
         {
+          // Legacy Help Desk URL — merged into the single งานช่วยเหลือ workspace.
           path: 'field-issues',
           name: 'event-field-issues',
-          component: () => import('@/views/staff/FieldIssuesView.vue'),
-          meta: eventRouteMeta('event-field-issues'),
+          redirect: (to) => ({
+            name: 'event-field',
+            params: to.params,
+            query: to.query,
+            hash: to.hash,
+          }),
+          meta: { requiresAuth: true },
         },
         {
           path: 'field',

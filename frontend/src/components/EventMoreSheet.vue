@@ -37,8 +37,7 @@ const ICONS: Record<string, string> = {
   'event-exports': 'print',
   'event-seat-viewer': 'book',
   'event-settings': 'sliders',
-  'event-field-issues': 'flag',
-  'event-field': 'people',
+  'event-field': 'flag',
   'event-readiness': 'wifi',
   'event-attendance': 'clock',
   'event-stands': 'grid',
@@ -57,8 +56,7 @@ const TITLES: Record<string, string> = {
   'event-stadium': 'พรีวิว 3D',
   'event-stands': 'ข้อมูลแสตน',
   'event-palettes': 'ชุดสี',
-  'event-field-issues': 'เรื่องช่วยเหลือ (Help Desk)',
-  'event-field': 'งานช่วยเหลือ (ทีมสนาม)',
+  'event-field': 'งานช่วยเหลือ',
 }
 
 const DESCRIPTIONS: Record<string, string> = {
@@ -69,8 +67,7 @@ const DESCRIPTIONS: Record<string, string> = {
   'event-stadium': 'จำลองมุมกล้องและคลื่นแสตน',
   'event-stands': 'ขนาดแสตน ช่องปิด และแกนพิกัด',
   'event-palettes': 'สีประจำด้าน A / B และรหัสสี',
-  'event-field-issues': 'รับ · โอน · ปิดเรื่องข้ามคิวจากสนาม',
-  'event-field': 'ผังแสตน · รับ/โอน/ปิดเรื่องหน้างาน',
+  'event-field': 'รับ · โอน · ปิดเรื่องหน้างาน · ผังแสตน',
 }
 
 /** ลำดับตาม Reference: เครื่องมือก่อน แล้วค่อยกิจกรรม */
@@ -84,7 +81,6 @@ const TOOL_ORDER = [
 const ACTIVITY_ORDER = [
   'event-stands',
   'event-palettes',
-  'event-field-issues',
   'event-field',
 ] as const
 

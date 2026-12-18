@@ -23,8 +23,6 @@ import type {
 } from '@/types/domain'
 import type { EventReadiness } from '@/types/presence'
 
-const props = withDefaults(defineProps<{ variant?: 'field' | 'helpdesk' }>(), { variant: 'field' })
-
 const ctx = useEventContext()
 const router = useRouter()
 const authStore = useAuthStore()
@@ -539,7 +537,7 @@ onUnmounted(() => {
 
 <template>
   <div v-if="ctx?.event.value" class="pixel-ref field-page">
-    <PixelTitle :title="props.variant === 'helpdesk' ? 'เรื่องช่วยเหลือ' : 'งานช่วยเหลือ'">
+    <PixelTitle title="งานช่วยเหลือ">
       <template #actions>
         <button
           v-if="canManage"
@@ -601,7 +599,7 @@ onUnmounted(() => {
 
         <div v-if="loading" class="note">กำลังโหลดเรื่อง…</div>
         <div v-else-if="activeIssues.length === 0" class="empty">
-          {{ props.variant === 'helpdesk' ? 'ยังไม่มีเรื่องช่วยเหลือที่เปิดอยู่' : 'ไม่มีเรื่องในกลุ่มนี้' }}
+          ไม่มีเรื่องในกลุ่มนี้
         </div>
         <div v-else-if="visibleIssues.length === 0" class="empty">
           ไม่พบเรื่องตามตัวกรองนี้

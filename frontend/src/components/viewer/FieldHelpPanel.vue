@@ -74,7 +74,7 @@ async function request(category: HelpCaseCategory): Promise<void> {
       emit('notify', message.value)
       emit('changed')
     } else if (result.status === 409) {
-      message.value = 'ส่งเรื่องนี้ไว้แล้ว กำลังตรวจข้อมูลล่าสุด'
+      message.value = result.message || 'ยังส่งเรื่องไม่ได้ในขณะนี้'
       emit('notify', message.value)
       emit('changed')
     } else {
