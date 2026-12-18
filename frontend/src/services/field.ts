@@ -170,7 +170,7 @@ export async function startFieldRun(
   body: {
     request_id: string
     expected_revision: number
-    release_id: string
+    release_id: string | null
     queue_revision: number
     collect: boolean
     help: boolean

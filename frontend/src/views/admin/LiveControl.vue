@@ -41,7 +41,7 @@ const fieldLockedMessage = fieldGuard.lockedMessage
 const fieldState = fieldGuard.state
 const liveControlMessage = computed(() =>
   !legacyOnly.value && fieldState.value === 'closed'
-    ? 'งานนำร่อง: รอบสนามปิดแล้ว — ยังใช้คุมคิวสดแบบเดิมไม่ได้จนกว่าจะเปิดขั้นถัดไป'
+    ? 'รอบสนามปิดอยู่ — เปิดรอบที่หน้าตั้งค่างานก่อนส่งคิว'
     : '',
 )
 

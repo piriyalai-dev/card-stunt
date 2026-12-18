@@ -167,14 +167,22 @@ async def test_claim_requires_help_manage_and_owner_actions_restricted(pilot, cl
             "action": action, "expected_revision": 1, "request_id": str(uuid4()),
         }).status_code == 422
 
-    # A staff user whose help.manage grant is revoked can no longer claim.
+    # Role-based access: revoking the grant row keeps staff access (staff has VIEW_EVENTS).
     await db_pool.execute("""
         UPDATE field_grants SET revoked_at=now()
         WHERE event_id=$1 AND user_id=$2 AND scope='help.manage'
     """, pilot["eid"], staff["id"])
     assert client.patch(f"{base}/field/issues/{case['case']}", headers=_headers(staff), json={
         "action": "claim", "expected_revision": 1, "request_id": str(uuid4()),
+    }).status_code == 200
+    # Demoting staff to student removes the ability immediately.
+    await db_pool.execute("UPDATE users SET role='student' WHERE id=$1", staff["id"])
+    r2 = await _create_issue(client, h1, "sport69", category="torn")
+    assert r2.status_code == 200, r2.text
+    assert client.patch(f"{base}/field/issues/{r2.json()['case']}", headers=_headers(staff), json={
+        "action": "claim", "expected_revision": 1, "request_id": str(uuid4()),
     }).status_code == 403
+    await db_pool.execute("UPDATE users SET role='staff' WHERE id=$1", staff["id"])
 
 
 async def test_proxy_create_anonymous(pilot, client, db_pool):
@@ -237,9 +245,9 @@ async def test_read_own_and_staff_issue_list(pilot, client, db_pool):
     assert client.get(f"{base}/field/issues", headers=h1).status_code == 403
 
 
-async def test_conductor_list_redacts_detail(pilot, client, admin):
-    """ผู้คุม (conductor grant เท่านั้น) อ่านรายการเรื่อง → redact ชื่อ/เหตุผล/บันทึก
-    เหลือแค่ seat + สถานะ + เวลารอ (05 §4)."""
+async def test_admin_list_sees_full_detail_by_role(pilot, client, admin):
+    """role permissions ใช้แทน per-scope grants: admin/สตาฟเห็นรายละเอียดเรื่องครบ
+    (ไม่ต้องมี conductor grant)."""
     base = pilot["base"]
     student = pilot["student"]
     r = await _create_issue(client, _headers(student), "sport69", category="lost")
@@ -250,11 +258,7 @@ async def test_conductor_list_redacts_detail(pilot, client, admin):
     assert listing.status_code == 200, listing.text
     body = listing.json()
     match = next(c for c in body["items"] if c["case"] == case["case"])
-    assert match["category"] is None
-    assert match["owner"] is None and match["assignee"] is None
-    assert match["recorded_by"] is None and match["assignee_name"] is None
-    assert match["viewed_stunt"] is None
-    assert match["seat"] == {"stand_id": pilot["sid"], "row": 0, "col": 0}
+    assert match["category"] == "lost"
+    assert match["seat"]["student_code"] == "10001"
     assert match["status"] == "waiting"
     assert match["opened_at"] is not None
-    assert body["can_manage"] is False

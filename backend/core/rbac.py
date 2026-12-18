@@ -133,14 +133,46 @@ def get_role_is_admin(role: str) -> bool:
     return get_role_info(role)["is_admin"]
 
 
+# Scope → role permissions that grant it.
+# Owner decision 2026-12-18: use the existing role permissions instead of
+# per-scope field grants (staff = staff pages, designer ⊃ staff, admin = setup).
+# Explicit field_grants rows still win when present (zone scoping keeps working).
+_FIELD_SCOPE_PERMS = {
+    "conductor": ("CONTROL_LIVE",),
+    "field.read": ("VIEW_EVENTS",),
+    "help.manage": ("VIEW_EVENTS",),
+    "ready.manage": ("VIEW_EVENTS",),
+    "roster.read": ("VIEW_ROSTERS",),
+    "roster.manage": ("MANAGE_ROSTERS",),
+    "seat.read": ("VIEW_STUNTS", "VIEW_EVENTS"),
+    "draft.read": ("VIEW_STUNTS", "MANAGE_STUNTS"),
+    "publish": ("PUBLISH_STUNTS",),
+    "attendance.read": ("VIEW_ROSTERS", "CONTROL_LIVE"),
+}
+
+
+async def _role_allows_field_scope(conn: asyncpg.Connection, user_id: int, scope: str) -> bool:
+    role = await get_user_role(conn, user_id)
+    if role is None:
+        return False
+    info = get_role_info(role)
+    if info["is_admin"]:
+        return True
+    wanted = _FIELD_SCOPE_PERMS.get(scope)
+    if not wanted:
+        return False
+    perms = set(info["permissions"])
+    return any(perm in perms for perm in wanted)
+
+
 async def has_field_grant(
     conn: asyncpg.Connection, user_id: int, event_id: int, scope: str, *,
     seat: tuple[int, int, int] | None = None, lock: bool = False,
 ) -> bool:
-    """Additional pilot authorization after role checks. Omit seat for event-wide access only.
+    """Field authorization: explicit grant rows first, then role permissions.
 
-    Writers hold the event lock and pin this grant until their transaction completes.
-    Do not treat admin, CONTROL_LIVE, or a client-supplied zone as field authorization.
+    Writers hold the event lock and pin the explicit grant until their transaction
+    completes. Role-based access is event-wide (no zone scoping).
     """
     stand_id, row, col = seat if seat is not None else (None, None, None)
     query = """
@@ -162,7 +194,10 @@ async def has_field_grant(
     """
     if lock:
         query += " FOR SHARE OF e, g, u"
-    return await conn.fetchval(query, event_id, user_id, scope, stand_id, row, col) is not None
+    found = await conn.fetchval(query, event_id, user_id, scope, stand_id, row, col) is not None
+    if found:
+        return True
+    return await _role_allows_field_scope(conn, user_id, scope)
 
 
 async def has_any_field_grant(
@@ -212,6 +247,8 @@ async def authorized_scope_cells(
     conn: asyncpg.Connection, user_id: int, event_id: int, scope: str,
 ) -> tuple[bool, set[tuple[int, int, int]]]:
     """Return (event_wide, allowed_cells) for one scope at the current zone revisions."""
+    if await _role_allows_field_scope(conn, user_id, scope):
+        return True, set()
     rows = await conn.fetch("""
         SELECT g.stand_id, g.zone_name, s.zones
         FROM field_grants g

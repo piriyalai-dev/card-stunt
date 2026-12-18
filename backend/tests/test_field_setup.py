@@ -2,6 +2,7 @@
 import json
 
 import pytest
+from uuid import uuid4
 
 from tests.test_publish_review import _headers
 
@@ -41,9 +42,9 @@ async def test_grant_crud_and_access_change(client, db_pool, admin, event_with_p
     h = _headers(admin)
     assert client.post(f"{base}/field/enroll", headers=h).status_code == 200
 
-    # Grants list starts empty; the field list is 403 until a grant exists.
+    # Grants list starts empty; admin reaches the field list by role permission.
     assert client.get(f"{base}/field/grants", headers=h).json()["items"] == []
-    assert client.get(f"{base}/field/issues", headers=h).status_code == 403
+    assert client.get(f"{base}/field/issues", headers=h).status_code == 200
 
     # Create conductor grant for the staff user.
     created = client.post(f"{base}/field/grants", headers=h, json={
@@ -62,10 +63,10 @@ async def test_grant_crud_and_access_change(client, db_pool, admin, event_with_p
     # Staff (now conductor) can read the issue list.
     assert client.get(f"{base}/field/issues", headers=_headers(staff)).status_code == 200
 
-    # Revoke removes the grant → access closes again.
+    # Revoke removes the grant row; role-based access remains.
     revoked = client.delete(f"{base}/field/grants/{grant['id']}", headers=h)
     assert revoked.status_code == 200 and revoked.json()["revoked"] is True
-    assert client.get(f"{base}/field/issues", headers=_headers(staff)).status_code == 403
+    assert client.get(f"{base}/field/issues", headers=_headers(staff)).status_code == 200
     assert client.get(f"{base}/field/grants", headers=h).json()["items"] == []
 
 
@@ -92,3 +93,40 @@ async def test_grant_zone_scope_validates_stand(client, db_pool, admin, event_wi
         "stand_id": stand_row["id"], "zone_name": "Nowhere",
     })
     assert bad.status_code == 400, bad.text
+
+
+async def test_start_run_on_legacy_event_auto_creates_release(
+    client, db_pool, admin, event_with_palettes, stand_row,
+):
+    """Legacy event: no enroll, no grants, no pre-made release — start run directly."""
+    eid = event_with_palettes["id"]
+    base = f"/api/v1/events/{eid}"
+    h = _headers(admin)
+    sid = stand_row["id"]
+    r = client.post(f"{base}/stunts", headers=h, json={"code": "P01", "title": "P01", "stand_id": sid})
+    assert r.status_code == 200, r.text
+    assert client.post(f"{base}/publish", headers=h).status_code == 200
+    assert client.post(f"{base}/rosters", headers=h, json={
+        "stand_id": sid, "row_index": 0, "col_index": 0,
+        "student_name": "นักเรียน หนึ่ง", "student_code": "10001",
+    }).status_code == 200
+
+    current = client.get(f"{base}/field/runs/current", headers=h)
+    assert current.status_code == 200, current.text
+    state = current.json()
+    assert state["state"] == "legacy" and state["release_id"] is None
+
+    started = client.post(f"{base}/field/runs", headers=h, json={
+        "request_id": str(uuid4()),
+        "expected_revision": state["revision"],
+        "release_id": None,
+        "queue_revision": state["queue_revision"],
+        "collect": True,
+        "help": True,
+    })
+    assert started.status_code == 200, started.text
+    body = started.json()
+    assert body["state"] == "open" and body["release_id"] is not None
+    assert await db_pool.fetchval(
+        "SELECT count(*) FROM release_manifests WHERE event_id=$1", eid,
+    ) == 1

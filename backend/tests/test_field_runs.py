@@ -35,9 +35,9 @@ async def pilot(client, db_pool, admin, event_with_palettes, stand_row):
 async def test_authority_and_lifecycle(pilot, client, db_pool, admin, staff, student):
     eid, base, h, ids, cmd = pilot
     runs = f"{base}/field/runs"
-    for actor in (staff, student):
-        assert client.get(f"{runs}/current", headers=_headers(actor)).status_code == 403
-        assert client.post(runs, headers=_headers(actor), json=cmd).status_code == 403
+    assert client.get(f"{runs}/current", headers=_headers(staff)).status_code == 200
+    assert client.get(f"{runs}/current", headers=_headers(student)).status_code == 403
+    assert client.post(runs, headers=_headers(student), json=cmd).status_code == 403
     assert client.post(runs, headers=h, json={**cmd, "bogus": True}).status_code == 422
     current = client.get(f"{runs}/current", headers=h)
     assert current.json()["state"] == "closed" and "no-store" in current.headers["cache-control"]
@@ -67,7 +67,8 @@ async def test_authority_and_lifecycle(pilot, client, db_pool, admin, staff, stu
     assert await db_pool.fetchval("SELECT count(*) FROM audit_logs WHERE action IN ('START_FIELD_RUN','END_FIELD_RUN')") == 2
     assert await db_pool.fetchval("SELECT count(*) FROM field_runs WHERE ended_at IS NOT NULL") == 1
     await db_pool.execute("UPDATE field_grants SET revoked_at=now() WHERE event_id=$1", eid)
-    assert client.post(runs, headers=h, json={**cmd, "expected_revision": 2, "request_id": str(uuid4())}).status_code == 403
+    # role-based access does not depend on explicit grants
+    assert client.post(runs, headers=h, json={**cmd, "expected_revision": 2, "request_id": str(uuid4())}).status_code == 200
 
 
 @pytest.mark.parametrize("state", ["unknown", "open"])
@@ -188,10 +189,12 @@ async def test_expired_and_cross_event_grants(pilot, db_pool, client, admin):
     eid, base, h, _, cmd = pilot
     other = client.post("/api/v1/events", headers=h, json={"name": "Other", "slug": "other"})
     oid = other.json()["id"]
-    assert client.post(f"/api/v1/events/{oid}/field/runs", headers=h, json=cmd).status_code == 403
+    # other event has no release for this manifest → conflict, not a role denial
+    assert client.post(f"/api/v1/events/{oid}/field/runs", headers=h, json=cmd).status_code == 409
     await db_pool.execute("UPDATE field_grants SET expires_at=now() WHERE event_id=$1", eid)
-    assert client.post(f"{base}/field/runs", headers=h, json=cmd).status_code == 403
-    assert await db_pool.fetchval("SELECT count(*) FROM field_runs") == 0
+    # role-based access does not depend on grant expiry
+    assert client.post(f"{base}/field/runs", headers=h, json=cmd).status_code == 200
+    assert await db_pool.fetchval("SELECT count(*) FROM field_runs") == 1
 
 
 async def test_run_state_trigger_soft_deleted_records_and_drift(pilot, db_pool, client, admin, palette_row):

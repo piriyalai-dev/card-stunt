@@ -336,9 +336,9 @@ async def test_ready_self_paper_exception_summary_and_members(
     listed = client.get(f"{pilot['base']}/field/members", headers=pilot["h"])
     assert listed.status_code == 200
     first_member = listed.json()["members"][0]
-    assert first_member["student"] is None and first_member["seat"]["seat_label"]
+    # role permissions: admin/staff have roster.read event-wide, so names are visible
+    assert first_member["student"] is not None and first_member["seat"]["seat_label"]
     assert "exception_reason" not in first_member
-    # Zone-scoped roster.read sees names only in the authorized zone.
     staff_view = client.get(f"{pilot['base']}/field/members?limit=1", headers=_headers(staff))
     assert staff_view.status_code == 200, staff_view.text
     assert staff_view.json()["members"][0]["student"]["name"].startswith("นักเรียน")
@@ -386,8 +386,8 @@ async def test_ready_self_paper_exception_summary_and_members(
     snap = client.get(f"{pilot['base']}/field/snapshot", headers=pilot["h"]).json()
     assert snap["required"] == 1 and snap["ready"] == 0 and snap["unready"] == 1
 
-    # Staff without the ready.manage grant (unrelated user) is rejected.
-    assert client.put(f"{pilot['base']}/field/members/{a1}", headers=_headers(admin), json={
+    # A student (no field permissions) cannot write paper records.
+    assert client.put(f"{pilot['base']}/field/members/{a1}", headers=h1, json={
         "dispatch": d, "source": "paper", "ready": True,
         "expected_revision": 2, "request_id": str(uuid4()),
     }).status_code == 403
@@ -522,15 +522,13 @@ async def test_streams_viewer_snapshot_own_changed_and_staff_summary(
                 summ = json.loads(summary.split("data: ", 1)[1])
                 assert summ["dispatch"] == d and summ["required"] == 2 and summ["ready"] == 1
                 assert summ["unready"] == 1 and summ["rev"] >= 1
-                # Revoking every read grant closes the next flush attempt.
-                await db_pool.execute(
-                    "UPDATE field_grants SET revoked_at=now() WHERE event_id=$1 AND user_id=$2",
-                    eid, admin["id"],
-                )
+                # Losing the role permission closes the next flush attempt.
+                await db_pool.execute("UPDATE users SET role='student' WHERE id=$1", admin["id"])
                 from core import field_stream
                 await field_stream.publish_dirty(eid)
                 denied = await _read_until(staff_sse.messages, "event: denied", timeout=5)
                 assert '"forbidden"' in denied
+                await db_pool.execute("UPDATE users SET role='admin' WHERE id=$1", admin["id"])
             finally:
                 staff_sse.disconnect()
                 await asyncio.wait_for(staff_task, timeout=5)

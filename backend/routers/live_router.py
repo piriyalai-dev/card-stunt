@@ -102,7 +102,8 @@ class FieldRunCommand(BaseModel):
 
     request_id: UUID
     expected_revision: int = Field(ge=0, strict=True)
-    release_id: UUID
+    # Optional on start: legacy events auto-create the release manifest.
+    release_id: Optional[UUID] = None
     queue_revision: int = Field(ge=0, strict=True)
     # Intake flags set at run start (help defaults off = ปิดโดยปริยาย).
     collect: StrictBool = True

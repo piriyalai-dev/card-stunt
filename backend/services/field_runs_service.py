@@ -132,7 +132,8 @@ async def get_state(pool: asyncpg.Pool, actor_id: int, event_id: int) -> dict:
 
 async def transition(
     pool: asyncpg.Pool, actor_id: int, event_id: int, *, request_id: UUID,
-    expected_revision: int, release_id: UUID, queue_revision: int, run_id: UUID | None = None,
+    expected_revision: int, release_id: UUID | None, queue_revision: int,
+    run_id: UUID | None = None,
     collect: bool = True, help_enabled: bool = False,
 ) -> dict:
     """Start or end only. No dispatch, viewer writes or attendance side effects."""
@@ -141,6 +142,18 @@ async def transition(
         ending = run_id is not None
         if ending and state["conductor_id"] not in (None, actor_id):
             raise ForbiddenError("ผู้คุมรอบนี้เท่านั้นที่จบรอบได้")
+        if not ending and release_id is not None and state["release_id"] not in (None, release_id):
+            raise FieldRunConflict(state)
+        # Events published before guarded release have no manifest yet: create it at run start.
+        if not ending and state["release_id"] is None and release_id is None:
+            if not state["published_version"]:
+                raise FieldRunConflict(state)
+            if not await dispatch_queue.has_complete_effective_queue(conn, event_id):
+                raise FieldRunConflict(state)
+            release_id = await release_service.ensure_release_manifest(conn, event_id, actor_id)
+            state = await _current(conn, actor_id, event_id, write=True)
+        elif not ending and release_id is None:
+            release_id = state["release_id"]
         if state["release_id"] != release_id or state["queue_revision"] != queue_revision:
             raise FieldRunConflict(state)
         prior = await conn.fetchrow("""
@@ -174,7 +187,7 @@ async def transition(
                 WHERE event_id=$1 AND run_id=$2 AND ended_at IS NULL AND deleted_at IS NULL
             """, event_id, run_id, request_id, revision)
         else:
-            if state["state"] != "closed":
+            if state["state"] not in ("closed", "legacy"):
                 raise FieldRunConflict(state)
             if not await dispatch_queue.has_complete_effective_queue(conn, event_id):
                 raise FieldRunConflict(state)
