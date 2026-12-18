@@ -184,3 +184,32 @@ test('งานช่วยเหลือเป็นหน้าเดีย�
   await expect(more.getByRole('link', { name: /งานช่วยเหลือ/ })).toHaveCount(1)
   await expect(more.getByRole('link', { name: /เรื่องช่วยเหลือ|Help Desk/ })).toHaveCount(0)
 })
+
+test('เริ่มรอบสนามจากรอบที่ปิดอยู่ต้องเปิดรับยืนยันและรับเรื่องช่วยเหลือเป็นค่าเริ่มต้น', async ({ page }) => {
+  await mockAdminApi(page)
+  let posted: { collect?: boolean; help?: boolean } | null = null
+  const closedState = {
+    event_id: 1, state: 'closed', revision: 1, run_id: null, conductor_id: null,
+    release_id: 'rel-1', queue_revision: 0, published_version: 3,
+    collect: false, help_enabled: false,
+  }
+  await page.route('**/api/v1/events/1/field/status', (route) => route.fulfill({
+    json: { ...fieldGuardStatus, field_state: 'closed', content_editable: true },
+  }))
+  await page.route('**/api/v1/events/1/field/runs/current', (route) => route.fulfill({ json: closedState }))
+  await page.route('**/api/v1/events/1/field/runs', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    posted = route.request().postDataJSON()
+    return route.fulfill({
+      json: { ...closedState, state: 'open', revision: 2, run_id: 'run-2', collect: posted?.collect, help_enabled: posted?.help },
+    })
+  })
+  await page.goto('/admin/events/1/live')
+  await page.getByRole('button', { name: 'ตั้งค่ารอบ' }).click()
+  const tools = page.getByRole('dialog', { name: 'ตั้งค่ารอบ' })
+  await expect(tools.getByRole('button', { name: /ปิดรับการยืนยัน/ })).toBeVisible()
+  await expect(tools.getByRole('button', { name: /ปิดรับเรื่องช่วยเหลือ/ })).toBeVisible()
+  await tools.getByRole('button', { name: /เริ่มรอบสนาม/ }).click()
+  await expect.poll(() => posted?.collect).toBe(true)
+  await expect.poll(() => posted?.help).toBe(true)
+})

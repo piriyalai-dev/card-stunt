@@ -417,8 +417,12 @@ async function loadFieldRun(): Promise<void> {
     const state = await fieldService.fetchFieldRunState(ev.id)
     if (state.event_id !== ev.id) throw new Error('event mismatch')
     fieldRun.value = state
-    runCollect.value = state.collect
-    runHelp.value = state.help_enabled
+    // Closed/legacy responses carry collect=false/help=false because no run exists;
+    // keep the intended defaults so the next start opens intake instead of silently disabling it.
+    if (state.state === 'open') {
+      runCollect.value = state.collect
+      runHelp.value = state.help_enabled
+    }
   } catch {
     fieldRun.value = null
     fieldRunError.value = 'ตรวจสอบสถานะรอบไม่ได้ — ยังสั่งงานรอบจากแผงนี้ไม่ได้'

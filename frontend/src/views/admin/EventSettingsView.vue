@@ -195,7 +195,8 @@ async function loadPilot(keepError = false): Promise<void> {
     } catch {
       pilotRun.value = null
     }
-    if (pilotRun.value) {
+    if (pilotRun.value && pilotRun.value.state === 'open') {
+      // Closed/legacy states have no run; don't overwrite the defaults for the next start.
       runCollect.value = pilotRun.value.collect
       runHelp.value = pilotRun.value.help_enabled
     }
