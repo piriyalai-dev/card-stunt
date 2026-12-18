@@ -8,9 +8,9 @@
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import AppButton from '@/components/ui/AppButton.vue'
-import AppEmptyState from '@/components/ui/AppEmptyState.vue'
 import AppModal from '@/components/ui/AppModal.vue'
+import PixelIcon from '@/components/pixel/PixelIcon.vue'
+import PixelSheet from '@/components/pixel/PixelSheet.vue'
 import { errorMessage, naturalSortBy } from '@/lib/format'
 import {
   buildAssignmentIndex,
@@ -195,6 +195,60 @@ function sizeLabelFor(student: PirivoiceRosterStudent): string {
 
 function studentKey(student: PirivoiceRosterStudent): string {
   return String(student.pirivoice_user_id ?? student.student_id ?? '')
+}
+
+const positionNameById = computed(() => new Map(positions.value.map((p) => [p.id, p.name])))
+
+function positionNamesFor(student: PirivoiceRosterStudent): string[] {
+  if (student.pirivoice_user_id === null) return []
+  return [...positionsForStudent(assignIndex.value, student.pirivoice_user_id)]
+    .filter((id) => {
+      const position = positions.value.find((p) => p.id === id)
+      return !!position && position.system_key !== 'seated'
+    })
+    .map((id) => positionNameById.value.get(id))
+    .filter((name): name is string => !!name)
+}
+
+function sizeSummaryFor(student: PirivoiceRosterStudent): string {
+  const sizeId = sizeForStudent(student)
+  if (sizeId === null) return ''
+  const size = shirtSizes.value.find((item) => item.id === sizeId)
+  if (!size) return ''
+  return size.size_value && size.size_value !== size.label ? formatSizeLabel(size) : size.label
+}
+
+function studentSummary(student: PirivoiceRosterStudent): string {
+  const parts: string[] = []
+  const seat = studentSeat(student)
+  if (seat) parts.push('ขึ้นนั่ง', seat)
+  parts.push(...positionNamesFor(student))
+  const size = sizeSummaryFor(student)
+  parts.push(size ? `เสื้อ ${size}` : 'ยังไม่ระบุไซส์')
+  return parts.join(' · ')
+}
+
+// Compact Reference-style rows: full position/size editing opens in a detail sheet.
+const detailStudentId = ref<string | null>(null)
+const detailStudent = computed(() =>
+  detailStudentId.value === null
+    ? null
+    : students.value.find((s) => studentKey(s) === detailStudentId.value) ?? null,
+)
+const detailOpen = computed({
+  get: () => detailStudent.value !== null,
+  set: (value: boolean) => {
+    if (!value) detailStudentId.value = null
+  },
+})
+
+function openStudentDetail(student: PirivoiceRosterStudent): void {
+  detailStudentId.value = studentKey(student)
+}
+
+function swapFromDetail(student: PirivoiceRosterStudent): void {
+  detailStudentId.value = null
+  void openSwap(student)
 }
 
 function canEditSize(student: PirivoiceRosterStudent): boolean {
@@ -492,317 +546,246 @@ onMounted(init)
 </script>
 
 <template>
-  <div class="min-w-0 space-y-4">
-    <p v-if="error" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">{{ error }}</p>
-    <p v-if="actionError" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">{{ actionError }}</p>
-    <p v-if="shirtError" class="rounded-control border border-warn/30 bg-warn-soft px-3 py-2 text-caption text-warn">{{ shirtError }}</p>
-    <p v-if="message" class="rounded-control border border-ok-line bg-ok-soft px-3 py-2 text-caption font-semibold text-ok-strong">{{ message }}</p>
+  <div class="pixel-ref roomTab">
+    <p v-if="error" class="notice errorNotice" role="alert">{{ error }}</p>
+    <p v-if="actionError" class="notice errorNotice" role="alert">{{ actionError }}</p>
+    <p v-if="shirtError" class="notice warnNotice" role="status">{{ shirtError }}</p>
+    <p v-if="message" class="notice good" role="status">{{ message }}</p>
 
-    <div v-if="loading" class="h-44 rounded-card border border-line bg-surface skeleton-shimmer" />
+    <div v-if="loading" class="card" role="status" aria-busy="true">
+      <p class="note">กำลังโหลดรายชื่อห้อง…</p>
+    </div>
 
     <template v-else>
-      <!-- เลือกระดับชั้น + ห้อง (Wrapping Grid + Natural Sort ไม่ต้องไถข้าง) -->
-      <section class="rounded-card border border-line bg-surface p-3.5 space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex flex-wrap gap-1.5">
+      <!-- เลือกระดับชั้น + ห้อง -->
+      <section class="card roomPicker">
+        <div class="pickerTop">
+          <div class="tabs levelTabs" role="group" aria-label="เลือกระดับชั้น">
             <button
               v-for="lvl in sortedLevels"
               :key="lvl"
               type="button"
-              class="min-h-[48px] rounded-control px-3.5 text-sm font-semibold transition-colors"
-              :class="selectedLevel === lvl ? 'bg-brand text-white' : 'bg-canvas text-ink-2 hover:bg-brand-tint hover:text-brand'"
+              :class="{ selected: selectedLevel === lvl }"
+              :aria-pressed="selectedLevel === lvl"
               @click="selectLevel(lvl)"
             >
               {{ lvl }}
             </button>
           </div>
 
-          <div class="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-            <AppButton
-              v-if="canExport && selectedLevel"
-              size="md"
-              variant="secondary"
-              class="!h-auto !min-h-[48px] !max-w-full !whitespace-normal !px-3.5 text-center"
-              @click="goExportPositions"
-            >
-              <template #icon><i class="bi bi-file-earmark-excel" aria-hidden="true" /></template>
+          <div v-if="canExport && selectedLevel" class="row pickerActions">
+            <button type="button" class="text" @click="goExportPositions">
+              <PixelIcon name="list" />
               Export Excel ตำแหน่ง
-            </AppButton>
-            <AppButton
-              v-if="canExport && selectedLevel && currentRoom"
-              size="md"
-              variant="secondary"
-              class="!h-auto !min-h-[48px] !max-w-full !whitespace-normal !px-3.5 text-center"
-              @click="goBadges"
-            >
-              <template #icon><i class="bi bi-person-vcard" aria-hidden="true" /></template>
+            </button>
+            <button v-if="currentRoom" type="button" class="text" @click="goBadges">
+              <PixelIcon name="book" />
               ป้ายชื่อห้องนี้
-            </AppButton>
+            </button>
           </div>
         </div>
 
-        <div v-if="sortedRooms.length > 0" class="grid grid-cols-2 gap-1.5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-7">
+        <div
+          v-if="sortedRooms.length > 0"
+          class="roomGrid"
+          role="group"
+          aria-label="เลือกห้อง"
+        >
           <button
             v-for="room in sortedRooms"
             :key="room.room_code"
             type="button"
-            class="flex min-h-[48px] min-w-0 items-center justify-between gap-1 rounded-control border px-2.5 py-2 text-sm font-semibold transition-colors"
-            :class="selectedRoomCode === room.room_code
-              ? 'border-brand bg-brand-tint text-brand'
-              : 'border-line bg-surface text-ink-2 hover:border-brand/50 hover:text-ink-1'"
+            class="roomBtn"
+            :class="{ selected: selectedRoomCode === room.room_code }"
+            :aria-pressed="selectedRoomCode === room.room_code"
             @click="selectedRoomCode = room.room_code"
           >
-            <span class="min-w-0 break-words">{{ room.room_code }}</span>
-            <span class="shrink-0 text-[11px] tabular-nums opacity-75">{{ room.students.length }}</span>
+            <span class="cut">{{ room.room_code }}</span>
+            <small>{{ room.students.length }}</small>
           </button>
         </div>
       </section>
 
-      <div v-if="gradeLoading" class="h-44 rounded-card border border-line bg-surface skeleton-shimmer" />
+      <div v-if="gradeLoading" class="card" role="status" aria-busy="true">
+        <p class="note">กำลังโหลดรายชื่อห้อง…</p>
+      </div>
 
-      <AppEmptyState
-        v-else-if="!grade || sortedRooms.length === 0"
-        icon="bi-door-closed"
-        title="ไม่พบห้องในระดับนี้"
-        description="ตรวจสอบข้อมูลห้องเรียนในระบบ PIRIvoice"
-      />
+      <div v-else-if="!grade || sortedRooms.length === 0" class="card empty">
+        <p><b>ไม่พบห้องในระดับนี้</b></p>
+        <p class="note">ตรวจสอบข้อมูลห้องเรียนในระบบ PIRIvoice</p>
+      </div>
 
-      <section v-else class="rounded-card border border-line bg-surface p-3.5">
-        <!-- หัวตาราง: ชื่อห้อง + Progress Bar กะทัดรัด + ช่องค้นหา -->
-        <div class="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div class="min-w-0 flex-1">
-            <div class="flex flex-wrap items-center gap-2">
-              <h3 class="font-display text-title-m font-bold text-ink-1">ห้อง {{ currentRoom?.room_code }}</h3>
-              <span class="text-caption text-ink-2 tabular-nums">
-                ขึ้นนั่ง {{ seatedCount }} / {{ students.length }} คน
-              </span>
-              <span class="text-caption text-ink-2 tabular-nums">
-                กรอกไซส์ {{ filledSizeCount }} / {{ students.length }} คน
-              </span>
-              <span v-if="stateLoading" class="text-caption text-ink-3">(กำลังโหลดสถานะ…)</span>
+      <section v-else class="card roomCard">
+        <div class="cardhead roomHead">
+          <div class="min-w-0">
+            <div class="roomTitleRow">
+              <h3>ห้อง {{ currentRoom?.room_code }}</h3>
+              <span v-if="stateLoading" class="small">กำลังโหลดสถานะ…</span>
             </div>
-            <div class="mt-1.5 h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-canvas">
-              <div class="h-full rounded-full bg-brand transition-all" :style="{ width: `${seatedPct}%` }" />
-            </div>
-            <p v-if="canEdit && shirtReady && !shirtState.set" class="mt-1.5 text-caption text-warn">
-              ยังไม่มีชุดไซส์ —
-              <RouterLink :to="{ name: 'admin-shirt-sizes' }" class="inline-flex min-h-[48px] items-center font-semibold underline">
-                ตั้งค่าชุดไซส์
-              </RouterLink>
+            <p class="note roomCounts">
+              ขึ้นนั่ง {{ seatedCount }} / {{ students.length }} คน
+              · กรอกไซส์ {{ filledSizeCount }} / {{ students.length }} คน
             </p>
           </div>
 
-          <div class="flex flex-col gap-2 sm:items-end">
-            <div class="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                class="flex min-h-[48px] items-center gap-1.5 rounded-control border px-3.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60"
-                :class="onlyOnStand
-                  ? 'border-brand bg-brand-tint text-brand'
-                  : 'border-line bg-surface text-ink-2 hover:border-brand/50'"
-                :aria-pressed="onlyOnStand"
-                :disabled="!stateReady"
-                @click="onlyOnStand = !onlyOnStand"
-              >
-                <i :class="onlyOnStand ? 'bi bi-check-circle-fill' : 'bi bi-circle'" aria-hidden="true" />
-                เฉพาะคนที่ขึ้นแสตน
-              </button>
-              <div v-if="canEdit && shirtSetOptions.length > 0" class="flex w-full min-w-0 max-w-full flex-col gap-1 sm:w-auto">
-                <select
-                  class="field !min-h-[48px] w-full min-w-0 max-w-full !py-2 text-sm sm:w-auto"
-                  :value="selectedShirtSetId ?? ''"
-                  :disabled="switchingSet"
-                  aria-label="ชุดไซส์ทั้งงาน (กระทบทุกห้อง)"
-                  @change="onChangeSet"
-                >
-                  <option v-for="set in shirtSetOptions" :key="set.id" :value="set.id">
-                    {{ set.name }}
-                  </option>
-                </select>
-                <span class="text-[11px] text-ink-3">ชุดไซส์ทั้งงาน (กระทบทุกห้อง)</span>
-              </div>
-            </div>
-            <div class="relative w-full sm:w-64">
-              <i class="bi bi-search pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" aria-hidden="true" />
-              <input
-                v-model="search"
-                type="search"
-                placeholder="ค้นหาชื่อ / ชื่อเล่น / รหัส / เลขที่"
-                class="field !min-h-[48px] !pl-9 !py-2 text-sm"
-              />
-            </div>
-          </div>
-        </div>
-
-        <div v-if="filteredStudents.length === 0" class="py-10 text-center text-sm text-ink-3">
-          {{ search
-            ? 'ไม่พบนักเรียนที่ค้นหา'
-            : onlyOnStand
-              ? 'ไม่มีนักเรียนที่ขึ้นแสตนในห้องนี้'
-              : 'ห้องนี้ยังไม่มีนักเรียน' }}
-        </div>
-
-        <template v-else>
-          <!-- Desktop Table -->
-          <div class="hidden overflow-x-auto md:block">
-            <table class="w-full text-left text-sm">
-              <thead class="border-b border-line text-caption text-ink-2">
-                <tr>
-                  <th class="py-2 pr-3 font-semibold">เลขที่</th>
-                  <th class="py-2 pr-3 font-semibold">ชื่อ</th>
-                  <th class="py-2 pr-3 font-semibold">ขึ้นนั่ง</th>
-                  <th class="py-2 pr-3 font-semibold">ไซส์เสื้อ</th>
-                  <th class="py-2 pr-3 font-semibold">ตำแหน่ง/ฝ่าย</th>
-                  <th class="py-2" />
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-line">
-                <tr
-                  v-for="s in filteredStudents"
-                  :key="`${s.pirivoice_user_id ?? s.student_id}-${s.student_no}`"
-                  class="align-top"
-                >
-                  <td class="w-14 py-3 pr-3 font-semibold text-ink-2 tabular-nums">{{ s.student_no ?? '—' }}</td>
-                  <td class="py-3 pr-3">
-                    <div class="font-semibold text-ink-1">{{ s.full_name || '—' }}</div>
-                    <div class="text-caption text-ink-3">
-                      {{ s.nickname ? `(${s.nickname}) · ` : '' }}{{ s.student_id || '' }}
-                    </div>
-                  </td>
-                  <td class="py-3 pr-3">
-                    <span v-if="studentSeat(s)" class="rounded-full bg-brand-tint px-2 py-0.5 text-[11px] font-bold text-brand">
-                      ขึ้นนั่ง · {{ studentSeat(s) }}
-                    </span>
-                    <span v-else class="text-caption text-ink-3">—</span>
-                  </td>
-                  <td class="py-3 pr-3">
-                    <select
-                      v-if="canEditSize(s)"
-                      class="field !min-h-[48px] !w-36 !py-2 text-sm"
-                      :value="sizeForStudent(s) ?? ''"
-                      :disabled="sizeSavingKey === studentKey(s)"
-                      :aria-label="`ไซส์เสื้อของ ${s.full_name || 'นักเรียน'}`"
-                      @change="onSizeChange(s, $event)"
-                    >
-                      <option value="">— ไม่ระบุ</option>
-                      <option v-for="size in shirtSizes" :key="size.id" :value="size.id">
-                        {{ formatSizeLabel(size) }}
-                      </option>
-                    </select>
-                    <span v-else class="text-sm text-ink-2">{{ sizeLabelFor(s) || '—' }}</span>
-                  </td>
-                  <td class="py-3 pr-3">
-                    <div class="flex flex-wrap gap-1.5">
-                      <label
-                        v-for="p in positionOptions"
-                        :key="p.id"
-                        class="inline-flex min-h-[48px] cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold"
-                        :class="isAssigned(s, p.id)
-                          ? 'border-brand bg-brand-tint text-brand'
-                          : 'border-line bg-surface text-ink-2'"
-                      >
-                        <input
-                          type="checkbox"
-                          class="h-4 w-4 shrink-0 accent-brand"
-                          :checked="isAssigned(s, p.id)"
-                          :disabled="!canToggle(s) || savingUserId !== null"
-                          @change="onToggle(s, p, $event)"
-                        />
-                        {{ p.name }}
-                      </label>
-                    </div>
-                    <div v-if="!canToggle(s)" class="mt-1 text-[11px] text-ink-3">
-                      {{
-                        stateLoading
-                          ? 'กำลังโหลดสถานะตำแหน่ง…'
-                          : stateEventId !== eventId
-                            ? 'โหลดสถานะตำแหน่งไม่สำเร็จ'
-                            : !s.has_account
-                              ? 'ไม่มีบัญชี PIRIvoice — ดูได้อย่างเดียว'
-                              : 'ไม่มีสิทธิ์แก้ไข'
-                      }}
-                    </div>
-                  </td>
-                  <td class="w-36 py-3 text-right">
-                    <AppButton
-                      v-if="studentSeat(s) && canEdit && reservePosition && s.pirivoice_user_id !== null"
-                      size="md"
-                      variant="secondary"
-                      class="!min-h-[48px]"
-                      @click="openSwap(s)"
-                    >
-                      สลับกับสำรอง
-                    </AppButton>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-
-          <!-- Mobile Card List -->
-          <div class="divide-y divide-line md:hidden">
-            <div
-              v-for="s in filteredStudents"
-              :key="`m-${s.pirivoice_user_id ?? s.student_id}-${s.student_no}`"
-              class="py-3 first:pt-0 last:pb-0"
+          <div class="row roomHeadActions">
+            <button
+              type="button"
+              class="text onlyToggle"
+              :aria-pressed="onlyOnStand"
+              :disabled="!stateReady"
+              @click="onlyOnStand = !onlyOnStand"
             >
-              <div class="flex flex-wrap items-start justify-between gap-2">
-                <div class="min-w-[min(100%,8rem)] flex-1">
-                  <div class="break-words font-semibold text-ink-1">{{ s.full_name || '—' }}</div>
-                  <div class="break-words text-caption text-ink-3">
-                    เลขที่ {{ s.student_no ?? '—' }}{{ s.nickname ? ` · ${s.nickname}` : '' }}
-                  </div>
-                </div>
-                <span v-if="studentSeat(s)" class="shrink-0 rounded-full bg-brand-tint px-2 py-0.5 text-[11px] font-bold text-brand">
-                  ขึ้นนั่ง · {{ studentSeat(s) }}
-                </span>
-              </div>
-              <div class="mt-2 flex flex-wrap gap-1.5">
-                <label
-                  v-for="p in positionOptions"
-                  :key="`m-${p.id}`"
-                  class="inline-flex min-h-[48px] cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold"
-                  :class="isAssigned(s, p.id)
-                    ? 'border-brand bg-brand-tint text-brand'
-                    : 'border-line bg-surface text-ink-2'"
-                >
-                  <input
-                    type="checkbox"
-                    class="h-4 w-4 shrink-0 accent-brand"
-                    :checked="isAssigned(s, p.id)"
-                    :disabled="!canToggle(s) || savingUserId !== null"
-                    @change="onToggle(s, p, $event)"
-                  />
-                  {{ p.name }}
-                </label>
-              </div>
-              <div class="mt-2 flex items-center gap-2">
-                <span class="shrink-0 text-caption text-ink-2">ไซส์เสื้อ</span>
-                <select
-                  v-if="canEditSize(s)"
-                  class="field !min-h-[48px] min-w-0 flex-1 !py-2 text-sm"
-                  :value="sizeForStudent(s) ?? ''"
-                  :disabled="sizeSavingKey === studentKey(s)"
-                  :aria-label="`ไซส์เสื้อของ ${s.full_name || 'นักเรียน'}`"
-                  @change="onSizeChange(s, $event)"
-                >
-                  <option value="">— ไม่ระบุ</option>
-                  <option v-for="size in shirtSizes" :key="`m-${size.id}`" :value="size.id">
-                    {{ formatSizeLabel(size) }}
-                  </option>
-                </select>
-                <span v-else class="text-sm text-ink-2">{{ sizeLabelFor(s) || '—' }}</span>
-              </div>
-              <div v-if="studentSeat(s) && canEdit && reservePosition && s.pirivoice_user_id !== null" class="mt-2">
-                <AppButton block size="lg" variant="secondary" @click="openSwap(s)">
-                  สลับกับสำรอง
-                </AppButton>
-              </div>
-            </div>
+              <PixelIcon v-if="onlyOnStand" name="check" />
+              เฉพาะคนที่ขึ้นแสตน
+            </button>
           </div>
-        </template>
+        </div>
+
+        <div class="bar roomBar" aria-hidden="true">
+          <div :style="{ width: `${seatedPct}%` }" />
+        </div>
+
+        <p v-if="canEdit && shirtReady && !shirtState.set" class="note warnText">
+          ยังไม่มีชุดไซส์ —
+          <RouterLink :to="{ name: 'admin-shirt-sizes' }" class="link">
+            ตั้งค่าชุดไซส์
+          </RouterLink>
+        </p>
+
+        <div class="roomTools">
+          <label v-if="canEdit && shirtSetOptions.length > 0" class="shirtSetField">
+            <select
+              class="shirtSetSelect"
+              :value="selectedShirtSetId ?? ''"
+              :disabled="switchingSet"
+              aria-label="ชุดไซส์ทั้งงาน (กระทบทุกห้อง)"
+              @change="onChangeSet"
+            >
+              <option v-for="set in shirtSetOptions" :key="set.id" :value="set.id">
+                {{ set.name }}
+              </option>
+            </select>
+            <span class="small">ชุดไซส์ทั้งงาน (กระทบทุกห้อง)</span>
+          </label>
+
+          <label class="search roomSearch">
+            <PixelIcon name="search" />
+            <input
+              v-model="search"
+              type="search"
+              placeholder="ค้นหาชื่อ / ชื่อเล่น / รหัส / เลขที่"
+              aria-label="ค้นหานักเรียนในห้อง"
+              autocomplete="off"
+            />
+          </label>
+        </div>
+
+        <div v-if="filteredStudents.length === 0" class="empty">
+          {{
+            search
+              ? 'ไม่พบนักเรียนที่ค้นหา'
+              : onlyOnStand
+                ? 'ไม่มีนักเรียนที่ขึ้นแสตนในห้องนี้'
+                : 'ห้องนี้ยังไม่มีนักเรียน'
+          }}
+        </div>
+
+        <div v-else class="studentList">
+          <div
+            v-for="s in filteredStudents"
+            :key="`${s.pirivoice_user_id ?? s.student_id}-${s.student_no}`"
+            class="entry studentEntry"
+          >
+            <button
+              type="button"
+              class="bare grow studentRow"
+              :aria-label="`ดูรายละเอียด ${s.full_name || 'นักเรียน'}`"
+              @click="openStudentDetail(s)"
+            >
+              <span class="studentNo">{{ s.student_no ?? '—' }}</span>
+              <span class="grow min-w-0 studentMain">
+                <b class="cut">{{ s.full_name || '—' }}</b>
+                <small class="cut">{{ studentSummary(s) }}</small>
+              </span>
+              <span class="chev"><PixelIcon name="right" /></span>
+            </button>
+          </div>
+        </div>
       </section>
     </template>
+
+    <!-- Student detail: full position/size controls keep the room list compact -->
+    <PixelSheet
+      v-model="detailOpen"
+      :title="detailStudent?.full_name || 'รายละเอียดนักเรียน'"
+      :description="detailStudent ? `${detailStudent.student_id || ''}${detailStudent.nickname ? ` · ${detailStudent.nickname}` : ''}${detailStudent.room_code ? ` · ${detailStudent.room_code}` : ''}` : undefined"
+    >
+      <div v-if="detailStudent" class="pixel-ref room-student-sheet">
+        <div class="row sheetPills">
+          <span v-if="studentSeat(detailStudent)" class="pill yes">ขึ้นนั่ง · {{ studentSeat(detailStudent) }}</span>
+          <span class="pill">{{ sizeLabelFor(detailStudent) ? `เสื้อ ${sizeLabelFor(detailStudent)}` : 'ยังไม่ระบุไซส์' }}</span>
+        </div>
+
+        <div class="fieldGroup">
+          <span class="fieldLabel">ตำแหน่ง/ฝ่าย</span>
+          <div class="posRow">
+            <label
+              v-for="p in positionOptions"
+              :key="p.id"
+              class="posChip"
+              :class="{ assigned: isAssigned(detailStudent, p.id) }"
+            >
+              <input
+                type="checkbox"
+                :checked="isAssigned(detailStudent, p.id)"
+                :disabled="!canToggle(detailStudent) || savingUserId !== null"
+                @change="onToggle(detailStudent, p, $event)"
+              />
+              {{ p.name }}
+            </label>
+          </div>
+          <div v-if="!canToggle(detailStudent)" class="fieldHint">
+            {{
+              stateLoading
+                ? 'กำลังโหลดสถานะตำแหน่ง…'
+                : stateEventId !== eventId
+                  ? 'โหลดสถานะตำแหน่งไม่สำเร็จ'
+                  : !detailStudent.has_account
+                    ? 'ไม่มีบัญชี PIRIvoice — ดูได้อย่างเดียว'
+                    : 'ไม่มีสิทธิ์แก้ไข'
+            }}
+          </div>
+        </div>
+
+        <div class="fieldGroup sizeGroup">
+          <span class="fieldLabel">ไซส์เสื้อ</span>
+          <select
+            v-if="canEditSize(detailStudent)"
+            class="sizeSelect"
+            :value="sizeForStudent(detailStudent) ?? ''"
+            :disabled="sizeSavingKey === studentKey(detailStudent)"
+            :aria-label="`ไซส์เสื้อของ ${detailStudent.full_name || 'นักเรียน'}`"
+            @change="onSizeChange(detailStudent, $event)"
+          >
+            <option value="">— ไม่ระบุ</option>
+            <option v-for="size in shirtSizes" :key="size.id" :value="size.id">
+              {{ formatSizeLabel(size) }}
+            </option>
+          </select>
+          <span v-else class="small sizeReadonly">{{ sizeLabelFor(detailStudent) || '—' }}</span>
+        </div>
+
+        <button
+          v-if="studentSeat(detailStudent) && canEdit && reservePosition && detailStudent.pirivoice_user_id !== null"
+          type="button"
+          class="text swapBtn"
+          @click="swapFromDetail(detailStudent)"
+        >
+          สลับกับสำรอง
+        </button>
+      </div>
+    </PixelSheet>
 
     <!-- Swap Modal -->
     <AppModal
@@ -850,3 +833,356 @@ onMounted(init)
     </AppModal>
   </div>
 </template>
+
+<style scoped>
+.roomTab {
+  min-width: 0;
+}
+.roomTab .card + .card {
+  margin-top: 12px;
+}
+.roomTab .notice.errorNotice {
+  background: #fdecee;
+  color: var(--red);
+}
+.roomTab .notice.warnNotice {
+  background: #fff5e4;
+  color: #814902;
+}
+
+/* ── room picker ─────────────────────────────────────────────────── */
+.roomPicker {
+  display: grid;
+  gap: 10px;
+}
+.pickerTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+.roomTab .levelTabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  gap: 14px;
+}
+.pickerActions {
+  margin-left: auto;
+  gap: 2px;
+  flex-wrap: wrap;
+}
+.pickerActions .text {
+  flex: none;
+  white-space: nowrap;
+  padding: 0 6px;
+  min-height: 48px;
+}
+.roomGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+  gap: 6px;
+}
+.roomBtn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  min-height: 48px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+}
+.roomGrid .roomBtn.selected {
+  border-color: var(--red);
+  background: #fdecee;
+  color: var(--red);
+}
+.roomBtn small {
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+}
+.roomBtn.selected small {
+  color: var(--red);
+}
+
+/* ── room card ───────────────────────────────────────────────────── */
+.roomHead {
+  align-items: flex-start;
+  flex-wrap: wrap;
+  min-height: 0;
+}
+.roomTitleRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.roomTitleRow h3 {
+  margin: 0;
+}
+.roomCounts {
+  margin: 2px 0 0;
+}
+.roomHeadActions {
+  margin-left: auto;
+  flex: none;
+}
+.roomTab .onlyToggle {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0 10px;
+  min-height: 48px;
+  white-space: nowrap;
+  font-size: 13px;
+  color: #526071;
+}
+.roomTab .onlyToggle[aria-pressed='true'] {
+  border-color: #e5b6c1;
+  background: #fdecee;
+  color: var(--red);
+  font-weight: 700;
+}
+.roomTab .roomBar {
+  max-width: 280px;
+  margin: 4px 0 8px;
+}
+.warnText {
+  color: #814902;
+}
+.roomTools {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 4px 0 10px;
+}
+.shirtSetField {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 200px;
+  max-width: 320px;
+  min-width: 0;
+}
+.shirtSetField .small {
+  font-size: 12px;
+}
+.shirtSetSelect {
+  width: 100%;
+  min-height: 48px;
+}
+.roomTab .roomSearch {
+  flex: 1 1 200px;
+  max-width: 340px;
+  min-width: 0;
+}
+.roomTab .roomSearch input {
+  width: 100%;
+  min-height: 46px;
+  padding-right: 10px;
+}
+
+/* ── student rows ───────────────────────────────────────────────── */
+.studentList {
+  margin-top: 2px;
+}
+.roomTab .studentEntry {
+  display: block;
+  min-height: 0;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.studentTop {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.studentNo {
+  width: 24px;
+  flex: none;
+  text-align: center;
+  font: 700 14px/1 Arial, sans-serif;
+  color: var(--muted);
+}
+.roomTab .studentTop b {
+  display: block;
+  font-size: 15px;
+}
+.roomTab .studentTop small {
+  display: block;
+  font-size: 13px;
+}
+.seatPill {
+  flex: none;
+}
+.roomTab .swapBtn {
+  flex: none;
+  margin-left: auto;
+  min-height: 48px;
+  padding: 0 6px;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.studentFields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(150px, 200px);
+  align-items: start;
+  gap: 8px 14px;
+  margin-top: 6px;
+  padding-left: 34px;
+}
+.fieldGroup {
+  min-width: 0;
+}
+.fieldLabel {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.posRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+.posChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 48px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: white;
+  color: #526071;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.posChip.assigned {
+  border-color: #e5b6c1;
+  background: #fdecee;
+  color: var(--red);
+}
+.roomTab .posChip input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  flex: none;
+  border-radius: 4px;
+  background: white;
+  accent-color: var(--red);
+}
+.fieldHint {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.sizeSelect {
+  width: 100%;
+  max-width: 200px;
+  min-height: 48px;
+}
+.sizeReadonly {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+}
+
+
+.roomTab .studentRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 56px;
+  text-align: left;
+  background: none;
+  border: 0;
+  padding: 4px 0;
+}
+.studentMain {
+  display: grid;
+  gap: 2px;
+}
+.roomTab .studentRow b {
+  display: block;
+  font-size: 15px;
+}
+.roomTab .studentRow small {
+  display: block;
+  font-size: 13px;
+  color: var(--muted);
+}
+.roomTab .studentRow .chev {
+  flex: none;
+}
+.room-student-sheet {
+  display: grid;
+  gap: 14px;
+  padding: 6px 0 16px;
+}
+.room-student-sheet .sheetPills {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.room-student-sheet .posRow {
+  gap: 6px;
+}
+.room-student-sheet .swapBtn {
+  justify-self: start;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0 12px;
+  margin-left: 0;
+}
+
+@media (max-width: 600px) {
+  .pickerActions {
+    margin-left: 0;
+    width: 100%;
+  }
+  .roomHeadActions {
+    width: 100%;
+    margin-left: 0;
+  }
+  .roomTab .onlyToggle {
+    width: 100%;
+  }
+  .roomTools {
+    align-items: stretch;
+  }
+  .shirtSetField,
+  .roomTab .roomSearch {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+  .studentFields {
+    grid-template-columns: 1fr;
+    padding-left: 0;
+  }
+  .roomTab .swapBtn {
+    margin-left: 0;
+  }
+  .roomGrid {
+    grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
+  }
+}
+@media (max-width: 359px) {
+  .studentNo {
+    width: 20px;
+  }
+  .posChip {
+    padding-inline: 8px;
+  }
+}
+</style>

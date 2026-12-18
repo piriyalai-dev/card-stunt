@@ -6,12 +6,12 @@
  * โดยไม่ต้องกรอกฟอร์มก่อน — quantize 2 รอบด้วย palette A/B แล้วให้เลือกว่าจะไปอยู่ด้านไหน
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
-import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
+import { RouterLink, onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import CopyStuntModal from '@/components/stunts/CopyStuntModal.vue'
-import AppButton from '@/components/ui/AppButton.vue'
-import AppCard from '@/components/ui/AppCard.vue'
 import AppEmptyState from '@/components/ui/AppEmptyState.vue'
+import PixelIcon from '@/components/pixel/PixelIcon.vue'
 import PixelPaletteGuidance from '@/components/PixelPaletteGuidance.vue'
+import PixelTitle from '@/components/pixel/PixelTitle.vue'
 import { usePixelConversion } from '@/composables/usePixelConversion'
 import { useAuthStore } from '@/stores/auth'
 import { paletteSignature } from '@/lib/pixelImport'
@@ -610,33 +610,38 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="space-y-4">
-    <div class="flex flex-wrap items-center gap-2">
-      <AppButton variant="secondary" size="sm" @click="backToStunts">
-        <template #icon><i class="bi bi-arrow-left" aria-hidden="true" /></template>
-        กลับไปฉาก
-      </AppButton>
-      <div class="min-w-0">
-        <h2 class="font-display text-title-m font-bold truncate">
-          อัปโหลดรูปสร้างฉาก
-          <span v-if="event" class="text-ink-2">· {{ event.name }}</span>
-        </h2>
-        <p class="text-caption text-ink-2">เลือกรูป → พรีวิว 2 ชุดสี → เลือกด้าน A/B → สร้างฉาก</p>
-      </div>
+  <div class="pixel-ref uploadPage">
+    <PixelTitle title="อัปโหลดรูปสร้างฉาก">
+      <template #badge>
+        <span v-if="event" class="pill uploadEvent">{{ event.name }}</span>
+      </template>
+      <template #actions>
+        <button type="button" class="text" @click="backToStunts">
+          <PixelIcon name="left" /><span>กลับไปฉาก</span>
+        </button>
+      </template>
+    </PixelTitle>
+    <p class="small uploadDesc">เลือกรูป → พรีวิว 2 ชุดสี → เลือกด้าน A/B → สร้างฉาก</p>
+
+    <p v-if="error" class="notice errorNotice">{{ error }}</p>
+    <p v-if="message" class="notice good">{{ message }}</p>
+
+    <div v-if="loading" class="card skeleton" />
+
+    <button v-else-if="!event" type="button" class="slim loadRetry" @click="load">ลองโหลดใหม่</button>
+
+    <div v-if="event && !loading && stands.length" class="copyRow">
+      <button
+        type="button"
+        :disabled="creating || !!pendingWrite || !!pendingCreate || loadingSource"
+        :aria-busy="loadingSource || undefined"
+        @click="showCopy = true"
+      >
+        <i v-if="loadingSource" class="bi bi-arrow-repeat animate-spin" aria-hidden="true" />
+        <i v-else class="bi bi-copy" aria-hidden="true" />
+        เลือกจากโครงการอื่น
+      </button>
     </div>
-
-    <p v-if="error" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">{{ error }}</p>
-    <p v-if="message" class="rounded-control border border-ok-line bg-ok-soft px-3 py-2 text-caption text-ok-strong">{{ message }}</p>
-
-    <div v-if="loading" class="h-64 rounded-card border border-line bg-surface skeleton-shimmer" />
-
-    <AppButton v-else-if="!event" size="sm" variant="secondary" @click="load">ลองโหลดใหม่</AppButton>
-
-    <AppButton v-if="event && !loading && stands.length" variant="secondary" :loading="loadingSource" :disabled="creating || !!pendingWrite || !!pendingCreate"
-      @click="showCopy = true">
-      <template #icon><i class="bi bi-copy" aria-hidden="true" /></template>
-      เลือกจากโครงการอื่น
-    </AppButton>
     <CopyStuntModal v-if="event && stands.length" v-model="showCopy"
       :key="eventId" :event-id="eventId" :stands="stands" :default-code="code" @copied="openScene" @convert="convertSource" />
 
@@ -648,52 +653,60 @@ onBeforeUnmount(() => {
       title="ยังไม่มีแสตน"
       description="ต้องสร้างแสตนก่อนจึงจะอัปโหลดรูปสร้างฉากได้"
     >
-      <AppButton size="sm" :to="{ name: 'event-stands', params: { eventId } }">กลับไปตั้งค่าแสตน</AppButton>
+      <RouterLink :to="{ name: 'event-stands', params: { eventId } }" class="primary linkButton">กลับไปตั้งค่าแสตน</RouterLink>
     </AppEmptyState>
 
-    <AppCard v-if="pendingWrite" :padded="true">
-      <p class="mb-3 font-semibold" role="status">สร้างฉาก {{ pendingWrite.scene.code }} แล้ว · รอการบันทึกรูป</p>
-      <div class="flex flex-wrap gap-2">
-        <AppButton :disabled="creating" @click="retryGrid">บันทึกรูปอีกครั้ง</AppButton>
-        <AppButton variant="secondary" :disabled="creating" @click="openScene(pendingWrite.scene)">เปิดฉากใน Pixel Studio</AppButton>
+    <section v-if="pendingWrite" class="card pendingCard">
+      <p class="pendingText" role="status">สร้างฉาก {{ pendingWrite.scene.code }} แล้ว · รอการบันทึกรูป</p>
+      <div class="row">
+        <button
+          type="button"
+          class="primary"
+          :disabled="creating"
+          :aria-busy="creating || undefined"
+          @click="retryGrid"
+        >
+          <i v-if="creating" class="bi bi-arrow-repeat animate-spin" aria-hidden="true" />บันทึกรูปอีกครั้ง
+        </button>
+        <button type="button" :disabled="creating" @click="openScene(pendingWrite.scene)">เปิดฉากใน Pixel Studio</button>
       </div>
-    </AppCard>
-    <AppCard v-else-if="pendingCreate" :padded="true">
-      <p class="mb-3" role="status">กำลังตรวจสอบว่าฉาก {{ pendingCreate.body.code }} ถูกสร้างแล้วหรือยัง</p>
-      <AppButton :disabled="creating" @click="checkCreate">ตรวจสอบการสร้างฉาก</AppButton>
-    </AppCard>
+    </section>
+    <section v-else-if="pendingCreate" class="card pendingCard">
+      <p class="pendingText" role="status">กำลังตรวจสอบว่าฉาก {{ pendingCreate.body.code }} ถูกสร้างแล้วหรือยัง</p>
+      <button type="button" class="primary" :disabled="creating" @click="checkCreate">ตรวจสอบการสร้างฉาก</button>
+    </section>
 
-    <fieldset v-else-if="event && !loading && stands.length && missingSides.length < 2" :disabled="creating" class="min-w-0 space-y-4" :class="{ 'pointer-events-none': creating }">
-      <div class="grid items-start gap-4 lg:grid-cols-2">
+    <fieldset v-else-if="event && !loading && stands.length && missingSides.length < 2" :disabled="creating" class="min-w-0 uploadBody" :class="{ 'pointer-events-none': creating }">
+      <div class="cols">
         <!-- ฝั่งซ้าย: เลือกรูป + ครอป -->
-        <AppCard :padded="true">
-          <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h3 class="font-display text-title-m font-bold">1) เลือกรูป + ครอป</h3>
-            <div class="flex items-center gap-2">
-              <label class="block text-caption text-ink-2">แสตน</label>
-              <select v-model.number="standId" class="field !w-auto !py-1.5">
+        <section class="card">
+          <div class="cardhead cropHead">
+            <h2>1) เลือกรูป + ครอป</h2>
+            <label class="standPick">
+              <span class="small">แสตน</span>
+              <select v-model.number="standId">
                 <option v-for="s in stands" :key="s.id" :value="s.id">{{ s.name }} ({{ s.grid_width }}×{{ s.grid_height }})</option>
               </select>
-            </div>
+            </label>
           </div>
 
-          <div ref="frameBox" class="w-full" data-testid="pixel-converter-drop" @dragover.prevent @drop.prevent="onDrop">
-            <div v-if="!base" class="grid place-items-center rounded-control border border-line bg-canvas px-4 py-16 text-center">
+          <div ref="frameBox" class="dropZone" data-testid="pixel-converter-drop" @dragover.prevent @drop.prevent="onDrop">
+            <div v-if="!base" class="dropEmpty">
               <div>
-                <i class="bi bi-image text-3xl text-ink-3" aria-hidden="true" />
-                <p class="mt-2 text-sm font-semibold">เลือกรูปเพื่อเริ่ม</p>
-                <p class="mt-1 text-caption text-ink-2">PNG · JPG · WEBP ไม่เกิน 10 MB</p>
-                <label class="mt-4 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-control bg-brand px-3 text-[13px] font-semibold text-white hover:bg-brand-strong">
+                <PixelIcon name="image" class="dropIcon" />
+                <p class="dropTitle">เลือกรูปเพื่อเริ่ม</p>
+                <p class="small">PNG · JPG · WEBP ไม่เกิน 10 MB</p>
+                <label class="fileBtn primary">
                   <i class="bi bi-upload" aria-hidden="true" />
                   เลือกรูป
                   <input type="file" accept="image/*" class="hidden" @change="onFile" />
                 </label>
               </div>
             </div>
-            <div v-else class="flex justify-center">
+            <div v-else class="cropWrap">
               <canvas
                 ref="cropCanvas"
-                class="block cursor-grab touch-none rounded-control active:cursor-grabbing"
+                class="cropCanvas"
                 @pointerdown="onPointerDown"
                 @pointermove="onPointerMove"
                 @wheel.prevent="onWheel"
@@ -701,143 +714,145 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div v-if="base" class="mt-3 space-y-2">
-            <div class="flex flex-wrap gap-1.5">
-              <AppButton size="sm" variant="secondary" @click="rotate90">หมุน 90°</AppButton>
-              <AppButton size="sm" variant="secondary" @click="flipH">พลิกซ้าย–ขวา</AppButton>
-              <AppButton size="sm" variant="secondary" @click="flipV">พลิกบน–ล่าง</AppButton>
-              <label class="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-control border border-line bg-surface px-3 text-[13px] font-semibold hover:bg-canvas">
+          <div v-if="base" class="cropControls">
+            <div class="row">
+              <button type="button" class="slim" @click="rotate90">หมุน 90°</button>
+              <button type="button" class="slim" @click="flipH">พลิกซ้าย–ขวา</button>
+              <button type="button" class="slim" @click="flipV">พลิกบน–ล่าง</button>
+              <label class="slim fileBtn">
                 <i class="bi bi-upload" aria-hidden="true" />
                 เปลี่ยนรูป
                 <input type="file" accept="image/*" class="hidden" @change="onFile" />
               </label>
             </div>
-            <label class="flex items-center gap-2 text-sm">
-              <span class="w-16 text-caption text-ink-2">ซูม</span>
+            <label class="sliderRow zoomRow">
+              <span class="sliderLabel">ซูม</span>
               <input
                 :value="zoom"
                 type="range"
                 min="1"
                 max="4"
                 step="0.05"
-                class="w-full accent-brand"
+                class="rangeInput"
                 @input="setZoom(Number(($event.target as HTMLInputElement).value))"
               />
-              <span class="w-10 text-right text-caption tabular-nums">{{ zoom.toFixed(1) }}×</span>
+              <span class="sliderValue">{{ zoom.toFixed(1) }}×</span>
             </label>
-            <p class="text-caption text-ink-3">
+            <p class="small">
               ลากบนภาพเพื่อเลื่อน · ภาพถูกล็อกอัตราส่วนเดียวกับแสตน
               <span v-if="imageName">· {{ imageName }}</span>
             </p>
           </div>
-        </AppCard>
+        </section>
 
         <!-- ฝั่งขวา: ปรับแต่ง -->
-        <AppCard :padded="true">
-          <h3 class="font-display text-title-m font-bold mb-3">2) ปรับแต่ง</h3>
-          <div class="space-y-2.5">
-            <label class="flex items-center gap-3 text-sm">
-              <span class="w-24 text-caption text-ink-2">ความสว่าง</span>
-              <input v-model.number="adjust.brightness" type="range" min="-100" max="100" class="w-full accent-brand" />
-              <span class="w-10 text-right text-caption tabular-nums">{{ adjust.brightness }}</span>
+        <section class="card">
+          <div class="cardhead">
+            <h2>2) ปรับแต่ง</h2>
+          </div>
+          <div class="adjustList">
+            <label class="sliderRow">
+              <span class="sliderLabel">ความสว่าง</span>
+              <input v-model.number="adjust.brightness" type="range" min="-100" max="100" class="rangeInput" />
+              <span class="sliderValue">{{ adjust.brightness }}</span>
             </label>
-            <label class="flex items-center gap-3 text-sm">
-              <span class="w-24 text-caption text-ink-2">คอนทราสต์</span>
-              <input v-model.number="adjust.contrast" type="range" min="-100" max="100" class="w-full accent-brand" />
-              <span class="w-10 text-right text-caption tabular-nums">{{ adjust.contrast }}</span>
+            <label class="sliderRow">
+              <span class="sliderLabel">คอนทราสต์</span>
+              <input v-model.number="adjust.contrast" type="range" min="-100" max="100" class="rangeInput" />
+              <span class="sliderValue">{{ adjust.contrast }}</span>
             </label>
-            <label class="flex items-center gap-3 text-sm">
-              <span class="w-24 text-caption text-ink-2">ความอิ่มสี</span>
-              <input v-model.number="adjust.saturation" type="range" min="-100" max="100" class="w-full accent-brand" />
-              <span class="w-10 text-right text-caption tabular-nums">{{ adjust.saturation }}</span>
+            <label class="sliderRow">
+              <span class="sliderLabel">ความอิ่มสี</span>
+              <input v-model.number="adjust.saturation" type="range" min="-100" max="100" class="rangeInput" />
+              <span class="sliderValue">{{ adjust.saturation }}</span>
             </label>
-            <label class="flex items-center gap-3 text-sm">
-              <span class="w-24 text-caption text-ink-2">ความคม</span>
-              <input v-model.number="adjust.sharpness" type="range" min="0" max="100" class="w-full accent-brand" />
-              <span class="w-10 text-right text-caption tabular-nums">{{ adjust.sharpness }}</span>
+            <label class="sliderRow">
+              <span class="sliderLabel">ความคม</span>
+              <input v-model.number="adjust.sharpness" type="range" min="0" max="100" class="rangeInput" />
+              <span class="sliderValue">{{ adjust.sharpness }}</span>
             </label>
 
-            <div class="grid gap-2 sm:grid-cols-2">
-              <label class="block text-sm">
-                <span class="mb-1 block text-caption text-ink-2">Dither</span>
-                <select v-model="dither" class="field">
+            <div class="pairGrid">
+              <label class="fieldBlock">
+                <span class="fieldLabel">Dither</span>
+                <select v-model="dither">
                   <option value="none">ไม่มี (โลโก้/ตัวหนังสือ)</option>
                   <option value="floyd">Floyd–Steinberg (ภาพถ่าย)</option>
                   <option value="bayer">Ordered Bayer 4×4</option>
                 </select>
               </label>
-              <label class="flex items-end gap-2 text-sm">
-                <span class="flex-1">
-                  <span class="mb-1 block text-caption text-ink-2">ความแรง dither</span>
-                  <input v-model.number="ditherStrength" type="range" min="0" max="1" step="0.05" class="w-full accent-brand" />
+              <label class="fieldBlock">
+                <span class="fieldLabel">ความแรง dither</span>
+                <span class="sliderRow inlineSlider">
+                  <input v-model.number="ditherStrength" type="range" min="0" max="1" step="0.05" class="rangeInput" />
+                  <span class="sliderValue">{{ ditherStrength.toFixed(2) }}</span>
                 </span>
-                <span class="w-10 pb-3 text-right text-caption tabular-nums">{{ ditherStrength.toFixed(2) }}</span>
               </label>
             </div>
 
-            <label class="flex items-center gap-2 text-sm">
-              <input v-model="despeckleOn" type="checkbox" class="h-4 w-4" />
+            <label class="checkLabel">
+              <input v-model="despeckleOn" type="checkbox" class="checkInput" />
               ลบจุดเดี่ยว (despeckle)
             </label>
           </div>
-        </AppCard>
+        </section>
       </div>
 
       <!-- ผลลัพธ์: 2 ชุดสี -->
-      <AppCard :padded="true">
-        <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <h3 class="font-display text-title-m font-bold">3) เลือกด้าน</h3>
-          <span class="text-caption" :class="computing ? 'text-warn' : 'text-ink-2'">
+      <section class="card">
+        <div class="cardhead resultHead">
+          <h2>3) เลือกด้าน</h2>
+          <span class="small" :class="{ amber: computing }">
             {{ computing ? 'กำลังประมวลผล…' : `${formatNumber(total)} ช่องต่อด้าน` }}
           </span>
         </div>
 
-        <div class="grid gap-4 md:grid-cols-2">
-          <div class="rounded-control bg-canvas p-3">
-            <div class="mb-2 flex items-center justify-between">
-              <span class="inline-flex items-center rounded-full bg-brand-tint px-2 py-0.5 text-[11px] font-bold text-brand">ด้าน A</span>
-              <span class="text-caption text-ink-2">{{ paletteA?.name ?? '— ไม่มีชุดสี —' }}</span>
+        <div class="sideGrid">
+          <div class="sidePanel">
+            <div class="between sideTop">
+              <span class="pill sideBadgeA">ด้าน A</span>
+              <span class="small">{{ paletteA?.name ?? '— ไม่มีชุดสี —' }}</span>
             </div>
-            <div v-if="resultA" class="max-w-full overflow-auto rounded-control border border-line bg-surface p-2">
-              <canvas ref="canvasA" class="block" style="image-rendering: pixelated" :style="resultDisplay" />
+            <div v-if="resultA" class="previewBox">
+              <canvas ref="canvasA" class="resultCanvas" style="image-rendering: pixelated" :style="resultDisplay" />
             </div>
-            <div v-else class="grid aspect-[4/3] place-items-center rounded-control border border-line bg-surface text-caption text-ink-3">
+            <div v-else class="previewEmpty">
               {{ computing ? 'กำลังแปลง…' : 'ยังไม่มีผลลัพธ์' }}
             </div>
-            <p class="mt-1 text-caption text-ink-3">{{ filledA }} / {{ formatNumber(total) }} ช่องมีสี</p>
-            <div class="mt-2 flex flex-wrap gap-1">
+            <p class="small filledLine">{{ filledA }} / {{ formatNumber(total) }} ช่องมีสี</p>
+            <div class="usageRow">
               <span
                 v-for="row in usageA"
                 :key="row.color.id"
-                class="inline-flex items-center gap-1 rounded-full border border-ink-3/30 bg-surface px-1.5 py-0.5 text-[10px] text-ink-2"
+                class="pill usagePill"
                 :title="row.color.name_th"
               >
-                <span class="h-3 w-3 rounded-full border border-ink-3/30" :style="{ backgroundColor: row.color.hex }" aria-hidden="true" />
+                <i class="usageDot" :style="{ backgroundColor: row.color.hex }" aria-hidden="true" />
                 {{ row.color.code }} {{ row.count }}
               </span>
             </div>
           </div>
 
-          <div class="rounded-control bg-canvas p-3">
-            <div class="mb-2 flex items-center justify-between">
-              <span class="inline-flex items-center rounded-full bg-surface px-2 py-0.5 text-[11px] font-bold text-ink-2">ด้าน B</span>
-              <span class="text-caption text-ink-2">{{ paletteB?.name ?? '— ไม่มีชุดสี —' }}</span>
+          <div class="sidePanel">
+            <div class="between sideTop">
+              <span class="pill">ด้าน B</span>
+              <span class="small">{{ paletteB?.name ?? '— ไม่มีชุดสี —' }}</span>
             </div>
-            <div v-if="resultB" class="max-w-full overflow-auto rounded-control border border-line bg-surface p-2">
-              <canvas ref="canvasB" class="block" style="image-rendering: pixelated" :style="resultDisplay" />
+            <div v-if="resultB" class="previewBox">
+              <canvas ref="canvasB" class="resultCanvas" style="image-rendering: pixelated" :style="resultDisplay" />
             </div>
-            <div v-else class="grid aspect-[4/3] place-items-center rounded-control border border-line bg-surface text-caption text-ink-3">
+            <div v-else class="previewEmpty">
               {{ computing ? 'กำลังแปลง…' : 'ยังไม่มีผลลัพธ์' }}
             </div>
-            <p class="mt-1 text-caption text-ink-3">{{ filledB }} / {{ formatNumber(total) }} ช่องมีสี</p>
-            <div class="mt-2 flex flex-wrap gap-1">
+            <p class="small filledLine">{{ filledB }} / {{ formatNumber(total) }} ช่องมีสี</p>
+            <div class="usageRow">
               <span
                 v-for="row in usageB"
                 :key="row.color.id"
-                class="inline-flex items-center gap-1 rounded-full border border-ink-3/30 bg-surface px-1.5 py-0.5 text-[10px] text-ink-2"
+                class="pill usagePill"
                 :title="row.color.name_th"
               >
-                <span class="h-3 w-3 rounded-full border border-ink-3/30" :style="{ backgroundColor: row.color.hex }" aria-hidden="true" />
+                <i class="usageDot" :style="{ backgroundColor: row.color.hex }" aria-hidden="true" />
                 {{ row.color.code }} {{ row.count }}
               </span>
             </div>
@@ -845,30 +860,474 @@ onBeforeUnmount(() => {
         </div>
 
         <!-- ฟอร์มสร้าง -->
-        <div class="mt-4 border-t border-line pt-4">
-          <h4 class="mb-2 text-caption font-bold text-ink-2">ตั้งชื่อฉาก แล้วเลือกด้านที่จะสร้าง</h4>
-          <div class="grid gap-2 sm:grid-cols-3">
-            <input v-model="code" class="field" placeholder="รหัสฉาก เช่น CODE_01 (เว้นว่างให้ระบบสร้างได้)" />
-            <input v-model="title" class="field" placeholder="ชื่อฉาก เช่น เปิดตัว" />
-            <input v-model="section" class="field" placeholder="กลุ่ม/ช่วง (ไม่บังคับ)" />
-            <div class="sm:col-span-3">
-              <label for="upload-stunt-owner" class="mb-1 block text-caption font-semibold text-ink-2">เจ้าของรูป / ผู้ออกแบบ (ไม่บังคับ)</label>
-              <input id="upload-stunt-owner" v-model="ownerName" class="field" maxlength="120" />
+        <div class="createBlock">
+          <h3 class="createTitle">ตั้งชื่อฉาก แล้วเลือกด้านที่จะสร้าง</h3>
+          <div class="nameGrid">
+            <input v-model="code" placeholder="รหัสฉาก เช่น CODE_01 (เว้นว่างให้ระบบสร้างได้)" />
+            <input v-model="title" placeholder="ชื่อฉาก เช่น เปิดตัว" />
+            <input v-model="section" placeholder="กลุ่ม/ช่วง (ไม่บังคับ)" />
+            <div class="spanAll">
+              <label for="upload-stunt-owner" class="fieldLabel">เจ้าของรูป / ผู้ออกแบบ (ไม่บังคับ)</label>
+              <input id="upload-stunt-owner" v-model="ownerName" maxlength="120" />
             </div>
           </div>
-          <div class="mt-3 flex flex-wrap gap-2">
-            <AppButton :disabled="!resultA || computing || creating || !title.trim()" :loading="creating" @click="createStunt('A')">
-              <template #icon><i class="bi bi-plus-lg" aria-hidden="true" /></template>
+          <div class="row createActions">
+            <button
+              type="button"
+              class="primary"
+              :disabled="!resultA || computing || creating || !title.trim()"
+              :aria-busy="creating || undefined"
+              @click="createStunt('A')"
+            >
+              <i v-if="creating" class="bi bi-arrow-repeat animate-spin" aria-hidden="true" />
+              <i v-else class="bi bi-plus-lg" aria-hidden="true" />
               สร้างเป็นด้าน A
-            </AppButton>
-            <AppButton variant="secondary" :disabled="!resultB || computing || creating || !title.trim()" :loading="creating" @click="createStunt('B')">
-              <template #icon><i class="bi bi-plus-lg" aria-hidden="true" /></template>
+            </button>
+            <button
+              type="button"
+              :disabled="!resultB || computing || creating || !title.trim()"
+              :aria-busy="creating || undefined"
+              @click="createStunt('B')"
+            >
+              <i v-if="creating" class="bi bi-arrow-repeat animate-spin" aria-hidden="true" />
+              <i v-else class="bi bi-plus-lg" aria-hidden="true" />
               สร้างเป็นด้าน B
-            </AppButton>
+            </button>
           </div>
-          <p class="mt-2 text-caption text-ink-3">สร้างแล้วจะเปิด Pixel Studio ให้แก้ไขต่อได้ทันที</p>
+          <p class="small createHint">สร้างแล้วจะเปิด Pixel Studio ให้แก้ไขต่อได้ทันที</p>
         </div>
-      </AppCard>
+      </section>
     </fieldset>
   </div>
 </template>
+
+<style scoped>
+.uploadPage {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.uploadPage .title {
+  margin-bottom: 0;
+  align-items: flex-start;
+}
+.uploadPage .title .row {
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.uploadPage .title h1 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.uploadPage .title .actions {
+  flex: 0 0 auto;
+}
+.uploadPage .title .actions button {
+  white-space: nowrap;
+}
+.uploadEvent {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.uploadDesc {
+  margin: -8px 0 0;
+}
+.uploadPage .notice {
+  margin: 0;
+}
+.uploadPage .notice.errorNotice {
+  background: #fdecef;
+  color: #8b1e2d;
+}
+.uploadPage .skeleton {
+  min-height: 200px;
+  background: #f3f5f8;
+}
+.loadRetry {
+  justify-self: start;
+}
+.copyRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.copyRow button {
+  flex: none;
+}
+.uploadPage :deep(p.mt-3) {
+  margin-top: 12px;
+}
+.uploadPage :deep(p.mt-1) {
+  margin-top: 4px;
+}
+.linkButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 8px 14px;
+  border: 1px solid var(--red);
+  border-radius: 10px;
+  background: var(--red);
+  color: #fff;
+  font-weight: 600;
+  text-decoration: none;
+}
+@media (hover: hover) {
+  .linkButton:hover {
+    background: #87132a;
+  }
+}
+.pendingCard {
+  display: grid;
+  gap: 12px;
+}
+.pendingText {
+  font-weight: 600;
+}
+.uploadBody {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  display: grid;
+  gap: 14px;
+}
+.uploadBody .cropHead {
+  height: auto;
+  min-height: 36px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.uploadBody .cropHead h2 {
+  margin: 0;
+}
+.standPick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.standPick .small {
+  flex: none;
+}
+.standPick select {
+  width: auto;
+  min-width: 0;
+  max-width: 220px;
+}
+.dropZone {
+  width: 100%;
+  min-width: 0;
+}
+.dropEmpty {
+  display: grid;
+  place-items: center;
+  text-align: center;
+  min-height: 240px;
+  padding: 32px 16px;
+  background: #f6f7f9;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.dropIcon {
+  display: block;
+  width: 34px;
+  height: 34px;
+  margin: 0 auto;
+  color: var(--muted);
+}
+.dropTitle {
+  margin-top: 10px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.dropEmpty .fileBtn {
+  margin-top: 14px;
+}
+.fileBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 8px 14px;
+  border: 1px solid #d8dde4;
+  border-radius: 10px;
+  background: white;
+  color: var(--ink);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s;
+  white-space: nowrap;
+}
+.fileBtn.slim {
+  font-size: 14px;
+  padding: 7px 12px;
+}
+.fileBtn.primary {
+  background: var(--red);
+  border-color: var(--red);
+  color: #fff;
+}
+@media (hover: hover) {
+  .fileBtn:hover {
+    background: #f0f2f5;
+  }
+  .fileBtn.primary:hover {
+    background: #87132a;
+  }
+}
+.cropWrap {
+  display: flex;
+  justify-content: center;
+  overflow: auto;
+  max-width: 100%;
+}
+.cropCanvas {
+  display: block;
+  cursor: grab;
+  touch-action: none;
+  border-radius: 10px;
+}
+.cropCanvas:active {
+  cursor: grabbing;
+}
+.cropControls {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+.cropControls .row {
+  gap: 6px;
+}
+.sliderRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.sliderLabel {
+  width: 96px;
+  flex: none;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.zoomRow .sliderLabel {
+  width: 64px;
+}
+.rangeInput {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  accent-color: var(--red);
+  cursor: pointer;
+}
+.sliderValue {
+  width: 44px;
+  flex: none;
+  text-align: right;
+  font-size: 14px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.adjustList {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+.pairGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+.fieldBlock {
+  display: block;
+  min-width: 0;
+}
+.fieldLabel {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.inlineSlider {
+  min-height: 48px;
+}
+.checkLabel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  font-size: 15px;
+  cursor: pointer;
+}
+.checkInput {
+  width: 20px;
+  min-width: 20px;
+  height: 20px;
+  min-height: 20px;
+  padding: 0;
+  border: 1px solid #c6cfd9;
+  border-radius: 5px;
+  background: white;
+  accent-color: var(--red);
+  flex: none;
+  cursor: pointer;
+}
+.uploadBody .resultHead {
+  height: auto;
+  min-height: 36px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.uploadBody .resultHead h2 {
+  margin: 0;
+}
+.sideGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.sidePanel {
+  min-width: 0;
+  background: #f6f7f9;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+}
+.sidePanel .sideTop {
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.sidePanel .sideBadgeA {
+  background: var(--redbg);
+  color: var(--red);
+}
+.previewBox {
+  max-width: 100%;
+  overflow: auto;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px;
+}
+.resultCanvas {
+  display: block;
+}
+.previewEmpty {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 4 / 3;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 14px;
+  text-align: center;
+  padding: 12px;
+}
+.filledLine {
+  margin-top: 8px;
+}
+.usageRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.usageRow .usagePill {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 8px;
+  gap: 5px;
+}
+.usageDot {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1px solid #00000024;
+  flex: none;
+}
+.createBlock {
+  border-top: 1px solid var(--line);
+  margin-top: 16px;
+  padding-top: 14px;
+}
+.createTitle {
+  margin-bottom: 10px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.nameGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.nameGrid .spanAll {
+  grid-column: 1 / -1;
+}
+.createActions {
+  gap: 8px;
+  margin-top: 12px;
+}
+.createHint {
+  margin-top: 8px;
+}
+@media (max-width: 960px) {
+  .sideGrid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 700px) {
+  .nameGrid {
+    grid-template-columns: 1fr;
+  }
+  .standPick {
+    width: 100%;
+  }
+  .standPick select {
+    flex: 1;
+    max-width: none;
+  }
+  .pairGrid {
+    grid-template-columns: 1fr;
+  }
+  .createActions button {
+    flex: 1 1 100%;
+  }
+}
+@media (max-width: 600px) {
+  .uploadPage .title .row {
+    flex-wrap: wrap;
+  }
+  .sliderLabel {
+    width: 84px;
+  }
+  .cropControls .row > * {
+    flex: 1 1 auto;
+  }
+}
+@media (max-width: 359px) {
+  .sliderLabel {
+    width: 74px;
+  }
+  .rangeInput {
+    min-width: 0;
+  }
+}
+</style>

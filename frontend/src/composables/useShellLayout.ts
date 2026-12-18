@@ -25,7 +25,7 @@ export function useShellLayout() {
   onMounted(() => {
     readRootFontScale()
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-      mql = window.matchMedia('(min-width: 640px) and (max-width: 1023px) and (max-height: 450px)')
+      mql = window.matchMedia('(min-width: 650px) and (max-width: 960px) and (max-height: 500px)')
       updateShortLandscape()
       mql.addEventListener('change', updateShortLandscape)
     }

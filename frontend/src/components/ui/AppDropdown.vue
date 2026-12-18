@@ -50,7 +50,7 @@ onBeforeUnmount(() => {
   <div ref="root" class="relative">
     <button
       type="button"
-      class="flex h-12 w-12 shrink-0 items-center justify-center rounded-control text-ink-2 transition-colors hover:bg-canvas hover:text-ink-1"
+      class="px-drop-trigger flex h-12 w-12 shrink-0 items-center justify-center rounded-[10px] text-[#5a6878] transition-colors hover:bg-[#f0f2f5] hover:text-[#1a2433] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[#3b70bd]"
       :aria-label="props.label"
       aria-haspopup="menu"
       :aria-expanded="open"
@@ -63,31 +63,31 @@ onBeforeUnmount(() => {
       <div
         v-if="open"
         role="menu"
-        class="absolute right-0 top-full z-50 mt-1 w-60 overflow-hidden rounded-control border border-line bg-surface py-1 shadow-sheet"
+        class="px-drop-menu absolute right-0 top-full z-50 mt-1.5 w-60 overflow-hidden rounded-[12px] border border-[#e3e6eb] bg-white py-1.5 shadow-[0_12px_32px_rgba(15,25,40,0.16)]"
       >
         <RouterLink
           v-for="item in props.items.filter((i) => i.to !== undefined)"
           :key="item.label"
           :to="item.to!"
           role="menuitem"
-          class="flex min-h-[48px] items-center gap-2.5 px-3 py-2.5 text-sm hover:bg-canvas"
-          :class="item.danger ? 'text-danger' : 'text-ink-1'"
+          class="px-drop-item flex min-h-[48px] items-center gap-2.5 px-3.5 py-2.5 text-[15px] hover:bg-[#f0f2f5]"
+          :class="item.danger ? 'text-[#a51d36]' : 'text-[#1a2433]'"
           @click="close"
         >
           <i v-if="item.icon" :class="['bi', item.icon]" aria-hidden="true" />
-          <span class="min-w-0 truncate">{{ item.label }}</span>
+          <span class="min-w-0 break-words">{{ item.label }}</span>
         </RouterLink>
         <button
           v-for="item in props.items.filter((i) => i.to === undefined)"
           :key="item.label"
           type="button"
           role="menuitem"
-          class="flex min-h-[48px] w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm hover:bg-canvas"
-          :class="item.danger ? 'text-danger' : 'text-ink-1'"
+          class="px-drop-item flex min-h-[48px] w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-[15px] hover:bg-[#f0f2f5]"
+          :class="item.danger ? 'text-[#a51d36]' : 'text-[#1a2433]'"
           @click="pick(item)"
         >
           <i v-if="item.icon" :class="['bi', item.icon]" aria-hidden="true" />
-          <span class="min-w-0 truncate">{{ item.label }}</span>
+          <span class="min-w-0 break-words">{{ item.label }}</span>
         </button>
       </div>
     </Transition>

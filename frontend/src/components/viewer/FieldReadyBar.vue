@@ -1,57 +1,49 @@
 <script setup lang="ts">
 /**
- * Pilot field ready control (student). Explicit actions only — never toggles from cache.
+ * Student readiness action (Reference `student()` foot control).
+ *
+ * Explicit actions only — never toggles from cache. The surrounding foot/group
+ * layout (reference `.foot .group`) comes from the caller; this component owns
+ * only the primary action so the ready button and help button split the row.
  */
-defineProps<{
-  ordinal: number | null
-  ready: boolean
-  busy: boolean
-  message: string
-}>()
+withDefaults(
+  defineProps<{
+    ordinal: number | null
+    ready: boolean
+    busy: boolean
+    message: string
+    closed?: boolean
+    collecting?: boolean
+    followLive?: boolean
+    offline?: boolean
+  }>(),
+  { closed: false, collecting: true, followLive: true, offline: false },
+)
 
-const emit = defineEmits<{ confirm: []; withdraw: [] }>()
+const emit = defineEmits<{ confirm: []; withdraw: []; resume: [] }>()
 </script>
 
 <template>
-  <div class="mx-auto w-full max-w-2xl px-4 py-2">
-    <div class="rounded-card border border-line bg-surface p-4">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="min-w-0">
-          <p class="text-caption font-semibold text-ink-2">
-            คิว {{ ordinal ?? '—' }}
-          </p>
-          <p class="font-semibold text-ink-1">
-            {{ ready ? 'ยืนยันแล้ว' : 'ยังไม่ยืนยัน' }}
-          </p>
-        </div>
-        <div class="flex shrink-0 items-center gap-2">
-          <button
-            v-if="!ready"
-            type="button"
-            class="h-12 rounded-control bg-brand px-5 text-sm font-bold text-white disabled:opacity-60"
-            :disabled="busy"
-            @click="emit('confirm')"
-          >
-            {{ busy ? 'กำลังส่ง…' : 'เปิดแล้ว พร้อม' }}
-          </button>
-          <button
-            v-else
-            type="button"
-            class="h-12 rounded-control border border-line px-5 text-sm font-semibold text-ink-2 hover:border-brand disabled:opacity-60"
-            :disabled="busy"
-            @click="emit('withdraw')"
-          >
-            {{ busy ? 'กำลังส่ง…' : 'ถอนความพร้อม' }}
-          </button>
-        </div>
-      </div>
-      <p
-        v-if="message"
-        class="mt-2 text-caption font-semibold"
-        :class="ready ? 'text-ok-strong' : 'text-ink-2'"
-      >
-        {{ message }}
-      </p>
-    </div>
+  <div v-if="closed" class="kDone" role="status">พักรอบ</div>
+  <button
+    v-else-if="followLive === false"
+    type="button"
+    class="primary resumeBtn"
+    :disabled="busy || offline"
+    @click="emit('resume')"
+  >
+    กลับคิวสด{{ ordinal !== null ? ` ${ordinal}` : '' }}
+  </button>
+  <div v-else-if="ready" class="kDone" role="status">
+    ✓ พร้อมคิว {{ ordinal ?? '—' }} แล้ว
   </div>
+  <button
+    v-else
+    type="button"
+    class="primary readyBtn"
+    :disabled="busy || offline || !collecting"
+    @click="emit('confirm')"
+  >
+    {{ busy ? 'กำลังส่ง…' : offline ? 'ออฟไลน์' : !collecting ? 'ปิดรับการยืนยัน' : 'เปิดแล้ว พร้อม' }}
+  </button>
 </template>

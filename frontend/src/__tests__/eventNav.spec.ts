@@ -172,8 +172,8 @@ describe('Single-source navigation & RBAC parity', () => {
     await nextTick()
 
     const links = Array.from(host.querySelectorAll('a'))
-    expect(links.map((a) => a.textContent?.trim())).toEqual(['ภาพรวม', 'ฉาก', 'ที่นั่ง', 'คิวสด'])
-    const rosterLink = links.find((a) => a.textContent?.trim() === 'ที่นั่ง')
+    expect(links.map((a) => a.textContent?.trim())).toEqual(['ภาพรวม', 'ฉาก', 'คนและที่นั่ง', 'คิวสด'])
+    const rosterLink = links.find((a) => a.textContent?.trim() === 'คนและที่นั่ง')
     expect(rosterLink?.getAttribute('aria-label')).toBe('คนและที่นั่ง')
     expect(rosterLink?.getAttribute('aria-current')).toBe('page')
 

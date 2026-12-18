@@ -6,13 +6,10 @@
  * - Tab 2: ทะเบียนนักเรียนรายห้องจาก PIRIvoice (ดูอย่างเดียว · เรียงห้องแบบ Natural Sort)
  */
 import { computed, onMounted, reactive, ref } from 'vue'
-import AppButton from '@/components/ui/AppButton.vue'
-import AppCard from '@/components/ui/AppCard.vue'
-import AppEmptyState from '@/components/ui/AppEmptyState.vue'
 import AppModal from '@/components/ui/AppModal.vue'
-import AppTabs from '@/components/ui/AppTabs.vue'
-import PageHeader from '@/components/ui/PageHeader.vue'
 import type { AppTabOption } from '@/components/ui/types'
+import PixelIcon from '@/components/pixel/PixelIcon.vue'
+import PixelTitle from '@/components/pixel/PixelTitle.vue'
 import { errorMessage, naturalSortBy } from '@/lib/format'
 import { listGrade, listLevels } from '@/services/pirivoiceUsers'
 import {
@@ -204,165 +201,170 @@ onMounted(loadPositions)
 </script>
 
 <template>
-  <div class="space-y-4">
-    <PageHeader
-      title="ตำแหน่ง & ทะเบียนนักเรียน"
-      description="ข้อมูลกลางที่ใช้ร่วมทุกงาน — การกำหนดคนเข้าที่นั่งหรือตำแหน่งทำภายในแต่ละงาน"
-    >
+  <div class="pixel-ref positionsPage">
+    <PixelTitle title="ตำแหน่ง & ทะเบียนนักเรียน">
       <template v-if="activeTab === 'positions' && canEdit" #actions>
-        <AppButton @click="openCreate">
-          <template #icon><i class="bi bi-plus-lg" aria-hidden="true" /></template>
-          เพิ่มตำแหน่ง
-        </AppButton>
+        <button type="button" class="primary slim" @click="openCreate">
+          <PixelIcon name="plus" />เพิ่มตำแหน่ง
+        </button>
       </template>
-    </PageHeader>
+    </PixelTitle>
+    <p class="small pageDesc">
+      ข้อมูลกลางที่ใช้ร่วมทุกงาน — การกำหนดคนเข้าที่นั่งหรือตำแหน่งทำภายในแต่ละงาน
+    </p>
 
-    <AppTabs :tabs="tabs" :model-value="activeTab" @update:model-value="onTabChange" />
+    <div class="tabs no-scrollbar" role="tablist">
+      <button
+        v-for="tab in tabs"
+        :key="tab.key"
+        type="button"
+        role="tab"
+        :aria-selected="activeTab === tab.key"
+        :class="{ selected: activeTab === tab.key }"
+        @click="onTabChange(tab.key)"
+      >
+        {{ tab.label }}
+      </button>
+    </div>
 
-    <p v-if="error" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">{{ error }}</p>
-    <p v-if="actionError && !showForm" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">{{ actionError }}</p>
-    <p v-if="message" class="rounded-control border border-ok-line bg-ok-soft px-3 py-2 text-caption font-semibold text-ok-strong">{{ message }}</p>
+    <p v-if="error" class="notice errorNotice">{{ error }}</p>
+    <p v-if="actionError && !showForm" class="notice errorNotice">{{ actionError }}</p>
+    <p v-if="message" class="notice good">{{ message }}</p>
 
     <!-- Tab 1: Global Position Definitions -->
     <template v-if="activeTab === 'positions'">
-      <div v-if="loadingPositions" class="h-40 rounded-card border border-line bg-surface skeleton-shimmer" />
+      <div v-if="loadingPositions" class="card skeletonCard skeleton-shimmer" aria-hidden="true" />
 
-      <AppCard v-else :padded="false">
-        <AppEmptyState
-          v-if="positions.length === 0"
-          icon="bi-tags"
-          title="ยังไม่มีตำแหน่ง"
-          description="เพิ่มตำแหน่ง/ฝ่ายที่ใช้ร่วมกันทุกงาน เช่น ฝ่ายดนตรี, สวัสดิการ"
+      <div v-else-if="positions.length === 0" class="card">
+        <div class="empty">
+          <p class="emptyTitle">ยังไม่มีตำแหน่ง</p>
+          <p class="small">เพิ่มตำแหน่ง/ฝ่ายที่ใช้ร่วมกันทุกงาน เช่น ฝ่ายดนตรี, สวัสดิการ</p>
+          <button v-if="canEdit" type="button" class="primary slim mt" @click="openCreate">
+            เพิ่มตำแหน่งแรก
+          </button>
+        </div>
+      </div>
+
+      <section v-else class="card positionsCard">
+        <div
+          v-for="p in positions"
+          :key="p.id"
+          class="entry positionRow"
         >
-          <AppButton v-if="canEdit" size="sm" @click="openCreate">เพิ่มตำแหน่งแรก</AppButton>
-        </AppEmptyState>
-
-        <div v-else class="divide-y divide-line">
-          <div
-            v-for="p in positions"
-            :key="p.id"
-            class="flex flex-wrap items-center gap-3 px-4 py-3"
-          >
-            <span
-              class="h-4 w-4 shrink-0 rounded-full border border-ink-3/30"
-              :style="{ backgroundColor: p.color || '#E7E7EA' }"
-              aria-hidden="true"
-            />
-            <div class="min-w-0 flex-1">
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="font-semibold text-ink-1">{{ p.name }}</span>
-                <span
-                  v-if="p.is_system"
-                  class="rounded-full border border-line bg-canvas px-2 py-0.5 text-[11px] font-semibold text-ink-3"
-                >
-                  {{ p.system_key === 'seated' ? 'ระบบ · จากที่นั่ง' : 'ระบบ · สำรอง' }}
-                </span>
-              </div>
-              <p v-if="p.note" class="mt-0.5 text-caption text-ink-2">{{ p.note }}</p>
+          <span
+            class="colorDot"
+            :style="{ backgroundColor: p.color || '#E7E7EA' }"
+            aria-hidden="true"
+          />
+          <div class="grow posMain">
+            <div class="row posHead">
+              <b class="posName">{{ p.name }}</b>
+              <span
+                v-if="p.is_system"
+                class="pill"
+              >
+                {{ p.system_key === 'seated' ? 'ระบบ · จากที่นั่ง' : 'ระบบ · สำรอง' }}
+              </span>
             </div>
-            <div v-if="canEdit && !p.is_system" class="flex shrink-0 items-center gap-1">
-              <AppButton size="sm" variant="secondary" @click="openEdit(p)">แก้ไข</AppButton>
-              <AppButton size="sm" variant="danger" @click="removePosition(p)">ลบ</AppButton>
-            </div>
+            <p v-if="p.note" class="small posNote">{{ p.note }}</p>
+          </div>
+          <div v-if="canEdit && !p.is_system" class="row posActions">
+            <button type="button" class="slim" @click="openEdit(p)">แก้ไข</button>
+            <button type="button" class="text dangerBtn" @click="removePosition(p)">ลบ</button>
           </div>
         </div>
-      </AppCard>
+      </section>
     </template>
 
     <!-- Tab 2: Read-Only Student Directory -->
     <template v-else>
-      <p v-if="dirError" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">
+      <p v-if="dirError" class="notice errorNotice">
         {{ dirError }}
       </p>
 
-      <div v-if="dirLoading" class="h-44 rounded-card border border-line bg-surface skeleton-shimmer" />
+      <div v-if="dirLoading" class="card skeletonCard skeleton-shimmer" aria-hidden="true" />
 
       <template v-else>
-        <AppCard :padded="true" class="space-y-3">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex flex-wrap gap-1.5">
+        <section class="card dirControls">
+          <div class="row dirTop">
+            <div class="row levelRow">
               <button
                 v-for="lvl in sortedLevels"
                 :key="lvl"
                 type="button"
-                class="min-h-10 rounded-control px-3 text-sm font-semibold transition-colors"
-                :class="selectedLevel === lvl ? 'bg-brand text-white' : 'bg-canvas text-ink-2 hover:bg-brand-tint hover:text-brand'"
+                class="levelBtn"
+                :class="{ selected: selectedLevel === lvl }"
                 @click="selectLevel(lvl)"
               >
                 {{ lvl }}
               </button>
             </div>
-            <span class="text-caption text-ink-3">ข้อมูลรายชื่อดึงจาก PIRIvoice (ดูอย่างเดียว)</span>
+            <span class="small dirSource">ข้อมูลรายชื่อดึงจาก PIRIvoice (ดูอย่างเดียว)</span>
           </div>
 
-          <div v-if="sortedRooms.length > 0" class="grid grid-cols-3 gap-1.5 sm:grid-cols-5 lg:grid-cols-7">
+          <div v-if="sortedRooms.length > 0" class="roomGrid">
             <button
               v-for="room in sortedRooms"
               :key="room.room_code"
               type="button"
-              class="flex min-h-10 items-center justify-between gap-1 rounded-control border px-2.5 py-1.5 text-sm font-semibold transition-colors"
-              :class="selectedRoomCode === room.room_code
-                ? 'border-brand bg-brand-tint text-brand'
-                : 'border-line bg-surface text-ink-2 hover:border-brand/50 hover:text-ink-1'"
+              class="roomBtn"
+              :class="{ selected: selectedRoomCode === room.room_code }"
               @click="selectedRoomCode = room.room_code"
             >
-              <span class="truncate">{{ room.room_code }}</span>
-              <span class="shrink-0 text-[11px] tabular-nums opacity-75">{{ room.students.length }}</span>
+              <span class="cut">{{ room.room_code }}</span>
+              <span class="roomCount">{{ room.students.length }}</span>
             </button>
           </div>
-        </AppCard>
+        </section>
 
-        <div v-if="gradeLoading" class="h-44 rounded-card border border-line bg-surface skeleton-shimmer" />
+        <div v-if="gradeLoading" class="card skeletonCard skeleton-shimmer" aria-hidden="true" />
 
-        <AppEmptyState
-          v-else-if="!grade || sortedRooms.length === 0"
-          icon="bi-door-closed"
-          title="ไม่พบห้องเรียนในระดับนี้"
-          description="ตรวจสอบข้อมูลห้องเรียนในระบบ PIRIvoice"
-        />
+        <div v-else-if="!grade || sortedRooms.length === 0" class="card">
+          <div class="empty">
+            <p class="emptyTitle">ไม่พบห้องเรียนในระดับนี้</p>
+            <p class="small">ตรวจสอบข้อมูลห้องเรียนในระบบ PIRIvoice</p>
+          </div>
+        </div>
 
-        <AppCard v-else :padded="true">
-          <div class="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <h3 class="font-display text-title-m font-bold text-ink-1">
-              ห้อง {{ currentRoom?.room_code }} ({{ filteredStudents.length }} คน)
-            </h3>
-            <div class="relative sm:w-64">
-              <i class="bi bi-search pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" aria-hidden="true" />
+        <section v-else class="card studentsCard">
+          <div class="between studentsHead">
+            <h2>ห้อง {{ currentRoom?.room_code }} ({{ filteredStudents.length }} คน)</h2>
+            <label class="search studentSearch">
+              <PixelIcon name="search" />
               <input
                 v-model="studentSearch"
                 type="search"
                 placeholder="ค้นหาชื่อ / ชื่อเล่น / รหัส"
-                class="field !h-10 !pl-9 !py-1.5 text-sm"
               />
-            </div>
+            </label>
           </div>
 
-          <div v-if="filteredStudents.length === 0" class="py-8 text-center text-sm text-ink-3">
+          <div v-if="filteredStudents.length === 0" class="empty">
             ไม่พบรายชื่อนักเรียน
           </div>
 
           <template v-else>
             <div class="hidden overflow-x-auto md:block">
-              <table class="w-full text-left text-sm">
-                <thead class="border-b border-line text-caption text-ink-2">
+              <table class="studentTable">
+                <thead>
                   <tr>
-                    <th class="py-2 pr-3 font-semibold">เลขที่</th>
-                    <th class="py-2 pr-3 font-semibold">รหัส</th>
-                    <th class="py-2 pr-3 font-semibold">ชื่อ-นามสกุล</th>
-                    <th class="py-2 pr-3 font-semibold">ชื่อเล่น</th>
-                    <th class="py-2 font-semibold">บัญชี PIRIvoice</th>
+                    <th>เลขที่</th>
+                    <th>รหัส</th>
+                    <th>ชื่อ-นามสกุล</th>
+                    <th>ชื่อเล่น</th>
+                    <th>บัญชี PIRIvoice</th>
                   </tr>
                 </thead>
-                <tbody class="divide-y divide-line">
+                <tbody>
                   <tr v-for="s in filteredStudents" :key="`${s.pirivoice_user_id ?? s.student_id}-${s.student_no}`">
-                    <td class="w-16 py-2.5 pr-3 font-semibold text-ink-2 tabular-nums">{{ s.student_no ?? '—' }}</td>
-                    <td class="py-2.5 pr-3 font-mono text-xs text-ink-2">{{ s.student_id || '—' }}</td>
-                    <td class="py-2.5 pr-3 font-medium text-ink-1">{{ s.full_name || '—' }}</td>
-                    <td class="py-2.5 pr-3 text-ink-2">{{ s.nickname || '—' }}</td>
-                    <td class="py-2.5">
+                    <td class="studentNo">{{ s.student_no ?? '—' }}</td>
+                    <td class="studentId">{{ s.student_id || '—' }}</td>
+                    <td class="studentName">{{ s.full_name || '—' }}</td>
+                    <td class="studentNick">{{ s.nickname || '—' }}</td>
+                    <td>
                       <span
-                        class="inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold"
-                        :class="s.has_account ? 'border-ok-line bg-ok-soft text-ok-strong' : 'border-line bg-canvas text-ink-3'"
+                        class="pill"
+                        :class="{ yes: s.has_account }"
                       >
                         {{ s.has_account ? 'มีบัญชี' : 'ยังไม่มีบัญชี' }}
                       </span>
@@ -372,28 +374,28 @@ onMounted(loadPositions)
               </table>
             </div>
 
-            <div class="divide-y divide-line md:hidden">
+            <div class="md:hidden">
               <div
                 v-for="s in filteredStudents"
                 :key="`m-${s.pirivoice_user_id ?? s.student_id}-${s.student_no}`"
-                class="flex items-center justify-between gap-2 py-2.5"
+                class="entry studentRow"
               >
-                <div class="min-w-0">
-                  <div class="truncate font-semibold text-ink-1">{{ s.full_name || '—' }}</div>
-                  <div class="text-caption text-ink-3">
+                <div class="grow studentRowMain">
+                  <div class="cut studentRowName">{{ s.full_name || '—' }}</div>
+                  <div class="small studentRowMeta">
                     เลขที่ {{ s.student_no ?? '—' }}{{ s.nickname ? ` · ${s.nickname}` : '' }}{{ s.student_id ? ` · ${s.student_id}` : '' }}
                   </div>
                 </div>
                 <span
-                  class="shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold"
-                  :class="s.has_account ? 'border-ok-line bg-ok-soft text-ok-strong' : 'border-line bg-canvas text-ink-3'"
+                  class="pill studentRowPill"
+                  :class="{ yes: s.has_account }"
                 >
                   {{ s.has_account ? 'มีบัญชี' : 'ไม่มีบัญชี' }}
                 </span>
               </div>
             </div>
           </template>
-        </AppCard>
+        </section>
       </template>
     </template>
 
@@ -403,33 +405,291 @@ onMounted(loadPositions)
       :title="editingId === null ? 'เพิ่มตำแหน่ง/ฝ่าย' : 'แก้ไขตำแหน่ง/ฝ่าย'"
       size="sm"
     >
-      <div class="space-y-3">
+      <div class="modalForm">
         <label class="block">
-          <span class="mb-1 block text-caption font-semibold text-ink-2">ชื่อตำแหน่ง</span>
-          <input v-model="form.name" type="text" class="field" placeholder="เช่น ฝ่ายดนตรี" />
+          <span class="fieldLabel">ชื่อตำแหน่ง</span>
+          <input v-model="form.name" type="text" placeholder="เช่น ฝ่ายดนตรี" />
         </label>
         <div class="grid grid-cols-2 gap-3">
           <label class="block">
-            <span class="mb-1 block text-caption font-semibold text-ink-2">สี</span>
-            <input v-model="form.color" type="color" class="h-11 w-full rounded-control border border-line bg-surface px-1" />
+            <span class="fieldLabel">สี</span>
+            <input v-model="form.color" type="color" class="colorInput" />
           </label>
           <label class="block">
-            <span class="mb-1 block text-caption font-semibold text-ink-2">ลำดับ</span>
-            <input v-model.number="form.sort_order" type="number" class="field" />
+            <span class="fieldLabel">ลำดับ</span>
+            <input v-model.number="form.sort_order" type="number" />
           </label>
         </div>
         <label class="block">
-          <span class="mb-1 block text-caption font-semibold text-ink-2">หมายเหตุ</span>
-          <textarea v-model="form.note" rows="2" class="field" />
+          <span class="fieldLabel">หมายเหตุ</span>
+          <textarea v-model="form.note" rows="2"></textarea>
         </label>
-        <p v-if="actionError" class="text-caption text-danger">{{ actionError }}</p>
+        <p v-if="actionError" class="formError">{{ actionError }}</p>
       </div>
       <template #footer>
-        <div class="flex justify-end gap-2">
-          <AppButton variant="secondary" @click="showForm = false">ยกเลิก</AppButton>
-          <AppButton :loading="saving" @click="saveForm">บันทึก</AppButton>
+        <div class="row modalActions">
+          <button type="button" @click="showForm = false">ยกเลิก</button>
+          <button
+            type="button"
+            class="primary"
+            :disabled="saving"
+            :aria-busy="saving || undefined"
+            @click="saveForm"
+          >
+            <i v-if="saving" class="bi bi-arrow-repeat animate-spin" aria-hidden="true" />
+            บันทึก
+          </button>
         </div>
       </template>
     </AppModal>
   </div>
 </template>
+
+<style scoped>
+.positionsPage {
+  display: grid;
+  gap: 14px;
+}
+.positionsPage > .title {
+  margin-bottom: 0;
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.positionsPage > .notice {
+  margin: 0;
+}
+.pageDesc {
+  margin: -6px 0 0;
+  overflow-wrap: anywhere;
+}
+.positionsPage .tabs {
+  margin: 0;
+  overflow-x: auto;
+}
+.positionsPage .tabs button {
+  white-space: nowrap;
+}
+@media (max-width: 960px) {
+  .positionsPage {
+    gap: 12px;
+  }
+}
+.positionsPage .notice.errorNotice {
+  background: #fdecee;
+  color: #a51d36;
+}
+.skeletonCard {
+  height: 160px;
+}
+.emptyTitle {
+  margin-bottom: 4px;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.colorDot {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border-radius: 50%;
+  border: 1px solid rgb(90 104 120 / 30%);
+}
+.posMain {
+  min-width: 0;
+}
+.posHead {
+  gap: 8px;
+}
+.posName {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.posNote {
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+.positionsPage .posActions {
+  flex: none;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+.positionsPage .positionRow .dangerBtn {
+  color: var(--red);
+}
+.dirTop {
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 10px;
+}
+.dirSource {
+  overflow-wrap: anywhere;
+}
+.levelRow {
+  gap: 8px;
+}
+.positionsPage .levelBtn {
+  padding: 7px 14px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.positionsPage .levelBtn.selected {
+  background: #edf1f5;
+  border-color: #96a3b3;
+  color: var(--ink);
+}
+.roomGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (min-width: 640px) {
+  .roomGrid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1024px) {
+  .roomGrid {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+}
+.positionsPage .roomBtn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 48px;
+  padding: 8px 10px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.positionsPage .roomBtn.selected {
+  border-color: var(--red);
+  background: var(--redbg);
+  color: var(--red);
+}
+@media (hover: hover) {
+  .positionsPage .roomBtn.selected:hover {
+    background: var(--redbg);
+  }
+}
+.roomCount {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.positionsPage .roomBtn.selected .roomCount {
+  color: var(--red);
+}
+.positionsPage .studentsHead {
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-bottom: 10px;
+}
+.studentsHead h2 {
+  overflow-wrap: anywhere;
+}
+.studentSearch {
+  flex: 0 1 260px;
+  min-width: 0;
+}
+.studentSearch input {
+  flex: 1;
+  min-width: 0;
+}
+.studentTable {
+  width: 100%;
+  min-width: 560px;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 14px;
+}
+.studentTable thead th {
+  padding: 8px 12px 8px 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.studentTable tbody tr {
+  border-top: 1px solid var(--line);
+}
+.studentTable td {
+  padding: 10px 12px 10px 0;
+  vertical-align: middle;
+}
+.studentTable th:last-child,
+.studentTable td:last-child {
+  padding-right: 0;
+}
+.studentNo {
+  width: 64px;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.studentId {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: var(--muted);
+}
+.studentName {
+  font-weight: 500;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.studentNick {
+  color: var(--muted);
+}
+.studentRowName {
+  font-weight: 600;
+  color: var(--ink);
+}
+.studentRowMeta {
+  margin-top: 1px;
+}
+.studentRowPill {
+  flex: none;
+}
+.modalForm {
+  display: grid;
+  gap: 12px;
+}
+.fieldLabel {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.modalForm .colorInput {
+  height: 48px;
+  padding: 4px;
+}
+.modalForm textarea {
+  width: 100%;
+  min-height: 76px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid #d8dde4;
+  background: white;
+  resize: vertical;
+}
+.formError {
+  color: #a51d36;
+  font-size: 14px;
+}
+.modalActions {
+  justify-content: flex-end;
+  gap: 8px;
+}
+@media (max-width: 640px) {
+  .studentSearch {
+    flex: 1 1 100%;
+  }
+  .dirSource {
+    flex-basis: 100%;
+  }
+}
+</style>

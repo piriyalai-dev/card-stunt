@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import AppButton from '@/components/ui/AppButton.vue'
-import AppCard from '@/components/ui/AppCard.vue'
+import PixelIcon from '@/components/pixel/PixelIcon.vue'
 import PixelPaletteGuidance from '@/components/PixelPaletteGuidance.vue'
+import PixelTitle from '@/components/pixel/PixelTitle.vue'
 import { usePixelConversion } from '@/composables/usePixelConversion'
 import { useFieldGuard } from '@/composables/useFieldGuard'
 import { paletteSignature, pendingImportKey } from '@/lib/pixelImport'
@@ -529,34 +529,33 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="space-y-4 px-4 py-4 sm:px-6">
-    <div class="flex flex-wrap items-center gap-2">
-      <AppButton variant="secondary" size="sm" @click="backToStunts">
-        <template #icon><i class="bi bi-arrow-left" aria-hidden="true" /></template>
-        กลับไปฉาก
-      </AppButton>
-      <div class="min-w-0">
-        <h2 class="font-display text-title-m font-bold truncate">
-          แปลงรูปเป็นพิกเซล
-          <span v-if="stunt" class="text-ink-2">· {{ stunt.code }} {{ stunt.title }}</span>
-        </h2>
-        <p class="text-caption text-ink-2">
-          กริด {{ gridWidth }} × {{ gridHeight }} · {{ formatNumber(total) }} ช่อง
-        </p>
-      </div>
-      <div class="ml-auto inline-flex rounded-control border border-line bg-surface p-0.5">
+  <div class="pixel-ref converterPage">
+    <PixelTitle title="แปลงรูปเป็นพิกเซล">
+      <template #badge>
+        <span v-if="stunt" class="pill converterScene">{{ stunt.code }} {{ stunt.title }}</span>
+      </template>
+      <template #actions>
+        <button type="button" class="text" @click="backToStunts">
+          <PixelIcon name="left" /><span>กลับไปฉาก</span>
+        </button>
+      </template>
+    </PixelTitle>
+
+    <div class="converterSub">
+      <p class="small">
+        กริด {{ gridWidth }} × {{ gridHeight }} · {{ formatNumber(total) }} ช่อง
+      </p>
+      <div class="group sideSwitch">
         <button
           type="button"
-          class="h-9 rounded-lg px-3 text-[13px] font-semibold"
-          :class="side === 'A' ? 'bg-brand-tint text-brand' : 'text-ink-2'"
+          :class="{ selected: side === 'A' }"
           @click="setSide('A')"
         >
           ด้าน A
         </button>
         <button
           type="button"
-          class="h-9 rounded-lg px-3 text-[13px] font-semibold disabled:cursor-not-allowed disabled:bg-canvas disabled:text-ink-3"
-          :class="side === 'B' ? 'bg-brand-tint text-brand' : 'text-ink-2'"
+          :class="{ selected: side === 'B' }"
           :disabled="!canUseSideB"
           @click="setSide('B')"
         >
@@ -565,51 +564,47 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <p v-if="error" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">
-      {{ error }}
-    </p>
-    <p v-if="message" class="rounded-control border border-ok-line bg-ok-soft px-3 py-2 text-caption text-ok-strong">
-      {{ message }}
-    </p>
+    <p v-if="error" class="notice errorNotice">{{ error }}</p>
+    <p v-if="message" class="notice good">{{ message }}</p>
     <p
       v-if="fieldLockedMessage"
       role="status"
-      class="rounded-control border px-3 py-2 text-caption"
-      :class="fieldEditable ? 'border-warn/30 bg-warn-soft text-warn' : 'border-danger/30 bg-danger-soft text-danger'"
+      class="notice"
+      :class="fieldEditable ? '' : 'errorNotice'"
     >
       {{ fieldLockedMessage }}
     </p>
 
-    <div v-if="loading" class="h-64 rounded-card border border-line bg-surface skeleton-shimmer" />
+    <div v-if="loading" class="card skeleton" />
 
-    <AppButton v-else-if="!stunt || !stand" size="sm" variant="secondary" @click="load">ลองโหลดใหม่</AppButton>
+    <button v-else-if="!stunt || !stand" type="button" class="slim loadRetry" @click="load">ลองโหลดใหม่</button>
 
     <PixelPaletteGuidance v-if="!loading && stunt && stand" :event-name="eventName" :sides="missingSides" />
 
-    <div v-if="!loading && stunt && stand && colors.length" class="grid items-start gap-4 lg:grid-cols-2">
+    <div v-if="!loading && stunt && stand && colors.length" class="cols converterCols">
       <!-- ฝั่งซ้าย: crop -->
-      <AppCard :padded="true">
-        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h3 class="font-display text-title-m font-bold">ครอปภาพ</h3>
-          <label class="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-control border border-line bg-surface px-3 text-[13px] font-semibold hover:bg-canvas">
+      <section class="card">
+        <div class="cardhead cropHead">
+          <h2>ครอปภาพ</h2>
+          <label class="slim fileBtn">
             <i class="bi bi-upload" aria-hidden="true" />
             เลือกรูป
             <input type="file" accept="image/*" class="hidden" @change="onFile" />
           </label>
         </div>
 
-        <div ref="frameBox" class="w-full" data-testid="pixel-converter-drop" @dragover.prevent @drop.prevent="onDrop">
-          <div v-if="!base" class="grid place-items-center rounded-control border border-line bg-canvas px-4 py-16 text-center">
+        <div ref="frameBox" class="dropZone" data-testid="pixel-converter-drop" @dragover.prevent @drop.prevent="onDrop">
+          <div v-if="!base" class="dropEmpty">
             <div>
-              <i class="bi bi-image text-3xl text-ink-3" aria-hidden="true" />
-              <p class="mt-2 text-sm font-semibold">ลากวางหรือเลือกรูป</p>
-              <p class="mt-1 text-caption text-ink-2">PNG · JPG · WEBP ไม่เกิน 10 MB</p>
+              <PixelIcon name="image" class="dropIcon" />
+              <p class="dropTitle">ลากวางหรือเลือกรูป</p>
+              <p class="small">PNG · JPG · WEBP ไม่เกิน 10 MB</p>
             </div>
           </div>
-          <div v-else class="flex justify-center">
+          <div v-else class="cropWrap">
             <canvas
               ref="cropCanvas"
-              class="block cursor-grab touch-none rounded-control active:cursor-grabbing"
+              class="cropCanvas"
               @pointerdown="onPointerDown"
               @pointermove="onPointerMove"
               @wheel.prevent="onWheel"
@@ -617,168 +612,596 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div v-if="base" class="mt-3 space-y-2">
-          <div class="flex flex-wrap gap-1.5">
-            <AppButton size="sm" variant="secondary" @click="rotate90">หมุน 90°</AppButton>
-            <AppButton size="sm" variant="secondary" @click="flipH">พลิกซ้าย–ขวา</AppButton>
-            <AppButton size="sm" variant="secondary" @click="flipV">พลิกบน–ล่าง</AppButton>
-            <AppButton
-              size="sm"
-              variant="secondary"
-              :loading="uploadingRef"
-              :disabled="!fieldEditable || !originalFile"
+        <div v-if="base" class="cropControls">
+          <div class="row">
+            <button type="button" class="slim" @click="rotate90">หมุน 90°</button>
+            <button type="button" class="slim" @click="flipH">พลิกซ้าย–ขวา</button>
+            <button type="button" class="slim" @click="flipV">พลิกบน–ล่าง</button>
+            <button
+              type="button"
+              class="slim"
+              :disabled="uploadingRef || !fieldEditable || !originalFile"
+              :aria-busy="uploadingRef || undefined"
               @click="uploadReference"
             >
-              อัปโหลดเป็นภาพอ้างอิง
-            </AppButton>
+              <i v-if="uploadingRef" class="bi bi-arrow-repeat animate-spin" aria-hidden="true" />อัปโหลดเป็นภาพอ้างอิง
+            </button>
           </div>
-          <label class="flex items-center gap-2 text-sm">
-            <span class="w-16 text-caption text-ink-2">ซูม</span>
+          <label class="sliderRow zoomRow">
+            <span class="sliderLabel">ซูม</span>
             <input
               :value="zoom"
               type="range"
               min="1"
               max="4"
               step="0.05"
-              class="w-full accent-brand"
+              class="rangeInput"
               @input="setZoom(Number(($event.target as HTMLInputElement).value))"
             />
-            <span class="w-10 text-right text-caption tabular-nums">{{ zoom.toFixed(1) }}×</span>
+            <span class="sliderValue">{{ zoom.toFixed(1) }}×</span>
           </label>
-          <p class="text-caption text-ink-3">
+          <p class="small">
             ลากบนภาพเพื่อเลื่อน · ภาพถูกล็อกอัตราส่วนเดียวกับแสตน
             <span v-if="imageName">· {{ imageName }}</span>
           </p>
         </div>
-      </AppCard>
+      </section>
 
       <!-- ฝั่งขวา: ปรับแต่ง -->
-      <AppCard :padded="true">
-        <h3 class="font-display text-title-m font-bold mb-3">ปรับแต่ง</h3>
+      <section class="card">
+        <div class="cardhead">
+          <h2>ปรับแต่ง</h2>
+        </div>
 
-        <div class="space-y-2.5">
-          <label class="flex items-center gap-3 text-sm">
-            <span class="w-24 text-caption text-ink-2">ความสว่าง</span>
-            <input v-model.number="adjust.brightness" type="range" min="-100" max="100" class="w-full accent-brand" />
-            <span class="w-10 text-right text-caption tabular-nums">{{ adjust.brightness }}</span>
+        <div class="adjustList">
+          <label class="sliderRow">
+            <span class="sliderLabel">ความสว่าง</span>
+            <input v-model.number="adjust.brightness" type="range" min="-100" max="100" class="rangeInput" />
+            <span class="sliderValue">{{ adjust.brightness }}</span>
           </label>
-          <label class="flex items-center gap-3 text-sm">
-            <span class="w-24 text-caption text-ink-2">คอนทราสต์</span>
-            <input v-model.number="adjust.contrast" type="range" min="-100" max="100" class="w-full accent-brand" />
-            <span class="w-10 text-right text-caption tabular-nums">{{ adjust.contrast }}</span>
+          <label class="sliderRow">
+            <span class="sliderLabel">คอนทราสต์</span>
+            <input v-model.number="adjust.contrast" type="range" min="-100" max="100" class="rangeInput" />
+            <span class="sliderValue">{{ adjust.contrast }}</span>
           </label>
-          <label class="flex items-center gap-3 text-sm">
-            <span class="w-24 text-caption text-ink-2">ความอิ่มสี</span>
-            <input v-model.number="adjust.saturation" type="range" min="-100" max="100" class="w-full accent-brand" />
-            <span class="w-10 text-right text-caption tabular-nums">{{ adjust.saturation }}</span>
+          <label class="sliderRow">
+            <span class="sliderLabel">ความอิ่มสี</span>
+            <input v-model.number="adjust.saturation" type="range" min="-100" max="100" class="rangeInput" />
+            <span class="sliderValue">{{ adjust.saturation }}</span>
           </label>
-          <label class="flex items-center gap-3 text-sm">
-            <span class="w-24 text-caption text-ink-2">ความคม</span>
-            <input v-model.number="adjust.sharpness" type="range" min="0" max="100" class="w-full accent-brand" />
-            <span class="w-10 text-right text-caption tabular-nums">{{ adjust.sharpness }}</span>
+          <label class="sliderRow">
+            <span class="sliderLabel">ความคม</span>
+            <input v-model.number="adjust.sharpness" type="range" min="0" max="100" class="rangeInput" />
+            <span class="sliderValue">{{ adjust.sharpness }}</span>
           </label>
 
-          <div class="grid gap-2 sm:grid-cols-2">
-            <label class="block text-sm">
-              <span class="mb-1 block text-caption text-ink-2">Dither</span>
-              <select v-model="dither" class="field">
+          <div class="pairGrid">
+            <label class="fieldBlock">
+              <span class="fieldLabel">Dither</span>
+              <select v-model="dither">
                 <option value="none">ไม่มี (โลโก้/ตัวหนังสือ)</option>
                 <option value="floyd">Floyd–Steinberg (ภาพถ่าย)</option>
                 <option value="bayer">Ordered Bayer 4×4</option>
               </select>
             </label>
-            <label class="flex items-end gap-2 text-sm">
-              <span class="flex-1">
-                <span class="mb-1 block text-caption text-ink-2">ความแรง dither</span>
-                <input v-model.number="ditherStrength" type="range" min="0" max="1" step="0.05" class="w-full accent-brand" />
+            <label class="fieldBlock">
+              <span class="fieldLabel">ความแรง dither</span>
+              <span class="sliderRow inlineSlider">
+                <input v-model.number="ditherStrength" type="range" min="0" max="1" step="0.05" class="rangeInput" />
+                <span class="sliderValue">{{ ditherStrength.toFixed(2) }}</span>
               </span>
-              <span class="w-10 pb-3 text-right text-caption tabular-nums">{{ ditherStrength.toFixed(2) }}</span>
             </label>
           </div>
 
-          <label class="flex items-center gap-2 text-sm">
-            <input v-model="despeckleOn" type="checkbox" class="h-4 w-4" />
+          <label class="checkLabel">
+            <input v-model="despeckleOn" type="checkbox" class="checkInput" />
             ลบจุดเดี่ยว (despeckle)
           </label>
 
-          <div class="border-t border-line pt-3">
-            <label class="flex items-center gap-2 text-sm">
-              <input v-model="useBackground" type="checkbox" class="h-4 w-4" />
+          <div class="bgBlock">
+            <label class="checkLabel">
+              <input v-model="useBackground" type="checkbox" class="checkInput" />
               ทำสีพื้นหลังให้เป็นช่องว่าง
             </label>
-            <div v-if="useBackground" class="mt-2 flex flex-wrap items-center gap-2">
-              <input v-model="backgroundHex" type="color" class="h-9 w-12 cursor-pointer rounded border border-line bg-surface p-1" aria-label="สีพื้นหลัง" />
-              <input v-model="backgroundHex" class="field max-w-[130px] !py-1.5" />
-              <label class="flex flex-1 items-center gap-2 text-caption text-ink-2">
+            <div v-if="useBackground" class="bgRow">
+              <input v-model="backgroundHex" type="color" class="colorSwatch" aria-label="สีพื้นหลัง" />
+              <input v-model="backgroundHex" class="hexInput" />
+              <label class="toleranceLabel">
                 ความคลาดได้
-                <input v-model.number="backgroundTolerance" type="range" min="0" max="30" class="w-full accent-brand" />
+                <input v-model.number="backgroundTolerance" type="range" min="0" max="30" class="rangeInput" />
                 {{ backgroundTolerance }}
               </label>
             </div>
           </div>
         </div>
 
-        <div class="mt-4">
-          <div class="mb-1 flex items-center justify-between">
-            <span class="text-caption font-semibold text-ink-2">สีที่ใช้ ({{ allowed.size }}/{{ colors.length }})</span>
-            <button type="button" class="text-caption text-brand" @click="resetAllowed">ใช้ทุกสี</button>
+        <div class="colorBlock">
+          <div class="between colorHead">
+            <span class="colorTitle">สีที่ใช้ ({{ allowed.size }}/{{ colors.length }})</span>
+            <button type="button" class="link" @click="resetAllowed">ใช้ทุกสี</button>
           </div>
-          <div class="flex flex-wrap gap-1.5">
+          <div class="colorGrid">
             <button
               v-for="color in colors"
               :key="color.id"
               type="button"
-              class="inline-flex h-8 items-center gap-1 rounded-full border px-2 text-[12px] font-semibold"
-              :class="allowed.has(color.id) ? 'border-brand/30 bg-brand-tint text-brand' : 'border-line bg-surface text-ink-3 line-through'"
+              class="colorChip"
+              :class="{ off: !allowed.has(color.id) }"
               :aria-pressed="allowed.has(color.id)"
               @click="toggleColor(color.id)"
             >
-              <span class="h-3.5 w-3.5 rounded-full border border-ink-3/30" :style="{ backgroundColor: color.hex }" aria-hidden="true" />
+              <i class="colorDot" :style="{ backgroundColor: color.hex }" aria-hidden="true" />
               {{ color.code }}
             </button>
           </div>
         </div>
-      </AppCard>
+      </section>
     </div>
 
     <!-- ผลลัพธ์ -->
-    <AppCard v-if="resultGrid" :padded="true">
-      <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <h3 class="font-display text-title-m font-bold">ผลลัพธ์</h3>
-        <span class="text-caption" :class="computing ? 'text-warn' : 'text-ink-2'">
+    <section v-if="resultGrid" class="card resultCard">
+      <div class="cardhead resultHead">
+        <h2>ผลลัพธ์</h2>
+        <span class="small" :class="{ amber: computing }">
           {{ computing ? 'กำลังประมวลผล…' : `${formatNumber(filled)} / ${formatNumber(total)} ช่องมีสี` }}
         </span>
       </div>
-      <div class="grid gap-4 sm:grid-cols-[minmax(0,1fr)_260px]">
-        <div class="max-w-full overflow-auto rounded-control border border-line bg-canvas p-2">
+      <div class="resultGrid">
+        <div class="resultCanvasWrap">
           <canvas
             ref="resultCanvas"
-            class="block"
+            class="resultCanvas"
             style="image-rendering: pixelated"
             :style="resultDisplay"
           />
         </div>
-        <div class="space-y-1.5">
+        <div class="usageList">
           <div
             v-for="row in colorUsage"
             :key="row.color.id"
-            class="flex items-center gap-2 text-caption"
+            class="usageRow"
           >
-            <span class="h-4 w-4 rounded border border-ink-3/30" :style="{ backgroundColor: row.color.hex }" aria-hidden="true" />
-            <span class="font-mono">{{ row.color.code }}</span>
-            <span class="min-w-0 flex-1 truncate text-ink-2">{{ row.color.name_th }}</span>
-            <span class="tabular-nums text-ink-2">{{ formatNumber(row.count) }}</span>
+            <i class="usageDot" :style="{ backgroundColor: row.color.hex }" aria-hidden="true" />
+            <span class="usageCode">{{ row.color.code }}</span>
+            <span class="usageName">{{ row.color.name_th }}</span>
+            <span class="usageCount">{{ formatNumber(row.count) }}</span>
           </div>
         </div>
       </div>
-      <div class="mt-4 flex flex-wrap items-center gap-2">
-        <p v-if="!matchesSceneSide" class="text-sm text-ink-2">ฉากนี้ใช้ชุดสีด้าน {{ stunt?.side }} เลือกด้านนี้ก่อนนำเข้า Pixel Studio</p>
-        <AppButton :disabled="!fieldEditable || !resultGrid || filled === 0 || computing || !matchesSceneSide" @click="applyToStudio">
-          <template #icon><i class="bi bi-brush" aria-hidden="true" /></template>
-          ส่งไปที่ Studio
-        </AppButton>
-        <p class="text-caption text-ink-3">ผลลัพธ์จะกลายเป็น 1 ขั้น undo ใน Studio — กด Undo ได้ถ้าไม่ชอบ</p>
+      <div class="resultActions">
+        <p v-if="!matchesSceneSide" class="small">ฉากนี้ใช้ชุดสีด้าน {{ stunt?.side }} เลือกด้านนี้ก่อนนำเข้า Pixel Studio</p>
+        <button
+          type="button"
+          class="primary"
+          :disabled="!fieldEditable || !resultGrid || filled === 0 || computing || !matchesSceneSide"
+          @click="applyToStudio"
+        >
+          <i class="bi bi-brush" aria-hidden="true" />ส่งไปที่ Studio
+        </button>
+        <p class="small">ผลลัพธ์จะกลายเป็น 1 ขั้น undo ใน Studio — กด Undo ได้ถ้าไม่ชอบ</p>
       </div>
-    </AppCard>
+    </section>
   </div>
 </template>
+
+<style scoped>
+.converterPage {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  padding-bottom: 8px;
+}
+.converterPage .title {
+  margin-bottom: 0;
+  align-items: flex-start;
+}
+.converterPage .title .row {
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.converterPage .title h1 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.converterPage .title .actions {
+  flex: 0 0 auto;
+}
+.converterPage .title .actions button {
+  white-space: nowrap;
+}
+.converterScene {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.converterSub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: -10px 0 0;
+}
+.converterSub .sideSwitch {
+  flex: none;
+  width: 220px;
+  max-width: 100%;
+  gap: 6px;
+}
+.converterSub .sideSwitch button {
+  padding: 6px 10px;
+  min-height: 48px;
+}
+.converterPage .notice {
+  margin: 0;
+}
+.converterPage .notice.errorNotice {
+  background: #fdecef;
+  color: #8b1e2d;
+}
+.converterPage .skeleton {
+  min-height: 256px;
+  background: #f3f5f8;
+}
+.loadRetry {
+  justify-self: start;
+}
+.converterPage .cardhead {
+  height: auto;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.converterPage .cardhead h2 {
+  margin: 0;
+}
+.cropHead {
+  min-height: 36px;
+}
+.fileBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 8px 14px;
+  border: 1px solid #d8dde4;
+  border-radius: 10px;
+  background: white;
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 14px;
+  cursor: pointer;
+  transition: background 0.15s;
+  white-space: nowrap;
+  flex: none;
+}
+@media (hover: hover) {
+  .fileBtn:hover {
+    background: #f0f2f5;
+  }
+}
+.dropZone {
+  width: 100%;
+  min-width: 0;
+}
+.dropEmpty {
+  display: grid;
+  place-items: center;
+  text-align: center;
+  min-height: 240px;
+  padding: 32px 16px;
+  background: #f6f7f9;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.dropIcon {
+  display: block;
+  width: 34px;
+  height: 34px;
+  margin: 0 auto;
+  color: var(--muted);
+}
+.dropTitle {
+  margin-top: 10px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.cropWrap {
+  display: flex;
+  justify-content: center;
+  overflow: auto;
+  max-width: 100%;
+}
+.cropCanvas {
+  display: block;
+  cursor: grab;
+  touch-action: none;
+  border-radius: 10px;
+}
+.cropCanvas:active {
+  cursor: grabbing;
+}
+.cropControls {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+.cropControls .row {
+  gap: 6px;
+}
+.sliderRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.sliderLabel {
+  width: 96px;
+  flex: none;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.zoomRow .sliderLabel {
+  width: 64px;
+}
+.rangeInput {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  accent-color: var(--red);
+  cursor: pointer;
+}
+.sliderValue {
+  width: 44px;
+  flex: none;
+  text-align: right;
+  font-size: 14px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.adjustList {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.pairGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+.fieldBlock {
+  display: block;
+  min-width: 0;
+}
+.fieldLabel {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.inlineSlider {
+  min-height: 48px;
+}
+.checkLabel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  font-size: 15px;
+  cursor: pointer;
+}
+.checkInput {
+  width: 20px;
+  min-width: 20px;
+  height: 20px;
+  min-height: 20px;
+  padding: 0;
+  border: 1px solid #c6cfd9;
+  border-radius: 5px;
+  background: white;
+  accent-color: var(--red);
+  flex: none;
+  cursor: pointer;
+}
+.bgBlock {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  margin-top: 4px;
+}
+.bgRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+.colorSwatch {
+  width: 48px;
+  min-width: 48px;
+  height: 48px;
+  min-height: 48px;
+  padding: 4px;
+  border: 1px solid #d8dde4;
+  border-radius: 10px;
+  background: white;
+  cursor: pointer;
+  flex: none;
+}
+.hexInput {
+  width: 130px;
+  max-width: 100%;
+  flex: none;
+}
+.toleranceLabel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 170px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.toleranceLabel .rangeInput {
+  min-width: 0;
+  flex: 1;
+}
+.colorBlock {
+  border-top: 1px solid var(--line);
+  margin-top: 14px;
+  padding-top: 12px;
+}
+.colorBlock .colorHead {
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.colorTitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.colorHead .link {
+  flex: none;
+  min-height: 48px;
+}
+.colorGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
+  gap: 8px;
+}
+.colorGrid .colorChip {
+  width: 100%;
+  min-height: 48px;
+  padding: 4px 8px;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 10px;
+}
+.colorGrid .colorChip:not(.off) {
+  border-color: #e6b7bf;
+  background: var(--redbg);
+  color: var(--red);
+}
+.colorGrid .colorChip.off {
+  border-color: var(--line);
+  background: #f1f3f6;
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.colorDot {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 1px solid #00000024;
+  flex: none;
+}
+.resultCard {
+  min-width: 0;
+}
+.resultGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  gap: 14px;
+  align-items: start;
+}
+.resultCanvasWrap {
+  max-width: 100%;
+  overflow: auto;
+  background: #f6f7f9;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px;
+}
+.resultCanvas {
+  display: block;
+}
+.usageList {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.usageRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  min-width: 0;
+}
+.usageDot {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  border: 1px solid #00000024;
+  flex: none;
+}
+.usageCode {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 600;
+  flex: none;
+}
+.usageName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.usageCount {
+  margin-left: auto;
+  flex: none;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.resultActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-top: 16px;
+}
+.resultActions .small {
+  flex-basis: 100%;
+}
+@media (max-width: 960px) {
+  .resultGrid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 700px) {
+  .converterSub .sideSwitch {
+    width: 100%;
+  }
+  .pairGrid {
+    grid-template-columns: 1fr;
+  }
+  .bgRow {
+    align-items: stretch;
+  }
+  .toleranceLabel {
+    flex-basis: 100%;
+  }
+  .cropControls .row > * {
+    flex: 1 1 auto;
+  }
+}
+@media (max-width: 359px) {
+  .sliderLabel {
+    width: 74px;
+  }
+  .converterSub .sideSwitch {
+    width: 100%;
+  }
+}
+</style>

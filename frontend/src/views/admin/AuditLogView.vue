@@ -6,9 +6,8 @@
  * โหลดเพิ่มแบบ cursor (สร้างเวลา DESC)
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import AppButton from '@/components/ui/AppButton.vue'
-import AppCard from '@/components/ui/AppCard.vue'
-import PageHeader from '@/components/ui/PageHeader.vue'
+import PixelIcon from '@/components/pixel/PixelIcon.vue'
+import PixelTitle from '@/components/pixel/PixelTitle.vue'
 import { errorMessage, formatDateTime } from '@/lib/format'
 import * as auditService from '@/services/audit'
 import type { AuditLogOptions, AuditLogOut } from '@/types/domain'
@@ -30,13 +29,14 @@ const serviceName = ref('')
 const status = ref('')
 const entityType = ref('')
 
+// tone map for the reference `.pill` (success = green, error = red, other = neutral)
 const STATUS_BADGE: Record<string, string> = {
-  success: 'bg-ok-soft text-ok-strong border-ok-line',
-  error: 'bg-danger-soft text-danger border-danger/30',
+  success: 'yes',
+  error: 'error',
 }
 
 function statusClass(s: string): string {
-  return STATUS_BADGE[s] ?? 'bg-canvas text-ink-2 border-line'
+  return STATUS_BADGE[s] ?? ''
 }
 
 function statusLabel(s: string): string {
@@ -125,81 +125,211 @@ onMounted(() => {
 </script>
 
 <template>
-  <div>
-    <PageHeader title="บันทึกการใช้งาน" description="ทุกการสร้าง/แก้ไข/ลบ — กรองและค้นหาย้อนหลังได้" />
+  <div class="pixel-ref audit-page">
+    <PixelTitle title="บันทึกการใช้งาน" />
+    <p class="page-desc">ทุกการสร้าง/แก้ไข/ลบ — กรองและค้นหาย้อนหลังได้</p>
 
-    <AppCard>
-      <!-- filters -->
-      <div class="mb-3 grid grid-cols-2 gap-2 lg:flex lg:flex-wrap">
-        <input
-          v-model="q"
-          type="search"
-          placeholder="ค้นหา actor / entity / endpoint…"
-          class="col-span-2 h-11 min-w-0 rounded-control border border-line bg-surface px-3 text-sm text-ink-1 lg:min-w-[200px] lg:flex-1"
-        />
-        <select v-model="action" class="h-11 min-w-0 rounded-control border border-line bg-surface px-3 text-sm text-ink-1">
-          <option value="">ทุก action</option>
-          <option v-for="a in options.actions" :key="a" :value="a">{{ a }}</option>
-        </select>
-        <select v-model="serviceName" class="h-11 min-w-0 rounded-control border border-line bg-surface px-3 text-sm text-ink-1">
-          <option value="">ทุก service</option>
-          <option v-for="s in options.service_names" :key="s" :value="s">{{ s }}</option>
-        </select>
-        <select v-model="status" class="h-11 min-w-0 rounded-control border border-line bg-surface px-3 text-sm text-ink-1">
-          <option value="">ทุกสถานะ</option>
-          <option v-for="s in options.statuses" :key="s" :value="s">{{ statusLabel(s) }}</option>
-        </select>
-        <select v-model="entityType" class="h-11 min-w-0 rounded-control border border-line bg-surface px-3 text-sm text-ink-1">
-          <option value="">ทุกชนิดข้อมูล</option>
-          <option v-for="t in options.entity_types" :key="t" :value="t">{{ t }}</option>
-        </select>
+    <!-- filters -->
+    <section class="card filterCard">
+      <div class="filters">
+        <label class="search">
+          <PixelIcon name="search" />
+          <input
+            v-model="q"
+            type="search"
+            placeholder="ค้นหา actor / entity / endpoint…"
+          />
+        </label>
+        <div class="filterSelects">
+          <select v-model="action">
+            <option value="">ทุก action</option>
+            <option v-for="a in options.actions" :key="a" :value="a">{{ a }}</option>
+          </select>
+          <select v-model="serviceName">
+            <option value="">ทุก service</option>
+            <option v-for="s in options.service_names" :key="s" :value="s">{{ s }}</option>
+          </select>
+          <select v-model="status">
+            <option value="">ทุกสถานะ</option>
+            <option v-for="s in options.statuses" :key="s" :value="s">{{ statusLabel(s) }}</option>
+          </select>
+          <select v-model="entityType">
+            <option value="">ทุกชนิดข้อมูล</option>
+            <option v-for="t in options.entity_types" :key="t" :value="t">{{ t }}</option>
+          </select>
+        </div>
       </div>
+    </section>
 
-      <p v-if="error && items.length" class="mb-2 text-sm text-danger" role="alert">{{ error }}</p>
-      <div v-if="loading && !items.length" class="py-10 text-center text-sm text-ink-2">กำลังโหลด…</div>
+    <!-- logs -->
+    <section class="card logsCard">
+      <p v-if="error && items.length" class="notice error" role="alert">{{ error }}</p>
 
-      <p v-else-if="error && !items.length" class="py-10 text-center text-sm text-danger">{{ error }}</p>
+      <div v-if="loading && !items.length" class="empty">กำลังโหลด…</div>
 
-      <p v-else-if="items.length === 0" class="py-10 text-center text-sm text-ink-2">
+      <p v-else-if="error && !items.length" class="empty error">{{ error }}</p>
+
+      <p v-else-if="items.length === 0" class="empty">
         {{ hasFilters ? 'ไม่มีรายการที่ตรงกับตัวกรอง' : 'ยังไม่มีบันทึก' }}
       </p>
 
-      <ul v-else class="divide-y divide-line" :aria-busy="loading">
-        <li v-for="log in items" :key="log.id" class="py-3">
-          <div class="flex items-start gap-2">
-            <span
-              class="mt-0.5 inline-flex shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium"
-              :class="statusClass(log.status)"
+      <ul v-else class="logList" :aria-busy="loading">
+        <li v-for="log in items" :key="log.id" class="entry logRow">
+          <span class="pill statusPill" :class="statusClass(log.status)">
+            {{ statusLabel(log.status) }}
+          </span>
+          <div class="grow logMain">
+            <p class="logAction">
+              <span class="actionName">{{ log.action }}</span>
+              <span v-if="log.entity_type" class="muted"> · {{ log.entity_type }}#{{ log.entity_id }}</span>
+            </p>
+            <p class="logMeta">
+              {{ log.service_name }} · {{ log.actor_identifier }} · {{ formatDateTime(log.created_at) }}
+              <span v-if="log.execution_time_ms != null"> · {{ log.execution_time_ms }} ms</span>
+            </p>
+            <p v-if="log.error_detail" class="logError">{{ log.error_detail }}</p>
+            <div
+              v-if="jsonText(log.new_values) || jsonText(log.old_values)"
+              class="jsonDiff"
             >
-              {{ statusLabel(log.status) }}
-            </span>
-            <div class="min-w-0 flex-1">
-              <p class="text-sm text-ink-1">
-                <span class="font-semibold">{{ log.action }}</span>
-                <span v-if="log.entity_type" class="text-ink-3"> · {{ log.entity_type }}#{{ log.entity_id }}</span>
-              </p>
-              <p class="mt-0.5 text-xs text-ink-3">
-                {{ log.service_name }} · {{ log.actor_identifier }} · {{ formatDateTime(log.created_at) }}
-                <span v-if="log.execution_time_ms != null"> · {{ log.execution_time_ms }} ms</span>
-              </p>
-              <p v-if="log.error_detail" class="mt-0.5 text-xs text-danger">{{ log.error_detail }}</p>
-              <div
-                v-if="jsonText(log.new_values) || jsonText(log.old_values)"
-                class="mt-1 space-y-0.5 break-all font-mono text-[11px] text-ink-3"
-              >
-                <div v-if="jsonText(log.old_values)">− {{ jsonText(log.old_values) }}</div>
-                <div v-if="jsonText(log.new_values)">+ {{ jsonText(log.new_values) }}</div>
-              </div>
+              <div v-if="jsonText(log.old_values)">− {{ jsonText(log.old_values) }}</div>
+              <div v-if="jsonText(log.new_values)">+ {{ jsonText(log.new_values) }}</div>
             </div>
           </div>
         </li>
       </ul>
 
-      <div v-if="hasMore" class="mt-3 flex justify-center">
-        <AppButton variant="secondary" :loading="loadingMore" @click="load(false)">
+      <div v-if="hasMore" class="loadMore">
+        <button
+          type="button"
+          :disabled="loadingMore"
+          :aria-busy="loadingMore || undefined"
+          @click="load(false)"
+        >
           โหลดเพิ่มเติม
-        </AppButton>
+        </button>
       </div>
-    </AppCard>
+    </section>
   </div>
 </template>
+
+<style scoped>
+.audit-page {
+  min-width: 0;
+}
+.page-desc {
+  margin: -8px 0 14px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.filterCard {
+  margin-bottom: 14px;
+}
+.filters {
+  display: grid;
+  gap: 8px;
+}
+.filterCard .search input {
+  flex: 1;
+  min-width: 0;
+}
+.filterSelects {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.filterSelects select {
+  width: 100%;
+  min-width: 0;
+}
+@media (min-width: 1024px) {
+  .filterSelects {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (max-width: 600px) {
+  .filterSelects select {
+    padding: 8px 10px;
+  }
+}
+.audit-page .notice.error {
+  background: #fdecee;
+  color: var(--red);
+}
+.audit-page .empty.error {
+  color: var(--red);
+}
+.logList {
+  display: block;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.audit-page .logRow {
+  align-items: flex-start;
+  gap: 10px;
+}
+.audit-page .statusPill {
+  flex: none;
+  margin-top: 1px;
+}
+.audit-page .pill.error {
+  background: #fdecee;
+  color: var(--red);
+}
+.logMain {
+  min-width: 0;
+}
+.logAction {
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.actionName {
+  font-weight: 700;
+}
+.logMeta {
+  margin-top: 2px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.logError {
+  margin-top: 4px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--red);
+  overflow-wrap: anywhere;
+}
+.jsonDiff {
+  display: grid;
+  gap: 4px;
+  margin-top: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+  min-width: 0;
+}
+.jsonDiff > div {
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid #eef1f4;
+  border-radius: 6px;
+  background: #f6f7f9;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.loadMore {
+  display: flex;
+  justify-content: center;
+  margin-top: 12px;
+}
+@media (max-width: 600px) {
+  .audit-page .logRow {
+    gap: 9px;
+  }
+}
+</style>

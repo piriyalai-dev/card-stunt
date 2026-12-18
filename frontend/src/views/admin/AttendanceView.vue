@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import AppButton from '@/components/ui/AppButton.vue'
-import AppCard from '@/components/ui/AppCard.vue'
-import PageHeader from '@/components/ui/PageHeader.vue'
+import PixelIcon from '@/components/pixel/PixelIcon.vue'
+import PixelTitle from '@/components/pixel/PixelTitle.vue'
 import { attendanceTime } from '@/lib/attendance'
 import { errorMessage } from '@/lib/format'
 import { fetchAttendanceRounds, startAttendanceRound } from '@/services/attendance'
@@ -85,64 +84,180 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="min-w-0 space-y-5">
-    <PageHeader title="เช็กชื่อรายรอบ" description="เลือกรอบเพื่อดูผังแสตน ผลย้อนหลัง และส่งออก Excel">
+  <div class="pixel-ref attendance-page">
+    <PixelTitle title="เช็กชื่อรายรอบ">
       <template v-if="canManage && data && data.active_round_id === null" #actions>
-        <AppButton size="lg" :loading="starting" @click="startRound">เพิ่มรอบเช็กชื่อ</AppButton>
+        <button type="button" class="primary" :disabled="starting" @click="startRound">
+          {{ starting ? 'กำลังเริ่ม…' : 'เพิ่มรอบเช็กชื่อ' }}
+        </button>
       </template>
-    </PageHeader>
+    </PixelTitle>
 
-    <div v-if="error || startError" role="alert" class="space-y-2 rounded-control bg-danger-soft p-3 text-sm text-danger">
+    <p class="note attendance-lead">
+      เลือกรอบเพื่อดูผังแสตน ผลย้อนหลัง และส่งออก Excel · ข้อมูลของแต่ละรอบถูกบันทึก ณ เวลาที่เปิดรอบ
+    </p>
+
+    <div v-if="error || startError" role="alert" class="notice error-notice">
       <p>{{ startError || error }}</p>
-      <AppButton v-if="error && !data" variant="secondary" size="lg" @click="refresh">ลองใหม่</AppButton>
+      <button v-if="error && !data" type="button" class="mt" @click="refresh">ลองใหม่</button>
     </div>
-    <p v-if="!data && !error" role="status" class="text-sm text-ink-2">กำลังโหลดรอบเช็กชื่อ…</p>
+
+    <section v-if="!data && !error" class="card" role="status">
+      <p class="note">กำลังโหลดรอบเช็กชื่อ…</p>
+    </section>
 
     <template v-if="data">
-      <div v-if="before !== null" class="flex flex-wrap gap-2">
-        <AppButton variant="secondary" size="lg" :to="{ name: 'event-attendance' }">กลับรายการล่าสุด</AppButton>
-        <AppButton
+      <div v-if="before !== null" class="row back-row">
+        <RouterLink :to="{ name: 'event-attendance' }" class="text back-link">
+          <PixelIcon name="left" />กลับรายการล่าสุด
+        </RouterLink>
+        <RouterLink
           v-if="data.active_round_id !== null"
-          variant="secondary" size="lg" :to="roundRoute(data.active_round_id)"
+          :to="roundRoute(data.active_round_id)"
+          class="text"
         >
-          ดูรอบที่กำลังเปิด
-        </AppButton>
+          ดูรอบที่กำลังเปิด<PixelIcon name="right" />
+        </RouterLink>
       </div>
 
-      <AppCard v-if="!data.items.length && !error">
-        <p class="font-semibold">{{ before === null ? 'ยังไม่มีรอบเช็กชื่อ' : 'ไม่มีรอบเก่ากว่านี้' }}</p>
-        <p v-if="before === null && canManage" class="mt-1 text-sm text-ink-2">
+      <section v-if="!data.items.length && !error" class="card empty-card">
+        <div class="cardhead">
+          <h2>{{ before === null ? 'ยังไม่มีรอบเช็กชื่อ' : 'ไม่มีรอบเก่ากว่านี้' }}</h2>
+          <span v-if="before === null" class="pill">ยังไม่เริ่ม</span>
+        </div>
+        <p v-if="before === null && canManage" class="note">
           กดเพิ่มรอบเช็กชื่อเพื่อเริ่มนับการเข้าเว็บจากเวลาปัจจุบัน
         </p>
-      </AppCard>
+        <p v-else-if="before === null" class="note">
+          ยังไม่มีผู้ดูแลเริ่มรอบเช็กชื่อสำหรับงานนี้
+        </p>
+        <p v-else class="note">รอบที่แสดงอยู่เป็นรอบเก่าสุดที่มีในระบบแล้ว</p>
+      </section>
 
-      <ul v-else-if="data.items.length" class="divide-y divide-line overflow-hidden rounded-card border border-line bg-surface">
-        <li v-for="round in data.items" :key="round.id">
+      <section v-else-if="data.items.length" class="card rounds-card" aria-label="รายการรอบเช็กชื่อ">
+        <div class="cardhead">
+          <h2>ประวัติรอบเช็กชื่อ</h2>
+          <span class="small">{{ data.items.length }} รอบ</span>
+        </div>
+        <div class="round-list">
           <RouterLink
+            v-for="round in data.items"
+            :key="round.id"
             :to="roundRoute(round.id)"
-            class="flex min-h-[56px] items-center justify-between gap-3 px-4 py-3 focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-selection hover:bg-canvas"
+            class="item round-row"
           >
-            <span class="min-w-0">
-              <span class="block font-semibold text-ink-1">{{ attendanceTime(round.started_at) }}</span>
-              <span v-if="round.ended_at" class="block text-sm text-ink-2">สิ้นสุด {{ attendanceTime(round.ended_at) }}</span>
+            <span class="round-date">
+              <PixelIcon name="clock" />
             </span>
-            <span class="flex shrink-0 items-center gap-2 text-sm">
-              <span v-if="round.ended_at" class="rounded-control bg-canvas px-2 py-1 text-ink-2">สิ้นสุดแล้ว</span>
-              <span v-else class="rounded-control bg-ok-soft px-2 py-1 font-semibold text-ok-strong">กำลังเช็กชื่อ</span>
-              <i class="bi bi-chevron-right text-ink-2" aria-hidden="true" />
+            <span class="grow">
+              <b>{{ attendanceTime(round.started_at) }}</b>
+              <small v-if="round.ended_at">สิ้นสุด {{ attendanceTime(round.ended_at) }}</small>
+              <small v-else>กำลังเปิดรับการเข้าเว็บจากอุปกรณ์</small>
             </span>
+            <span v-if="round.ended_at" class="pill">สิ้นสุดแล้ว</span>
+            <span v-else class="pill yes">กำลังเช็กชื่อ</span>
+            <span class="chev"><PixelIcon name="right" /></span>
           </RouterLink>
-        </li>
-      </ul>
+        </div>
+      </section>
 
-      <AppButton
+      <RouterLink
         v-if="data.next_before !== null"
-        variant="secondary"
-        size="lg"
         :to="{ name: 'event-attendance', query: { before: data.next_before } }"
+        class="text more-link"
       >
-        ดูรอบเก่ากว่า
-      </AppButton>
+        ดูรอบเก่ากว่า<PixelIcon name="right" />
+      </RouterLink>
     </template>
   </div>
 </template>
+
+<style scoped>
+.attendance-page {
+  display: grid;
+  gap: 2px;
+}
+.attendance-lead {
+  margin: 0 0 12px;
+}
+.error-notice {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  background: #fff0f2;
+  color: var(--red);
+}
+.error-notice p {
+  margin: 0;
+}
+.back-row {
+  gap: 16px;
+  margin-bottom: 12px;
+}
+.back-row .text,
+.more-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-decoration: none;
+  min-height: 44px;
+}
+.rounds-card {
+  padding-inline: var(--pad);
+}
+.round-list {
+  display: grid;
+}
+.round-row {
+  text-decoration: none;
+  color: inherit;
+  gap: 12px;
+  min-height: 68px;
+  padding: 10px 4px;
+  margin-inline: -4px;
+  border-radius: 10px;
+}
+.round-row:hover {
+  background: #f7f8fa;
+}
+.round-date {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background: var(--paper);
+  display: grid;
+  place-items: center;
+  color: #526071;
+  flex: none;
+}
+.round-row b {
+  font-size: 15px;
+  line-height: 1.4;
+}
+.round-row small {
+  font-size: 13px;
+}
+.more-link {
+  justify-self: start;
+  text-decoration: none;
+  margin-top: 10px;
+}
+@media (max-width: 600px) {
+  .round-row .pill {
+    font-size: 12px;
+    padding: 3px 6px;
+  }
+  .round-row .chev {
+    display: none;
+  }
+}
+@media (max-width: 359px) {
+  .round-row {
+    gap: 8px;
+  }
+  .round-date {
+    width: 38px;
+    height: 38px;
+  }
+}
+</style>

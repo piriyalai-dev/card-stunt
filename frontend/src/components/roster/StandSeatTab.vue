@@ -8,9 +8,8 @@
  */
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import AppButton from '@/components/ui/AppButton.vue'
-import AppEmptyState from '@/components/ui/AppEmptyState.vue'
-import IconButton from '@/components/ui/IconButton.vue'
+import PixelIcon from '@/components/pixel/PixelIcon.vue'
+import PixelSheet from '@/components/pixel/PixelSheet.vue'
 import { errorMessage, formatNumber, naturalSortBy } from '@/lib/format'
 import { searchStandSeats, type SeatSearchHit } from '@/lib/seatSearch'
 import type { ApiError } from '@/services/api'
@@ -51,6 +50,13 @@ const allRosters = ref<RosterOut[]>([])
 const rosterQuery = ref('')
 const coordQuery = ref('')
 const highlightedSeat = ref<{ standId: number; rowIndex: number; colIndex: number } | null>(null)
+const seatDetail = ref<SeatSearchHit | null>(null)
+const seatDetailOpen = computed({
+  get: () => Boolean(seatDetail.value),
+  set: (open: boolean) => {
+    if (!open) seatDetail.value = null
+  },
+})
 
 const loadingCols = ref(false)
 const loadingColSeats = ref(false)
@@ -87,16 +93,10 @@ const filteredRosters = computed(() => {
 
 function colStatusClass(c: ColSummary): string {
   const available = Math.max(0, c.total_seats - c.blocked_count)
-  if (selectedCol.value === c.col_index) {
-    return 'border-brand bg-brand text-white'
-  }
-  if (available > 0 && c.assigned_count >= available) {
-    return 'border-ok-line bg-ok-soft text-ok-strong hover:border-ok-solid'
-  }
-  if (c.assigned_count > 0) {
-    return 'border-brand/30 bg-brand-tint text-brand hover:border-brand'
-  }
-  return 'border-line bg-surface text-ink-2 hover:border-ink-3 hover:text-ink-1'
+  if (selectedCol.value === c.col_index) return 'selected'
+  if (available > 0 && c.assigned_count >= available) return 'full'
+  if (c.assigned_count > 0) return 'some'
+  return 'vacant'
 }
 
 async function loadAllRosters(): Promise<void> {
@@ -237,6 +237,29 @@ function openSeatViewer(row: number, col: number, standIdOverride?: number): voi
   })
 }
 
+function openSeatDetail(hit: SeatSearchHit): void {
+  seatDetail.value = hit
+}
+
+function closeSeatDetailThen(fn: (hit: SeatSearchHit) => void): void {
+  const hit = seatDetail.value
+  if (!hit) return
+  seatDetail.value = null
+  void nextTick(() => fn(hit))
+}
+
+function viewerFromDetail(): void {
+  closeSeatDetailThen((hit) => openSeatViewer(hit.rowIndex, hit.colIndex, hit.standId))
+}
+
+function assignFromDetail(): void {
+  closeSeatDetailThen((hit) => openAssign(hit.rowIndex, hit.colIndex, hit.standId))
+}
+
+function jumpFromDetail(): void {
+  closeSeatDetailThen((hit) => jumpToHit(hit))
+}
+
 async function removeSeat(seat: ColSeat): Promise<void> {
   const sid = selectedStandId.value
   const version = colVersion.value
@@ -330,355 +353,336 @@ watch(viewMode, (mode) => {
 </script>
 
 <template>
-  <div class="min-w-0 space-y-4">
-    <p v-if="error" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">
-      {{ error }}
-    </p>
-    <p v-if="message" class="rounded-control border border-ok-line bg-ok-soft px-3 py-2 text-caption font-semibold text-ok-strong">
-      {{ message }}
-    </p>
+  <div class="min-w-0 seatTab">
+    <p v-if="error" class="notice" role="alert">{{ error }}</p>
+    <p v-if="message" class="notice good" role="status">{{ message }}</p>
 
-    <AppEmptyState
-      v-if="stands.length === 0"
-      icon="bi-grid-3x3-gap"
-      title="ยังไม่มีแสตนในงานนี้"
-      description="ตั้งค่าแสตนให้เรียบร้อยก่อน จึงจะจัดที่นั่งนักเรียนได้"
-    />
+    <div v-if="stands.length === 0" class="card empty">
+      <p><b>ยังไม่มีแสตนในงานนี้</b></p>
+      <p class="note">ตั้งค่าแสตนให้เรียบร้อยก่อน จึงจะจัดที่นั่งนักเรียนได้</p>
+    </div>
 
     <template v-else>
-      <!-- ค้นหาพิกัด (รวมที่นั่งว่าง) หรือชื่อนักเรียน -->
-      <section class="rounded-card border border-line bg-surface p-3.5 space-y-2.5">
-        <div class="relative">
-          <i class="bi bi-search pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" aria-hidden="true" />
-          <input
-            v-model="coordQuery"
-            type="search"
-            aria-label="ค้นหาตำแหน่งหรือรายชื่อ"
-            placeholder="ค้นหาตำแหน่ง (เช่น E17) หรือชื่อ / รหัสนักเรียน"
-            class="field min-h-[48px] !pl-9 text-sm"
-          />
-        </div>
-
-        <div
-          v-if="coordQuery.trim().length > 0"
-          class="divide-y divide-line overflow-hidden rounded-control border border-line bg-surface"
-        >
-          <p v-if="coordHits.length === 0" class="px-3 py-3 text-caption text-ink-3">
-            ไม่พบตำแหน่งหรือรายชื่อที่ตรงกับ “{{ coordQuery }}”
-          </p>
-          <div
-            v-for="hit in coordHits"
-            :key="`${hit.standId}:${hit.rowIndex}:${hit.colIndex}`"
-            :data-search-hit="`${hit.standId}:${hit.rowIndex}:${hit.colIndex}`"
-            class="flex flex-wrap items-center gap-2 px-3 py-2"
-          >
-            <button
-              type="button"
-              class="flex min-h-[48px] min-w-[min(100%,11rem)] flex-1 items-start gap-2.5 text-left hover:text-brand"
-              @click="jumpToHit(hit)"
+      <div class="seatToolbar">
+        <div class="toolbarTop">
+          <div class="line grow min-w-0">
+            <select
+              v-if="stands.length > 1"
+              id="stand-select"
+              v-model.number="selectedStandId"
+              aria-label="เลือกแสตน"
+              class="standSelect"
             >
-              <span class="min-w-[48px] shrink-0 rounded-control bg-canvas px-2 py-1 text-center font-mono text-sm font-bold text-ink-1">
-                {{ hit.seatCode }}
-              </span>
-              <span class="min-w-0 flex-1">
-                <span class="block break-words text-sm font-semibold text-ink-1">
-                  {{ hit.isBlocked ? 'ช่องปิด / บันได' : hit.roster ? hit.roster.student_name : 'ที่นั่งว่าง' }}
-                </span>
-                <span class="block break-words text-caption text-ink-2">
-                  {{ hit.standName }}{{ hit.roster?.student_code ? ` · ${hit.roster.student_code}` : '' }}
-                </span>
-              </span>
-            </button>
-            <div class="flex min-w-0 max-w-full flex-wrap items-center gap-1">
-              <AppButton
-                v-if="canViewStunts && !hit.isBlocked"
-                size="lg"
-                variant="secondary"
-                class="!h-auto !min-h-12 !max-w-full !whitespace-normal !px-3 text-center"
-                @click="openSeatViewer(hit.rowIndex, hit.colIndex, hit.standId)"
-              >
-                ตรวจโพย
-              </AppButton>
-              <AppButton
-                v-if="canEdit && !hit.isBlocked"
-                size="lg"
-                variant="secondary"
-                class="!h-auto !min-h-12 !max-w-full !whitespace-normal !px-3 text-center"
-                @click="openAssign(hit.rowIndex, hit.colIndex, hit.standId)"
-              >
-                {{ hit.roster ? 'จัดคนที่นั่งนี้' : 'จัดคน' }}
-              </AppButton>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- แถวควบคุม: เลือกแสตน + progress + ตัวสลับมุมมอง [ผังหลัก | ตารางรายชื่อ] -->
-      <div class="rounded-card border border-line bg-surface p-3.5">
-        <div class="flex flex-wrap items-center gap-3">
-          <div v-if="stands.length > 1" class="min-w-[min(100%,11rem)] flex-1 sm:max-w-xs">
-            <label class="sr-only" for="stand-select">เลือกแสตน</label>
-            <select id="stand-select" v-model.number="selectedStandId" class="field min-h-[48px] text-sm">
               <option v-for="s in stands" :key="s.id" :value="s.id">{{ s.name }}</option>
             </select>
+            <b v-else class="cut">{{ stands[0]?.name }}</b>
           </div>
-          <div v-else class="text-sm font-bold text-ink-1">
-            {{ stands[0]?.name }}
-          </div>
-
-          <div class="min-w-[min(100%,10rem)] flex-1">
-            <div class="flex items-center justify-between text-caption text-ink-2">
-              <span>จัดแล้ว <b class="text-ink-1 tabular-nums">{{ formatNumber(assignedSeats) }}</b> / {{ formatNumber(totalSeats) }} ที่นั่ง</span>
-              <span class="tabular-nums font-semibold">{{ progressPct }}%</span>
-            </div>
-            <div class="mt-1 h-2 w-full overflow-hidden rounded-full bg-canvas">
-              <div class="h-full rounded-full bg-brand transition-all" :style="{ width: `${progressPct}%` }" />
-            </div>
-          </div>
-
-          <!-- View Toggle: ผังหลัก | ตารางรายชื่อ -->
-          <div class="inline-flex max-w-full flex-wrap rounded-control border border-line bg-canvas p-0.5" role="group" aria-label="มุมมองที่นั่ง">
+          <div class="viewToggle" role="group" aria-label="มุมมองที่นั่ง">
             <button
               type="button"
-              class="flex min-h-[48px] items-center gap-1.5 rounded-[10px] px-3 text-xs font-semibold transition-colors"
-              :class="viewMode === 'columns' ? 'bg-surface text-brand shadow-sm' : 'text-ink-2 hover:text-ink-1'"
+              class="text"
+              :aria-pressed="viewMode === 'columns'"
               @click="viewMode = 'columns'"
             >
-              <i class="bi bi-columns-gap" aria-hidden="true" />
-              ผังหลัก
+              <PixelIcon name="grid" />ผังหลัก
             </button>
             <button
               type="button"
-              class="flex min-h-[48px] items-center gap-1.5 rounded-[10px] px-3 text-xs font-semibold transition-colors"
-              :class="viewMode === 'table' ? 'bg-surface text-brand shadow-sm' : 'text-ink-2 hover:text-ink-1'"
+              class="text"
+              :aria-pressed="viewMode === 'table'"
               @click="viewMode = 'table'"
             >
-              <i class="bi bi-table" aria-hidden="true" />
-              ตารางรายชื่อ
+              <PixelIcon name="list" />ตารางรายชื่อ
             </button>
           </div>
+        </div>
+        <div class="progressLine">
+          <small>จัดแล้ว <b class="tabular-nums">{{ formatNumber(assignedSeats) }}</b> / {{ formatNumber(totalSeats) }} · {{ progressPct }}%</small>
+          <div class="progressBar" aria-hidden="true"><div :style="{ width: `${progressPct}%` }" /></div>
         </div>
       </div>
 
-      <!-- โหมด 1: ผังหลัก (Wrapping Mini-Map + รายการแถวของหลักที่เลือก) -->
-      <template v-if="viewMode === 'columns'">
-        <div v-if="loadingCols" class="h-44 rounded-card border border-line bg-surface skeleton-shimmer" />
-
-        <template v-else>
-          <!-- Mini-Map Wrapping Grid: เห็นครบทุกหลักใน 1 จอบนมือถือ ไม่ต้องไถข้าง -->
-          <section class="rounded-card border border-line bg-surface p-3.5">
-            <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-              <h3 class="text-sm font-bold text-ink-1">ผังทุกหลัก ({{ sortedCols.length }} หลัก)</h3>
-              <div class="flex flex-wrap items-center gap-3 text-[11px] text-ink-3">
-                <span class="inline-flex items-center gap-1">
-                  <span class="h-2.5 w-2.5 rounded-sm border border-ok-line bg-ok-soft" aria-hidden="true" /> เต็ม
-                </span>
-                <span class="inline-flex items-center gap-1">
-                  <span class="h-2.5 w-2.5 rounded-sm border border-brand/30 bg-brand-tint" aria-hidden="true" /> บางส่วน
-                </span>
-                <span class="inline-flex items-center gap-1">
-                  <span class="h-2.5 w-2.5 rounded-sm border border-line bg-surface" aria-hidden="true" /> ว่าง
-                </span>
-              </div>
+      <!-- โหมดผังหลัก: ค้นหาเป็นทางเข้าแรก, ผังย่อเป็นทางเข้าที่สอง -->
+      <div v-if="viewMode === 'columns'" class="cols rosterCols">
+        <div class="stack">
+          <section class="card searchCard">
+            <div class="cardhead">
+              <h2>ค้นหาที่นั่ง</h2>
+              <small v-if="!coordQuery">เช่น E17 หรือหลัก 17</small>
             </div>
+            <label class="search">
+              <PixelIcon name="search" />
+              <input
+                v-model="coordQuery"
+                type="search"
+                aria-label="ค้นหาตำแหน่งหรือรายชื่อ"
+                placeholder="เช่น E17 หรือหลัก 17"
+                autocomplete="off"
+              />
+            </label>
 
-            <div class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,3.75rem),1fr))] gap-1.5">
-              <button
-                v-for="c in sortedCols"
-                :key="c.col_index"
-                type="button"
-                class="flex min-h-[48px] min-w-0 flex-col items-center justify-center rounded-control border px-1 py-1.5 text-center transition-colors"
-                :class="colStatusClass(c)"
-                @click="selectCol(c.col_index)"
+            <p v-if="coordQuery.trim().length === 0" class="note">
+              พิมพ์รหัสที่นั่งหรือชื่อนักเรียน เพื่อเปิดรายละเอียดที่นั่ง
+            </p>
+            <div v-else class="searchResults">
+              <p v-if="coordHits.length === 0" class="empty">
+                ไม่พบตำแหน่งหรือรายชื่อที่ตรงกับ “{{ coordQuery }}”
+              </p>
+              <div
+                v-for="hit in coordHits"
+                :key="`${hit.standId}:${hit.rowIndex}:${hit.colIndex}`"
+                :data-search-hit="`${hit.standId}:${hit.rowIndex}:${hit.colIndex}`"
+                class="entry seatHit"
               >
-                <span class="max-w-full break-words text-xs font-bold leading-tight">หลัก {{ c.col_label }}</span>
-                <span
-                  class="mt-0.5 text-[11px] tabular-nums leading-tight"
-                  :class="selectedCol === c.col_index ? 'text-white/90' : 'opacity-80'"
+                <button
+                  type="button"
+                  class="bare grow seatHitMain"
+                  :aria-label="`เปิดรายละเอียดที่นั่ง ${hit.seatCode}`"
+                  @click="openSeatDetail(hit)"
                 >
-                  {{ c.assigned_count }}/{{ Math.max(0, c.total_seats - c.blocked_count) }}
-                </span>
-              </button>
+                  <span class="seat">{{ hit.seatCode }}</span>
+                  <span class="grow min-w-0">
+                    <b class="cut">{{ hit.isBlocked ? 'ช่องปิด / บันได' : hit.roster ? hit.roster.student_name : 'ที่นั่งว่าง' }}</b>
+                    <small class="cut">
+                      {{ hit.standName }}{{ hit.roster?.student_code ? ` · ${hit.roster.student_code}` : '' }}
+                    </small>
+                  </span>
+                </button>
+                <div v-if="(canViewStunts || canEdit) && !hit.isBlocked" class="hitActions">
+                  <button
+                    v-if="canViewStunts"
+                    type="button"
+                    class="text"
+                    @click="openSeatViewer(hit.rowIndex, hit.colIndex, hit.standId)"
+                  >
+                    ตรวจโพย
+                  </button>
+                  <button
+                    v-if="canEdit"
+                    type="button"
+                    class="primary slim"
+                    @click="openAssign(hit.rowIndex, hit.colIndex, hit.standId)"
+                  >
+                    {{ hit.roster ? 'จัดคนที่นั่งนี้' : 'จัดคน' }}
+                  </button>
+                </div>
+              </div>
             </div>
           </section>
 
-          <!-- รายชื่อที่นั่งในหลักที่เลือก (บน → ล่าง) -->
-          <section class="rounded-card border border-line bg-surface p-3.5">
-            <div class="mb-3 flex items-center justify-between gap-2">
-              <h3 class="font-display text-title-m font-bold text-ink-1">
+          <section class="card columnCard">
+            <div class="cardhead">
+              <h3>
                 หลัก {{ selectedColMeta?.col_label ?? selectedCol + 1 }}
-                <span v-if="selectedColMeta" class="ml-1 text-caption font-normal text-ink-2">
+                <small v-if="selectedColMeta" class="headingMeta">
                   ({{ selectedColMeta.assigned_count }}/{{ Math.max(0, selectedColMeta.total_seats - selectedColMeta.blocked_count) }} ที่นั่ง)
-                </span>
+                </small>
               </h3>
             </div>
 
-            <div v-if="loadingColSeats" class="space-y-2">
-              <div v-for="n in 4" :key="n" class="h-12 rounded-control bg-canvas skeleton-shimmer" />
-            </div>
+            <div v-if="loadingColSeats" class="empty" role="status">กำลังโหลดรายชื่อ…</div>
 
-            <div v-else class="divide-y divide-line">
+            <div v-else class="seatList">
               <div
                 v-for="seat in colSeats"
                 :key="seat.row_index"
                 :data-seat-row="seat.row_index"
-                class="flex flex-wrap items-center gap-2 py-2.5 first:pt-0 last:pb-0"
+                class="entry seatRow"
                 :class="
                   highlightedSeat
                   && highlightedSeat.standId === selectedStandId
                   && highlightedSeat.colIndex === selectedCol
                   && highlightedSeat.rowIndex === seat.row_index
-                    ? 'rounded-control bg-brand-tint/40 px-2'
+                    ? 'highlight'
                     : ''
                 "
               >
-                <span class="w-14 shrink-0 font-mono text-caption font-bold text-ink-2">{{ seat.seat_label }}</span>
+                <span class="seat">{{ seat.seat_label }}</span>
 
                 <template v-if="seat.is_blocked">
-                  <span class="flex-1 text-sm text-ink-3">ช่องปิด (บันได/ทางเดิน)</span>
-                  <i class="bi bi-slash-circle text-ink-3" aria-hidden="true" />
+                  <span class="grow small muted">ช่องปิด (บันได/ทางเดิน)</span>
                 </template>
 
                 <template v-else-if="seat.roster">
-                  <div class="min-w-[min(100%,11rem)] flex-1">
-                    <div class="break-words text-sm font-semibold text-ink-1">{{ seat.roster.student_name }}</div>
-                    <div class="break-words text-[11px] text-ink-3">
+                  <div class="grow min-w-0">
+                    <b class="cut">{{ seat.roster.student_name }}</b>
+                    <small class="cut">
                       {{ seat.roster.student_code || '' }}{{ seat.roster.classroom ? ` · ${seat.roster.classroom}` : '' }}
-                    </div>
+                    </small>
                   </div>
-                  <div v-if="canEdit || canViewStunts" class="flex min-w-0 max-w-full flex-wrap items-center gap-1">
-                    <AppButton
+                  <div v-if="canEdit || canViewStunts" class="rowActions">
+                    <button
                       v-if="canEdit"
-                      size="lg"
-                      variant="secondary"
-                      class="!h-auto !min-h-12 !max-w-full !whitespace-normal !px-3 text-center"
+                      type="button"
+                      class="text"
                       @click="openAssign(seat.row_index, selectedCol)"
                     >
                       จัดคนที่นั่งนี้
-                    </AppButton>
-                    <IconButton
+                    </button>
+                    <button
                       v-if="canViewStunts"
-                      icon="bi-book"
-                      size="lg"
-                      :label="`ตรวจโพย ${seat.seat_label}`"
+                      type="button"
+                      class="text"
+                      :aria-label="`ตรวจโพย ${seat.seat_label}`"
                       @click="openSeatViewer(seat.row_index, selectedCol)"
-                    />
-                    <IconButton
+                    >
+                      ตรวจโพย
+                    </button>
+                    <button
                       v-if="canEdit"
-                      icon="bi-person-dash"
-                      size="lg"
-                      danger
-                      :label="`นำ ${seat.roster.student_name} ออกจาก ${seat.seat_label}`"
+                      type="button"
+                      class="text red"
+                      :aria-label="`นำ ${seat.roster.student_name} ออกจาก ${seat.seat_label}`"
                       :disabled="removing || colVersion === null"
                       @click="removeSeat(seat)"
-                    />
+                    >
+                      นำออก
+                    </button>
                   </div>
                 </template>
 
                 <template v-else>
-                  <span class="min-w-[min(100%,11rem)] flex-1 text-sm text-ink-3">ว่าง</span>
-                  <div class="flex min-w-0 max-w-full flex-wrap items-center gap-1">
-                    <IconButton
+                  <span class="grow small muted">ว่าง</span>
+                  <div class="rowActions">
+                    <button
                       v-if="canViewStunts"
-                      icon="bi-book"
-                      size="lg"
-                      :label="`ตรวจโพย ${seat.seat_label}`"
+                      type="button"
+                      class="text"
+                      :aria-label="`ตรวจโพย ${seat.seat_label}`"
                       @click="openSeatViewer(seat.row_index, selectedCol)"
-                    />
-                    <AppButton
+                    >
+                      ตรวจโพย
+                    </button>
+                    <button
                       v-if="canEdit"
-                      size="lg"
-                      variant="secondary"
-                      class="!h-auto !min-h-12 !max-w-full !whitespace-normal !px-3 text-center"
+                      type="button"
+                      class="primary slim"
                       @click="openAssign(seat.row_index, selectedCol)"
                     >
-                      <template #icon><i class="bi bi-person-plus" aria-hidden="true" /></template>
                       จัดคน
-                    </AppButton>
+                    </button>
                   </div>
                 </template>
               </div>
             </div>
           </section>
-        </template>
-      </template>
-
-      <!-- โหมด 2: ตารางรายชื่อในแสตน (แก้ไข/เปลี่ยนคน/นำออกได้) -->
-      <section v-else class="rounded-card border border-line bg-surface p-3.5">
-        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div class="relative min-w-0 flex-1 sm:max-w-xs">
-            <i class="bi bi-search pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" aria-hidden="true" />
-            <input
-              v-model="rosterQuery"
-              type="search"
-              placeholder="ค้นหาชื่อ / รหัส / ที่นั่ง…"
-              class="field min-h-[48px] !pl-9 text-sm"
-            />
-          </div>
-          <span class="text-caption text-ink-2">
-            แสดง {{ formatNumber(filteredRosters.length) }} คน
-          </span>
         </div>
 
-        <div v-if="loadingRosters" class="h-32 rounded-control bg-canvas skeleton-shimmer" />
+        <div class="stack">
+          <section class="card mapCard">
+            <div class="cardhead">
+              <h2>ผังแสตน</h2>
+              <small v-if="!loadingCols">{{ sortedCols.length }} หลัก</small>
+            </div>
 
-        <AppEmptyState
-          v-else-if="filteredRosters.length === 0"
-          compact
-          icon="bi-people"
-          :title="rosters.length === 0 ? 'ยังไม่มีรายชื่อในแสตนนี้' : 'ไม่พบรายชื่อที่ค้นหา'"
-          :description="rosters.length === 0 ? 'จัดคนในผังหลัก หรือนำเข้าจากไฟล์ CSV/XLSX' : 'ลองค้นหาด้วยคำอื่น'"
-        >
-          <AppButton v-if="rosters.length === 0 && canEdit" size="lg" variant="secondary" @click="emit('goImport')">
+            <div v-if="loadingCols" class="empty" role="status">กำลังโหลดผัง…</div>
+            <template v-else>
+              <div class="miniCols" role="group" aria-label="เลือกหลัก">
+                <button
+                  v-for="c in sortedCols"
+                  :key="c.col_index"
+                  type="button"
+                  class="miniCol"
+                  :class="colStatusClass(c)"
+                  :aria-pressed="selectedCol === c.col_index"
+                  @click="selectCol(c.col_index)"
+                >
+                  <b>หลัก {{ c.col_label }}</b>
+                  <small>{{ c.assigned_count }}/{{ Math.max(0, c.total_seats - c.blocked_count) }}</small>
+                </button>
+              </div>
+              <div class="legend">
+                <span><i class="dot full" aria-hidden="true" /> เต็ม</span>
+                <span><i class="dot some" aria-hidden="true" /> บางส่วน</span>
+                <span><i class="dot emptyDot" aria-hidden="true" /> ว่าง</span>
+              </div>
+              <p class="note">มองจากสนาม · แถว A อยู่ล่าง · แตะหลักเพื่อดูรายชื่อ</p>
+            </template>
+          </section>
+        </div>
+      </div>
+
+      <!-- โหมดตารางรายชื่อในแสตน -->
+      <section v-else class="card tableCard">
+        <div class="cardhead">
+          <h2>รายชื่อในแสตน</h2>
+          <small v-if="!loadingRosters">แสดง {{ formatNumber(filteredRosters.length) }} คน</small>
+        </div>
+        <label class="search">
+          <PixelIcon name="search" />
+          <input
+            v-model="rosterQuery"
+            type="search"
+            placeholder="ค้นหาชื่อ / รหัส / ที่นั่ง…"
+            aria-label="ค้นหารายชื่อในแสตน"
+            autocomplete="off"
+          />
+        </label>
+
+        <div v-if="loadingRosters" class="empty" role="status">กำลังโหลดรายชื่อ…</div>
+
+        <div v-else-if="filteredRosters.length === 0" class="empty">
+          <p><b>{{ rosters.length === 0 ? 'ยังไม่มีรายชื่อในแสตนนี้' : 'ไม่พบรายชื่อที่ค้นหา' }}</b></p>
+          <p class="note">
+            {{ rosters.length === 0 ? 'จัดคนในผังหลัก หรือนำเข้าจากไฟล์ CSV/XLSX' : 'ลองค้นหาด้วยคำอื่น' }}
+          </p>
+          <button
+            v-if="rosters.length === 0 && canEdit"
+            type="button"
+            class="primary"
+            @click="emit('goImport')"
+          >
             ไปนำเข้าไฟล์
-          </AppButton>
-        </AppEmptyState>
+          </button>
+        </div>
 
         <template v-else>
-          <!-- Desktop Table -->
-          <div class="hidden overflow-x-auto md:block">
-            <table class="w-full text-sm">
-              <thead class="border-b border-line text-left text-caption text-ink-2">
+          <div class="desktopTable">
+            <table class="rosterTable">
+              <thead>
                 <tr>
-                  <th class="py-2 pr-3 font-semibold">ที่นั่ง</th>
-                  <th class="py-2 pr-3 font-semibold">รหัส</th>
-                  <th class="py-2 pr-3 font-semibold">ชื่อ-นามสกุล</th>
-                  <th v-if="canEdit || canViewStunts" class="py-2 text-right font-semibold">จัดการ</th>
+                  <th>ที่นั่ง</th>
+                  <th>รหัส</th>
+                  <th>ชื่อ-นามสกุล</th>
+                  <th v-if="canEdit || canViewStunts" class="right">จัดการ</th>
                 </tr>
               </thead>
-              <tbody class="divide-y divide-line">
+              <tbody>
                 <tr v-for="r in filteredRosters" :key="r.id">
-                  <td class="py-2.5 pr-3 font-semibold text-ink-1">
+                  <td class="seatCell">
                     {{ r.row_label || `แถว ${r.row_index + 1}` }} · {{ r.seat_label || r.col_index + 1 }}
                   </td>
-                  <td class="py-2.5 pr-3 font-mono text-xs text-ink-2">{{ r.student_code || '—' }}</td>
-                  <td class="py-2.5 pr-3 font-medium text-ink-1">{{ r.student_name }}</td>
-                  <td v-if="canEdit || canViewStunts" class="py-2.5 text-right">
-                    <div class="inline-flex items-center gap-1">
-                      <AppButton
+                  <td class="mono">{{ r.student_code || '—' }}</td>
+                  <td>{{ r.student_name }}</td>
+                  <td v-if="canEdit || canViewStunts" class="right">
+                    <div class="rowActions">
+                      <button
                         v-if="canEdit"
-                        size="lg"
-                        variant="secondary"
+                        type="button"
+                        class="text"
                         @click="openAssign(r.row_index, r.col_index)"
                       >
                         จัดคนที่นั่งนี้
-                      </AppButton>
-                      <IconButton
+                      </button>
+                      <button
                         v-if="canViewStunts"
-                        icon="bi-book"
-                        size="lg"
-                        :label="`ตรวจโพย ${r.row_label ?? ''}${r.seat_label ?? ''}`"
+                        type="button"
+                        class="text"
+                        :aria-label="`ตรวจโพย ${r.row_label ?? ''}${r.seat_label ?? ''}`"
                         @click="openSeatViewer(r.row_index, r.col_index)"
-                      />
-                      <IconButton
+                      >
+                        ตรวจโพย
+                      </button>
+                      <button
                         v-if="canEdit"
-                        icon="bi-trash3"
-                        size="lg"
-                        danger
-                        :label="`นำ ${r.student_name} ออกจากที่นั่ง`"
+                        type="button"
+                        class="text red"
+                        :aria-label="`นำ ${r.student_name} ออกจากที่นั่ง`"
                         :disabled="removing || tableVersion === null"
                         @click="removeRosterRow(r)"
-                      />
+                      >
+                        นำออก
+                      </button>
                     </div>
                   </td>
                 </tr>
@@ -686,49 +690,362 @@ watch(viewMode, (mode) => {
             </table>
           </div>
 
-          <!-- Mobile Card List -->
-          <div class="divide-y divide-line md:hidden">
-            <div v-for="r in filteredRosters" :key="r.id" class="flex flex-wrap items-center gap-2 py-2.5">
-              <div class="min-w-[min(100%,11rem)] flex-1">
-                <div class="flex flex-wrap items-baseline gap-2">
-                  <span class="text-sm font-semibold text-brand">
-                    {{ r.row_label || `แถว ${r.row_index + 1}` }} · {{ r.seat_label || r.col_index + 1 }}
-                  </span>
-                  <span class="font-mono text-xs text-ink-3">{{ r.student_code || '—' }}</span>
+          <div class="mobileTable">
+            <div v-for="r in filteredRosters" :key="r.id" class="entry">
+              <div class="grow min-w-0">
+                <div class="line seatLine">
+                  <span class="seat">{{ r.row_label || `แถว ${r.row_index + 1}` }}{{ r.seat_label || r.col_index + 1 }}</span>
+                  <span class="mono">{{ r.student_code || '—' }}</span>
                 </div>
-                <div class="break-words text-sm font-medium text-ink-1">{{ r.student_name }}</div>
+                <b>{{ r.student_name }}</b>
               </div>
-              <div v-if="canEdit || canViewStunts" class="flex min-w-0 max-w-full flex-wrap items-center gap-1">
-                <AppButton
+              <div v-if="canEdit || canViewStunts" class="rowActions">
+                <button
                   v-if="canEdit"
-                  size="lg"
-                  variant="secondary"
-                  class="!h-auto !min-h-12 !max-w-full !whitespace-normal !px-3 text-center"
+                  type="button"
+                  class="text"
                   @click="openAssign(r.row_index, r.col_index)"
                 >
                   จัดคนที่นั่งนี้
-                </AppButton>
-                <IconButton
+                </button>
+                <button
                   v-if="canViewStunts"
-                  icon="bi-book"
-                  size="lg"
-                  :label="`ตรวจโพย ${r.row_label ?? ''}${r.seat_label ?? ''}`"
+                  type="button"
+                  class="text"
+                  :aria-label="`ตรวจโพย ${r.row_label ?? ''}${r.seat_label ?? ''}`"
                   @click="openSeatViewer(r.row_index, r.col_index)"
-                />
-                <IconButton
+                >
+                  ตรวจโพย
+                </button>
+                <button
                   v-if="canEdit"
-                  icon="bi-trash3"
-                  size="lg"
-                  danger
-                  :label="`นำ ${r.student_name} ออกจากที่นั่ง`"
+                  type="button"
+                  class="text red"
+                  :aria-label="`นำ ${r.student_name} ออกจากที่นั่ง`"
                   :disabled="removing || tableVersion === null"
                   @click="removeRosterRow(r)"
-                />
+                >
+                  นำออก
+                </button>
               </div>
             </div>
           </div>
         </template>
       </section>
     </template>
+
+    <PixelSheet
+      v-model="seatDetailOpen"
+      :title="seatDetail ? `ตำแหน่ง ${seatDetail.seatCode}` : 'ตำแหน่งที่นั่ง'"
+    >
+      <template v-if="seatDetail">
+        <p class="note">
+          แถว {{ seatDetail.rowLabel }} · หลัก {{ seatDetail.colLabel }} · {{ seatDetail.standName }}
+        </p>
+        <div class="row mt">
+          <span class="pill" :class="seatDetail.isBlocked ? 'warn' : seatDetail.roster ? 'yes' : ''">
+            {{ seatDetail.isBlocked ? 'ช่องปิด' : seatDetail.roster ? 'มีผู้นั่ง' : 'ที่นั่งว่าง' }}
+          </span>
+        </div>
+        <div v-if="seatDetail.roster" class="mt">
+          <h2>{{ seatDetail.roster.student_name }}</h2>
+          <p class="note">
+            {{ seatDetail.roster.student_code || '' }}{{ seatDetail.roster.classroom ? ` · ${seatDetail.roster.classroom}` : '' }}
+          </p>
+        </div>
+        <div class="divider"></div>
+        <button
+          v-if="canViewStunts && !seatDetail.isBlocked"
+          type="button"
+          class="item"
+          @click="viewerFromDetail"
+        >
+          <PixelIcon name="book" />
+          <span class="grow">
+            <b>ตรวจโพย {{ seatDetail.seatCode }}</b>
+            <small>ดูภาพฉากบนที่นั่งนี้</small>
+          </span>
+          <PixelIcon name="right" />
+        </button>
+        <button
+          v-if="canEdit && !seatDetail.isBlocked"
+          type="button"
+          class="item"
+          @click="assignFromDetail"
+        >
+          <PixelIcon name="edit" />
+          <span class="grow">
+            <b>{{ seatDetail.roster ? 'จัดคนที่นั่งนี้' : 'จัดคน' }}</b>
+            <small>เปิดหน้าจัดคน / สลับที่นั่ง</small>
+          </span>
+          <PixelIcon name="right" />
+        </button>
+        <button type="button" class="item" @click="jumpFromDetail">
+          <PixelIcon name="pin" />
+          <span class="grow">
+            <b>ชี้ตำแหน่งบนผัง</b>
+            <small>ไปที่หลัก {{ seatDetail.colLabel }} · แถว {{ seatDetail.rowLabel }}</small>
+          </span>
+          <PixelIcon name="right" />
+        </button>
+      </template>
+    </PixelSheet>
   </div>
 </template>
+
+<style scoped>
+.seatToolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+.toolbarTop {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.seatToolbar .standSelect {
+  width: auto;
+  max-width: 100%;
+}
+.progressLine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.progressBar {
+  width: 88px;
+  height: 6px;
+  border-radius: 6px;
+  background: #edf0f3;
+  overflow: hidden;
+}
+.progressBar > div {
+  height: 100%;
+  border-radius: 6px;
+  background: #168464;
+}
+.viewToggle {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+  flex: none;
+}
+.viewToggle button {
+  flex: none;
+  white-space: nowrap;
+}
+.viewToggle .text[aria-pressed='true'] {
+  color: var(--red);
+  font-weight: 700;
+}
+.rosterCols {
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  align-items: start;
+}
+.searchResults {
+  margin-top: 10px;
+}
+.seatHit {
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 64px;
+}
+.seatHitMain {
+  min-width: 0;
+  gap: 10px;
+  padding: 0;
+}
+.seatHitMain .seat {
+  width: 48px;
+  height: 40px;
+  font-size: 15px;
+}
+.hitActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+.columnCard .cardhead h3 {
+  font-size: 18px;
+  line-height: 1.4;
+}
+.headingMeta {
+  display: inline;
+  font-weight: 400;
+  margin-left: 4px;
+}
+.seatList {
+  margin-top: 2px;
+}
+.seatRow {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-height: 64px;
+  padding: 8px 0;
+}
+.seatRow .seat {
+  width: 48px;
+  height: 40px;
+  font-size: 14px;
+}
+.seatRow.highlight {
+  border-radius: 10px;
+  background: #fff1f3;
+  padding-inline: 8px;
+}
+.rowActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  margin-left: auto;
+}
+.miniCols {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(62px, 1fr));
+  gap: 6px;
+  margin-top: 4px;
+}
+.miniCol {
+  min-height: 52px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px 2px;
+  border-radius: 9px;
+  border: 1px solid #d8dde4;
+  background: white;
+  line-height: 1.2;
+  font-size: 13px;
+}
+.miniCol small {
+  font-size: 12px;
+  font-weight: 400;
+  color: inherit;
+  opacity: 0.85;
+}
+.miniCol.selected {
+  background: var(--red);
+  border-color: var(--red);
+  color: white;
+}
+.miniCol.full {
+  background: #e8f5ee;
+  border-color: #a9d8c2;
+  color: #168464;
+}
+.miniCol.some {
+  background: #fbe9ed;
+  border-color: #e5b6c1;
+  color: #a51d36;
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.legend .dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  display: inline-block;
+}
+.legend .full { background: #a9d8c2; }
+.legend .some { background: #e5b6c1; }
+.legend .emptyDot { background: #dfe4ea; }
+.cardhead h2,
+.cardhead h3 {
+  margin: 0;
+}
+.tableCard > .search {
+  margin-top: 2px;
+}
+.rosterTable {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 12px;
+  font-size: 14px;
+}
+.rosterTable th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--muted);
+  font-size: 13px;
+  padding: 6px 8px 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.rosterTable td {
+  padding: 9px 8px 9px 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+.rosterTable tr:last-child td {
+  border-bottom: 0;
+}
+.rosterTable .right {
+  text-align: right;
+}
+.seatCell {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.mono {
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  color: var(--muted);
+}
+.desktopTable {
+  display: block;
+  overflow-x: auto;
+}
+.mobileTable {
+  display: none;
+  margin-top: 8px;
+}
+.mobileTable .entry {
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.seatLine {
+  gap: 8px;
+}
+.mobileTable .seat {
+  width: auto;
+  min-width: 44px;
+  height: 34px;
+  padding: 0 8px;
+  font-size: 14px;
+}
+@media (max-width: 960px) {
+  .rosterCols {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 720px) {
+  .desktopTable {
+    display: none;
+  }
+  .mobileTable {
+    display: block;
+  }
+  .viewToggle {
+    margin-left: 0;
+  }
+}
+</style>

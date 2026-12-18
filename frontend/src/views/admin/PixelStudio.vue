@@ -1532,65 +1532,65 @@ function onDocPointerDown(event: PointerEvent): void {
 
 <template>
   <!-- 🎨 เต็มจอแบบล็อก — ไม่มี scrollbar ของหน้า · top bar + stage + dock เรียงใน 100dvh -->
-  <div class="flex h-[100dvh] flex-col overflow-hidden bg-canvas">
-    <!-- แถบหัว slim 52px -->
-    <header v-if="!immersive" class="flex h-[52px] shrink-0 items-center gap-1 border-b border-line bg-surface px-2 sm:gap-1.5 sm:px-3">
-      <IconButton icon="bi-arrow-left" label="กลับไปฉาก" class="shrink-0" @click="backToStunts" />
+  <div class="studio-root flex h-[100dvh] flex-col overflow-hidden">
+    <!-- แถบหัว (reference top bar: 66px desktop / 54px mobile) -->
+    <header v-if="!immersive" class="studio-topbar flex h-[54px] shrink-0 items-center gap-1 px-1 sm:px-3 lg:h-[66px]">
+      <IconButton icon="bi-arrow-left" label="กลับไปฉาก" size="lg" class="studio-icon shrink-0" @click="backToStunts" />
 
-      <div class="min-w-0 flex-1 overflow-hidden">
+      <div class="studio-heading min-w-0 flex-1 overflow-hidden">
         <div class="flex min-w-0 items-center gap-1.5">
-          <span class="min-w-0 truncate text-sm font-bold text-ink-1">
+          <span class="studio-title min-w-0 truncate">
             {{ stunt ? `${stunt.code} ${stunt.title}` : 'Pixel Studio' }}
           </span>
           <span
             v-if="stunt"
-            class="shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-bold sm:px-2"
-            :class="stunt.side === 'A' ? 'bg-brand-tint text-brand' : 'bg-canvas text-ink-2'"
+            class="side-pill shrink-0"
+            :class="stunt.side === 'A' ? 'side-a' : 'side-b'"
           >
             <span class="sm:hidden">{{ stunt.side }}</span>
             <span class="hidden sm:inline">ด้าน {{ stunt.side }}</span>
           </span>
         </div>
-        <div class="hidden truncate text-[11px] text-ink-2 sm:block">
+        <div class="studio-meta hidden truncate sm:block">
           {{ gridW }} × {{ gridH }} = {{ formatNumber(totalCells) }} ช่อง
-          <span v-if="dirty" class="text-warn">· ยังไม่บันทึก</span>
-          <span v-else-if="savedAt" class="text-ok-strong">· บันทึกแล้ว {{ formatDateTime(savedAt) }}</span>
+          <span v-if="dirty" class="studio-dirty">· ยังไม่บันทึก</span>
+          <span v-else-if="savedAt" class="studio-saved">· บันทึกแล้ว {{ formatDateTime(savedAt) }}</span>
         </div>
       </div>
 
-      <div class="flex shrink-0 items-center gap-0.5 sm:gap-1">
-        <IconButton icon="bi-arrow-counterclockwise" label="Undo (Ctrl+Z)" :disabled="!canWrite || !canUndo" @click="undo" />
-        <IconButton icon="bi-arrow-clockwise" label="Redo (Ctrl+Shift+Z)" :disabled="!canWrite || !canRedo" class="hidden sm:inline-flex" @click="redo" />
+      <div class="studio-top-actions flex shrink-0 items-center gap-0.5 sm:gap-1">
+        <IconButton icon="bi-arrow-counterclockwise" label="Undo (Ctrl+Z)" size="lg" class="studio-icon" :disabled="!canWrite || !canUndo" @click="undo" />
+        <IconButton icon="bi-arrow-clockwise" label="Redo (Ctrl+Shift+Z)" size="lg" class="studio-icon hidden sm:inline-flex" :disabled="!canWrite || !canRedo" @click="redo" />
 
-        <AppButton size="sm" aria-label="บันทึก" :loading="saving" :disabled="!canWrite || !dirty" @click="save">
+        <AppButton size="md" aria-label="บันทึก" class="studio-save" :loading="saving" :disabled="!canWrite || !dirty" @click="save">
           <template #icon><i class="bi bi-cloud-arrow-up" aria-hidden="true" /></template>
           <span class="hidden sm:inline">บันทึก</span>
           <span class="sr-only sm:hidden">บันทึก</span>
-          <span v-if="dirty" class="absolute right-1 top-1 h-2 w-2 rounded-full bg-brand ring-2 ring-surface" aria-hidden="true" />
+          <span v-if="dirty" class="studio-save-dot absolute right-1 top-1 h-2 w-2 rounded-full ring-2 ring-surface" aria-hidden="true" />
         </AppButton>
 
-        <IconButton icon="bi-sliders" label="ตัวเลือก (ภาพอ้างอิง/จำนวนช่อง/ประวัติ)" class="lg:hidden" @click="inspectorOpen = true" />
+        <IconButton icon="bi-sliders" label="ตัวเลือก (ภาพอ้างอิง/จำนวนช่อง/ประวัติ)" size="lg" class="studio-icon lg:hidden" @click="inspectorOpen = true" />
         <AppDropdown :items="studioMenu" label="เมนูเพิ่มเติม" />
       </div>
     </header>
 
     <!-- แบนเนอร์สถานะ (ชั่วคราว — ปรากฏเฉพาะเมื่อมีข้อความ) -->
-    <div v-if="(!immersive || fieldLockedMessage) && (error || message || draftBanner || fieldLockedMessage)" class="shrink-0 space-y-2 px-3 py-2">
+    <div v-if="(!immersive || fieldLockedMessage) && (error || message || draftBanner || fieldLockedMessage)" class="studio-banners shrink-0 space-y-2">
       <p
         v-if="fieldLockedMessage"
         role="status"
-        class="rounded-control border px-3 py-2 text-caption"
-        :class="fieldEditable ? 'border-warn/30 bg-warn-soft text-warn' : 'border-danger/30 bg-danger-soft text-danger'"
+        class="studio-notice"
+        :class="fieldEditable ? 'warn' : 'danger'"
       >
         {{ fieldLockedMessage }}
       </p>
-      <p v-if="error" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">
+      <p v-if="error" class="studio-notice danger">
         {{ error }}
       </p>
-      <p v-if="message" class="rounded-control border border-ok-line bg-ok-soft px-3 py-2 text-caption text-ok-strong">
+      <p v-if="message" class="studio-notice good">
         {{ message }}
       </p>
-      <div v-if="draftBanner" class="flex flex-wrap items-center gap-2 rounded-control border border-warn/30 bg-warn-soft px-3 py-2 text-caption text-warn">
+      <div v-if="draftBanner" class="studio-notice warn studio-draft">
         <i class="bi bi-clock-history" aria-hidden="true" />
         พบแบบร่างที่ยังไม่บันทึก ({{ formatDateTime(new Date(draftBanner.at).toISOString()) }})
         <AppButton size="sm" variant="secondary" class="ml-auto" :disabled="!canWrite" @click="restoreDraft">กู้คืน</AppButton>
@@ -1600,7 +1600,7 @@ function onDocPointerDown(event: PointerEvent): void {
 
     <!-- กำลังโหลด -->
     <div v-if="loading" class="flex min-h-0 flex-1 items-center justify-center px-4">
-      <div class="h-72 w-full max-w-2xl rounded-card border border-line bg-surface skeleton-shimmer" />
+      <div class="studio-loading-card h-72 w-full max-w-2xl skeleton-shimmer" />
     </div>
 
     <!-- ไม่มีชุดสี -->
@@ -1622,13 +1622,16 @@ function onDocPointerDown(event: PointerEvent): void {
     <!-- ตัวแก้ไข -->
     <div v-else class="flex min-h-0 flex-1">
       <!-- rail เครื่องมือ (desktop) -->
-      <aside v-if="!immersive" class="hidden w-14 shrink-0 flex-col items-center gap-0.5 overflow-y-auto border-r border-line bg-surface py-2 lg:flex">
+      <aside v-if="!immersive" class="studio-rail hidden w-16 shrink-0 flex-col items-center gap-1 overflow-y-auto py-2 lg:flex">
         <IconButton
           v-for="item in TOOLS"
           :key="item.key"
           :icon="item.icon"
           :label="`${item.label} (${item.shortcut})`"
           :active="tool === item.key"
+          size="lg"
+          class="studio-tool"
+          :class="{ active: tool === item.key }"
           @click="setTool(item.key)"
         />
       </aside>
@@ -1672,20 +1675,20 @@ function onDocPointerDown(event: PointerEvent): void {
           <!-- ชวนเปิดโหมดปากกาเมื่อตรวจพบปากกาครั้งแรก -->
           <div
             v-if="!immersive && penSuggestion"
-            class="absolute left-1/2 top-14 z-30 flex max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-control border border-line bg-surface/95 px-3 py-2 text-caption text-ink-1 shadow-sheet"
+            class="studio-pop absolute left-1/2 top-14 z-30 flex max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 px-3 py-2"
           >
-            <i class="bi bi-pen" aria-hidden="true" />
-            <span>ตรวจพบปากกา — ใช้ปากกาวาดอย่างเดียว?</span>
+            <i class="bi bi-pen text-[#5a6878]" aria-hidden="true" />
+            <span class="text-[13px] text-[#1a2433]">ตรวจพบปากกา — ใช้ปากกาวาดอย่างเดียว?</span>
             <button
               type="button"
-              class="rounded-control bg-brand px-2.5 py-1 text-[11px] font-bold text-white"
+              class="studio-pop-btn primary"
               @click="enableStylusOnly"
             >
               เปิด
             </button>
             <button
               type="button"
-              class="rounded-control px-2 py-1 text-[11px] text-ink-2 hover:bg-canvas"
+              class="studio-pop-btn"
               @click="dismissPenSuggestion"
             >
               ไม่ใช่
@@ -1702,12 +1705,12 @@ function onDocPointerDown(event: PointerEvent): void {
           <!-- HUD พิกัด (ซ้ายบน) -->
           <div
             v-if="!immersive"
-            class="pointer-events-none absolute left-2 top-2 rounded-control bg-surface/90 px-2.5 py-1 text-[11px] text-ink-2 shadow-sm transition-opacity duration-200"
+            class="studio-hud pointer-events-none absolute left-2 top-2 px-2.5 py-1 transition-opacity duration-200"
             :class="hudVisible ? 'opacity-100' : 'opacity-0'"
           >
             <template v-if="hoverDetail">
-              <span class="font-semibold text-ink-1">{{ hoverDetail.labels.row }} · {{ hoverDetail.labels.col }}</span>
-              <span v-if="hoverDetail.color" class="text-ink-3"> · {{ hoverDetail.color.code }}</span>
+              <span class="font-semibold text-[#1a2433]">{{ hoverDetail.labels.row }} · {{ hoverDetail.labels.col }}</span>
+              <span v-if="hoverDetail.color" class="text-[#7b8795]"> · {{ hoverDetail.color.code }}</span>
             </template>
             <span v-else>ชี้บนผังเพื่อดูพิกัด</span>
           </div>
@@ -1715,19 +1718,19 @@ function onDocPointerDown(event: PointerEvent): void {
           <!-- HUD กริด/ทดสอบ/พอดีจอ (ขวาบน) -->
           <div
             v-if="!immersive"
-            class="absolute right-2 top-2 flex items-center gap-0.5 rounded-control bg-surface/90 p-0.5 shadow-sm transition-opacity duration-200"
+            class="studio-hud-group absolute right-2 top-2 flex items-center gap-0.5 p-0.5 transition-opacity duration-200"
             :class="hudVisible ? 'opacity-100' : 'pointer-events-none opacity-0'"
           >
-            <button type="button" class="flex h-11 w-11 items-center justify-center rounded-[10px] text-ink-2 hover:bg-canvas" aria-label="พอดีจอ (0)" @click="canvasRef?.fit()"><i class="bi bi-arrows-fullscreen" aria-hidden="true" /></button>
-            <button type="button" class="flex h-11 w-11 items-center justify-center rounded-[10px]" :class="showGrid ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas'" aria-label="แสดง/ซ่อนกริด" @click="showGrid = !showGrid"><i class="bi bi-grid-3x3" aria-hidden="true" /></button>
-            <button type="button" class="flex h-11 w-11 items-center justify-center rounded-[10px]" :class="distanceMode ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas'" aria-label="ทดสอบมองไกล (P)" @click="distanceMode = !distanceMode"><i class="bi bi-binoculars" aria-hidden="true" /></button>
-            <button type="button" class="flex h-11 w-11 items-center justify-center rounded-[10px] text-ink-2 hover:bg-canvas" aria-label="โหมดเต็มจอ (F)" @click="toggleImmersive"><i class="bi bi-aspect-ratio" aria-hidden="true" /></button>
+            <button type="button" class="hud-btn" aria-label="พอดีจอ (0)" @click="canvasRef?.fit()"><i class="bi bi-arrows-fullscreen" aria-hidden="true" /></button>
+            <button type="button" class="hud-btn" :class="{ active: showGrid }" aria-label="แสดง/ซ่อนกริด" @click="showGrid = !showGrid"><i class="bi bi-grid-3x3" aria-hidden="true" /></button>
+            <button type="button" class="hud-btn" :class="{ active: distanceMode }" aria-label="ทดสอบมองไกล (P)" @click="distanceMode = !distanceMode"><i class="bi bi-binoculars" aria-hidden="true" /></button>
+            <button type="button" class="hud-btn" aria-label="โหมดเต็มจอ (F)" @click="toggleImmersive"><i class="bi bi-aspect-ratio" aria-hidden="true" /></button>
           </div>
 
           <!-- ป้ายโหมดทดสอบมองไกล -->
           <div
             v-if="!immersive && distanceMode"
-            class="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 rounded-control bg-surface/90 px-3 py-1 text-[11px] text-ink-2 shadow-sm transition-opacity duration-200"
+            class="studio-hud pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 px-3 py-1 text-[11px] transition-opacity duration-200"
             :class="hudVisible ? 'opacity-100' : 'opacity-0'"
           >
             ทดสอบมองไกล — กด P อีกครั้งเพื่อกลับ
@@ -1737,7 +1740,7 @@ function onDocPointerDown(event: PointerEvent): void {
           <button
             v-if="immersive"
             type="button"
-            class="absolute right-2 z-40 flex h-11 w-11 items-center justify-center rounded-full bg-surface/75 text-ink-2 opacity-70 shadow-sm backdrop-blur transition-opacity hover:opacity-100"
+            class="immersive-exit absolute right-2 z-40 flex h-12 w-12 items-center justify-center transition-opacity"
             style="top: calc(env(safe-area-inset-top, 0px) + 8px)"
             aria-label="ออกจากโหมดเต็มจอ (Esc)"
             @click="toggleImmersive"
@@ -1747,12 +1750,12 @@ function onDocPointerDown(event: PointerEvent): void {
         </div>
 
         <!-- dock ล่าง (mobile) -->
-        <div v-if="!immersive" ref="dockRef" class="relative z-40 shrink-0 border-t border-line bg-surface pb-safe lg:hidden">
+        <div v-if="!immersive" ref="dockRef" class="studio-dock relative z-40 shrink-0 pb-safe lg:hidden">
           <!-- แถบชุดสี -->
-          <div class="no-scrollbar flex h-12 items-center gap-1.5 overflow-x-auto border-b border-line px-2">
+          <div class="studio-palette no-scrollbar flex min-h-[56px] items-center gap-1.5 overflow-x-auto px-3 py-1">
             <button
               type="button"
-              class="flex h-9 shrink-0 items-center gap-1 rounded-control border border-line px-2 text-[11px] font-bold text-ink-2 transition disabled:opacity-40"
+              class="studio-swap flex h-12 shrink-0 items-center gap-1 px-3"
               :disabled="!canSwap"
               :title="colorSwapTitle"
               aria-label="สลับสี (X)"
@@ -1765,8 +1768,8 @@ function onDocPointerDown(event: PointerEvent): void {
               v-for="color in colors"
               :key="color.id"
               type="button"
-              class="relative flex h-9 shrink-0 items-center rounded-control border px-2.5 text-[11px] font-bold transition"
-              :class="selectedColorId === color.id ? 'border-brand ring-2 ring-brand/30' : 'border-ink-3/30'"
+              class="swatch relative flex h-12 shrink-0 items-center rounded-[10px] border px-2.5 text-[12px] font-bold transition"
+              :class="{ selected: selectedColorId === color.id }"
               :style="{ backgroundColor: color.hex, color: color.text_color }"
               :title="`${color.code} · ${color.name_th}`"
               @click="selectColor(color.id)"
@@ -1781,50 +1784,50 @@ function onDocPointerDown(event: PointerEvent): void {
           </div>
 
           <!-- แถบเครื่องมือ -->
-          <div class="flex h-14 items-center gap-0.5 overflow-x-auto no-scrollbar px-2">
-            <button type="button" class="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-control transition-colors" :class="tool === 'brush' ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas hover:text-ink-1'" aria-label="พู่กัน (B)" @click="pickTool('brush')">
+          <div class="studio-toolbar no-scrollbar flex min-h-[60px] items-center gap-0.5 overflow-x-auto px-2">
+            <button type="button" class="dock-tool relative" :class="{ active: tool === 'brush' }" aria-label="พู่กัน (B)" @click="pickTool('brush')">
               <i class="bi bi-brush text-xl" aria-hidden="true" />
-              <span class="absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-brand px-1 text-[10px] font-bold leading-none text-white">{{ brushSize }}</span>
+              <span class="dock-badge absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full px-1 text-[10px] font-bold leading-none text-white">{{ brushSize }}</span>
             </button>
-            <button type="button" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-control transition-colors" :class="tool === 'eraser' ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas hover:text-ink-1'" aria-label="ยางลบ (E)" @click="pickTool('eraser')"><i class="bi bi-eraser text-xl" aria-hidden="true" /></button>
-            <button type="button" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-control transition-colors" :class="tool === 'bucket' ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas hover:text-ink-1'" aria-label="เทสี (G)" @click="pickTool('bucket')"><i class="bi bi-paint-bucket text-xl" aria-hidden="true" /></button>
-            <button type="button" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-control transition-colors" :class="tool === 'eyedropper' ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas hover:text-ink-1'" aria-label="ดูดสี (I)" @click="pickTool('eyedropper')"><i class="bi bi-eyedropper text-xl" aria-hidden="true" /></button>
-            <button type="button" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-control transition-colors" :class="tool === 'select' ? 'bg-brand/10 text-brand' : 'text-ink-2 hover:bg-canvas hover:text-ink-1'" aria-label="เลือก (M)" @click="pickTool('select')"><i class="bi bi-bounding-box text-xl" aria-hidden="true" /></button>
+            <button type="button" class="dock-tool" :class="{ active: tool === 'eraser' }" aria-label="ยางลบ (E)" @click="pickTool('eraser')"><i class="bi bi-eraser text-xl" aria-hidden="true" /></button>
+            <button type="button" class="dock-tool" :class="{ active: tool === 'bucket' }" aria-label="เทสี (G)" @click="pickTool('bucket')"><i class="bi bi-paint-bucket text-xl" aria-hidden="true" /></button>
+            <button type="button" class="dock-tool" :class="{ active: tool === 'eyedropper' }" aria-label="ดูดสี (I)" @click="pickTool('eyedropper')"><i class="bi bi-eyedropper text-xl" aria-hidden="true" /></button>
+            <button type="button" class="dock-tool" :class="{ active: tool === 'select' }" aria-label="เลือก (M)" @click="pickTool('select')"><i class="bi bi-bounding-box text-xl" aria-hidden="true" /></button>
 
             <span class="mx-1 h-8 w-px shrink-0 bg-line" aria-hidden="true" />
 
-            <button type="button" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1" aria-label="รูปทรงและข้อความ" @click="dockPopover = dockPopover === 'shapes' ? null : 'shapes'"><i class="bi bi-shapes text-xl" aria-hidden="true" /></button>
+            <button type="button" class="dock-tool" aria-label="รูปทรงและข้อความ" @click="dockPopover = dockPopover === 'shapes' ? null : 'shapes'"><i class="bi bi-shapes text-xl" aria-hidden="true" /></button>
 
             <!-- แถบเลือก: คัดลอก/ตัด/วาง/ยกเลิกเลือก/ลบ -->
             <template v-if="selection || clipboard">
               <span class="mx-1 h-8 w-px shrink-0 bg-line" aria-hidden="true" />
-              <button type="button" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1 disabled:pointer-events-none disabled:opacity-40" aria-label="คัดลอก (Ctrl+C)" :disabled="!selection" @click="copySelection"><i class="bi bi-clipboard text-xl" aria-hidden="true" /></button>
-              <button type="button" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1 disabled:pointer-events-none disabled:opacity-40" aria-label="ตัด (Ctrl+X)" :disabled="!selection" @click="cutSelection"><i class="bi bi-scissors text-xl" aria-hidden="true" /></button>
-              <button type="button" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1 disabled:pointer-events-none disabled:opacity-40" aria-label="วาง (Ctrl+V)" :disabled="!clipboard" @click="pasteClipboard"><i class="bi bi-clipboard-plus text-xl" aria-hidden="true" /></button>
-              <button type="button" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1 disabled:pointer-events-none disabled:opacity-40" aria-label="ยกเลิกการเลือก (Esc)" :disabled="!selection" @click="clearSelection"><i class="bi bi-x-circle text-xl" aria-hidden="true" /></button>
-              <button type="button" class="flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1 disabled:pointer-events-none disabled:opacity-40" aria-label="ลบที่เลือก (Delete)" :disabled="!selection" @click="deleteSelection"><i class="bi bi-x-square text-xl" aria-hidden="true" /></button>
+              <button type="button" class="dock-tool disabled:pointer-events-none disabled:opacity-40" aria-label="คัดลอก (Ctrl+C)" :disabled="!selection" @click="copySelection"><i class="bi bi-clipboard text-xl" aria-hidden="true" /></button>
+              <button type="button" class="dock-tool disabled:pointer-events-none disabled:opacity-40" aria-label="ตัด (Ctrl+X)" :disabled="!selection" @click="cutSelection"><i class="bi bi-scissors text-xl" aria-hidden="true" /></button>
+              <button type="button" class="dock-tool disabled:pointer-events-none disabled:opacity-40" aria-label="วาง (Ctrl+V)" :disabled="!clipboard" @click="pasteClipboard"><i class="bi bi-clipboard-plus text-xl" aria-hidden="true" /></button>
+              <button type="button" class="dock-tool disabled:pointer-events-none disabled:opacity-40" aria-label="ยกเลิกการเลือก (Esc)" :disabled="!selection" @click="clearSelection"><i class="bi bi-x-circle text-xl" aria-hidden="true" /></button>
+              <button type="button" class="dock-tool disabled:pointer-events-none disabled:opacity-40" aria-label="ลบที่เลือก (Delete)" :disabled="!selection" @click="deleteSelection"><i class="bi bi-x-square text-xl" aria-hidden="true" /></button>
             </template>
           </div>
 
           <!-- ป๊อปอัป: รูปทรง/ข้อความ -->
-          <div v-if="dockPopover === 'shapes'" class="absolute bottom-full left-2 z-50 mb-2 w-60 rounded-control border border-line bg-surface p-1 shadow-sheet">
-            <button type="button" class="flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-left text-sm text-ink-1 hover:bg-canvas" @click="pickTool('line')"><i class="bi bi-slash-lg" aria-hidden="true" />เส้นตรง</button>
-            <button type="button" class="flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-left text-sm text-ink-1 hover:bg-canvas" @click="pickTool('rect')"><i class="bi bi-square" aria-hidden="true" />สี่เหลี่ยม</button>
-            <button type="button" class="flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-left text-sm text-ink-1 hover:bg-canvas" @click="pickTool('ellipse')"><i class="bi bi-circle" aria-hidden="true" />วงรี</button>
-            <button type="button" class="flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-left text-sm text-ink-1 hover:bg-canvas" @click="openTextPanel(); dockPopover = null"><i class="bi bi-fonts" aria-hidden="true" />ข้อความ</button>
+          <div v-if="dockPopover === 'shapes'" class="studio-popover absolute bottom-full left-2 z-50 mb-2 w-60 p-1.5">
+            <button type="button" class="popover-item" @click="pickTool('line')"><i class="bi bi-slash-lg" aria-hidden="true" />เส้นตรง</button>
+            <button type="button" class="popover-item" @click="pickTool('rect')"><i class="bi bi-square" aria-hidden="true" />สี่เหลี่ยม</button>
+            <button type="button" class="popover-item" @click="pickTool('ellipse')"><i class="bi bi-circle" aria-hidden="true" />วงรี</button>
+            <button type="button" class="popover-item" @click="openTextPanel(); dockPopover = null"><i class="bi bi-fonts" aria-hidden="true" />ข้อความ</button>
           </div>
         </div>
       </div>
 
       <!-- inspector ขวา (desktop — แยก 3 แท็บ ลดความแออัด & ไม่ซ้ำพิกัดบน Canvas) -->
-      <aside v-if="!immersive" class="hidden w-72 shrink-0 flex-col border-l border-line bg-surface lg:flex">
-        <div class="grid grid-cols-3 border-b border-line" role="tablist" aria-label="แผงเครื่องมือขวา">
+      <aside v-if="!immersive" class="studio-inspector hidden w-72 shrink-0 flex-col lg:flex">
+        <div class="studio-tabs grid grid-cols-3" role="tablist" aria-label="แผงเครื่องมือขวา">
           <button
             type="button"
             role="tab"
             :aria-selected="inspectorTab === 'paint'"
-            class="-mb-px border-b-2 px-2 py-2.5 text-xs font-semibold transition-colors"
-            :class="inspectorTab === 'paint' ? 'border-brand text-brand' : 'border-transparent text-ink-2 hover:text-ink-1'"
+            class="studio-tab"
+            :class="{ selected: inspectorTab === 'paint' }"
             @click="inspectorTab = 'paint'"
           >
             วาด & สี
@@ -1833,8 +1836,8 @@ function onDocPointerDown(event: PointerEvent): void {
             type="button"
             role="tab"
             :aria-selected="inspectorTab === 'info'"
-            class="-mb-px border-b-2 px-2 py-2.5 text-xs font-semibold transition-colors"
-            :class="inspectorTab === 'info' ? 'border-brand text-brand' : 'border-transparent text-ink-2 hover:text-ink-1'"
+            class="studio-tab"
+            :class="{ selected: inspectorTab === 'info' }"
             @click="inspectorTab = 'info'"
           >
             อ้างอิง & สถิติ
@@ -1843,47 +1846,47 @@ function onDocPointerDown(event: PointerEvent): void {
             type="button"
             role="tab"
             :aria-selected="inspectorTab === 'history'"
-            class="-mb-px border-b-2 px-2 py-2.5 text-xs font-semibold transition-colors"
-            :class="inspectorTab === 'history' ? 'border-brand text-brand' : 'border-transparent text-ink-2 hover:text-ink-1'"
+            class="studio-tab"
+            :class="{ selected: inspectorTab === 'history' }"
             @click="inspectorTab = 'history'"
           >
             ประวัติ
           </button>
         </div>
 
-        <div class="min-h-0 flex-1 overflow-y-auto divide-y divide-line p-3.5">
+        <div class="studio-inspector-body min-h-0 flex-1 overflow-y-auto">
           <!-- Tab 1: ขนาดพู่กัน + ชุดสี + เพิ่มข้อความ -->
           <template v-if="inspectorTab === 'paint'">
-            <section class="pb-3.5">
+            <section class="inspector-section">
               <div class="flex items-center justify-between">
-                <h3 class="text-caption font-bold text-ink-2">ขนาดพู่กัน</h3>
-                <span class="text-caption font-semibold tabular-nums text-ink-1">{{ brushSize }}</span>
+                <h3>ขนาดพู่กัน</h3>
+                <span class="studio-count">{{ brushSize }}</span>
               </div>
-              <p class="mt-1 text-[11px] text-ink-3">ปรับที่แถบแนวตั้งขอบซ้ายของผืนผ้าใบ</p>
+              <p class="studio-note">ปรับที่แถบแนวตั้งขอบซ้ายของผืนผ้าใบ</p>
               <button
                 type="button"
-                class="mt-2 flex w-full items-center justify-between rounded-control border border-line px-3 py-2 text-left"
+                class="stylus-btn"
                 @click="toggleStylusOnly"
               >
-                <span class="text-caption text-ink-1">ใช้ปากกาวาดเท่านั้น (นิ้วเลื่อนจอ)</span>
+                <span class="stylus-label">ใช้ปากกาวาดเท่านั้น (นิ้วเลื่อนจอ)</span>
                 <span
-                  class="rounded-full px-2 py-0.5 text-[11px] font-bold"
-                  :class="stylusOnly ? 'bg-brand text-white' : 'bg-canvas text-ink-2'"
+                  class="status-pill"
+                  :class="{ on: stylusOnly }"
                 >
                   {{ stylusOnly ? 'เปิด' : 'ปิด' }}
                 </span>
               </button>
             </section>
 
-            <section class="py-3.5">
-              <div class="mb-2 flex items-center justify-between">
-                <h3 class="text-caption font-bold text-ink-2">ชุดสี ด้าน {{ stunt?.side }}</h3>
-                <span class="truncate text-[11px] text-ink-3">{{ palette?.name }}</span>
+            <section class="inspector-section">
+              <div class="studio-section-head">
+                <h3>ชุดสี ด้าน {{ stunt?.side }}</h3>
+                <span class="studio-sub">{{ palette?.name }}</span>
               </div>
               <div class="mb-2 flex items-center justify-end">
                 <button
                   type="button"
-                  class="flex h-8 items-center gap-1 rounded-control border border-line px-2 text-[11px] font-bold text-ink-2 transition hover:bg-canvas disabled:opacity-40"
+                  class="studio-swap"
                   :disabled="!canSwap"
                   :title="colorSwapTitle"
                   aria-label="สลับสี (X)"
@@ -1898,8 +1901,8 @@ function onDocPointerDown(event: PointerEvent): void {
                   v-for="color in colors"
                   :key="color.id"
                   type="button"
-                  class="relative flex h-10 items-center justify-center rounded-control border text-[12px] font-bold transition"
-                  :class="selectedColorId === color.id ? 'border-brand ring-2 ring-brand ring-offset-1' : 'border-ink-3/30'"
+                  class="color-swatch"
+                  :class="{ selected: selectedColorId === color.id }"
                   :style="{ backgroundColor: color.hex, color: color.text_color }"
                   :title="`${color.code} · ${color.name_th}`"
                   @click="selectColor(color.id)"
@@ -1912,69 +1915,69 @@ function onDocPointerDown(event: PointerEvent): void {
                   {{ color.code }}
                 </button>
               </div>
-              <div class="mt-2.5 text-caption text-ink-2">
+              <div class="studio-selected">
                 เลือกอยู่:
-                <span class="font-semibold text-ink-1">{{ selectedColor ? `${selectedColor.code} · ${selectedColor.name_th}` : '—' }}</span>
+                <span class="studio-selected-value">{{ selectedColor ? `${selectedColor.code} · ${selectedColor.name_th}` : '—' }}</span>
               </div>
             </section>
 
-            <section v-if="showTextPanel" class="pt-3.5">
-              <h3 class="mb-2 text-caption font-bold text-ink-2">เพิ่มข้อความ</h3>
+            <section v-if="showTextPanel" class="inspector-section">
+              <h3 class="studio-mb-2">เพิ่มข้อความ</h3>
               <div class="space-y-2">
-                <input v-model="textValue" class="field" placeholder="ข้อความ" />
-                <label class="flex items-center gap-2 text-caption text-ink-2">
-                  ขนาด
-                  <input v-model.number="textSize" type="range" min="8" :max="gridH" class="w-full accent-brand" />
+                <input v-model="textValue" class="studio-input" placeholder="ข้อความ" />
+                <label class="studio-slider-row">
+                  <span class="shrink-0">ขนาด</span>
+                  <input v-model.number="textSize" type="range" min="8" :max="gridH" class="studio-range" />
                   <span class="w-8 text-right tabular-nums">{{ textSize }}</span>
                 </label>
-                <label class="flex items-center gap-2 text-sm">
-                  <input v-model="textBold" type="checkbox" class="h-4 w-4" /> ตัวหนา
+                <label class="studio-check">
+                  <input v-model="textBold" type="checkbox" /> ตัวหนา
                 </label>
                 <div class="flex gap-2">
-                  <AppButton size="sm" @click="applyText">วาดข้อความ</AppButton>
+                  <AppButton size="sm" class="studio-primary-btn" @click="applyText">วาดข้อความ</AppButton>
                   <AppButton size="sm" variant="secondary" @click="showTextPanel = false">ปิด</AppButton>
                 </div>
-                <p class="text-[11px] text-ink-3">ใช้สีที่เลือกอยู่ · ผลลัพธ์เป็น 1 ขั้น undo</p>
+                <p class="studio-hint">ใช้สีที่เลือกอยู่ · ผลลัพธ์เป็น 1 ขั้น undo</p>
               </div>
             </section>
           </template>
 
           <!-- Tab 2: ภาพอ้างอิง + สถิติจำนวนช่อง -->
           <template v-else-if="inspectorTab === 'info'">
-            <section class="pb-3.5">
-              <h3 class="mb-2 text-caption font-bold text-ink-2">ภาพอ้างอิง</h3>
-              <label class="flex items-center gap-2 text-sm">
-                <input v-model="showReference" type="checkbox" class="h-4 w-4" :disabled="!referenceImage" />
+            <section class="inspector-section">
+              <h3 class="studio-mb-2">ภาพอ้างอิง</h3>
+              <label class="studio-check">
+                <input v-model="showReference" type="checkbox" :disabled="!referenceImage" />
                 แสดงภาพอ้างอิง
               </label>
-              <label class="mt-1.5 flex items-center gap-2 text-caption text-ink-2">
+              <label class="studio-slider-row studio-slider-top">
                 <span class="shrink-0 whitespace-nowrap">ความทึบ</span>
-                <input v-model.number="referenceOpacity" type="range" min="0.05" max="1" step="0.05" class="w-full accent-brand" :disabled="!referenceImage" />
+                <input v-model.number="referenceOpacity" type="range" min="0.05" max="1" step="0.05" class="studio-range" :disabled="!referenceImage" />
               </label>
               <div class="mt-2.5 flex flex-wrap gap-1.5">
-                <label class="inline-flex h-9 cursor-pointer items-center gap-1 rounded-control border border-line bg-surface px-2.5 text-[12px] font-semibold hover:bg-canvas">
+                <label class="studio-file-btn">
                   <i class="bi bi-image" aria-hidden="true" />
                   เลือกภาพ
                   <input type="file" accept="image/*" class="hidden" @change="onReferenceFile" />
                 </label>
                 <AppButton size="sm" variant="secondary" :disabled="!canWrite || !referenceFile" :loading="saving" @click="saveReference">บันทึกเป็นภาพอ้างอิง</AppButton>
               </div>
-              <p v-if="referenceName" class="mt-1.5 truncate text-[11px] text-ink-3">{{ referenceName }}</p>
+              <p v-if="referenceName" class="studio-ref-name">{{ referenceName }}</p>
             </section>
 
-            <NudgeControls class="py-3.5" @move="shift" @despeckle="runDespeckle" />
+            <NudgeControls class="inspector-section" @move="shift" @despeckle="runDespeckle" />
 
-            <section class="pt-3.5">
-              <div class="mb-2 flex items-center justify-between">
-                <h3 class="text-caption font-bold text-ink-2">จำนวนช่องสี</h3>
-                <span class="text-[11px] font-semibold" :class="emptyCells > 0 ? 'text-warn' : 'text-ok-strong'">ว่าง {{ formatNumber(emptyCells) }}</span>
+            <section class="inspector-section">
+              <div class="studio-section-head">
+                <h3>จำนวนช่องสี</h3>
+                <span class="studio-empty-count" :class="emptyCells > 0 ? 'warn' : 'ok'">ว่าง {{ formatNumber(emptyCells) }}</span>
               </div>
               <div class="space-y-1.5">
-                <div v-for="row in colorUsage" :key="row.color.id" class="flex items-center gap-2 text-caption">
-                  <span class="h-3.5 w-3.5 shrink-0 rounded border border-ink-3/30" :style="{ backgroundColor: row.color.hex }" aria-hidden="true" />
+                <div v-for="row in colorUsage" :key="row.color.id" class="usage-row">
+                  <span class="usage-swatch" :style="{ backgroundColor: row.color.hex }" aria-hidden="true" />
                   <span class="font-mono text-[11px]">{{ row.color.code }}</span>
-                  <span class="min-w-0 flex-1 truncate text-ink-3">{{ row.color.name_th }}</span>
-                  <span class="tabular-nums text-ink-2">{{ formatNumber(row.count) }}</span>
+                  <span class="min-w-0 flex-1 truncate text-[#5a6878]">{{ row.color.name_th }}</span>
+                  <span class="tabular-nums text-[#1a2433]">{{ formatNumber(row.count) }}</span>
                 </div>
               </div>
             </section>
@@ -1982,24 +1985,24 @@ function onDocPointerDown(event: PointerEvent): void {
 
           <!-- Tab 3: ประวัติ & Revisions -->
           <template v-else>
-            <section class="space-y-3">
-              <h3 class="text-caption font-bold text-ink-2">ประวัติการบันทึก</h3>
+            <section class="inspector-section space-y-3">
+              <h3>ประวัติการบันทึก</h3>
               <div class="flex flex-wrap gap-1.5">
                 <AppButton size="sm" variant="secondary" @click="openRevisions">ดู revisions</AppButton>
                 <AppButton size="sm" variant="secondary" :disabled="!dirty" :loading="saving" @click="revertUnsaved">ทิ้งการแก้ไขที่ยังไม่บันทึก</AppButton>
               </div>
-              <p class="text-[11px] text-ink-3">แบบร่างสำรองอัตโนมัติ: {{ draftSavedAt ? formatDateTime(draftSavedAt) : 'ยังไม่มี' }}</p>
-              <div v-if="showRevisions" class="border-t border-line pt-3">
+              <p class="studio-hint">แบบร่างสำรองอัตโนมัติ: {{ draftSavedAt ? formatDateTime(draftSavedAt) : 'ยังไม่มี' }}</p>
+              <div v-if="showRevisions" class="studio-revisions">
                 <div class="mb-1 flex items-center justify-between">
-                  <span class="text-caption font-semibold text-ink-2">Revisions</span>
+                  <span class="studio-section-label">Revisions</span>
                   <AppButton size="sm" variant="text" @click="showRevisions = false">ปิด</AppButton>
                 </div>
-                <p v-if="revisions.length === 0" class="text-caption text-ink-3">ยังไม่มี revision</p>
+                <p v-if="revisions.length === 0" class="studio-hint">ยังไม่มี revision</p>
                 <ul v-else class="divide-y divide-line">
                   <li v-for="rev in revisions" :key="rev.id" class="flex flex-wrap items-center gap-2 py-2">
                     <span class="text-sm font-semibold">#{{ rev.revision_no }}</span>
-                    <span class="text-caption text-ink-2">{{ formatDateTime(rev.created_at) }}</span>
-                    <span class="text-caption text-ink-3">{{ rev.grid_width }}×{{ rev.grid_height }}</span>
+                    <span class="text-[13px] text-[#5a6878]">{{ formatDateTime(rev.created_at) }}</span>
+                    <span class="text-[13px] text-[#7b8795]">{{ rev.grid_width }}×{{ rev.grid_height }}</span>
                     <AppButton size="sm" variant="secondary" class="ml-auto" :loading="saving" :disabled="!canWrite" @click="restoreRevision(rev)">ย้อนกลับ</AppButton>
                   </li>
                 </ul>
@@ -2012,104 +2015,104 @@ function onDocPointerDown(event: PointerEvent): void {
 
     <!-- inspector sheet (mobile — ใช้เส้นคั่น divide-y แทน Card ซ้อน Card) -->
     <AppSheet v-model="inspectorOpen" title="ตัวเลือก" description="ภาพอ้างอิง · จำนวนช่อง · ข้อความ · ประวัติ">
-      <div class="divide-y divide-line px-2">
-        <section class="py-3 first:pt-1">
+      <div class="studio-sheet">
+        <section class="sheet-section">
           <div class="flex items-center justify-between">
-            <h3 class="text-caption font-bold text-ink-2">ขนาดพู่กัน</h3>
-            <span class="text-caption font-semibold tabular-nums text-ink-1">{{ brushSize }}</span>
+            <h3>ขนาดพู่กัน</h3>
+            <span class="studio-count">{{ brushSize }}</span>
           </div>
-          <p class="mt-1 text-[11px] text-ink-3">ปรับที่แถบแนวตั้งขอบซ้ายของผืนผ้าใบ</p>
+          <p class="studio-note">ปรับที่แถบแนวตั้งขอบซ้ายของผืนผ้าใบ</p>
           <button
             type="button"
-            class="mt-2 flex w-full items-center justify-between rounded-control border border-line px-3 py-2 text-left"
+            class="stylus-btn"
             @click="toggleStylusOnly"
           >
-            <span class="text-caption text-ink-1">ใช้ปากกาวาดเท่านั้น (นิ้วเลื่อนจอ)</span>
+            <span class="stylus-label">ใช้ปากกาวาดเท่านั้น (นิ้วเลื่อนจอ)</span>
             <span
-              class="rounded-full px-2 py-0.5 text-[11px] font-bold"
-              :class="stylusOnly ? 'bg-brand text-white' : 'bg-canvas text-ink-2'"
+              class="status-pill"
+              :class="{ on: stylusOnly }"
             >
               {{ stylusOnly ? 'เปิด' : 'ปิด' }}
             </span>
           </button>
         </section>
 
-        <NudgeControls class="py-3" @move="shift" @despeckle="runDespeckle" />
+        <NudgeControls class="sheet-section" @move="shift" @despeckle="runDespeckle" />
 
-        <section class="py-3">
-          <h3 class="mb-2 text-caption font-bold text-ink-2">ภาพอ้างอิง</h3>
-          <label class="flex items-center gap-2 text-sm">
-            <input v-model="showReference" type="checkbox" class="h-4 w-4" :disabled="!referenceImage" />
+        <section class="sheet-section">
+          <h3 class="studio-mb-2">ภาพอ้างอิง</h3>
+          <label class="studio-check">
+            <input v-model="showReference" type="checkbox" :disabled="!referenceImage" />
             แสดงภาพอ้างอิง
           </label>
-          <label class="mt-1 flex items-center gap-2 text-caption text-ink-2">
+          <label class="studio-slider-row studio-slider-top">
             <span class="shrink-0 whitespace-nowrap">ความทึบ</span>
-            <input v-model.number="referenceOpacity" type="range" min="0.05" max="1" step="0.05" class="w-full accent-brand" :disabled="!referenceImage" />
+            <input v-model.number="referenceOpacity" type="range" min="0.05" max="1" step="0.05" class="studio-range" :disabled="!referenceImage" />
           </label>
           <div class="mt-2 flex flex-wrap gap-1.5">
-            <label class="inline-flex h-9 cursor-pointer items-center gap-1 rounded-control border border-line bg-surface px-2 text-[12px] font-semibold hover:bg-canvas">
+            <label class="studio-file-btn">
               <i class="bi bi-image" aria-hidden="true" />
               เลือกภาพ
               <input type="file" accept="image/*" class="hidden" @change="onReferenceFile" />
             </label>
             <AppButton size="sm" variant="secondary" :disabled="!referenceFile" :loading="saving" @click="saveReference">บันทึกเป็นภาพอ้างอิง</AppButton>
           </div>
-          <p v-if="referenceName" class="mt-1 truncate text-[11px] text-ink-3">{{ referenceName }}</p>
+          <p v-if="referenceName" class="studio-ref-name">{{ referenceName }}</p>
         </section>
 
-        <section class="py-3">
-          <div class="mb-2 flex items-center justify-between">
-            <h3 class="text-caption font-bold text-ink-2">จำนวนช่อง</h3>
-            <span class="text-[11px]" :class="emptyCells > 0 ? 'text-warn' : 'text-ok-strong'">ว่าง {{ formatNumber(emptyCells) }}</span>
+        <section class="sheet-section">
+          <div class="studio-section-head">
+            <h3>จำนวนช่อง</h3>
+            <span class="studio-empty-count" :class="emptyCells > 0 ? 'warn' : 'ok'">ว่าง {{ formatNumber(emptyCells) }}</span>
           </div>
           <div class="space-y-1">
-            <div v-for="row in colorUsage" :key="row.color.id" class="flex items-center gap-2 text-caption">
-              <span class="h-3.5 w-3.5 rounded border border-ink-3/30" :style="{ backgroundColor: row.color.hex }" aria-hidden="true" />
+            <div v-for="row in colorUsage" :key="row.color.id" class="usage-row">
+              <span class="usage-swatch" :style="{ backgroundColor: row.color.hex }" aria-hidden="true" />
               <span class="font-mono text-[11px]">{{ row.color.code }}</span>
-              <span class="min-w-0 flex-1 truncate text-ink-3">{{ row.color.name_th }}</span>
-              <span class="tabular-nums text-ink-2">{{ formatNumber(row.count) }}</span>
+              <span class="min-w-0 flex-1 truncate text-[#5a6878]">{{ row.color.name_th }}</span>
+              <span class="tabular-nums text-[#1a2433]">{{ formatNumber(row.count) }}</span>
             </div>
           </div>
         </section>
 
-        <section v-if="showTextPanel" class="py-3">
-          <h3 class="mb-2 text-caption font-bold text-ink-2">เพิ่มข้อความ</h3>
+        <section v-if="showTextPanel" class="sheet-section">
+          <h3 class="studio-mb-2">เพิ่มข้อความ</h3>
           <div class="space-y-2">
-            <input v-model="textValue" class="field" placeholder="ข้อความ" />
-            <label class="flex items-center gap-2 text-caption text-ink-2">
-              ขนาด
-              <input v-model.number="textSize" type="range" min="8" :max="gridH" class="w-full accent-brand" />
+            <input v-model="textValue" class="studio-input" placeholder="ข้อความ" />
+            <label class="studio-slider-row">
+              <span class="shrink-0">ขนาด</span>
+              <input v-model.number="textSize" type="range" min="8" :max="gridH" class="studio-range" />
               <span class="w-8 text-right tabular-nums">{{ textSize }}</span>
             </label>
-            <label class="flex items-center gap-2 text-sm">
-              <input v-model="textBold" type="checkbox" class="h-4 w-4" /> ตัวหนา
+            <label class="studio-check">
+              <input v-model="textBold" type="checkbox" /> ตัวหนา
             </label>
             <div class="flex gap-2">
-              <AppButton size="sm" @click="applyText">วาดข้อความ</AppButton>
+              <AppButton size="sm" class="studio-primary-btn" @click="applyText">วาดข้อความ</AppButton>
               <AppButton size="sm" variant="secondary" @click="showTextPanel = false">ปิด</AppButton>
             </div>
-            <p class="text-[11px] text-ink-3">ใช้สีที่เลือกอยู่ · ผลลัพธ์เป็น 1 ขั้น undo</p>
+            <p class="studio-hint">ใช้สีที่เลือกอยู่ · ผลลัพธ์เป็น 1 ขั้น undo</p>
           </div>
         </section>
 
-        <section class="py-3 last:pb-1">
-          <h3 class="mb-2 text-caption font-bold text-ink-2">ประวัติ</h3>
+        <section class="sheet-section">
+          <h3 class="studio-mb-2">ประวัติ</h3>
           <div class="flex flex-wrap gap-1.5">
             <AppButton size="sm" variant="secondary" @click="openRevisions">ดู revisions</AppButton>
             <AppButton size="sm" variant="secondary" :disabled="!dirty" :loading="saving" @click="revertUnsaved">ทิ้งการแก้ไขที่ยังไม่บันทึก</AppButton>
           </div>
-          <p class="mt-1 text-[11px] text-ink-3">แบบร่างสำรองอัตโนมัติ: {{ draftSavedAt ? formatDateTime(draftSavedAt) : 'ยังไม่มี' }}</p>
-          <div v-if="showRevisions" class="mt-3 border-t border-line pt-2">
+          <p class="studio-hint">แบบร่างสำรองอัตโนมัติ: {{ draftSavedAt ? formatDateTime(draftSavedAt) : 'ยังไม่มี' }}</p>
+          <div v-if="showRevisions" class="studio-revisions">
             <div class="mb-1 flex items-center justify-between">
-              <span class="text-caption font-semibold text-ink-2">Revisions</span>
-              <AppButton size="sm" variant="text" @click="showRevisions = false">ปิด</AppButton>
+              <span class="studio-section-label">Revisions</span>
+              <AppButton size="sm" variant="text" class="sheet-plain-btn" @click="showRevisions = false">ปิด</AppButton>
             </div>
-            <p v-if="revisions.length === 0" class="text-caption text-ink-3">ยังไม่มี revision</p>
+            <p v-if="revisions.length === 0" class="studio-hint">ยังไม่มี revision</p>
             <ul v-else class="divide-y divide-line">
               <li v-for="rev in revisions" :key="rev.id" class="flex flex-wrap items-center gap-2 py-2">
                 <span class="text-sm font-semibold">#{{ rev.revision_no }}</span>
-                <span class="text-caption text-ink-2">{{ formatDateTime(rev.created_at) }}</span>
-                <span class="text-caption text-ink-3">{{ rev.grid_width }}×{{ rev.grid_height }}</span>
+                <span class="text-[13px] text-[#5a6878]">{{ formatDateTime(rev.created_at) }}</span>
+                <span class="text-[13px] text-[#7b8795]">{{ rev.grid_width }}×{{ rev.grid_height }}</span>
                 <AppButton size="sm" variant="secondary" class="ml-auto" :loading="saving" @click="restoreRevision(rev)">ย้อนกลับ</AppButton>
               </li>
             </ul>
@@ -2119,3 +2122,637 @@ function onDocPointerDown(event: PointerEvent): void {
     </AppSheet>
   </div>
 </template>
+
+<style scoped>
+/* ── studio chrome (reference tokens: ink #1a2433 / muted #5a6878 / red #a51d36) ── */
+.studio-root {
+  background: #f6f7f9;
+  color: #1a2433;
+  font-family: "Noto Sans Thai", Tahoma, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── top bar ─────────────────────────────────────────────────────── */
+.studio-topbar {
+  background: #fff;
+  border-bottom: 1px solid #e3e6eb;
+}
+.studio-heading {
+  min-width: 0;
+}
+.studio-title {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: #1a2433;
+}
+@media (max-width: 639px) {
+  .studio-title {
+    font-size: 15px;
+  }
+}
+.side-pill {
+  display: inline-block;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.side-pill.side-a {
+  background: #fff0f2;
+  color: #a51d36;
+}
+.side-pill.side-b {
+  background: #f1f3f6;
+  color: #526071;
+}
+.studio-meta {
+  font-size: 12px;
+  line-height: 1.35;
+  color: #5a6878;
+}
+.studio-dirty {
+  color: #965205;
+}
+.studio-saved {
+  color: #08765b;
+}
+.studio-topbar .studio-icon {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  border-radius: 10px;
+  color: #526071;
+}
+.studio-topbar .studio-icon:hover {
+  background: #f0f2f5;
+  color: #1a2433;
+}
+.studio-topbar .studio-icon:disabled {
+  background: transparent;
+  color: #a8b1bc;
+  opacity: 0.55;
+}
+.studio-topbar .studio-save {
+  min-width: 48px;
+  min-height: 48px;
+  padding-inline: 12px;
+  border: 0;
+  border-radius: 10px;
+  background: #a51d36;
+}
+.studio-topbar .studio-save:hover:not(:disabled) {
+  background: #87132a;
+}
+.studio-topbar .studio-save:disabled {
+  background: #f1f3f6;
+  color: #7b8795;
+  border: 1px solid #e3e6eb;
+}
+.studio-save-dot {
+  background: #a51d36;
+}
+
+/* ── status banners ──────────────────────────────────────────────── */
+.studio-banners {
+  padding: 8px 12px;
+  background: #fff;
+  border-bottom: 1px solid #e3e6eb;
+}
+.studio-notice {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.studio-notice.warn {
+  background: #fff5e4;
+  color: #814902;
+}
+.studio-notice.danger {
+  background: #fdecef;
+  color: #8b1e2d;
+}
+.studio-notice.good {
+  background: #e6f5ee;
+  color: #08765b;
+}
+.studio-draft {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ── loading ─────────────────────────────────────────────────────── */
+.studio-loading-card {
+  background: #fff;
+  border: 1px solid #e3e6eb;
+  border-radius: 16px;
+}
+
+/* ── tool rail ───────────────────────────────────────────────────── */
+.studio-rail {
+  background: #fff;
+  border-right: 1px solid #e3e6eb;
+}
+.studio-rail .studio-tool {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  border-radius: 10px;
+  color: #526071;
+}
+.studio-rail .studio-tool:hover {
+  background: #f0f2f5;
+  color: #1a2433;
+}
+.studio-rail .studio-tool.active {
+  background: #fff0f2;
+  color: #a51d36;
+}
+
+/* ── stage HUD ───────────────────────────────────────────────────── */
+.studio-hud {
+  background: #fff;
+  border: 1px solid #e3e6eb;
+  border-radius: 10px;
+  box-shadow: 0 2px 6px rgba(15, 25, 40, 0.08);
+  color: #5a6878;
+  font-size: 11px;
+  line-height: 1.4;
+}
+.studio-hud-group {
+  background: #fff;
+  border: 1px solid #e3e6eb;
+  border-radius: 12px;
+  box-shadow: 0 2px 6px rgba(15, 25, 40, 0.08);
+}
+.hud-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #526071;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.hud-btn:hover {
+  background: #f0f2f5;
+  color: #1a2433;
+}
+.hud-btn.active {
+  background: #fff0f2;
+  color: #a51d36;
+}
+.studio-pop {
+  background: #fff;
+  border: 1px solid #e3e6eb;
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(15, 25, 40, 0.16);
+  font-size: 13px;
+  color: #1a2433;
+}
+.studio-pop-btn {
+  min-height: 48px;
+  padding: 0 14px;
+  border: 1px solid #d8dde4;
+  border-radius: 10px;
+  background: #fff;
+  color: #1a2433;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.studio-pop-btn:hover {
+  background: #f0f2f5;
+}
+.studio-pop-btn.primary {
+  background: #a51d36;
+  border-color: #a51d36;
+  color: #fff;
+}
+.studio-pop-btn.primary:hover {
+  background: #87132a;
+}
+.immersive-exit {
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid #e3e6eb;
+  border-radius: 10px;
+  color: #526071;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(15, 25, 40, 0.1);
+  backdrop-filter: blur(6px);
+}
+.immersive-exit:hover {
+  background: #fff;
+  color: #1a2433;
+}
+
+/* ── mobile dock ─────────────────────────────────────────────────── */
+.studio-dock {
+  background: #fff;
+  border-top: 1px solid #e3e6eb;
+}
+.studio-palette {
+  border-bottom: 1px solid #e3e6eb;
+}
+.studio-swap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 48px;
+  padding: 0 12px;
+  border: 1px solid #d8dde4;
+  border-radius: 10px;
+  background: #fff;
+  color: #526071;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.studio-swap:hover:not(:disabled) {
+  background: #f0f2f5;
+}
+.studio-swap:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.swatch {
+  border: 1px solid rgba(26, 36, 51, 0.25);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: box-shadow 0.15s, border-color 0.15s;
+}
+.swatch.selected {
+  border-color: #a51d36;
+  box-shadow: 0 0 0 2px #a51d36, 0 0 0 3px #fff;
+}
+.dock-tool {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #526071;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.dock-tool:hover:not(:disabled) {
+  background: #f0f2f5;
+  color: #1a2433;
+}
+.dock-tool.active {
+  background: #fff0f2;
+  color: #a51d36;
+}
+.dock-tool:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+.dock-badge {
+  background: #a51d36;
+}
+.studio-popover {
+  background: #fff;
+  border: 1px solid #e3e6eb;
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(15, 25, 40, 0.16);
+}
+.popover-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #1a2433;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.popover-item:hover {
+  background: #f0f2f5;
+}
+
+/* ── right inspector ─────────────────────────────────────────────── */
+.studio-inspector {
+  background: #fff;
+  border-left: 1px solid #e3e6eb;
+}
+.studio-tabs {
+  flex: none;
+  border-bottom: 1px solid #e3e6eb;
+}
+.studio-tab {
+  min-height: 48px;
+  margin-bottom: -1px;
+  padding: 8px 6px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: #5a6878;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+.studio-tab:hover {
+  color: #1a2433;
+}
+.studio-tab.selected {
+  color: #a51d36;
+  border-bottom-color: #a51d36;
+}
+.studio-inspector-body {
+  padding: 4px 16px;
+}
+.studio-inspector-body :deep(button) {
+  min-height: 48px;
+}
+.inspector-section {
+  padding: 14px 0;
+}
+.inspector-section + .inspector-section {
+  border-top: 1px solid #e3e6eb;
+}
+.inspector-section:first-child {
+  padding-top: 6px;
+}
+.inspector-section:last-child {
+  padding-bottom: 6px;
+}
+.inspector-section h3,
+.sheet-section h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: #5a6878;
+  letter-spacing: 0;
+}
+.studio-mb-2 {
+  margin-bottom: 8px;
+}
+.studio-count {
+  font-size: 13px;
+  font-weight: 700;
+  color: #1a2433;
+  font-variant-numeric: tabular-nums;
+}
+.studio-note {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #7b8795;
+}
+.studio-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #7b8795;
+}
+.studio-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.studio-sub {
+  font-size: 12px;
+  color: #7b8795;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.studio-section-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #5a6878;
+}
+.stylus-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  margin-top: 8px;
+  padding: 8px 12px;
+  border: 1px solid #d8dde4;
+  border-radius: 10px;
+  background: #fff;
+  color: #1a2433;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.stylus-btn:hover {
+  background: #f7f8fa;
+}
+.stylus-label {
+  min-width: 0;
+  line-height: 1.35;
+}
+.status-pill {
+  flex: none;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: #f1f3f6;
+  color: #526071;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.status-pill.on {
+  background: #e8f5ee;
+  color: #08765b;
+}
+.color-swatch {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 48px;
+  padding: 0 6px;
+  border: 1px solid rgba(26, 36, 51, 0.25);
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: box-shadow 0.15s, border-color 0.15s;
+}
+.color-swatch.selected {
+  border-color: #a51d36;
+  box-shadow: 0 0 0 2px #fff, 0 0 0 4px #a51d36;
+}
+.studio-selected {
+  margin-top: 10px;
+  font-size: 13px;
+  color: #5a6878;
+}
+.studio-selected-value {
+  font-weight: 600;
+  color: #1a2433;
+}
+.studio-input {
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 1px solid #d8dde4;
+  border-radius: 10px;
+  background: #fff;
+  color: #1a2433;
+  font-size: 16px;
+  line-height: 1.4;
+}
+.studio-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #5a6878;
+}
+.studio-slider-top {
+  margin-top: 4px;
+}
+.studio-range {
+  width: 100%;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  accent-color: #a51d36;
+}
+.studio-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  font-size: 13px;
+  color: #1a2433;
+  cursor: pointer;
+  user-select: none;
+}
+.studio-check input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  accent-color: #a51d36;
+  flex: none;
+}
+.studio-file-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 48px;
+  padding: 0 12px;
+  border: 1px solid #d8dde4;
+  border-radius: 10px;
+  background: #fff;
+  color: #1a2433;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.studio-file-btn:hover {
+  background: #f0f2f5;
+}
+.studio-ref-name {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #7b8795;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.usage-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  font-size: 13px;
+  color: #1a2433;
+}
+.usage-swatch {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border: 1px solid rgba(26, 36, 51, 0.25);
+  border-radius: 4px;
+}
+.studio-empty-count {
+  font-size: 12px;
+  font-weight: 600;
+}
+.studio-empty-count.warn {
+  color: #965205;
+}
+.studio-empty-count.ok {
+  color: #08765b;
+}
+.studio-revisions {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #e3e6eb;
+}
+
+/* ── mobile inspector sheet (inside AppSheet's .pixel-ref) ───────── */
+.studio-sheet > .sheet-section {
+  padding: 14px 0;
+}
+.studio-sheet > .sheet-section + .sheet-section {
+  border-top: 1px solid #e3e6eb;
+}
+.studio-sheet > .sheet-section:first-child {
+  padding-top: 6px;
+}
+.studio-sheet > .sheet-section:last-child {
+  padding-bottom: 6px;
+}
+.studio-sheet .sheet-plain-btn {
+  border: 0;
+  background: transparent;
+}
+.studio-primary-btn:not(:disabled),
+.studio-sheet .studio-primary-btn:not(:disabled) {
+  background: #a51d36;
+  border-color: #a51d36;
+}
+.studio-primary-btn:not(:disabled):hover,
+.studio-sheet .studio-primary-btn:not(:disabled):hover {
+  background: #87132a;
+}
+</style>

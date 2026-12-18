@@ -1,12 +1,14 @@
 <script setup lang="ts">
 /**
- * 🔦 Focus / Show mode — กล่องสีใหญ่ + รหัสยักษ์ สำหรับถือใช้งานกลางแสตน
+ * 🔦 Focus / Show mode — Reference `student()` + `focusShell()` layout
  *
  * - ตามคิวสดเมื่อผู้ใช้เปิดติดตามและได้รับสถานะจากผู้คุม
  * - Screen Wake Lock เปิดอัตโนมัติ; ถ้าเบราว์เซอร์ไม่รองรับจะซ่อนสวิตช์
  * - ปัดซ้าย/ขวา หรือลูกศรคีย์บอร์ด = เปลี่ยนฉาก (โดนคิวสดดึงกลับเมื่อผู้คุม advance)
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import PixelIcon from '@/components/pixel/PixelIcon.vue'
+import PixelSheet from '@/components/pixel/PixelSheet.vue'
 import PlateGrid from './PlateGrid.vue'
 import { colorIndex, cueView } from '@/lib/seatView'
 import { useWakeLock } from '@/lib/wakeLock'
@@ -21,6 +23,9 @@ const props = defineProps<{
   followLive?: boolean
   viewerLocked?: boolean
   connection?: 'live' | 'dropped' | 'offline'
+  liveQueueNumber?: number | null
+  liveTotal?: number
+  fieldClosed?: boolean
 }>()
 
 const emit = defineEmits<{ close: []; 'update:index': [index: number]; 'toggle-follow': [] }>()
@@ -51,9 +56,40 @@ const next = computed(() => {
 const nextCue = computed(() =>
   next.value ? cueView(next.value, colors.value, (index.value + 1) % props.seat.stunts.length) : null,
 )
+const nextQueueNumber = computed(() => {
+  const total = props.seat.stunts.length
+  if (!total) return 0
+  return ((index.value + 1) % total) + 1
+})
+const liveScene = computed(() =>
+  props.liveStuntId === null
+    ? null
+    : props.seat.stunts.find((stunt) => stunt.id === props.liveStuntId) ?? null,
+)
+/** ล็อกหน้าจอ = บังคับตามคิวสดเสมอ (Reference: locked → pill บังคับตาม) */
+const safelyFollowing = computed(() => props.viewerLocked === true || props.followLive !== false)
+const metaText = computed(() => {
+  if (!current.value) return ''
+  if (safelyFollowing.value) {
+    const total = props.liveTotal && props.liveTotal > 0 ? props.liveTotal : props.seat.stunts.length
+    const position = props.liveQueueNumber ?? index.value + 1
+    return `คิว ${position} / ${total}`
+  }
+  return `ดูเอง · ${current.value.code}`
+})
+
 const mixCount = computed(() => cue.value?.colors.length ?? 0)
+const legendText = computed(() => {
+  const list = cue.value?.colors ?? []
+  return list.length ? list.map((color) => `${color.code} ${color.name_th}`).join(' · ') : 'ว่าง'
+})
 
 const wake = useWakeLock()
+const pickerOpen = ref(false)
+
+function pad(value: number): string {
+  return String(value).padStart(2, '0')
+}
 
 function prev(): void {
   if (props.viewerLocked) return
@@ -69,12 +105,9 @@ function nextCueStep(): void {
   index.value = (index.value + 1) % total
 }
 
-function jump(value: number): void {
+function pickScene(value: number): void {
   index.value = clampIndex(value)
-}
-
-function onSelectChange(event: Event): void {
-  jump(Number((event.target as HTMLSelectElement).value))
+  pickerOpen.value = false
 }
 
 // ── ตามคิวสดเมื่อได้รับสถานะใหม่ (เฉพาะเมื่อเปิด "สลับฉากอัตโนมัติ") ──
@@ -92,11 +125,9 @@ watch(
   () => props.liveActive,
   (active) => {
     if (props.viewerLocked || props.followLive === false) return
-    if (!active) return
-    if (props.liveStuntId !== null) {
-      const found = props.seat.stunts.findIndex((s) => s.id === props.liveStuntId)
-      if (found >= 0) index.value = found
-    }
+    if (!active || props.liveStuntId === null) return
+    const found = props.seat.stunts.findIndex((s) => s.id === props.liveStuntId)
+    if (found >= 0) index.value = found
   },
 )
 
@@ -114,6 +145,7 @@ watch(
 const wakeNeedsGesture = computed(
   () => wake.supported && wake.wanted.value && !wake.active.value,
 )
+const wakeLabel = computed(() => (wake.active.value ? 'จอติดแล้ว' : 'จอติด'))
 
 const connectionNotice = computed(() => {
   if (props.connection === 'offline') return 'ออฟไลน์ — ใช้ข้อมูลที่บันทึกไว้'
@@ -131,7 +163,7 @@ let startY = 0
 let tracking = false
 
 function onTouchStart(event: TouchEvent): void {
-  if (props.viewerLocked) return
+  if (props.viewerLocked || pickerOpen.value) return
   const touch = event.touches[0]
   if (!touch) return
   startX = touch.clientX
@@ -153,7 +185,7 @@ function onTouchEnd(event: TouchEvent): void {
 }
 
 function onKey(event: KeyboardEvent): void {
-  if (props.viewerLocked) return
+  if (props.viewerLocked || pickerOpen.value) return
   if (event.key === 'ArrowRight') nextCueStep()
   else if (event.key === 'ArrowLeft') prev()
   else if (event.key === 'Escape') emit('close')
@@ -172,176 +204,406 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="fixed inset-0 z-50 flex flex-col bg-canvas text-ink-1">
-    <!-- top bar -->
-    <header
-      class="flex shrink-0 items-center gap-2 border-b border-line bg-surface px-3 py-2"
-      :class="{ 'flex-wrap': $slots.navigation && !viewerLocked }"
-    >
-      <button
-        v-if="!viewerLocked"
-        type="button"
-        class="grid h-11 w-11 place-items-center rounded-control text-ink-2 hover:bg-canvas"
-        aria-label="ปิดโหมดโฟกัส"
-        @click="emit('close')"
-      >
-        <i class="bi bi-x-lg" aria-hidden="true" />
-      </button>
-      <div class="min-w-0 flex-1">
-        <div class="truncate text-caption font-semibold text-ink-2">
-          {{ meta.name }} · แถว {{ seat.row_label }} ที่นั่ง {{ seat.seat_label }}
+  <div class="pixel-ref focus-overlay">
+    <div class="focusShell focus-shell">
+      <header class="top fs-top">
+        <div class="line grow topLeft">
+          <button
+            v-if="!viewerLocked"
+            type="button"
+            class="icon closeFocus"
+            aria-label="ปิดโหมดโฟกัส"
+            @click="emit('close')"
+          >
+            <PixelIcon name="left" />
+          </button>
+          <b class="en seatCode">{{ seat.row_label }}{{ seat.seat_label }}</b>
+          <span v-if="viewerLocked" class="pill" :class="{ yes: followLive }">บังคับตาม</span>
+          <button
+            v-else-if="followLive !== undefined"
+            type="button"
+            class="pillTap"
+            aria-label="สลับฉากอัตโนมัติ"
+            :aria-pressed="followLive"
+            :title="liveActive ? 'มีคิวสด' : 'สลับฉากอัตโนมัติ'"
+            @click="emit('toggle-follow')"
+          >
+            <span class="pill" :class="{ yes: followLive }">{{ followLive ? 'ตามคิวสด' : 'ดูเอง' }}</span>
+          </button>
+          <span v-else class="pill">ดูเอง</span>
         </div>
-        <div class="text-[11px] text-ink-3">v.{{ meta.published_version }}</div>
-      </div>
+        <div class="line topRight">
+          <button
+            v-if="wakeNeedsGesture || wake.supported"
+            type="button"
+            class="text wakeBtn"
+            :aria-pressed="wake.active.value"
+            @click="wakeNeedsGesture ? enableWake() : wake.toggle()"
+          >
+            <PixelIcon name="sun" />
+            {{ wakeLabel }}
+          </button>
+        </div>
+      </header>
 
-      <slot v-if="!viewerLocked" name="navigation" />
+      <main class="fs-main" @touchstart="onTouchStart" @touchend="onTouchEnd">
+        <div v-if="connectionNotice" class="notice connectionNotice" role="status">
+          {{ connectionNotice }}
+        </div>
 
-      <span
-        v-if="viewerLocked"
-        role="status"
-        class="inline-flex shrink-0 items-center gap-1 rounded-full bg-warn-soft px-2 py-1 text-[11px] font-semibold text-warn"
-      >
-        <i class="bi bi-lock-fill" aria-hidden="true" />
-        ล็อกหน้าจออยู่
-      </span>
+        <div class="student">
+          <div class="studentCue">
+            <div class="meta">
+              <span v-if="viewerLocked" role="status" class="pill warn lockBadge">ล็อกหน้าจออยู่</span>
+              <span v-if="metaText">{{ metaText }}</span>
+            </div>
+            <p v-if="viewerLocked && !current" class="note">กำลังรอข้อมูลคิวปัจจุบัน</p>
+            <h1 data-testid="focus-code">ด้าน {{ current?.side ?? '—' }}</h1>
+            <div class="cueName cut">{{ current?.title ?? '' }}</div>
+            <PlateGrid
+              v-if="cue"
+              class="plate"
+              :plate="cue.plate"
+              :colors="colors"
+              :show-codes="true"
+              :gap="4"
+            />
+            <p v-if="cue" class="small colorsLegend">{{ legendText }}</p>
+            <p v-if="current?.notes" class="note cueNotes">{{ current.notes }}</p>
+            <p v-if="mixCount > 1" class="note cueNotes">ใช้ {{ mixCount }} สี</p>
+          </div>
 
-      <div
-        v-else-if="liveActive || followLive !== undefined || wake.supported"
-        :class="$slots.navigation ? 'flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto' : 'contents'"
-      >
-        <span
-          v-if="liveActive"
-          class="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold bg-brand-tint text-brand"
-          title="มีคิวสด"
-        >
-          <i class="bi bi-broadcast" aria-hidden="true" />
-          คิวสด
-        </span>
+          <div class="studentSide">
+            <slot name="field" />
 
-        <button
-          v-if="followLive !== undefined"
-          type="button"
-          class="min-h-11 rounded-control border border-line px-2 text-caption font-semibold"
-          :aria-pressed="followLive"
-          @click="emit('toggle-follow')"
-        >สลับฉากอัตโนมัติ</button>
+            <template v-if="!fieldClosed">
+              <p v-if="!safelyFollowing && liveScene" class="note liveNextNote">
+                คิวสด {{ liveQueueNumber ?? '—' }} · {{ liveScene.code }} · {{ liveScene.title }}
+              </p>
+              <p v-else-if="safelyFollowing" data-testid="next-cue" class="small cut nextCue">
+                <template v-if="nextCue">
+                  เตรียมคิว {{ nextQueueNumber }} · ด้าน {{ nextCue.stunt.side }} · {{ nextCue.stunt.title }} · {{ nextCue.stunt.code }} ({{ nextCue.dominant.color?.name_th ?? 'ว่าง' }})
+                </template>
+                <template v-else>ยังไม่มีฉากถัดไป</template>
+              </p>
+            </template>
 
-        <button
-          v-if="wakeNeedsGesture"
-          type="button"
-          class="inline-flex h-11 items-center gap-1.5 rounded-control bg-warn-soft px-2 text-[12px] font-semibold text-warn"
-          @click="enableWake"
-        >
-          <i class="bi bi-lightbulb" aria-hidden="true" />
-          แตะเพื่อเปิดจอติด
-        </button>
-        <button
-          v-else-if="wake.supported"
-          type="button"
-          class="inline-flex h-11 items-center gap-1.5 rounded-control px-2 text-[12px] font-semibold"
-          :class="wake.wanted.value ? 'bg-ok-soft text-ok-strong' : 'text-ink-3 hover:bg-canvas'"
-          :aria-pressed="wake.wanted.value"
-          @click="wake.toggle()"
-        >
-          <i :class="['bi', wake.wanted.value ? 'bi-lightbulb-fill' : 'bi-lightbulb']" aria-hidden="true" />
-          จอติด
-        </button>
-      </div>
-    </header>
+            <div v-if="!viewerLocked" class="kidControls mt">
+              <button
+                type="button"
+                class="icon"
+                aria-label="ฉากก่อนหน้า"
+                title="ดูฉากก่อน"
+                @click="prev"
+              >
+                <PixelIcon name="left" />
+              </button>
+              <button
+                type="button"
+                class="grow pickBtn"
+                aria-haspopup="dialog"
+                @click="pickerOpen = true"
+              >
+                เลือกฉาก
+                <PixelIcon name="down" />
+              </button>
+              <button
+                type="button"
+                class="icon"
+                aria-label="ฉากถัดไป"
+                title="ดูฉากถัดไป"
+                @click="nextCueStep"
+              >
+                <PixelIcon name="right" />
+              </button>
+            </div>
 
-    <div
-      v-if="connectionNotice"
-      class="shrink-0 bg-warn-soft px-3 py-2 text-center text-caption font-semibold text-warn"
-    >
-      {{ connectionNotice }}
+            <slot name="cases" />
+
+            <div v-if="!viewerLocked && $slots.navigation" class="studentNavFoot">
+              <slot name="navigation" />
+            </div>
+          </div>
+        </div>
+      </main>
     </div>
 
-    <!-- current cue · book ตาม preview student() -->
-    <main
-      class="flex min-h-0 flex-1 flex-col items-center justify-center px-4 py-4"
-      @touchstart="onTouchStart"
-      @touchend="onTouchEnd"
-    >
-      <div class="w-full max-w-[28rem] text-center">
-        <p v-if="viewerLocked && !current" class="mb-3 text-center text-caption text-ink-2">
-          กำลังรอข้อมูลคิวปัจจุบัน
-        </p>
-        <p v-if="current" class="text-caption font-semibold text-ink-2">
-          {{ viewerLocked ? 'คิวปัจจุบัน' : 'กำลังดู' }} · ฉาก {{ index + 1 }}/{{ seat.stunts.length }}
-        </p>
-
-        <div data-testid="focus-code" class="mt-1 font-display text-number font-bold leading-tight text-ink-1">
-          ด้าน {{ current?.side ?? '—' }}
-        </div>
-        <p class="mt-0.5 truncate font-display text-body font-bold text-ink-1">
-          {{ current ? `${current.code} ${current.title}` : '' }}
-        </p>
-
-        <div class="mx-auto mt-3 w-full max-w-[min(88vw,24rem)]">
-          <PlateGrid v-if="cue" :plate="cue.plate" :colors="colors" :show-codes="true" :gap="4" code-class="text-xl sm:text-2xl" />
-        </div>
-
-        <p class="mt-2 truncate font-display text-title-m font-bold text-ink-1">
-          {{ current ? `${current.code} ${current.title}` : '' }}
-        </p>
-
-        <p v-if="mixCount > 1" class="mt-1 text-caption text-ink-2">
-          ใช้ {{ mixCount }} สี —
-          <span v-for="(color, i) in cue?.colors ?? []" :key="color.id">
-            {{ color.code }} {{ color.name_th }}<span v-if="i < mixCount - 1"> · </span>
-          </span>
-        </p>
-        <p v-if="current?.notes" class="mt-1 text-caption text-ink-2">{{ current.notes }}</p>
-
-        <!-- pair: ปุ่มพร้อม + ขอความช่วยเหลือ -->
-        <div v-if="$slots.field" class="mt-3">
-          <slot name="field" />
-        </div>
-      </div>
-    </main>
-
-    <!-- next cue preview + controls -->
-    <footer class="shrink-0 border-t border-line bg-surface px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2">
-      <p data-testid="next-cue" class="mb-2 text-center text-caption text-ink-2">
-        <template v-if="nextCue">
-          โค้ดถัดไปเตรียมเปิด:
-          <span class="font-bold text-ink-1">{{ nextCue.stunt.code }} ({{ nextCue.dominant.color?.name_th ?? 'ว่าง' }})</span>
-        </template>
-        <template v-else>ยังไม่มีฉากถัดไป</template>
-      </p>
-
-      <div v-if="!viewerLocked" class="mx-auto flex max-w-xl items-center gap-2">
-        <button
-          type="button"
-          class="grid h-14 w-14 shrink-0 place-items-center rounded-control border border-line bg-surface text-2xl text-ink-1 active:bg-canvas"
-          aria-label="ฉากก่อนหน้า"
-          @click="prev"
-        >
-          <i class="bi bi-chevron-left" aria-hidden="true" />
-        </button>
-
-        <label class="min-w-0 flex-1">
-          <span class="sr-only">เลือกฉาก</span>
-          <select
-            :value="index"
-            class="h-12 w-full rounded-control border border-line bg-surface px-3 text-body font-semibold"
-            @change="onSelectChange"
-          >
-            <option v-for="(stunt, i) in seat.stunts" :key="stunt.id" :value="i">
-              {{ String(i + 1).padStart(2, '0') }} · {{ stunt.code }} {{ stunt.title }}
-            </option>
-          </select>
-        </label>
-
-        <button
-          type="button"
-          class="grid h-14 w-14 shrink-0 place-items-center rounded-control bg-brand text-2xl text-white active:bg-brand-strong"
-          aria-label="ฉากถัดไป"
-          @click="nextCueStep"
-        >
-          <i class="bi bi-chevron-right" aria-hidden="true" />
-        </button>
-      </div>
-    </footer>
+    <PixelSheet v-model="pickerOpen" title="ดูฉากในเครื่องนี้" class="sceneSheet">
+      <button
+        v-for="(stunt, i) in seat.stunts"
+        :key="stunt.id"
+        type="button"
+        class="item sceneOption"
+        :class="{ selected: i === index }"
+        @click="pickScene(i)"
+      >
+        <span class="num">{{ pad(i + 1) }}</span>
+        <span class="grow">
+          <b>{{ stunt.code }} · {{ stunt.title }}</b>
+          <small>ด้าน {{ stunt.side }}</small>
+        </span>
+        <span class="chev"><PixelIcon name="right" /></span>
+      </button>
+      <p v-if="!seat.stunts.length" class="empty">ยังไม่มีฉาก</p>
+    </PixelSheet>
   </div>
 </template>
+
+<style scoped>
+.focus-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.focus-overlay .focusShell {
+  width: 100%;
+}
+
+.focus-overlay .focus-shell .fs-top {
+  height: 66px;
+  padding: 0 18px;
+  background: #fff;
+  border-bottom: 1px solid var(--line);
+  gap: 10px;
+}
+
+.focus-overlay .focus-shell .topLeft,
+.focus-overlay .focus-shell .topRight {
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.focus-overlay .focus-shell .topRight {
+  flex: none;
+}
+
+.focus-overlay .focus-shell .fs-main {
+  padding: 12px 18px calc(22px + env(safe-area-inset-bottom, 0px));
+}
+
+.seatCode {
+  font-size: 22px;
+  line-height: 1;
+  flex: none;
+}
+
+.pillTap {
+  flex: none;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  background: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pillTap:active {
+  transform: none;
+}
+
+.pillTap .pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 9px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #526071;
+  background: #f1f3f6;
+  white-space: nowrap;
+}
+
+.pillTap .pill.yes {
+  color: var(--green);
+  background: #e8f5ee;
+}
+
+.closeFocus {
+  margin-left: -8px;
+}
+
+.wakeBtn {
+  color: var(--muted);
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.connectionNotice {
+  margin: 0 0 10px;
+  text-align: left;
+}
+
+.focus-overlay .focus-shell .student {
+  max-width: 500px;
+  margin: 0 auto;
+  text-align: center;
+}
+
+.focus-overlay .focus-shell .studentCue,
+.focus-overlay .focus-shell .studentSide {
+  min-width: 0;
+}
+
+.focus-overlay .focus-shell .student h1 {
+  font-size: 31px;
+  line-height: 1.35;
+  letter-spacing: -0.5px;
+}
+
+.cueName {
+  font-size: 16px;
+  font-weight: 500;
+  margin-bottom: 2px;
+}
+
+.focus-overlay .focus-shell .lockBadge {
+  flex: none;
+}
+
+.colorsLegend {
+  margin: 0 auto;
+  max-width: 100%;
+}
+
+.cueNotes {
+  margin: 4px 0 0;
+}
+
+.focus-overlay :deep(.plate > div) {
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  font-family: Arial, sans-serif;
+  font-weight: 700;
+  font-size: clamp(16px, 5.2vw, 25px);
+  line-height: 1;
+  box-shadow: inset 0 0 0 1px #1017200d;
+}
+
+.focus-overlay .focus-shell .nextCue,
+.focus-overlay .focus-shell .liveNextNote {
+  margin: 8px 0 0;
+}
+
+.focus-overlay .focus-shell .kidControls {
+  margin-top: 14px;
+}
+
+.focus-overlay .focus-shell .pickBtn {
+  min-height: 48px;
+  font-size: 14px;
+}
+
+.focus-overlay .focus-shell .pickBtn svg {
+  width: 17px;
+  height: 17px;
+}
+
+.focus-overlay .focus-shell .studentNavFoot {
+  margin-top: 12px;
+  display: flex;
+  justify-content: center;
+}
+
+.focus-overlay .focus-shell .studentNavFoot :deep(.navBack) {
+  min-height: 48px;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  padding: 0 8px;
+}
+
+.sceneSheet {
+  text-align: left;
+}
+
+.sceneOption small {
+  display: block;
+}
+
+.sceneOption.selected {
+  background: #fff1f3;
+}
+
+@media (max-width: 960px) {
+  .focus-overlay .focus-shell .fs-top {
+    height: 54px;
+    padding: 0 16px;
+    gap: 8px;
+  }
+}
+
+@media (max-width: 600px) {
+  .focus-overlay .focus-shell .fs-main {
+    padding: 10px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+  }
+  .focus-overlay .focus-shell .student .group > button {
+    padding: 7px;
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 359px) {
+  .focus-overlay .focus-shell .fs-top {
+    height: 49px;
+    padding: 0 12px;
+    gap: 4px;
+  }
+  .focus-overlay .focus-shell .topLeft,
+  .focus-overlay .focus-shell .topRight {
+    gap: 4px;
+  }
+  .focus-overlay .focus-shell .fs-main {
+    padding: 6px 12px calc(15px + env(safe-area-inset-bottom, 0px));
+  }
+  .focus-overlay .focus-shell .student h1 {
+    font-size: 25px;
+  }
+  .focus-overlay .focus-shell .student .plate {
+    width: min(100%, 40dvh);
+  }
+  .seatCode {
+    font-size: 20px;
+  }
+  .wakeBtn {
+    font-size: 13px;
+    gap: 3px;
+  }
+}
+
+@media (min-width: 650px) and (max-height: 500px) {
+  .focus-overlay .focusShell {
+    max-width: 900px;
+  }
+  .focus-overlay .focus-shell .fs-main {
+    padding: 8px 12px 12px;
+  }
+  .focus-overlay .focus-shell .student {
+    max-width: none;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    align-items: center;
+  }
+  .focus-overlay .focus-shell .student h1 {
+    font-size: 23px;
+  }
+  .focus-overlay .focus-shell .student .plate {
+    width: min(100%, 51dvh);
+    margin: 6px auto;
+  }
+  .focus-overlay .focus-shell .kidControls {
+    margin-top: 8px;
+  }
+  .focus-overlay :deep(.plate > div) {
+    font-size: 16px;
+  }
+}
+</style>

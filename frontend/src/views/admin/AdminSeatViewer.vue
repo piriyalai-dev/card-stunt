@@ -8,8 +8,8 @@
  */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import AppButton from '@/components/ui/AppButton.vue'
-import AppCard from '@/components/ui/AppCard.vue'
+import PixelIcon from '@/components/pixel/PixelIcon.vue'
+import PixelTitle from '@/components/pixel/PixelTitle.vue'
 import PlateGrid from '@/components/viewer/PlateGrid.vue'
 import { useEventContext } from '@/composables/eventContext'
 import { errorMessage } from '@/lib/format'
@@ -392,390 +392,549 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div v-if="event" class="min-w-0 space-y-4">
-    <header class="flex flex-wrap items-start justify-between gap-2">
-      <div class="min-w-0">
-        <h1 class="font-display text-title-l font-bold text-ink-1">ตรวจโพยรายที่นั่ง</h1>
-        <p class="mt-0.5 text-caption text-ink-2">
-          ใช้กริดและคำอธิบายสีชุดเดียวกับฝั่งนักเรียน ไม่มีผลต่อยอดหรือการเข้าเว็บของนักเรียน
-        </p>
-      </div>
-      <span
-        class="shrink-0 rounded-full border px-3 py-1 text-caption font-semibold"
-        :class="
-          includeUnpublished
-            ? 'border-warn/40 bg-warn-soft text-warn'
-            : 'border-line bg-surface text-ink-2'
-        "
-      >
-        {{ includeUnpublished ? 'รวมร่าง · ดูอย่างเดียว' : 'ดูอย่างเดียว' }}
-        · ฉบับ v.{{ seat?.published_version ?? event.published_version }}
-      </span>
-    </header>
+  <div v-if="event" class="pixel-ref seatViewer">
+    <PixelTitle title="ตรวจโพยรายที่นั่ง">
+      <template #badge>
+        <span class="pill" :class="includeUnpublished ? 'warn' : ''">
+          {{ includeUnpublished ? 'รวมร่าง · ดูอย่างเดียว' : 'ดูอย่างเดียว' }}
+          · ฉบับ v.{{ seat?.published_version ?? event.published_version }}
+        </span>
+      </template>
+    </PixelTitle>
 
-    <p
-      v-if="includeUnpublished"
-      role="status"
-      class="rounded-control border border-warn/40 bg-warn-soft px-3 py-2 text-caption font-semibold text-warn"
-    >
+    <p v-if="includeUnpublished" role="status" class="notice">
       กำลังแสดงรวมฉากฉบับร่าง (ยังไม่เผยแพร่จริงให้นักเรียน)
     </p>
+    <p v-if="rosterWarning" role="status" class="notice">{{ rosterWarning }}</p>
+    <p v-if="stuntStatusWarning" role="status" class="notice">{{ stuntStatusWarning }}</p>
+    <p v-if="error" class="notice" role="alert">{{ error }}</p>
 
-    <p
-      v-if="rosterWarning"
-      role="status"
-      class="rounded-control border border-warn/40 bg-warn-soft px-3 py-2 text-caption font-semibold text-warn"
-    >
-      {{ rosterWarning }}
-    </p>
-
-    <p
-      v-if="stuntStatusWarning"
-      role="status"
-      class="rounded-control border border-warn/40 bg-warn-soft px-3 py-2 text-caption font-semibold text-warn"
-    >
-      {{ stuntStatusWarning }}
-    </p>
-
-    <p
-      v-if="error"
-      class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger"
-    >
-      {{ error }}
-    </p>
-
-    <div v-else-if="loadingStands || (loadingSeat && !seat)" class="space-y-3">
-      <div class="h-72 rounded-card border border-line bg-surface skeleton-shimmer" />
-      <div class="h-32 rounded-card border border-line bg-surface skeleton-shimmer" />
+    <div v-if="loadingStands || (loadingSeat && !seat)" class="empty" role="status">
+      กำลังโหลดโพย…
     </div>
 
-    <AppCard v-else-if="!selectedStandId" :padded="true" class="text-center">
-      <p class="text-body text-ink-2">งานนี้ยังไม่มีแสตน — กรุณาตั้งค่าแสตนก่อน</p>
-    </AppCard>
+    <div v-else-if="!selectedStandId" class="card empty">
+      <p>งานนี้ยังไม่มีแสตน — กรุณาตั้งค่าแสตนก่อน</p>
+    </div>
 
-    <!-- พื้นที่อ่านโพย 5×5 เต็มพื้นที่ทันที (กริดมาก่อนตัวเลือกตำแหน่ง) -->
-    <section
-      v-else-if="seat"
-      class="min-w-0 rounded-card border border-line bg-surface px-2 py-4 sm:p-5"
-    >
-      <div class="mx-auto max-w-md space-y-3 text-center">
-        <div class="space-y-0.5">
-          <h2 class="font-display text-title-l font-bold text-ink-1">
-            แถว {{ seat.row_label }} · ที่นั่ง {{ seat.seat_label }}
-          </h2>
-          <p class="text-caption text-ink-2">
-            <span v-if="seat.student?.student_name" class="font-semibold text-ink-1">
-              {{ seat.student.student_name }}
-            </span>
-            <span v-else>ยังไม่มีชื่อในผัง</span>
-            <span v-if="seat.student?.student_code" class="font-mono"> · {{ seat.student.student_code }}</span>
-          </p>
-        </div>
-
-        <div
-          v-if="seat.is_blocked"
-          class="rounded-control border border-line bg-canvas px-4 py-8 text-center"
-        >
-          <i class="bi bi-slash-circle text-3xl text-ink-3" aria-hidden="true" />
-          <p class="mt-2 font-display text-title-m font-bold text-ink-1">
-            แถว {{ seat.row_label }} · ที่นั่ง {{ seat.seat_label }} (ช่องปิด)
-          </p>
-          <p class="mt-1 text-caption text-ink-2">
-            ตำแหน่งนี้ถูกตั้งค่าเป็นช่องปิดบนแสตน — ไม่มีเพลทสีให้เปิด
-          </p>
-        </div>
-
-        <div
-          v-else-if="seat.stunts.length === 0"
-          class="rounded-control border border-line bg-canvas px-4 py-8 text-center"
-        >
-          <p class="text-body font-semibold text-ink-2">ยังไม่มีฉากที่แสดงได้ในตำแหน่งนี้</p>
-          <p class="mt-1 text-caption text-ink-3">
-            {{ includeUnpublished ? 'แสตนนี้ยังไม่มีฉาก' : 'รอเผยแพร่ฉาก หรือเปิด "รวมฉากที่ยังไม่เผยแพร่"' }}
-          </p>
-        </div>
-
-        <template v-else-if="currentStunt && currentCue">
-          <div class="space-y-2">
-            <div class="flex flex-wrap items-center justify-center gap-2 text-caption text-ink-2">
-              <span>ฉาก {{ cueIndex + 1 }}/{{ seat.stunts.length }}</span>
-              <span v-if="followLive && liveConnected" class="rounded-full bg-brand-tint px-2 py-0.5 font-semibold text-brand">
-                ตามคิวสด
-              </span>
-              <span
-                v-if="currentStatusBadge"
-                class="rounded-full px-2 py-0.5 font-semibold"
-                :class="currentStatusBadge.className"
-              >
-                {{ currentStatusBadge.label }}
-              </span>
-              <span
-                v-else-if="includeUnpublished && currentStunt && isUnknownStuntStatus(currentStunt.id)"
-                class="rounded-full bg-canvas px-2 py-0.5 font-semibold text-ink-2"
-              >
-                ไม่ทราบสถานะ
-              </span>
+    <div v-else-if="seat" class="cols seatViewerCols">
+      <div class="stack">
+        <!-- พื้นที่อ่านโพย 5×5 เต็มพื้นที่ทันที (section แรกของหน้า) -->
+        <section class="card readerCard">
+          <div class="reader">
+            <div class="line readerMeta">
+              <small class="meta">ตรวจโพย · {{ seat.row_label }}{{ seat.seat_label }}</small>
+              <span v-if="followLive && liveConnected" class="pill yes">ตามคิวสด</span>
             </div>
 
-            <div class="font-display text-3xl font-extrabold leading-tight text-ink-1">
-              ด้าน {{ currentStunt.side }}
+            <div class="seatContext">
+              <h2 class="seatTitle">แถว {{ seat.row_label }} · ที่นั่ง {{ seat.seat_label }}</h2>
+              <p class="seatStudent">
+                <span v-if="seat.student?.student_name" class="studentName">{{ seat.student.student_name }}</span>
+                <span v-else>ยังไม่มีชื่อในผัง</span>
+                <span v-if="seat.student?.student_code" class="mono"> · {{ seat.student.student_code }}</span>
+              </p>
             </div>
-            <p class="text-body font-semibold text-ink-1">
-              {{ currentStunt.code }} {{ currentStunt.title }}
-            </p>
-          </div>
 
-          <!-- กริด 5×5 เต็มพื้นที่ (เป้าหมาย ≥ 304px ที่ 360×800) -->
-          <div class="mx-auto w-full max-w-[min(92vw,24rem)]">
-            <PlateGrid
-              data-testid="admin-seat-plate"
-              :plate="currentCue.plate"
-              :colors="colors"
-              :show-codes="true"
-              :gap="4"
-              code-class="min-w-0 text-[clamp(12px,5.5vw,22px)] tabular-nums"
-            />
-          </div>
+            <div v-if="seat.is_blocked" class="readerEmpty">
+              <PixelIcon name="x" />
+              <p><b>แถว {{ seat.row_label }} · ที่นั่ง {{ seat.seat_label }} (ช่องปิด)</b></p>
+              <p class="note">ตำแหน่งนี้ถูกตั้งค่าเป็นช่องปิดบนแสตน — ไม่มีเพลทสีให้เปิด</p>
+            </div>
 
-          <p class="text-caption text-ink-2">
-            <template v-if="currentCue.colors.length">
-              <span v-if="mixCount > 1">ใช้ {{ mixCount }} สี — </span>
-              <span v-for="(color, i) in currentCue.colors" :key="color.id">
-                {{ color.code }} {{ color.name_th }}<span v-if="i < currentCue.colors.length - 1"> · </span>
-              </span>
+            <div v-else-if="seat.stunts.length === 0" class="readerEmpty">
+              <p><b>ยังไม่มีฉากที่แสดงได้ในตำแหน่งนี้</b></p>
+              <p class="note">
+                {{ includeUnpublished ? 'แสตนนี้ยังไม่มีฉาก' : 'รอเผยแพร่ฉาก หรือเปิด "รวมฉากที่ยังไม่เผยแพร่"' }}
+              </p>
+            </div>
+
+            <template v-else-if="currentStunt && currentCue">
+              <div class="scenePicker">
+                <button
+                  type="button"
+                  class="icon"
+                  aria-label="ฉากก่อนหน้า"
+                  @click="stepCue(-1)"
+                >
+                  <PixelIcon name="left" />
+                </button>
+                <select
+                  :value="cueIndex"
+                  aria-label="เลือกฉาก"
+                  class="sceneSelect"
+                  @change="onSceneSelect"
+                >
+                  <option v-for="(st, idx) in seat.stunts" :key="st.id" :value="idx">
+                    {{ String(idx + 1).padStart(2, '0') }} · {{ st.code }} {{ st.title }} (ด้าน {{ st.side }})
+                  </option>
+                </select>
+                <button
+                  type="button"
+                  class="icon primary"
+                  aria-label="ฉากถัดไป"
+                  @click="stepCue(1)"
+                >
+                  <PixelIcon name="right" />
+                </button>
+              </div>
+
+              <div class="readerHeading">
+                <h1>ด้าน {{ currentStunt.side }}</h1>
+                <p class="sceneName">{{ currentStunt.code }} {{ currentStunt.title }}</p>
+                <div class="row statusRow">
+                  <span class="small">ฉาก {{ cueIndex + 1 }}/{{ seat.stunts.length }}</span>
+                  <span v-if="currentStatusBadge" class="pill warn">{{ currentStatusBadge.label }}</span>
+                  <span
+                    v-else-if="includeUnpublished && currentStunt && isUnknownStuntStatus(currentStunt.id)"
+                    class="pill"
+                  >
+                    ไม่ทราบสถานะ
+                  </span>
+                </div>
+              </div>
+
+              <!-- กริด 5×5 เต็มพื้นที่ (เป้าหมาย ≥ 304px ที่ 360×800) -->
+              <div class="plateWrap">
+                <PlateGrid
+                  data-testid="admin-seat-plate"
+                  :plate="currentCue.plate"
+                  :colors="colors"
+                  :show-codes="true"
+                  :gap="4"
+                  code-class="min-w-0 text-[clamp(12px,5.5vw,22px)] tabular-nums"
+                />
+              </div>
+
+              <p class="note colorsNote">
+                <template v-if="currentCue.colors.length">
+                  <span v-if="mixCount > 1">ใช้ {{ mixCount }} สี — </span>
+                  <span v-for="(color, i) in currentCue.colors" :key="color.id">
+                    {{ color.code }} {{ color.name_th }}<span v-if="i < currentCue.colors.length - 1"> · </span>
+                  </span>
+                </template>
+                <template v-else>ว่าง</template>
+              </p>
+              <p v-if="currentStunt.notes" class="note">{{ currentStunt.notes }}</p>
+
+              <div class="readerNav">
+                <button
+                  type="button"
+                  class="text"
+                  :disabled="!canStepPrevSeat"
+                  @click="stepSeat(-1)"
+                >
+                  <PixelIcon name="left" />ที่นั่งก่อนหน้า
+                </button>
+                <button type="button" class="text" @click="focusQuickSearch">เปลี่ยนที่</button>
+                <button
+                  type="button"
+                  class="text"
+                  :disabled="!canStepNextSeat"
+                  @click="stepSeat(1)"
+                >
+                  ที่นั่งถัดไป<PixelIcon name="right" />
+                </button>
+              </div>
+
+              <div class="readerActions">
+                <button
+                  v-if="seat.stunts.length > 1"
+                  type="button"
+                  class="text"
+                  :aria-pressed="showAllScenes"
+                  @click="showAllScenes = !showAllScenes"
+                >
+                  {{ showAllScenes ? 'ดูทีละฉาก' : `ทุกฉาก (${seat.stunts.length})` }}
+                </button>
+                <button
+                  v-if="liveActive && liveStuntId !== null && currentStunt?.id !== liveStuntId"
+                  type="button"
+                  class="text"
+                  @click="jumpToLiveCue"
+                >
+                  กลับคิวสด
+                </button>
+              </div>
             </template>
-            <template v-else>ว่าง</template>
-          </p>
-          <p v-if="currentStunt.notes" class="text-caption text-ink-2">{{ currentStunt.notes }}</p>
+          </div>
+        </section>
 
-          <!-- เลือกฉากก่อน/ถัดไป -->
-          <div class="flex flex-wrap items-center gap-2 pt-1">
+        <!-- แสดงทุกฉากเมื่อเลือกโหมดทุกฉาก -->
+        <section v-if="seat && !seat.is_blocked && showAllScenes && allCues.length > 0" class="card">
+          <div class="cardhead">
+            <h2>ทุกฉากของแถว {{ seat.row_label }} · ที่นั่ง {{ seat.seat_label }}</h2>
+          </div>
+          <div class="allCues">
+            <div v-for="cue in allCues" :key="cue.stunt.id" class="cueCard">
+              <div class="between cueHead">
+                <b>
+                  {{ String(cue.index + 1).padStart(2, '0') }} · {{ cue.stunt.code }} {{ cue.stunt.title }}
+                </b>
+                <span class="row">
+                  <span v-if="cue.statusBadge" class="pill warn">{{ cue.statusBadge.label }}</span>
+                  <span
+                    v-else-if="includeUnpublished && isUnknownStuntStatus(cue.stunt.id)"
+                    class="pill"
+                  >
+                    ไม่ทราบสถานะ
+                  </span>
+                  <span class="pill">ด้าน {{ cue.stunt.side }}</span>
+                </span>
+              </div>
+              <div class="cuePlate">
+                <PlateGrid :plate="cue.plate" :colors="colors" :show-codes="true" :gap="3" />
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="stack">
+        <!-- ตัวเลือกตำแหน่งและการค้นหา (ทางรองใต้กริด) -->
+        <section class="card optionsCard">
+          <div class="cardhead">
+            <h2>เลือกตำแหน่งและตัวเลือกโพย</h2>
+          </div>
+
+          <label class="search">
+            <PixelIcon name="search" />
+            <input
+              ref="quickSearchInput"
+              v-model="quickQuery"
+              type="search"
+              aria-label="ค้นหาชื่อ รหัส หรือที่นั่ง"
+              placeholder="ค้นหาตำแหน่ง (เช่น E17) หรือชื่อ / รหัสนักเรียน"
+              autocomplete="off"
+            />
+          </label>
+          <div v-if="quickQuery.trim().length > 0" class="searchResults">
+            <p v-if="quickMatches.length === 0" class="empty">
+              ไม่พบตำแหน่งหรือรายชื่อที่ตรงกับ “{{ quickQuery }}”
+            </p>
             <button
+              v-for="hit in quickMatches"
+              :key="`${hit.standId}:${hit.rowIndex}:${hit.colIndex}`"
               type="button"
-              aria-label="ฉากก่อนหน้า"
-              class="flex h-12 min-w-[48px] shrink-0 items-center justify-center rounded-control border border-line bg-surface px-3 text-ink-1 hover:bg-canvas"
-              @click="stepCue(-1)"
+              class="item quickHit"
+              @click="pickSearchHit(hit)"
             >
-              <i class="bi bi-chevron-left text-lg" aria-hidden="true" />
+              <span class="seat">{{ hit.seatCode }}</span>
+              <span class="grow min-w-0">
+                <b class="cut">
+                  <template v-if="hit.isBlocked">ช่องปิด / บันได</template>
+                  <template v-else-if="hit.roster">
+                    {{ hit.roster.student_name }}
+                    <small v-if="hit.roster.student_code" class="inlineMeta">({{ hit.roster.student_code }})</small>
+                  </template>
+                  <template v-else>ว่าง (ยังไม่มีชื่อ)</template>
+                </b>
+                <small v-if="stands.length > 1" class="cut">{{ hit.standName }}</small>
+              </span>
             </button>
-            <label class="min-w-[140px] flex-1">
-              <span class="sr-only">เลือกฉาก</span>
+          </div>
+
+          <div class="optionsGrid">
+            <label>
+              <small>แสตน</small>
               <select
-                :value="cueIndex"
-                aria-label="เลือกฉาก"
-                class="field min-h-[48px] w-full text-sm font-semibold"
-                @change="onSceneSelect"
+                v-model.number="selectedStandId"
+                aria-label="เลือกแสตน"
+                :disabled="loadingStands || stands.length === 0"
               >
-                <option v-for="(st, idx) in seat.stunts" :key="st.id" :value="idx">
-                  {{ String(idx + 1).padStart(2, '0') }} · {{ st.code }} {{ st.title }} (ด้าน {{ st.side }})
+                <option v-if="stands.length === 0" :value="null">— ไม่มีแสตน —</option>
+                <option v-for="st in stands" :key="st.id" :value="st.id">
+                  {{ st.name }} ({{ st.rows }}×{{ st.cols }})
                 </option>
               </select>
             </label>
+
+            <label>
+              <small>แถว</small>
+              <select
+                v-model.number="selectedRow"
+                aria-label="เลือกแถว"
+                :disabled="!selectedStand || rowOptions.length === 0"
+              >
+                <option v-for="r in rowOptions" :key="r.index" :value="r.index">
+                  แถว {{ r.label }}
+                </option>
+              </select>
+            </label>
+
+            <label>
+              <small>หลัก</small>
+              <select
+                v-model.number="selectedCol"
+                aria-label="เลือกหลัก"
+                :disabled="!selectedStand || colOptions.length === 0"
+              >
+                <option v-for="c in colOptions" :key="c.index" :value="c.index">
+                  หลัก {{ c.label }}{{ c.isBlocked ? ' (ช่องปิด)' : '' }}
+                </option>
+              </select>
+            </label>
+          </div>
+
+          <div class="optionsFoot">
+            <label class="checkLabel">
+              <input v-model="includeUnpublished" type="checkbox" />
+              <span>รวมฉากที่ยังไม่เผยแพร่</span>
+            </label>
+
             <button
+              v-if="canControlLive"
               type="button"
-              aria-label="ฉากถัดไป"
-              class="flex h-12 min-w-[48px] shrink-0 items-center justify-center rounded-control bg-brand px-3 text-white hover:bg-brand-strong"
-              @click="stepCue(1)"
+              class="text"
+              :aria-pressed="followLive"
+              @click="toggleFollowLive"
             >
-              <i class="bi bi-chevron-right text-lg" aria-hidden="true" />
+              <span class="followDot" :class="{ on: followLive }" aria-hidden="true" />
+              ตามคิวสด
             </button>
           </div>
-        </template>
-
-        <!-- เดินหน้า/ถอยหลังที่นั่ง + เปลี่ยนที่ + ตัวเลือกโพย -->
-        <div class="flex flex-wrap items-center justify-center gap-2 border-t border-line pt-3">
-          <AppButton size="lg" variant="secondary" :disabled="!canStepPrevSeat" @click="stepSeat(-1)">
-            <i class="bi bi-chevron-left" aria-hidden="true" /> ที่นั่งก่อนหน้า
-          </AppButton>
-          <AppButton size="lg" variant="secondary" @click="focusQuickSearch">
-            เปลี่ยนที่
-          </AppButton>
-          <AppButton size="lg" variant="secondary" :disabled="!canStepNextSeat" @click="stepSeat(1)">
-            ที่นั่งถัดไป <i class="bi bi-chevron-right" aria-hidden="true" />
-          </AppButton>
-        </div>
-
-        <div class="flex flex-wrap items-center justify-center gap-2 border-t border-line pt-3">
-          <button
-            v-if="seat.stunts.length > 1"
-            type="button"
-            class="min-h-[48px] rounded-control border px-3 text-caption font-semibold transition-colors"
-            :class="showAllScenes ? 'border-brand bg-brand-tint text-brand' : 'border-line text-ink-2 hover:bg-canvas'"
-            :aria-pressed="showAllScenes"
-            @click="showAllScenes = !showAllScenes"
-          >
-            {{ showAllScenes ? 'ดูทีละฉาก' : `ทุกฉาก (${seat.stunts.length})` }}
-          </button>
-
-          <button
-            v-if="liveActive && liveStuntId !== null && currentStunt?.id !== liveStuntId"
-            type="button"
-            class="min-h-[48px] rounded-control border border-brand bg-brand-tint px-3 text-caption font-semibold text-brand"
-            @click="jumpToLiveCue"
-          >
-            กลับคิวสด
-          </button>
-        </div>
+        </section>
       </div>
-    </section>
-
-    <!-- แสดงทุกฉากเมื่อเลือกโหมดทุกฉาก -->
-    <AppCard v-if="seat && !seat.is_blocked && showAllScenes && allCues.length > 0" :padded="true">
-      <h2 class="mb-3 font-display text-title-m font-bold text-ink-1">
-        ทุกฉากของแถว {{ seat.row_label }} · ที่นั่ง {{ seat.seat_label }}
-      </h2>
-      <div class="grid gap-4 sm:grid-cols-2">
-        <div
-          v-for="cue in allCues"
-          :key="cue.stunt.id"
-          class="space-y-2 rounded-control border border-line p-3"
-        >
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="min-w-0 break-words font-display text-sm font-bold text-ink-1">
-              {{ String(cue.index + 1).padStart(2, '0') }} · {{ cue.stunt.code }} {{ cue.stunt.title }}
-            </span>
-            <span class="flex shrink-0 flex-wrap items-center gap-1">
-              <span
-                v-if="cue.statusBadge"
-                class="rounded-full px-2 py-0.5 text-caption font-semibold"
-                :class="cue.statusBadge.className"
-              >
-                {{ cue.statusBadge.label }}
-              </span>
-              <span
-                v-else-if="includeUnpublished && isUnknownStuntStatus(cue.stunt.id)"
-                class="rounded-full bg-canvas px-2 py-0.5 text-caption font-semibold text-ink-2"
-              >
-                ไม่ทราบสถานะ
-              </span>
-              <span class="rounded-full bg-canvas px-2 py-0.5 text-caption font-semibold text-ink-2">
-                ด้าน {{ cue.stunt.side }}
-              </span>
-            </span>
-          </div>
-          <div class="mx-auto max-w-[16rem]">
-            <PlateGrid :plate="cue.plate" :colors="colors" :show-codes="true" :gap="3" />
-          </div>
-        </div>
-      </div>
-    </AppCard>
-
-    <!-- ตัวเลือกตำแหน่งและการค้นหา (ทางรองใต้กริด) -->
-    <AppCard :padded="true" class="space-y-3">
-      <h2 class="text-title-m font-bold text-ink-1">เลือกตำแหน่งและตัวเลือกโพย</h2>
-
-      <div class="relative">
-        <i class="bi bi-search pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" aria-hidden="true" />
-        <input
-          ref="quickSearchInput"
-          v-model="quickQuery"
-          type="search"
-          aria-label="ค้นหาชื่อ รหัส หรือที่นั่ง"
-          placeholder="ค้นหาตำแหน่ง (เช่น E17) หรือชื่อ / รหัสนักเรียน"
-          class="field min-h-[48px] !pl-9"
-        />
-        <div
-          v-if="quickQuery.trim().length > 0"
-          class="mt-1 max-h-60 divide-y divide-line overflow-y-auto rounded-control border border-line bg-surface"
-        >
-          <div v-if="quickMatches.length === 0" class="px-3 py-3 text-caption text-ink-3">
-            ไม่พบตำแหน่งหรือรายชื่อที่ตรงกับ “{{ quickQuery }}”
-          </div>
-          <button
-            v-for="hit in quickMatches"
-            :key="`${hit.standId}:${hit.rowIndex}:${hit.colIndex}`"
-            type="button"
-            class="flex min-h-[48px] w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-brand-tint"
-            @click="pickSearchHit(hit)"
-          >
-            <span class="min-w-0 flex-1 truncate">
-              <span class="font-mono font-bold text-brand">{{ hit.seatCode }}</span>
-              <span v-if="hit.isBlocked" class="ml-2 text-ink-3">ช่องปิด / บันได</span>
-              <span v-else-if="hit.roster" class="ml-2 font-medium text-ink-1">
-                {{ hit.roster.student_name }}
-                <span v-if="hit.roster.student_code" class="text-caption text-ink-2">({{ hit.roster.student_code }})</span>
-              </span>
-              <span v-else class="ml-2 text-ink-2">ว่าง (ยังไม่มีชื่อ)</span>
-            </span>
-            <span v-if="stands.length > 1" class="shrink-0 text-caption text-ink-3">{{ hit.standName }}</span>
-          </button>
-        </div>
-      </div>
-
-      <div class="grid gap-3 sm:grid-cols-3">
-        <label class="block">
-          <span class="mb-1 block text-caption font-semibold text-ink-2">แสตน</span>
-          <select
-            v-model.number="selectedStandId"
-            aria-label="เลือกแสตน"
-            class="field min-h-[48px]"
-            :disabled="loadingStands || stands.length === 0"
-          >
-            <option v-if="stands.length === 0" :value="null">— ไม่มีแสตน —</option>
-            <option v-for="st in stands" :key="st.id" :value="st.id">
-              {{ st.name }} ({{ st.rows }}×{{ st.cols }})
-            </option>
-          </select>
-        </label>
-
-        <label class="block">
-          <span class="mb-1 block text-caption font-semibold text-ink-2">แถว</span>
-          <select
-            v-model.number="selectedRow"
-            aria-label="เลือกแถว"
-            class="field min-h-[48px]"
-            :disabled="!selectedStand || rowOptions.length === 0"
-          >
-            <option v-for="r in rowOptions" :key="r.index" :value="r.index">
-              แถว {{ r.label }}
-            </option>
-          </select>
-        </label>
-
-        <label class="block">
-          <span class="mb-1 block text-caption font-semibold text-ink-2">หลัก</span>
-          <select
-            v-model.number="selectedCol"
-            aria-label="เลือกหลัก"
-            class="field min-h-[48px]"
-            :disabled="!selectedStand || colOptions.length === 0"
-          >
-            <option v-for="c in colOptions" :key="c.index" :value="c.index">
-              หลัก {{ c.label }}{{ c.isBlocked ? ' (ช่องปิด)' : '' }}
-            </option>
-          </select>
-        </label>
-      </div>
-
-      <div class="flex flex-wrap items-center gap-4 border-t border-line pt-3">
-        <label class="inline-flex min-h-[48px] cursor-pointer items-center gap-2 text-caption font-semibold text-ink-2">
-          <input
-            v-model="includeUnpublished"
-            type="checkbox"
-            class="h-5 w-5 rounded border-line text-brand"
-          />
-          รวมฉากที่ยังไม่เผยแพร่
-        </label>
-
-        <button
-          v-if="canControlLive"
-          type="button"
-          class="flex min-h-[48px] items-center gap-2"
-          :aria-pressed="followLive"
-          @click="toggleFollowLive"
-        >
-          <span class="text-caption font-semibold text-ink-2">ตามคิวสด</span>
-          <span
-            class="relative h-6 w-11 rounded-full transition-colors"
-            :class="followLive ? 'bg-brand' : 'bg-line'"
-          >
-            <span
-              class="absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all"
-              :class="followLive ? 'left-[22px]' : 'left-0.5'"
-            />
-          </span>
-        </button>
-      </div>
-    </AppCard>
+    </div>
   </div>
 </template>
+
+<style scoped>
+.seatViewer {
+  min-width: 0;
+}
+.seatViewerCols {
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  align-items: start;
+}
+.card.readerCard {
+  padding: 14px 12px 16px;
+}
+.reader {
+  max-width: 500px;
+  margin: 0 auto;
+  text-align: center;
+}
+.readerMeta {
+  gap: 8px;
+  justify-content: space-between;
+}
+.readerMeta .meta {
+  margin: 0;
+}
+.seatContext {
+  margin-top: 2px;
+}
+.seatTitle {
+  font-size: 17px;
+  line-height: 1.4;
+}
+.seatStudent {
+  font-size: 14px;
+  color: var(--muted);
+}
+.studentName {
+  color: var(--ink);
+  font-weight: 600;
+}
+.mono {
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+}
+.scenePicker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 4px;
+}
+.scenePicker .icon {
+  width: 48px;
+  min-width: 48px;
+  min-height: 48px;
+  flex: none;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.sceneSelect {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+.readerHeading {
+  margin: 6px 0 2px;
+  text-align: center;
+}
+.readerHeading h1 {
+  font-size: 31px;
+  line-height: 1.3;
+  margin: 2px 0 4px;
+}
+.sceneName {
+  font-weight: 600;
+  font-size: 15px;
+}
+.statusRow {
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.plateWrap {
+  width: 100%;
+  max-width: min(92vw, 24rem);
+  margin: 10px auto 6px;
+}
+.colorsNote {
+  text-align: center;
+}
+.readerEmpty {
+  padding: 26px 8px;
+  margin-top: 12px;
+  border-radius: 10px;
+  background: var(--paper);
+}
+.readerEmpty .note {
+  margin-top: 6px;
+}
+.readerNav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.readerNav .text,
+.readerActions .text {
+  font-size: 14px;
+  min-height: 48px;
+}
+.readerActions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.allCues {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+  margin-top: 10px;
+}
+.cueCard {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px;
+}
+.cueHead {
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 6px;
+  text-align: left;
+}
+.cueHead b {
+  font-size: 14px;
+}
+.cueHead .pill {
+  font-size: 12px;
+}
+.cuePlate {
+  max-width: 250px;
+  margin: 8px auto 0;
+}
+.optionsCard .cardhead {
+  margin-bottom: 8px;
+}
+.optionsCard .search {
+  margin-bottom: 10px;
+}
+.searchResults {
+  max-height: 260px;
+  overflow-y: auto;
+  margin-bottom: 8px;
+}
+.quickHit {
+  gap: 10px;
+  text-align: left;
+}
+.quickHit .seat {
+  width: 48px;
+  height: 38px;
+  font-size: 14px;
+}
+.inlineMeta {
+  display: inline;
+  font-weight: 400;
+  font-size: 12px;
+}
+.optionsGrid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+.optionsGrid small {
+  display: block;
+  margin-bottom: 4px;
+}
+.optionsFoot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+  padding-top: 8px;
+}
+.checkLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.checkLabel input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  min-height: 20px;
+  padding: 0;
+  accent-color: var(--red);
+  flex: none;
+}
+.followDot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid #b6c0cc;
+  display: inline-block;
+  flex: none;
+}
+.followDot.on {
+  border-color: var(--red);
+  background: var(--red);
+}
+@media (min-width: 601px) {
+  .optionsGrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 960px) {
+  .seatViewerCols {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 420px) {
+  .card.readerCard {
+    padding: 10px 8px 14px;
+  }
+  .readerNav {
+    justify-content: center;
+  }
+}
+</style>

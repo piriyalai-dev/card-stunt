@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import AppButton from '@/components/ui/AppButton.vue'
-import AppCard from '@/components/ui/AppCard.vue'
 import AppModal from '@/components/ui/AppModal.vue'
-import PageHeader from '@/components/ui/PageHeader.vue'
+import PixelIcon from '@/components/pixel/PixelIcon.vue'
+import PixelTitle from '@/components/pixel/PixelTitle.vue'
 import SeatMapEditor from '@/components/stand/SeatMapEditor.vue'
 import { useEventContext } from '@/composables/eventContext'
 import { gridSize, seatLabels } from '@/lib/geometry'
@@ -391,224 +390,223 @@ async function saveAll(): Promise<void> {
 </script>
 
 <template>
-  <div class="space-y-4">
-    <PageHeader
-      title="ผังแสตนและเพลท 5×5"
-      :description="event ? `กำหนดขนาดแถว หลัก ทิศทางป้าย และที่นั่งปิดกั้นของ ${event.name}` : undefined"
-    />
-    <p v-if="error" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-caption text-danger">
-      {{ error }}
-    </p>
-    <p v-if="message" class="rounded-control border border-ok-line bg-ok-soft px-3 py-2 text-caption text-ok-strong">
-      {{ message }}
-    </p>
+  <div class="pixel-ref stands-page">
+    <div>
+      <PixelTitle title="ผังแสตนและเพลท 5×5" />
+      <p v-if="event" class="small stands-desc">
+        กำหนดขนาดแถว หลัก ทิศทางป้าย และที่นั่งปิดกั้นของ {{ event.name }}
+      </p>
+    </div>
 
-    <div v-if="loading" class="h-40 rounded-card border border-line bg-surface skeleton-shimmer" />
+    <p v-if="error" class="notice errorNotice">{{ error }}</p>
+    <p v-if="message" class="notice good">{{ message }}</p>
+
+    <div v-if="loading" class="card skeleton" />
 
     <template v-else>
       <!-- เลือก/สร้างแสตน -->
-      <div class="flex flex-wrap items-center gap-2">
-        <button
-          v-for="stand in stands"
-          :key="stand.id"
-          type="button"
-          class="inline-flex h-10 items-center gap-1.5 rounded-full border px-3 text-[13px] font-semibold"
-          :class="
-            selectedId === stand.id && mode === 'view'
-              ? 'border-brand/30 bg-brand-tint text-brand'
-              : 'border-line bg-surface text-ink-2 hover:text-ink-1'
-          "
-          @click="selectedId = stand.id"
+      <div class="standBar">
+        <div
+          v-if="stands.length"
+          class="tabs standTabs"
         >
-          {{ stand.name }}
-          <span class="text-[11px] text-ink-3">{{ stand.rows }}×{{ stand.cols }}</span>
+          <button
+            v-for="stand in stands"
+            :key="stand.id"
+            type="button"
+            :class="{ selected: selectedId === stand.id && mode === 'view' }"
+            @click="selectedId = stand.id"
+          >
+            {{ stand.name }}
+            <span class="standSize">{{ stand.rows }}×{{ stand.cols }}</span>
+          </button>
+        </div>
+        <button type="button" class="slim newStand" @click="startCreate">
+          <PixelIcon name="plus" />สร้างแสตนใหม่
         </button>
-        <AppButton variant="secondary" size="sm" @click="startCreate">
-          <template #icon><i class="bi bi-plus-lg" aria-hidden="true" /></template>
-          สร้างแสตนใหม่
-        </AppButton>
       </div>
 
       <!-- ฟอร์ม (สร้าง/แก้ไข ใช้ร่วมกัน) -->
-      <AppCard :padded="true">
-        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h3 class="font-display text-title-m font-bold">
-            {{ mode === 'create' ? 'สร้างแสตนใหม่' : `ตั้งค่า: ${selected?.name ?? ''}` }}
-          </h3>
-          <span
-            v-if="mode === 'view' && hasAnyChanges"
-            class="rounded-full border border-warn/30 bg-warn-soft px-2.5 py-0.5 text-[11px] font-semibold text-warn"
-          >
+      <section class="card">
+        <div class="cardhead">
+          <h2>{{ mode === 'create' ? 'สร้างแสตนใหม่' : `ตั้งค่า: ${selected?.name ?? ''}` }}</h2>
+          <span v-if="mode === 'view' && hasAnyChanges" class="pill warn">
             มีการแก้ไขที่ยังไม่บันทึก
           </span>
         </div>
 
-        <div class="grid grid-cols-2 gap-3">
-          <div class="col-span-2">
-            <label class="block text-caption font-semibold text-ink-2 mb-1">ชื่อแสตน</label>
-            <input v-model="form.name" class="field" />
+        <div class="formGrid">
+          <div class="span2">
+            <label class="fieldLabel">ชื่อแสตน</label>
+            <input v-model="form.name" />
           </div>
 
           <!-- โหมดดู/แก้ไข: สรุปขนาดที่ล็อกไว้เป็นแถบ 1 บรรทัด (ไม่แสดง input สีเทาใหญ่ 4 ช่อง) -->
-          <div
-            v-if="mode === 'view'"
-            class="col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-control bg-canvas px-3 py-2.5"
-          >
-            <div class="min-w-0">
-              <div class="text-sm font-semibold text-ink-1">
+          <div v-if="mode === 'view'" class="summaryBar span2">
+            <div class="grow">
+              <div class="summaryMain">
                 {{ form.rows }}×{{ form.cols }} ที่นั่ง · ช่องย่อย {{ form.subRows }}×{{ form.subCols }} = {{ formatNumber(totalCells) }} ช่อง
               </div>
-              <div class="text-caption text-ink-3">
+              <div class="small">
                 กริด {{ size.width }} × {{ size.height }} · {{ formatNumber(seatsCount) }} ที่นั่งใช้งาน
               </div>
             </div>
-            <AppButton variant="secondary" size="sm" @click="openResize">
-              <template #icon><i class="bi bi-arrows-angle-expand" aria-hidden="true" /></template>
-              ปรับขนาด
-            </AppButton>
+            <button type="button" class="slim" @click="openResize">
+              <PixelIcon name="sliders" />ปรับขนาด
+            </button>
           </div>
 
           <!-- โหมดสร้าง: กรอกขนาดตั้งต้น -->
           <template v-else>
             <div>
-              <label class="block text-caption font-semibold text-ink-2 mb-1">จำนวนแถว</label>
-              <input v-model.number="form.rows" type="number" min="1" class="field" />
+              <label class="fieldLabel">จำนวนแถว</label>
+              <input v-model.number="form.rows" type="number" min="1" />
             </div>
             <div>
-              <label class="block text-caption font-semibold text-ink-2 mb-1">ที่นั่งต่อแถว</label>
-              <input v-model.number="form.cols" type="number" min="1" class="field" />
+              <label class="fieldLabel">ที่นั่งต่อแถว</label>
+              <input v-model.number="form.cols" type="number" min="1" />
             </div>
             <div>
-              <label class="block text-caption font-semibold text-ink-2 mb-1">ช่องย่อย/แถว</label>
-              <input v-model.number="form.subRows" type="number" min="1" max="16" class="field" />
+              <label class="fieldLabel">ช่องย่อย/แถว</label>
+              <input v-model.number="form.subRows" type="number" min="1" max="16" />
             </div>
             <div>
-              <label class="block text-caption font-semibold text-ink-2 mb-1">ช่องย่อย/ที่นั่ง</label>
-              <input v-model.number="form.subCols" type="number" min="1" max="16" class="field" />
+              <label class="fieldLabel">ช่องย่อย/ที่นั่ง</label>
+              <input v-model.number="form.subCols" type="number" min="1" max="16" />
             </div>
           </template>
-          <div class="col-span-2">
-            <label class="block text-caption font-semibold text-ink-2 mb-1">สัดส่วนเพลท</label>
-            <input v-model.number="form.aspect" type="number" step="0.1" min="0.4" max="2.5" class="field" />
+          <div class="span2">
+            <label class="fieldLabel">สัดส่วนเพลท</label>
+            <input v-model.number="form.aspect" type="number" step="0.1" min="0.4" max="2.5" />
           </div>
           <div>
-            <label class="block text-caption font-semibold text-ink-2 mb-1">ทิศทางแถว</label>
-            <select v-model="form.rowDirection" class="field">
+            <label class="fieldLabel">ทิศทางแถว</label>
+            <select v-model="form.rowDirection">
               <option v-for="opt in rowDirectionOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
             </select>
           </div>
           <div>
-            <label class="block text-caption font-semibold text-ink-2 mb-1">ทิศทางที่นั่ง</label>
-            <select v-model="form.colDirection" class="field">
+            <label class="fieldLabel">ทิศทางที่นั่ง</label>
+            <select v-model="form.colDirection">
               <option v-for="opt in colDirectionOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
             </select>
           </div>
           <div>
-            <label class="block text-caption font-semibold text-ink-2 mb-1">ป้ายแถว</label>
-            <select v-model="form.rowLabelStyle" class="field">
+            <label class="fieldLabel">ป้ายแถว</label>
+            <select v-model="form.rowLabelStyle">
               <option v-for="opt in labelStyleOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
             </select>
           </div>
           <div>
-            <label class="block text-caption font-semibold text-ink-2 mb-1">ป้ายที่นั่ง</label>
-            <select v-model="form.colLabelStyle" class="field">
+            <label class="fieldLabel">ป้ายที่นั่ง</label>
+            <select v-model="form.colLabelStyle">
               <option v-for="opt in labelStyleOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
             </select>
           </div>
           <div>
-            <label class="block text-caption font-semibold text-ink-2 mb-1">คำนำหน้าแถว</label>
-            <input v-model="form.rowPrefix" class="field" placeholder="เช่น แถว " />
+            <label class="fieldLabel">คำนำหน้าแถว</label>
+            <input v-model="form.rowPrefix" placeholder="เช่น แถว " />
           </div>
           <div>
-            <label class="block text-caption font-semibold text-ink-2 mb-1">คำนำหน้าที่นั่ง</label>
-            <input v-model="form.colPrefix" class="field" placeholder="เช่น ที่นั่ง " />
+            <label class="fieldLabel">คำนำหน้าที่นั่ง</label>
+            <input v-model="form.colPrefix" placeholder="เช่น ที่นั่ง " />
           </div>
         </div>
 
-        <p class="mt-3 text-caption text-ink-2">
+        <p class="note">
           {{ directionHint }} · ตัวอย่างป้าย: <b>{{ sampleLabels.first.row }} / {{ sampleLabels.first.col }}</b>
           … <b>{{ sampleLabels.last.row }} / {{ sampleLabels.last.col }}</b>
           · {{ formatNumber(seatsCount) }} ที่นั่งใช้งาน
         </p>
-        <p v-if="tooBig" class="mt-1 text-caption text-danger">
+        <p v-if="tooBig" class="note red">
           กริดรวมเกินเพดาน {{ formatNumber(MAX_TOTAL_CELLS) }} ช่อง — ลดจำนวนที่นั่งหรือช่องย่อย
         </p>
 
-        <div class="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-3">
-          <AppButton v-if="mode === 'create'" :loading="saving" @click="createStand">สร้างแสตน</AppButton>
-          <AppButton
+        <div class="formActions">
+          <button
+            v-if="mode === 'create'"
+            type="button"
+            class="primary"
+            :disabled="saving"
+            :aria-busy="saving || undefined"
+            @click="createStand"
+          >
+            <i v-if="saving" class="bi bi-arrow-repeat animate-spin" aria-hidden="true" />สร้างแสตน
+          </button>
+          <button
             v-else
-            :loading="saving"
-            :disabled="!hasAnyChanges"
+            type="button"
+            class="primary"
+            :disabled="saving || !hasAnyChanges"
+            :aria-busy="saving || undefined"
             @click="saveAll"
           >
-            <template #icon><i class="bi bi-check-lg" aria-hidden="true" /></template>
-            บันทึกการตั้งค่าและผัง
-          </AppButton>
-          <span v-if="mode === 'view' && !hasAnyChanges" class="text-caption text-ink-3">
+            <i v-if="saving" class="bi bi-arrow-repeat animate-spin" aria-hidden="true" />
+            <PixelIcon v-else name="check" />บันทึกการตั้งค่าและผัง
+          </button>
+          <span v-if="mode === 'view' && !hasAnyChanges" class="small">
             ข้อมูลล่าสุดบันทึกแล้ว
           </span>
         </div>
-      </AppCard>
+      </section>
 
       <!-- ผังแสตน (มาร์กช่องบันได) -->
-      <AppCard :padded="true">
-        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <section class="card mapCard">
+        <div class="cardhead mapHead">
           <div>
-            <h3 class="font-display text-title-m font-bold">ผังที่นั่ง (มาร์กช่องบันได)</h3>
-            <p class="text-caption text-ink-2">บล็อกแล้ว {{ blockedDraft.length }} ช่อง</p>
+            <h2>ผังที่นั่ง (มาร์กช่องบันได)</h2>
+            <p class="small">บล็อกแล้ว {{ blockedDraft.length }} ช่อง</p>
           </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <AppButton
+          <div class="row mapActions">
+            <button
               v-if="!seatMapTooLarge"
-              size="sm"
-              variant="secondary"
+              type="button"
+              class="slim"
               @click="seatMapFullscreen = true"
             >
-              <template #icon><i class="bi bi-arrows-fullscreen" aria-hidden="true" /></template>
-              เปิดเต็มจอ
-            </AppButton>
-            <AppButton variant="secondary" size="sm" @click="clearBlocked">ล้างช่องทั้งหมด</AppButton>
+              <PixelIcon name="grid" />เปิดเต็มจอ
+            </button>
+            <button type="button" class="slim" @click="clearBlocked">ล้างช่องทั้งหมด</button>
           </div>
         </div>
 
         <!-- Legend + โหมดมาร์ก/เลื่อน -->
-        <div class="mb-2 flex flex-wrap items-center gap-3 text-caption text-ink-2">
-          <span class="inline-flex items-center gap-1.5">
-            <span class="inline-block h-3.5 w-3.5 rounded-sm border border-line bg-white" aria-hidden="true" />
-            ที่นั่งปกติ
-          </span>
-          <span class="inline-flex items-center gap-1.5">
-            <span class="inline-block h-3.5 w-3.5 rounded-sm bg-ink-3" aria-hidden="true" />
-            ช่องบันได/บล็อก
-          </span>
-          <div class="ml-auto inline-flex rounded-control border border-line p-0.5">
+        <div class="mapTools">
+          <div class="legend mapLegend">
+            <span class="line">
+              <i class="swatch normal" aria-hidden="true" />
+              ที่นั่งปกติ
+            </span>
+            <span class="line">
+              <i class="swatch blocked" aria-hidden="true" />
+              ช่องบันได/บล็อก
+            </span>
+          </div>
+          <div class="group modeGroup">
             <button
               type="button"
-              class="flex min-h-8 items-center gap-1 rounded-md px-2.5 py-1.5 text-[12px] font-semibold transition-colors"
-              :class="seatMapMode === 'mark' ? 'bg-brand-tint text-brand' : 'text-ink-2 hover:text-ink-1'"
+              :class="{ selected: seatMapMode === 'mark' }"
               @click="seatMapMode = 'mark'"
             >
-              <i class="bi bi-pencil" aria-hidden="true" /> มาร์ก
+              <PixelIcon name="edit" />มาร์ก
             </button>
             <button
               type="button"
-              class="flex min-h-8 items-center gap-1 rounded-md px-2.5 py-1.5 text-[12px] font-semibold transition-colors"
-              :class="seatMapMode === 'pan' ? 'bg-brand-tint text-brand' : 'text-ink-2 hover:text-ink-1'"
+              :class="{ selected: seatMapMode === 'pan' }"
               @click="seatMapMode = 'pan'"
             >
-              <i class="bi bi-arrows-move" aria-hidden="true" /> เลื่อน
+              <PixelIcon name="prev" />เลื่อน
             </button>
           </div>
         </div>
 
-        <p v-if="seatMapMode === 'pan'" class="mb-2 text-caption text-ink-3">
+        <p v-if="seatMapMode === 'pan'" class="note">
           โหมดเลื่อน: ลากเพื่อเลื่อนดูผัง (สลับเป็น "มาร์ก" เพื่อมาร์กช่อง)
         </p>
 
         <p
           v-if="seatMapTooLarge"
-          class="rounded-control border border-warn/30 bg-warn-soft px-3 py-2 text-caption text-warn"
+          class="notice"
         >
           ผังนี้มี {{ formatNumber(form.rows * form.cols) }} ที่นั่ง — ใหญ่เกินกว่าจะวาดบนจอได้ลื่น
           (เพดานแสดงผล 20,000 ที่นั่ง) · ลดจำนวนแถว/ที่นั่ง หรือยอมรับว่าจะมาร์กช่องด้วยผังไม่ได้
@@ -627,14 +625,22 @@ async function saveAll(): Promise<void> {
           :pan-mode="seatMapMode === 'pan'"
         />
 
-        <div v-if="mode === 'view' && blockedDirty" class="mt-3 flex items-center justify-between gap-2 rounded-control bg-warn-soft px-3 py-2">
-          <span class="text-caption font-semibold text-warn">ผังที่นั่งมีการเปลี่ยนแปลงที่ยังไม่บันทึก</span>
-          <AppButton size="sm" :loading="saving" @click="saveAll">บันทึก</AppButton>
+        <div v-if="mode === 'view' && blockedDirty" class="dirtyBar">
+          <span>ผังที่นั่งมีการเปลี่ยนแปลงที่ยังไม่บันทึก</span>
+          <button
+            type="button"
+            class="primary slim"
+            :disabled="saving"
+            :aria-busy="saving || undefined"
+            @click="saveAll"
+          >
+            <i v-if="saving" class="bi bi-arrow-repeat animate-spin" aria-hidden="true" />บันทึก
+          </button>
         </div>
-        <p v-if="mode === 'create'" class="mt-2 text-caption text-ink-3">
+        <p v-if="mode === 'create'" class="note">
           ช่องที่มาร์กจะถูกบันทึกพร้อมการสร้างแสตน
         </p>
-      </AppCard>
+      </section>
 
       <!-- Resize Modal -->
       <AppModal
@@ -642,34 +648,42 @@ async function saveAll(): Promise<void> {
         title="ปรับขนาดแสตน"
         :description="`มีผลกับกริดของทุกฉากในแสตนนี้ (${stuntCount} ฉาก) — ครอป/เติมพิกเซลยึดมุมบนซ้ายและเก็บ revision ให้ย้อนกลับได้`"
       >
-        <div class="space-y-3">
-          <div class="grid grid-cols-2 gap-3">
+        <div class="resizeForm">
+          <div class="resizeGrid">
             <div>
-              <label class="mb-1 block text-caption font-semibold text-ink-2">แถว</label>
-              <input v-model.number="resize.rows" type="number" min="1" class="field" />
+              <label class="fieldLabel">แถว</label>
+              <input v-model.number="resize.rows" type="number" min="1" />
             </div>
             <div>
-              <label class="mb-1 block text-caption font-semibold text-ink-2">ที่นั่งต่อแถว</label>
-              <input v-model.number="resize.cols" type="number" min="1" class="field" />
+              <label class="fieldLabel">ที่นั่งต่อแถว</label>
+              <input v-model.number="resize.cols" type="number" min="1" />
             </div>
             <div>
-              <label class="mb-1 block text-caption font-semibold text-ink-2">ช่องย่อย/แถว</label>
-              <input v-model.number="resize.subRows" type="number" min="1" max="16" class="field" />
+              <label class="fieldLabel">ช่องย่อย/แถว</label>
+              <input v-model.number="resize.subRows" type="number" min="1" max="16" />
             </div>
             <div>
-              <label class="mb-1 block text-caption font-semibold text-ink-2">ช่องย่อย/ที่นั่ง</label>
-              <input v-model.number="resize.subCols" type="number" min="1" max="16" class="field" />
+              <label class="fieldLabel">ช่องย่อย/ที่นั่ง</label>
+              <input v-model.number="resize.subCols" type="number" min="1" max="16" />
             </div>
           </div>
-          <p class="text-caption" :class="resizeTooBig ? 'text-danger' : 'text-ink-2'">
+          <p class="small" :class="{ red: resizeTooBig }">
             กริดใหม่ {{ resizeSize.width }} × {{ resizeSize.height }} =
             {{ formatNumber(resizeSize.width * resizeSize.height) }} ช่อง
           </p>
         </div>
         <template #footer>
-          <div class="flex justify-end gap-2">
-            <AppButton variant="secondary" @click="showResize = false">ยกเลิก</AppButton>
-            <AppButton :loading="saving" :disabled="resizeTooBig" @click="applyResize">ยืนยันปรับขนาด</AppButton>
+          <div class="row modalFoot">
+            <button type="button" @click="showResize = false">ยกเลิก</button>
+            <button
+              type="button"
+              class="primary"
+              :disabled="resizeTooBig || saving"
+              :aria-busy="saving || undefined"
+              @click="applyResize"
+            >
+              <i v-if="saving" class="bi bi-arrow-repeat animate-spin" aria-hidden="true" />ยืนยันปรับขนาด
+            </button>
           </div>
         </template>
       </AppModal>
@@ -678,49 +692,51 @@ async function saveAll(): Promise<void> {
       <Teleport to="body">
         <div
           v-if="seatMapFullscreen && !seatMapTooLarge"
-          class="fixed inset-0 z-[70] flex flex-col bg-surface"
+          class="pixel-ref seatFullscreen"
         >
-          <div class="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-4">
-            <span class="truncate font-display text-title-m font-bold">ผังที่นั่ง</span>
-            <span class="shrink-0 text-caption text-ink-2">{{ blockedDraft.length }} ช่อง</span>
-            <div class="ml-auto flex items-center gap-2">
-              <div class="inline-flex rounded-control border border-line p-0.5">
+          <div class="seatFullscreenHead">
+            <div class="line">
+              <b class="seatFullscreenTitle">ผังที่นั่ง</b>
+              <span class="pill">{{ blockedDraft.length }} ช่อง</span>
+            </div>
+            <div class="line seatFullscreenActions">
+              <div class="group fullscreenMode">
                 <button
                   type="button"
-                  class="flex min-h-8 items-center gap-1 rounded-md px-2.5 py-1.5 text-[12px] font-semibold transition-colors"
-                  :class="seatMapMode === 'mark' ? 'bg-brand-tint text-brand' : 'text-ink-2'"
+                  :class="{ selected: seatMapMode === 'mark' }"
                   @click="seatMapMode = 'mark'"
                 >
-                  <i class="bi bi-pencil" aria-hidden="true" /> มาร์ก
+                  <PixelIcon name="edit" />มาร์ก
                 </button>
                 <button
                   type="button"
-                  class="flex min-h-8 items-center gap-1 rounded-md px-2.5 py-1.5 text-[12px] font-semibold transition-colors"
-                  :class="seatMapMode === 'pan' ? 'bg-brand-tint text-brand' : 'text-ink-2'"
+                  :class="{ selected: seatMapMode === 'pan' }"
                   @click="seatMapMode = 'pan'"
                 >
-                  <i class="bi bi-arrows-move" aria-hidden="true" /> เลื่อน
+                  <PixelIcon name="prev" />เลื่อน
                 </button>
               </div>
-              <AppButton
+              <button
                 v-if="mode === 'view' && blockedDirty"
-                size="sm"
-                :loading="saving"
+                type="button"
+                class="primary slim"
+                :disabled="saving"
+                :aria-busy="saving || undefined"
                 @click="saveAll"
               >
-                บันทึก
-              </AppButton>
+                <i v-if="saving" class="bi bi-arrow-repeat animate-spin" aria-hidden="true" />บันทึก
+              </button>
               <button
                 type="button"
-                class="grid h-11 w-11 place-items-center rounded-control text-ink-2 hover:bg-canvas hover:text-ink-1"
+                class="icon"
                 aria-label="ปิด"
                 @click="seatMapFullscreen = false"
               >
-                <i class="bi bi-x-lg text-xl" aria-hidden="true" />
+                <PixelIcon name="x" />
               </button>
             </div>
           </div>
-          <div class="min-h-0 flex-1 overflow-auto p-4">
+          <div class="seatFullscreenBody">
             <SeatMapEditor
               v-model:blocked="blockedDraft"
               :rows="form.rows"
@@ -739,3 +755,316 @@ async function saveAll(): Promise<void> {
     </template>
   </div>
 </template>
+
+<style scoped>
+.stands-page {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.stands-page .title {
+  margin-bottom: 0;
+}
+.stands-desc {
+  margin: -8px 0 0;
+}
+.stands-page .notice {
+  margin: 0;
+}
+.stands-page .notice.errorNotice {
+  background: #fdecef;
+  color: #8b1e2d;
+}
+.stands-page .skeleton {
+  min-height: 160px;
+  background: #f3f5f8;
+}
+.standBar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 2px;
+  min-width: 0;
+}
+.standBar .standTabs {
+  border-bottom: 0;
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  gap: 18px;
+  overflow-x: auto;
+}
+.standTabs button {
+  white-space: nowrap;
+}
+.standSize {
+  font: 600 13px/1 Arial, sans-serif;
+  color: var(--muted);
+}
+.standTabs button.selected .standSize {
+  color: var(--red);
+}
+.newStand {
+  flex: none;
+  margin: 0 0 8px auto;
+  min-height: 48px;
+}
+.formGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+.formGrid .span2,
+.resizeGrid .span2 {
+  grid-column: 1 / -1;
+}
+.fieldLabel {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.summaryBar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  background: #f5f7fa;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.summaryMain {
+  font-size: 14px;
+  font-weight: 600;
+}
+.summaryBar button {
+  flex: none;
+}
+.formGrid + .note {
+  margin-top: 12px;
+}
+.formActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  margin-top: 16px;
+}
+.mapCard {
+  min-width: 0;
+}
+.mapCard .mapHead {
+  align-items: flex-start;
+  flex-wrap: wrap;
+  height: auto;
+  margin-bottom: 10px;
+}
+.mapCard .mapHead h2 {
+  margin: 0;
+}
+.mapCard .mapHead .small {
+  margin-top: 2px;
+}
+.mapCard .mapActions {
+  gap: 6px;
+}
+.mapTools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 0 0 10px;
+}
+.mapTools .mapLegend {
+  margin-top: 0;
+  gap: 12px;
+}
+.mapLegend .line {
+  gap: 6px;
+}
+.mapLegend .swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  flex: none;
+}
+.mapLegend .swatch.normal {
+  background: #fff;
+  border: 1px solid var(--line);
+}
+.mapLegend .swatch.blocked {
+  background: #6b6f76;
+}
+.mapTools .modeGroup {
+  flex: none;
+  width: 196px;
+  max-width: 100%;
+  gap: 6px;
+}
+.modeGroup button {
+  padding: 6px 10px;
+  min-height: 48px;
+}
+.seatFullscreenActions .fullscreenMode {
+  flex: none;
+  width: 196px;
+  max-width: 100%;
+}
+.fullscreenMode button {
+  padding: 6px 10px;
+  min-height: 48px;
+}
+.dirtyBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  background: #fff3df;
+  color: var(--amber);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-top: 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.dirtyBar button {
+  flex: none;
+}
+.resizeForm {
+  display: grid;
+  gap: 12px;
+  padding-top: 8px;
+}
+.resizeGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.modalFoot {
+  justify-content: flex-end;
+  gap: 8px;
+}
+.modalFoot button {
+  flex: 1;
+  min-width: 0;
+}
+.seatFullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  color: var(--ink);
+  font: 16px/1.5 "Noto Sans Thai", Tahoma, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.seatFullscreen * {
+  box-sizing: border-box;
+  min-width: 0;
+}
+.seatFullscreenHead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  flex: none;
+  min-height: 66px;
+  padding: 8px 16px;
+  background: white;
+  border-bottom: 1px solid var(--line);
+}
+.seatFullscreenTitle {
+  font-size: 19px;
+  line-height: 1.45;
+  font-weight: 700;
+}
+.seatFullscreenHead .pill {
+  flex: none;
+}
+.seatFullscreenHead .seatFullscreenActions {
+  margin-left: auto;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.seatFullscreenActions .icon {
+  width: 48px;
+  min-height: 48px;
+  background: none;
+  border: 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  cursor: pointer;
+}
+.seatFullscreenActions .icon:hover {
+  background: #f0f2f5;
+  color: var(--ink);
+}
+.seatFullscreenBody {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  padding: 16px;
+}
+@media (max-width: 600px) {
+  .formGrid,
+  .resizeGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .standBar {
+    border-bottom: 0;
+    margin-bottom: 0;
+  }
+  .standTabs {
+    flex-basis: 100%;
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 0;
+  }
+  .newStand {
+    margin-left: auto;
+  }
+  .mapCard .mapActions {
+    width: 100%;
+  }
+  .mapCard .mapActions button {
+    flex: 1;
+  }
+  .mapTools .modeGroup,
+  .seatFullscreenActions .fullscreenMode {
+    width: auto;
+    flex: 1;
+  }
+  .seatFullscreenBody {
+    padding: 10px;
+  }
+}
+@media (max-width: 359px) {
+  .formGrid,
+  .resizeGrid {
+    grid-template-columns: 1fr;
+  }
+  .formGrid .span2,
+  .resizeGrid .span2 {
+    grid-column: auto;
+  }
+  .seatFullscreenActions .group button {
+    padding: 7px;
+    font-size: 14px;
+  }
+}
+</style>

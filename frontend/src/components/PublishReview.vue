@@ -1,16 +1,16 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import StuntThumb from '@/components/StuntThumb.vue'
+import PixelArt from '@/components/pixel/PixelArt.vue'
+import PixelSheet from '@/components/pixel/PixelSheet.vue'
 import AppButton from '@/components/ui/AppButton.vue'
-import AppModal from '@/components/ui/AppModal.vue'
 import { STUNT_STATUS } from '@/constants/status'
 import type { ApiError } from '@/services/api'
 import { getPublishReview, publishRelease } from '@/services/events'
 import { useAuthStore } from '@/stores/auth'
 import type { PublishReview, PublishReviewDifference } from '@/types/domain'
 
-const props = defineProps<{ eventId: number }>()
+const props = withDefaults(defineProps<{ eventId: number; trigger?: boolean }>(), { trigger: true })
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
@@ -25,6 +25,7 @@ const actionMessage = ref('')
 const pendingRequest = ref<{ revision: string; id: string } | null>(null)
 const pending = computed(() => review.value?.scenes.filter(s => s.status !== 'published') ?? [])
 const first = computed(() => review.value?.scenes.find(s => s.queue_number === 1 && s.stand_name))
+const artScene = computed(() => pending.value[0] ?? review.value?.scenes.find(s => s.preview_url) ?? review.value?.scenes[0] ?? null)
 const canConfirm = computed(() => review.value?.field_state === 'closed'
   && review.value.scenes.length > 0
   && review.value.projected_version !== null
@@ -149,10 +150,12 @@ function syncPanel() {
 watch([() => route.hash, () => props.eventId, () => auth.user?.id], syncPanel)
 onMounted(syncPanel)
 onBeforeUnmount(() => { ++request })
+defineExpose({ show })
 </script>
 
 <template>
   <AppButton
+    v-if="props.trigger"
     variant="secondary"
     class="!h-auto min-h-[48px] max-w-full !whitespace-normal py-2"
     @click="show"
@@ -161,75 +164,95 @@ onBeforeUnmount(() => { ++request })
     ตรวจผลเผยแพร่
   </AppButton>
 
-  <AppModal :model-value="open" title="ตรวจผลเผยแพร่" size="lg" @update:model-value="close">
-    <div class="space-y-4 text-sm text-ink-1 [overflow-wrap:anywhere]">
-      <p v-if="loading && !review" role="status" class="text-ink-2">กำลังตรวจข้อมูลทั้งงาน…</p>
-      <div v-else-if="error" role="alert" class="space-y-2">
-        <p class="text-danger">{{ error }}</p>
-        <AppButton variant="secondary" class="min-h-[48px]" @click="load">ลองใหม่</AppButton>
+  <PixelSheet
+    :model-value="open"
+    title="ตรวจการเผยแพร่"
+    @update:model-value="(value) => { if (!value) close() }"
+  >
+    <div class="pixel-ref publish-sheet">
+      <p v-if="loading && !review" role="status" class="note">กำลังตรวจข้อมูลทั้งงาน…</p>
+      <div v-else-if="error" role="alert" class="publish-alert">
+        <p class="notice">{{ error }}</p>
+        <button type="button" class="plain" @click="load">ลองใหม่</button>
       </div>
       <template v-else-if="review">
-        <div>
-          <h3 class="text-base font-bold">{{ review.name }}</h3>
-          <p class="text-caption text-ink-2">ข้อมูล ณ {{ localTime(review.as_of) }} น. (ไทย)</p>
-        </div>
-        <p class="rounded-control bg-warn-soft px-3 py-2 text-warn">
+        <PixelArt
+          v-if="artScene"
+          class="publish-art"
+          :preview-url="artScene.preview_url"
+          :code="artScene.code"
+          :alt="`พรีวิวฉาก ${artScene.code}`"
+        />
+
+        <h3 class="publish-count">เผยแพร่แล้ว {{ review.scenes.length - pending.length }}/{{ review.scenes.length }} ฉาก</h3>
+        <h2 class="publish-head">{{ review.name }}</h2>
+        <p class="small mb">
+          ข้อมูล ณ {{ localTime(review.as_of) }} น. (ไทย)
+          <template v-if="!review.scenes.length"> · ยังไม่มีฉากสำหรับเผยแพร่</template>
+          <template v-else>
+            · {{ review.published_version ? 'ฉบับที่เผยแพร่ v.' + review.published_version : 'ยังไม่เคยเผยแพร่' }}
+            · {{ review.projected_version === null ? 'ยังระบุฉบับถัดไปไม่ได้' : 'คาดว่าเป็น v.' + review.projected_version }}
+            · รอเผยแพร่ {{ pending.length }} ฉาก
+          </template>
+        </p>
+        <div class="notice publish-status" :class="{ good: review.field_state === 'closed' }">
           <span v-if="review.field_state === 'open'"><strong>ดูผลกระทบเท่านั้น</strong> · รอบสนามกำลังเปิด จึงยังเผยแพร่ไม่ได้</span>
           <span v-else-if="review.field_state === 'closed'"><strong>รอบสนามปิดแล้ว</strong> · ยืนยันได้หลังจากทบทวนรายการด้านล่าง</span>
           <span v-else><strong>ดูผลกระทบเท่านั้น</strong> · ยังยืนยันสถานะรอบสนามไม่ได้ จึงยังเผยแพร่ไม่ได้</span>
-        </p>
-        <section class="space-y-1">
-          <h3 class="font-bold">ผลของการเผยแพร่ทั้งงาน</h3>
-          <p v-if="!review.scenes.length">ยังไม่มีฉากสำหรับเผยแพร่</p>
-          <template v-else>
-            <p>เผยแพร่ทุกฉาก เปิดผู้ชมและเริ่มคิวแรก</p>
-            <p class="tabular-nums">
-              {{ review.published_version ? 'ฉบับที่เผยแพร่ v.' + review.published_version : 'ยังไม่เคยเผยแพร่' }}
-              · {{ review.projected_version === null ? 'ยังระบุฉบับถัดไปไม่ได้' : 'คาดว่าเป็น v.' + review.projected_version }}
-            </p>
-            <p>เผยแพร่แล้ว {{ review.scenes.length - pending.length }}/{{ review.scenes.length }} ฉาก · รอเผยแพร่ {{ pending.length }} ฉาก</p>
-            <p v-if="!review.comparison_available" class="text-ink-2">เทียบฉบับเก่าไม่ได้</p>
-            <p v-else-if="!review.differences.length" class="text-ink-2">ไม่พบความต่างจากฉบับเผยแพร่ล่าสุด</p>
-            <div v-else class="space-y-1">
-              <p class="font-semibold">ความต่างจากฉบับเผยแพร่ล่าสุด</p>
-              <ul class="list-disc space-y-1 pl-5">
-                <li v-for="(diff, index) in review.differences" :key="`${diff.kind}-${diff.stunt_id ?? index}`">
-                  {{ diffLabel(diff) }}
-                </li>
-              </ul>
-            </div>
-            <p v-if="review.queue_source === 'library'">ชุดคิวว่าง จะสร้างตามลำดับคลัง {{ review.queue_count }} คิว</p>
-            <p v-else>ใช้ชุดเดิม {{ review.queue_count }} คิว ไม่เพิ่มฉากใหม่ให้อัตโนมัติ</p>
-            <p v-if="review.invalid_queue_count" class="text-danger">ตรวจสอบคิวที่อ้างถึงฉากหรือแสตนไม่ได้ {{ review.invalid_queue_count }} รายการ</p>
-            <p v-if="first" class="font-semibold">คิวแรก · {{ first.code }} · ด้าน {{ first.side }} · {{ first.title }} · {{ first.stand_name }}</p>
-            <p v-else class="text-danger">ระบุคิวแรกไม่ได้</p>
-          </template>
+        </div>
+
+        <section v-if="review.scenes.length" class="publish-summary">
+          <p>เผยแพร่ทุกฉาก เปิดผู้ชมและเริ่มคิวแรก</p>
+          <p v-if="review.queue_source === 'library'">ชุดคิวว่าง จะสร้างตามลำดับคลัง {{ review.queue_count }} คิว</p>
+          <p v-else>ใช้ชุดเดิม {{ review.queue_count }} คิว ไม่เพิ่มฉากใหม่ให้อัตโนมัติ</p>
+          <p v-if="!review.comparison_available" class="muted">เทียบฉบับเก่าไม่ได้</p>
+          <p v-else-if="!review.differences.length" class="muted">ไม่พบความต่างจากฉบับเผยแพร่ล่าสุด</p>
+          <div v-else class="publish-diffs">
+            <p class="small"><strong>ความต่างจากฉบับเผยแพร่ล่าสุด</strong></p>
+            <ul>
+              <li v-for="(diff, index) in review.differences" :key="`${diff.kind}-${diff.stunt_id ?? index}`">
+                {{ diffLabel(diff) }}
+              </li>
+            </ul>
+          </div>
+          <p v-if="review.invalid_queue_count" class="notice">ตรวจสอบคิวที่อ้างถึงฉากหรือแสตนไม่ได้ {{ review.invalid_queue_count }} รายการ</p>
+          <p v-if="first" class="small"><strong>คิวแรก · {{ first.code }} · ด้าน {{ first.side }} · {{ first.title }} · {{ first.stand_name }}</strong></p>
+          <p v-else class="notice">ระบุคิวแรกไม่ได้</p>
         </section>
-        <section class="space-y-1 border-t border-line pt-3">
-          <h3 class="font-bold">การเข้าถึงของนักเรียน</h3>
-          <p>ลิงก์ผู้ชม{{ review.public_access_enabled ? 'เปิดอยู่' : 'ปิดอยู่' }} · ต้องมีชื่อในผัง</p>
-          <p v-if="review.viewer_locked" class="font-semibold text-warn">ยังล็อกการเข้าดู แม้เปิดลิงก์ผู้ชม</p>
-          <p v-if="review.live_viewer_locked">บังคับตามคิวสดเมื่อเริ่มแสดง</p>
-          <p v-if="review.viewer_access_start">เริ่ม {{ localTime(review.viewer_access_start) }} น. (ไทย)</p>
-          <p v-if="review.viewer_access_end">สิ้นสุด {{ localTime(review.viewer_access_end) }} น. (ไทย)</p>
-          <p v-if="!review.viewer_access_start && !review.viewer_access_end">ไม่จำกัดช่วงเวลา</p>
+
+        <section class="card publish-access">
+          <div class="cardhead"><h2>การเข้าถึงของนักเรียน</h2></div>
+          <div class="entry"><span class="grow">ลิงก์ผู้ชม{{ review.public_access_enabled ? 'เปิดอยู่' : 'ปิดอยู่' }}</span><small>ต้องมีชื่อในผัง</small></div>
+          <div v-if="review.viewer_locked" class="entry"><span class="grow">ยังล็อกการเข้าดู แม้เปิดลิงก์ผู้ชม</span><small class="amber">ล็อกอยู่</small></div>
+          <div v-if="review.live_viewer_locked" class="entry"><span class="grow">บังคับตามคิวสดเมื่อเริ่มแสดง</span><small>ตามคิวสด</small></div>
+          <div v-if="review.viewer_access_start" class="entry"><span class="grow">เริ่ม {{ localTime(review.viewer_access_start) }} น. (ไทย)</span></div>
+          <div v-if="review.viewer_access_end" class="entry"><span class="grow">สิ้นสุด {{ localTime(review.viewer_access_end) }} น. (ไทย)</span></div>
+          <div v-if="!review.viewer_access_start && !review.viewer_access_end" class="entry"><span class="grow">ไม่จำกัดช่วงเวลา</span></div>
         </section>
-        <section class="space-y-1 border-t border-line pt-3">
-          <h3 class="font-bold">ชุดสี</h3>
-          <p v-for="palette in review.palettes" :key="palette.side" :class="{ 'text-warn': !palette.color_count }">
-            ด้าน {{ palette.side }} · {{ palette.name ?? 'ยังไม่ได้กำหนดชุดสี' }}
-            <template v-if="palette.name"> · {{ palette.color_count }} สี</template>
-          </p>
+
+        <section class="card publish-palettes">
+          <div class="cardhead"><h2>ชุดสี</h2></div>
+          <div class="entry" v-for="palette in review.palettes" :key="palette.side">
+            <span class="grow">ด้าน {{ palette.side }} · {{ palette.name ?? 'ยังไม่ได้กำหนดชุดสี' }}</span>
+            <small v-if="palette.name">{{ palette.color_count }} สี</small>
+          </div>
         </section>
-        <section v-if="review.scenes.length">
-          <h3 class="pb-2 font-bold">ทุกฉากตามลำดับคลัง</h3>
-          <ul class="divide-y divide-line border-y border-line">
-            <li v-for="scene in review.scenes" :key="scene.id" class="flex flex-wrap items-center gap-3 py-3">
-              <StuntThumb v-if="scene.preview_url" :code="scene.code" :preview-url="scene.preview_url" class="h-14 w-24 max-w-full text-caption" />
-              <div class="min-w-0 flex-[1_1_10rem]">
-                <p class="font-semibold">{{ scene.code }} · ด้าน {{ scene.side }} · {{ scene.title }}</p>
-                <p class="text-ink-2">{{ scene.stand_name ?? 'ไม่พบแสตน' }} · {{ scene.queue_number ? 'คิว ' + scene.queue_number : 'นอกชุดคิว' }}</p>
-                <p :class="scene.status === 'published' ? 'text-ink-2' : 'text-warn'">
+
+        <section v-if="review.scenes.length" class="publish-scenes">
+          <div class="cardhead"><h2>ทุกฉากตามลำดับคลัง</h2></div>
+          <ul>
+            <li v-for="scene in review.scenes" :key="scene.id" class="entry">
+              <PixelArt
+                v-if="scene.preview_url"
+                class="thumb"
+                :preview-url="scene.preview_url"
+                :code="scene.code"
+                :alt="`พรีวิวฉาก ${scene.code}`"
+              />
+              <div class="min-w-0 flex-1">
+                <p><strong>{{ scene.code }} · ด้าน {{ scene.side }} · {{ scene.title }}</strong></p>
+                <p class="small muted">{{ scene.stand_name ?? 'ไม่พบแสตน' }} · {{ scene.queue_number ? 'คิว ' + scene.queue_number : 'นอกชุดคิว' }}</p>
+                <p class="small" :class="scene.status === 'published' ? 'muted' : ''">
                   {{ scene.status === 'ready' ? 'พร้อมเผยแพร่' : STUNT_STATUS[scene.status].label }}
                   <span v-if="!scene.preview_url"> · ไม่มีภาพพรีวิว</span>
                 </p>
@@ -237,31 +260,48 @@ onBeforeUnmount(() => { ++request })
             </li>
           </ul>
         </section>
-        <p v-if="actionError" role="alert" class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-danger">
-          {{ actionError }}
-        </p>
-        <p v-if="actionMessage" role="status" class="rounded-control border border-ok-line bg-ok-soft px-3 py-2 font-semibold text-ok-strong">
-          {{ actionMessage }}
-        </p>
-        <p v-if="review.field_state === 'closed' && !canConfirm" class="text-danger">
+
+        <p v-if="actionError" role="alert" class="notice">{{ actionError }}</p>
+        <p v-if="actionMessage" role="status" class="notice good">{{ actionMessage }}</p>
+        <p v-if="review.field_state === 'closed' && !canConfirm" class="notice">
           ยังยืนยันไม่ได้ เพราะต้องมีแสตน ฉาก และคิวที่พร้อมเผยแพร่ครบถ้วน
         </p>
-        <div class="flex flex-wrap gap-2 border-t border-line pt-3">
-          <AppButton
-            v-if="canConfirm"
-            variant="primary"
-            class="!h-auto min-h-[48px] max-w-full !whitespace-normal py-2"
-            :loading="publishing"
-            :disabled="loading || publishing"
-            @click="confirmPublish"
-          >
-            ยืนยันเผยแพร่ทั้งงาน
-          </AppButton>
-          <AppButton variant="secondary" class="!h-auto min-h-[48px] max-w-full !whitespace-normal py-2" :loading="loading" :disabled="publishing" @click="load">
-            ตรวจข้อมูลอีกครั้ง
-          </AppButton>
-        </div>
       </template>
     </div>
-  </AppModal>
+    <div v-if="review && !loading" class="pixel-ref">
+      <div class="sheetFoot publish-foot">
+      <button
+        v-if="canConfirm"
+        type="button"
+        class="primary full"
+        :disabled="loading || publishing"
+        @click="confirmPublish"
+      >
+        {{ publishing ? 'กำลังเผยแพร่…' : 'ยืนยันเผยแพร่ทั้งงาน' }}
+      </button>
+        <button type="button" class="full text" :disabled="publishing" @click="load">
+          {{ loading ? 'กำลังตรวจ…' : 'ตรวจข้อมูลอีกครั้ง' }}
+        </button>
+      </div>
+    </div>
+  </PixelSheet>
 </template>
+
+<style scoped>
+.publish-sheet { padding-top: 4px; padding-bottom: 14px; display: grid; gap: 10px; }
+.publish-sheet .notice { margin: 0; }
+.publish-sheet .publish-art { margin: 2px 0; border-radius: 12px; }
+.publish-sheet .publish-head { margin: 0; }
+.publish-sheet .publish-count { margin: 0; }
+.publish-sheet .publish-summary { display: grid; gap: 6px; }
+.publish-sheet .publish-summary p { margin: 0; }
+.publish-sheet .publish-diffs ul { margin: 4px 0 0; padding-left: 20px; display: grid; gap: 3px; }
+.publish-sheet .publish-access .entry,
+.publish-sheet .publish-palettes .entry { padding: 9px 0; }
+.publish-sheet .publish-scenes ul { margin: 0; padding: 0; list-style: none; }
+.publish-sheet .publish-scenes .entry { gap: 10px; align-items: flex-start; }
+.publish-sheet .publish-scenes .thumb { width: 76px; flex: none; }
+.publish-sheet .publish-scenes p { margin: 0; }
+.publish-foot { display: grid; gap: 6px; }
+.publish-foot button { min-height: 48px; }
+</style>

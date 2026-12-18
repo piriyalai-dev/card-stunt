@@ -1,6 +1,8 @@
 <script setup lang="ts">
 /**
- * 📋 My Cue List — ทุกฉากเรียงตามลำดับ พร้อมเพลท 5×5 ของที่นั่งเรา
+ * 📋 My Cue List — fallback list of every scene with the seat's 5×5 plate.
+ * Restyled to the approved Reference entry/card language. The primary
+ * student experience remains FocusMode (`focusShell` + `student()`).
  */
 import { computed } from 'vue'
 import PlateGrid from './PlateGrid.vue'
@@ -33,88 +35,219 @@ function savedAtText(ts: number | null): string {
   if (!ts) return ''
   return new Date(ts).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })
 }
+
+function pad(value: number): string {
+  return String(value).padStart(2, '0')
+}
 </script>
 
 <template>
-  <div
-    class="mx-auto w-full max-w-2xl"
-    :class="embedded ? 'pb-4 pt-2' : 'px-4 pb-8 pt-5'"
-  >
-    <!-- หัว: ของฉัน + สถานะ (แตะแถวเพื่อเข้าโฟกัสแบบ manual) -->
-    <header class="rounded-card border border-line bg-surface p-4">
-      <div class="flex items-start justify-between gap-3">
+  <div class="studentList" :class="{ embedded }">
+    <header class="card listHeader">
+      <div class="between listTopRow">
         <div class="min-w-0">
-          <p class="text-caption font-semibold text-brand">{{ meta.name }}</p>
-          <h1 class="mt-0.5 font-display text-title-l font-bold text-ink-1">
-            แถว {{ seat.row_label }} · ที่นั่ง {{ seat.seat_label }}
-          </h1>
-          <p class="mt-1 truncate text-caption text-ink-2">
+          <p class="small eventName">{{ meta.name }}</p>
+          <h1>แถว {{ seat.row_label }} · ที่นั่ง {{ seat.seat_label }}</h1>
+          <p class="small studentLine">
             <span v-if="seat.student?.student_name">{{ seat.student.student_name }}</span>
             <span v-else>ไม่ระบุชื่อ</span>
             <span v-if="seat.student?.student_code"> · {{ seat.student.student_code }}</span>
           </p>
         </div>
-        <div class="shrink-0 text-right">
-          <div class="text-caption font-semibold text-ink-2">v.{{ meta.published_version }}</div>
-          <div v-if="offline" class="mt-0.5 text-[11px] font-semibold text-warn">
+        <div class="listMeta small">
+          <div>v.{{ meta.published_version }}</div>
+          <div v-if="offline" class="warnText">
             ออฟไลน์{{ savedAt ? ` · ${savedAtText(savedAt)}` : '' }}
           </div>
           <template v-else-if="showLiveStatus">
-            <div v-if="liveConnected" class="mt-0.5 text-[11px] text-ok-strong">ออนไลน์</div>
-            <div v-else class="mt-0.5 text-[11px] font-semibold text-warn">ไม่ได้รับคิวสด</div>
+            <div v-if="liveConnected" class="okText">ออนไลน์</div>
+            <div v-else class="warnText">ไม่ได้รับคิวสด</div>
           </template>
         </div>
       </div>
     </header>
 
-    <p v-if="cues.length === 0" class="mt-6 rounded-card border border-line bg-surface p-6 text-center text-body text-ink-2">
+    <p v-if="cues.length === 0" class="card empty">
       ยังไม่มีฉากที่เผยแพร่ — รอผู้ดูแลงานเผยแพร่ก่อน
     </p>
 
-    <!-- รายการฉาก -->
-    <ol class="mt-4 space-y-3">
-      <li v-for="cue in cues" :key="cue.stunt.id">
-        <button
-          type="button"
-          class="flex w-full items-start gap-3 rounded-card border border-line bg-surface p-3 text-left transition-colors hover:border-brand/50"
-          @click="emit('focus', cue.index)"
-        >
-          <span class="grid h-10 w-10 shrink-0 place-items-center rounded-control bg-brand-tint font-display text-title-m font-bold text-brand">
-            {{ String(cue.index + 1).padStart(2, '0') }}
-          </span>
-
-          <span class="min-w-0 flex-1">
-            <span class="flex flex-wrap items-baseline gap-x-2">
-              <span class="font-display text-title-m font-bold text-ink-1">{{ cue.stunt.code }}</span>
-              <span class="text-body font-semibold text-ink-1">{{ cue.stunt.title }}</span>
-              <span
-                class="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold"
-                :class="cue.stunt.side === 'A' ? 'bg-brand-tint text-brand' : 'bg-canvas text-ink-2'"
-              >
-                ด้าน {{ cue.stunt.side }}
+    <div v-else class="card cueCard">
+      <ol class="cueList">
+        <li v-for="cue in cues" :key="cue.stunt.id">
+          <button
+            type="button"
+            class="entry cueEntry"
+            @click="emit('focus', cue.index)"
+          >
+            <span class="num">{{ pad(cue.index + 1) }}</span>
+            <span class="grow cueText">
+              <span class="cueTitle">
+                <b class="cut">{{ cue.stunt.code }} · {{ cue.stunt.title }}</b>
+                <span class="pill" :class="{ yes: cue.stunt.side === 'A' }">
+                  ด้าน {{ cue.stunt.side }}
+                </span>
+              </span>
+              <small v-if="cue.stunt.notes">{{ cue.stunt.notes }}</small>
+              <span class="small cueColors">
+                {{ cue.colors.length ? cue.colors.map((c) => `${c.code} ${c.name_th}`).join(' · ') : 'ว่าง' }}
               </span>
             </span>
-            <span v-if="cue.stunt.notes" class="mt-0.5 block text-caption text-ink-2">
-              {{ cue.stunt.notes }}
+            <span class="listPlateWrap">
+              <PlateGrid class="listPlate" :plate="cue.plate" :colors="colors" />
             </span>
-            <span class="mt-2 flex flex-wrap gap-1.5">
-              <span
-                v-for="color in cue.colors"
-                :key="color.id"
-                class="inline-flex items-center gap-1 rounded-full border border-ink-3/30 px-2 py-0.5 text-[11px] font-semibold text-ink-2"
-              >
-                <span class="h-3 w-3 rounded-full border border-ink-3/30" :style="{ backgroundColor: color.hex }" />
-                {{ color.code }} {{ color.name_th }}
-              </span>
-              <span v-if="cue.colors.length === 0" class="text-[11px] text-ink-3">ว่าง</span>
-            </span>
-          </span>
-
-          <span class="w-20 shrink-0 sm:w-24">
-            <PlateGrid :plate="cue.plate" :colors="colors" />
-          </span>
-        </button>
-      </li>
-    </ol>
+          </button>
+        </li>
+      </ol>
+    </div>
   </div>
 </template>
+
+<style scoped>
+.studentList {
+  width: 100%;
+  max-width: 570px;
+  margin: 0 auto;
+  padding: 14px 16px calc(28px + env(safe-area-inset-bottom, 0px));
+}
+
+.listHeader {
+  margin-bottom: 12px;
+}
+
+.listTopRow {
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.eventName {
+  color: var(--red);
+  font-weight: 600;
+}
+
+.listHeader h1 {
+  font-size: 24px;
+  line-height: 1.35;
+  margin-top: 2px;
+}
+
+.studentLine {
+  margin-top: 2px;
+}
+
+.listMeta {
+  flex: none;
+  text-align: right;
+}
+
+.okText {
+  color: var(--green);
+}
+
+.warnText {
+  color: var(--amber);
+  font-weight: 600;
+}
+
+.cueCard {
+  padding: 4px 16px;
+}
+
+.cueList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.cueEntry {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 64px;
+  margin: 0;
+  padding: 10px 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  font-weight: 400;
+}
+
+.cueList li + li .cueEntry {
+  border-top: 1px solid var(--line);
+}
+
+.cueText {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cueTitle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cueTitle b {
+  font-size: 15px;
+  max-width: 100%;
+}
+
+.cueTitle .pill {
+  font-size: 11px;
+  padding: 2px 6px;
+  flex: none;
+}
+
+.cueColors {
+  display: block;
+  font-size: 12px;
+}
+
+.num {
+  flex: none;
+  width: 22px;
+  text-align: center;
+  font: 700 13px Arial, sans-serif;
+  color: var(--muted);
+}
+
+.listPlateWrap {
+  width: 76px;
+  flex: none;
+}
+
+.listPlate {
+  width: 100%;
+}
+
+.listPlate :deep(div) {
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border-radius: 3px;
+  font-family: Arial, sans-serif;
+  font-weight: 700;
+  font-size: 8px;
+  line-height: 1;
+}
+
+@media (max-width: 359px) {
+  .studentList {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+  .listPlateWrap {
+    width: 66px;
+  }
+  .listHeader h1 {
+    font-size: 21px;
+  }
+}
+</style>

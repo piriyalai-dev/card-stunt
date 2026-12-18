@@ -1,22 +1,27 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import AppButton from '@/components/ui/AppButton.vue'
-import AppCard from '@/components/ui/AppCard.vue'
-import PageHeader from '@/components/ui/PageHeader.vue'
+import { RouterLink } from 'vue-router'
+import PixelIcon from '@/components/pixel/PixelIcon.vue'
+import PixelTitle from '@/components/pixel/PixelTitle.vue'
 import { useEventContext } from '@/composables/eventContext'
+import { EVENT_NAV_ITEMS, hasEventNavAccess } from '@/constants/nav'
 import { EVENT_STATUS } from '@/constants/status'
 import { errorMessage, toDateInputValue } from '@/lib/format'
 import * as eventsService from '@/services/events'
 import * as fieldService from '@/services/field'
 import * as palettesService from '@/services/palettes'
+import { useAuthStore } from '@/stores/auth'
 import type { EventStatus, FieldRunState, PaletteOut } from '@/types/domain'
 
 /**
  * ⚙ ตั้งค่างาน — หน้าย่อยแยกจากภาพรวม (route `event-settings`)
- * กลุ่ม 1 ข้อมูลทั่วไป · กลุ่ม 2 การแสดงผลและสี · ปุ่มบันทึก + สถานะ dirty
+ * ส่วนบน “ตั้งค่ารอบ” เรียงตาม Reference settings() โดยผูกกับ API จริงทั้งหมด:
+ * รับยืนยัน · รับเรื่องช่วยเหลือ · ตามคิวสด/ล็อกผู้ชม · ตรวจการเชื่อมต่อ · เริ่ม/จบรอบ
+ * ด้านล่างเป็นข้อมูลงาน/การแสดงผล/ความปลอดภัยผู้ชมที่คงฟิลด์และสัญญาเดิมครบ
  */
 const ctx = useEventContext()
 const event = ctx?.event
+const authStore = useAuthStore()
 
 const palettes = ref<PaletteOut[]>([])
 const saving = ref(false)
@@ -91,10 +96,97 @@ const roundStateLabel = computed(() => {
   return 'กำลังตรวจ…'
 })
 
-async function loadPilot(): Promise<void> {
+const roundToneClass = computed(() => ({
+  yes: pilotState.value === 'open',
+  warn: pilotState.value === 'unknown',
+}))
+
+const roundStateSubtitle = computed(() => {
+  if (pilotState.value === 'loading') return 'กำลังตรวจสถานะรอบ…'
+  if (!pilotRun.value) return 'ตรวจสอบสถานะรอบไม่ได้ — ยังสั่งงานรอบไม่ได้'
+  if (pilotState.value === 'open') {
+    return `รอบเปิด · ${runCollect.value ? 'รับยืนยัน' : 'ปิดรับยืนยัน'}${runHelp.value ? ' · รับเรื่องช่วยเหลือ' : ''}`
+  }
+  if (pilotState.value === 'closed') return 'พักรอบ — ยังไม่เริ่มรอบสนาม'
+  if (pilotState.value === 'legacy') return 'โหมดเดิม — ยังไม่ใช้รอบสนาม'
+  return 'ไม่ทราบสถานะรอบ — ตรวจสอบอีกครั้งก่อนสั่งงาน'
+})
+
+const runId = computed(() => pilotRun.value?.run_id ?? null)
+const runRelease = computed(() => pilotRun.value?.release_id ?? null)
+const canConfigureRun = computed(
+  () => pilotState.value === 'open' && !!runId.value && !!runRelease.value && !pilotBusy.value,
+)
+
+const configureBlockedReason = computed(() => {
+  if (pilotBusy.value) return 'กำลังบันทึกคำสั่งรอบ…'
+  if (pilotState.value === 'loading') return 'กำลังตรวจสถานะรอบ…'
+  if (!pilotRun.value) return 'ตรวจสอบสถานะรอบไม่ได้ — ยังแก้ไขการรับยืนยันไม่ได้'
+  if (pilotState.value !== 'open') return 'พักรอบ — เปิดรอบก่อนจึงแก้ไขการรับยืนยัน'
+  if (!runId.value || !runRelease.value) return 'ไม่พบรหัสรอบสำหรับแก้ไข'
+  return ''
+})
+
+const roundActionBlockedReason = computed(() => {
+  if (pilotBusy.value) return 'กำลังบันทึกคำสั่งรอบ…'
+  if (pilotState.value === 'loading') return 'กำลังตรวจสถานะรอบ…'
+  if (!pilotRun.value) return 'ตรวจสอบสถานะรอบไม่ได้ — ยังเริ่มหรือจบรอบไม่ได้'
+  if (pilotState.value === 'open' && (!runId.value || !runRelease.value)) {
+    return 'ไม่พบรหัสรอบสำหรับจบรอบ'
+  }
+  return ''
+})
+
+const roundBlockedReason = computed(
+  () => roundActionBlockedReason.value || configureBlockedReason.value,
+)
+
+const collectSubtitle = computed(() => {
+  if (pilotState.value === 'loading') return 'กำลังตรวจสถานะรอบ…'
+  if (!pilotRun.value) return 'ตรวจสอบสถานะรอบไม่ได้'
+  if (pilotState.value !== 'open') return 'พักรอบ — เปิดรอบก่อนจึงรับยืนยัน'
+  if (pilotBusy.value) return 'กำลังบันทึก…'
+  return runCollect.value
+    ? 'กำลังรับยืนยันความพร้อมจากนักเรียน'
+    : 'ปิดรับการยืนยัน — เปิดรับตั้งแต่คิวถัดไป'
+})
+
+const helpSubtitle = computed(() => {
+  if (pilotState.value === 'loading') return 'กำลังตรวจสถานะรอบ…'
+  if (!pilotRun.value) return 'ตรวจสอบสถานะรอบไม่ได้'
+  if (pilotState.value !== 'open') return 'พักรอบ — เปิดรอบก่อนจึงรับเรื่องช่วยเหลือ'
+  if (pilotBusy.value) return 'กำลังบันทึก…'
+  return runHelp.value
+    ? 'นักเรียนส่งเรื่องขอความช่วยเหลือได้'
+    : 'ปิดรับเรื่องช่วยเหลือชั่วคราว'
+})
+
+const viewerLockDirty = computed(
+  () => settings.viewer_locked !== (event?.value?.viewer_locked ?? false),
+)
+
+const viewerLockSubtitle = computed(() => {
+  if (viewerLockDirty.value) return 'ยังไม่บันทึก — กดปุ่มบันทึกด้านล่าง'
+  return settings.viewer_locked
+    ? 'กำลังบังคับตามคิว · ล็อกหน้าจอผู้ชมอยู่'
+    : 'เด็กยังเลือกดูเองได้'
+})
+
+const pilotActionSubtitle = computed(() => {
+  if (pilotState.value === 'open') return 'คงเรื่องค้างและหยุดส่งคิว'
+  if (pilotState.value === 'loading') return 'กำลังตรวจสถานะรอบ…'
+  return 'เริ่มนับใหม่จากคิวปัจจุบัน'
+})
+
+const canOpenNetwork = computed(() => {
+  const item = EVENT_NAV_ITEMS.find((nav) => nav.name === 'event-readiness')
+  return !!item && hasEventNavAccess(item, (perm) => authStore.hasPermission(perm))
+})
+
+async function loadPilot(keepError = false): Promise<void> {
   if (!event?.value) return
   const id = event.value.id
-  pilotError.value = ''
+  if (!keepError) pilotError.value = ''
   try {
     const status = await eventsService.getFieldStatus(id)
     pilotState.value = status.field_state
@@ -108,6 +200,8 @@ async function loadPilot(): Promise<void> {
       runHelp.value = pilotRun.value.help_enabled
     }
   } catch (e) {
+    pilotState.value = 'unknown'
+    pilotRun.value = null
     pilotError.value = errorMessage(e)
   }
 }
@@ -133,8 +227,9 @@ async function startPilotRun(): Promise<void> {
     pilotMessage.value = 'เปิดรอบสนามแล้ว'
     await loadPilot()
   } catch (e) {
-    pilotError.value = errorMessage(e)
-    await loadPilot()
+    const reason = errorMessage(e)
+    await loadPilot(true)
+    pilotError.value = reason
   } finally {
     pilotBusy.value = false
   }
@@ -157,8 +252,9 @@ async function endPilotRun(): Promise<void> {
     pilotMessage.value = 'จบรอบสนามแล้ว'
     await loadPilot()
   } catch (e) {
-    pilotError.value = errorMessage(e)
-    await loadPilot()
+    const reason = errorMessage(e)
+    await loadPilot(true)
+    pilotError.value = reason
   } finally {
     pilotBusy.value = false
   }
@@ -183,11 +279,34 @@ async function configurePilotRun(): Promise<void> {
     pilotMessage.value = 'บันทึกการตั้งค่ารอบแล้ว'
     await loadPilot()
   } catch (e) {
-    pilotError.value = errorMessage(e)
-    await loadPilot()
+    const reason = errorMessage(e)
+    await loadPilot(true)
+    pilotError.value = reason
   } finally {
     pilotBusy.value = false
   }
+}
+
+function toggleRunCollect(): void {
+  if (!canConfigureRun.value) return
+  runCollect.value = !runCollect.value
+  void configurePilotRun()
+}
+
+function toggleRunHelp(): void {
+  if (!canConfigureRun.value) return
+  runHelp.value = !runHelp.value
+  void configurePilotRun()
+}
+
+function toggleViewerLockDraft(): void {
+  settings.viewer_locked = !settings.viewer_locked
+}
+
+function togglePilotRun(): void {
+  if (roundActionBlockedReason.value) return
+  if (pilotState.value === 'open') void endPilotRun()
+  else void startPilotRun()
 }
 
 onMounted(() => {
@@ -234,16 +353,108 @@ async function saveSettings() {
 </script>
 
 <template>
-  <div v-if="event" class="space-y-4">
-    <PageHeader
-      title="ตั้งค่างาน"
-      :description="event.name"
-      eyebrow="การตั้งค่าของงานนี้"
-    />
+  <div v-if="event" class="pixel-ref settings-page">
+    <PixelTitle title="ตั้งค่างาน">
+      <template #badge>
+        <span class="pill" :class="roundToneClass">{{ roundStateLabel }}</span>
+      </template>
+      <template #actions>
+        <RouterLink
+          v-if="canOpenNetwork"
+          :to="{ name: 'event-readiness', params: { eventId: event.id } }"
+          class="text"
+          style="text-decoration: none; min-height: 48px; display: inline-flex; align-items: center"
+        >
+          <PixelIcon name="wifi" />ตรวจการเชื่อมต่อ
+        </RouterLink>
+      </template>
+    </PixelTitle>
 
-    <form @submit.prevent="saveSettings">
-      <AppCard :padded="true">
-        <h3 class="mb-3 font-display text-title-m font-bold">ข้อมูลทั่วไป</h3>
+    <p class="settings-event small">{{ event.name }}</p>
+
+    <!-- ตั้งค่ารอบ — Reference settings() rows ผูกกับ field run API จริง -->
+    <section id="round-tools" class="card round-tools" aria-labelledby="round-tools-title">
+      <div class="cardhead">
+        <h2 id="round-tools-title">ตั้งค่ารอบ</h2>
+        <small>{{ roundStateSubtitle }}</small>
+      </div>
+      <p class="note">คำสั่งในแผงนี้มีผลกับทั้งแสตนในงานนี้ · ระหว่างรอบเปิดแก้เนื้อหาไม่ได้</p>
+
+      <p v-if="pilotError" class="notice" role="alert" style="background: #fdecee; color: #a51d36">
+        {{ pilotError }}
+      </p>
+      <p v-if="pilotMessage" class="notice good" role="status">{{ pilotMessage }}</p>
+
+      <button
+        type="button"
+        class="item round-row"
+        :disabled="!canConfigureRun"
+        @click="toggleRunCollect"
+      >
+        <PixelIcon name="check" />
+        <span class="grow">
+          <b>{{ runCollect ? 'ปิดรับการยืนยัน' : 'เปิดรับตั้งแต่คิวถัดไป' }}</b>
+          <small>{{ collectSubtitle }}</small>
+        </span>
+        <span class="chev"><PixelIcon name="right" /></span>
+      </button>
+
+      <button
+        type="button"
+        class="item round-row"
+        :disabled="!canConfigureRun"
+        @click="toggleRunHelp"
+      >
+        <PixelIcon name="bell" />
+        <span class="grow">
+          <b>{{ runHelp ? 'ปิดรับเรื่องช่วยเหลือ' : 'เปิดรับเรื่องช่วยเหลือ' }}</b>
+          <small>{{ helpSubtitle }}</small>
+        </span>
+        <span class="chev"><PixelIcon name="right" /></span>
+      </button>
+
+      <button type="button" class="item round-row" @click="toggleViewerLockDraft">
+        <PixelIcon name="live" />
+        <span class="grow">
+          <b>{{ settings.viewer_locked ? 'ให้เด็กเลือกดูเองได้' : 'บังคับตามคิวสด' }}</b>
+          <small>{{ viewerLockSubtitle }}</small>
+        </span>
+        <span class="chev"><PixelIcon name="right" /></span>
+      </button>
+
+      <RouterLink
+        v-if="canOpenNetwork"
+        :to="{ name: 'event-readiness', params: { eventId: event.id } }"
+        class="item round-row"
+      >
+        <PixelIcon name="wifi" />
+        <span class="grow">
+          <b>ตรวจการเชื่อมต่อ</b>
+          <small>ดูเฉพาะสถานะอุปกรณ์</small>
+        </span>
+        <span class="chev"><PixelIcon name="right" /></span>
+      </RouterLink>
+
+      <button
+        type="button"
+        class="item round-row"
+        :disabled="!!roundActionBlockedReason"
+        @click="togglePilotRun"
+      >
+        <PixelIcon name="flag" />
+        <span class="grow">
+          <b>{{ pilotState === 'open' ? 'จบรอบสนาม' : 'เริ่มรอบสนาม' }}</b>
+          <small>{{ pilotActionSubtitle }}</small>
+        </span>
+        <span class="chev"><PixelIcon name="right" /></span>
+      </button>
+
+      <p v-if="roundBlockedReason" class="note round-blocked">{{ roundBlockedReason }}</p>
+    </section>
+
+    <form class="settings-form" @submit.prevent="saveSettings">
+      <section class="card">
+        <h2>ข้อมูลทั่วไป</h2>
         <div class="grid gap-3 sm:grid-cols-2">
           <div class="sm:col-span-2">
             <label class="mb-1 block text-caption font-semibold text-ink-2" for="set-name">ชื่องาน</label>
@@ -264,25 +475,23 @@ async function saveSettings() {
             <textarea id="set-desc" v-model="settings.description" class="field" rows="3" />
           </div>
         </div>
-      </AppCard>
+      </section>
 
-      <AppCard :padded="true" class="mt-4">
-        <h3 class="mb-3 font-display text-title-m font-bold">การแสดงผลและสี</h3>
+      <section class="card">
+        <h2>การแสดงผลและสี</h2>
         <div class="grid gap-3 sm:grid-cols-2">
           <label class="flex items-center justify-between gap-3 border-b border-line pb-3 sm:col-span-2">
             <span class="text-sm font-medium">เปิดให้ผู้ชมเข้าดู</span>
             <button
               type="button"
               role="switch"
+              aria-label="เปิดให้ผู้ชมเข้าดู"
               :aria-checked="settings.public_access_enabled"
-              class="relative h-6 w-11 shrink-0 rounded-full transition-colors"
-              :class="settings.public_access_enabled ? 'bg-brand' : 'bg-line'"
+              class="toggle"
+              :class="{ on: settings.public_access_enabled }"
               @click="settings.public_access_enabled = !settings.public_access_enabled"
             >
-              <span
-                class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform"
-                :class="settings.public_access_enabled ? 'translate-x-5' : ''"
-              />
+              <span />
             </button>
           </label>
           <div>
@@ -304,13 +513,11 @@ async function saveSettings() {
             </select>
           </div>
         </div>
-      </AppCard>
+      </section>
 
-      <AppCard :padded="true" class="mt-4">
-        <h3 class="mb-1 font-display text-title-m font-bold">ความปลอดภัยของผู้ชม</h3>
-        <p class="mb-3 text-caption text-ink-2">
-          ลายน้ำ · ล็อกการเข้าดู · ช่วงเวลาเปิดดู
-        </p>
+      <section class="card">
+        <h2>ความปลอดภัยของผู้ชม</h2>
+        <p class="note">ลายน้ำ · ล็อกการเข้าดู · ช่วงเวลาเปิดดู</p>
         <div class="divide-y divide-line">
           <label class="flex items-center justify-between gap-3 py-3 first:pt-0">
             <span>
@@ -322,14 +529,11 @@ async function saveSettings() {
               role="switch"
               aria-label="ลายน้ำไดนามิก"
               :aria-checked="settings.watermark_enabled"
-              class="relative h-6 w-11 shrink-0 rounded-full transition-colors"
-              :class="settings.watermark_enabled ? 'bg-brand' : 'bg-line'"
+              class="toggle"
+              :class="{ on: settings.watermark_enabled }"
               @click="settings.watermark_enabled = !settings.watermark_enabled"
             >
-              <span
-                class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform"
-                :class="settings.watermark_enabled ? 'translate-x-5' : ''"
-              />
+              <span />
             </button>
           </label>
 
@@ -343,14 +547,11 @@ async function saveSettings() {
               role="switch"
               aria-label="ล็อกการเข้าดูทันที"
               :aria-checked="settings.viewer_locked"
-              class="relative h-6 w-11 shrink-0 rounded-full transition-colors"
-              :class="settings.viewer_locked ? 'bg-danger' : 'bg-line'"
+              class="toggle danger"
+              :class="{ on: settings.viewer_locked }"
               @click="settings.viewer_locked = !settings.viewer_locked"
             >
-              <span
-                class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform"
-                :class="settings.viewer_locked ? 'translate-x-5' : ''"
-              />
+              <span />
             </button>
           </label>
 
@@ -366,62 +567,96 @@ async function saveSettings() {
           </div>
           <p class="pt-2 text-caption text-ink-3">เว้นว่าง = ไม่จำกัดเวลา · นอกช่วงเวลา ผู้ชมจะเห็นข้อความแจ้งแทนโพย</p>
         </div>
-      </AppCard>
+      </section>
 
-      <p v-if="settingsError" class="mt-3 text-caption text-danger">{{ settingsError }}</p>
+      <p v-if="settingsError" class="notice" role="alert" style="background: #fdecee; color: #a51d36">
+        {{ settingsError }}
+      </p>
 
-      <div class="mt-4 flex items-center gap-3">
-        <AppButton type="submit" :loading="saving" :disabled="saving">
-          <template #icon><i class="bi bi-check-lg" aria-hidden="true" /></template>
-          บันทึกการตั้งค่า
-        </AppButton>
-        <span v-if="saved" class="text-caption text-ok-strong">✓ บันทึกแล้ว</span>
+      <div class="row settings-save">
+        <button type="submit" class="primary" :disabled="saving">
+          <PixelIcon name="check" />{{ saving ? 'กำลังบันทึก…' : 'บันทึกการตั้งค่า' }}
+        </button>
+        <span v-if="saved" class="green small">✓ บันทึกแล้ว</span>
       </div>
     </form>
-
-    <!-- รอบสนาม: เริ่ม/จบรอบ — ใช้สิทธิ์ตาม role (สตาฟ/นักออกแบบ/แอดมิน) -->
-    <AppCard :padded="true" class="mt-4">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <h3 class="font-display text-title-m font-bold">รอบสนาม</h3>
-        <span
-          class="rounded-full px-2.5 py-1 text-caption font-semibold"
-          :class="pilotState === 'open' ? 'bg-ok-tint text-ok-strong' : 'bg-canvas text-ink-2'"
-        >
-          {{ roundStateLabel }}
-        </span>
-      </div>
-      <p class="mt-1 text-caption text-ink-2">
-        เปิดรอบเพื่อใช้คิวสด ยอดยืนยัน และเรื่องช่วยเหลือ · ระหว่างรอบแก้เนื้อหาไม่ได้
-      </p>
-      <p v-if="pilotError" class="mt-2 rounded-control bg-danger-soft px-3 py-2 text-caption text-danger">
-        {{ pilotError }}
-      </p>
-      <p v-if="pilotMessage" class="mt-2 rounded-control bg-ok-soft px-3 py-2 text-caption text-ok-strong">
-        {{ pilotMessage }}
-      </p>
-
-      <div class="mt-3 space-y-2 border-t border-line pt-3">
-        <div class="flex flex-wrap items-center gap-4">
-          <label class="inline-flex min-h-[48px] items-center gap-2 text-sm">
-            <input v-model="runCollect" type="checkbox" /> รับยืนยันความพร้อม
-          </label>
-          <label class="inline-flex min-h-[48px] items-center gap-2 text-sm">
-            <input v-model="runHelp" type="checkbox" /> เปิดรับเรื่องช่วยเหลือ
-          </label>
-        </div>
-        <div class="flex flex-wrap gap-2">
-          <AppButton v-if="pilotState !== 'open'" :disabled="pilotBusy" @click="startPilotRun">
-            เปิดรอบสนาม
-          </AppButton>
-          <template v-else>
-            <AppButton :disabled="pilotBusy" @click="configurePilotRun">บันทึก flags กลางรอบ</AppButton>
-            <AppButton variant="danger" :disabled="pilotBusy" @click="endPilotRun">จบรอบสนาม</AppButton>
-          </template>
-        </div>
-        <p v-if="!pilotRun" class="text-caption text-ink-3">
-          ตรวจสถานะรอบไม่ได้ — ลองโหลดหน้าใหม่
-        </p>
-      </div>
-    </AppCard>
   </div>
 </template>
+
+<style scoped>
+.settings-page {
+  display: grid;
+  gap: 14px;
+}
+.settings-event {
+  margin: -6px 0 0;
+}
+.round-tools .cardhead {
+  height: auto;
+  flex-wrap: wrap;
+  align-items: baseline;
+}
+.round-tools .cardhead h2 {
+  margin-bottom: 0;
+}
+.round-row {
+  min-height: 60px;
+}
+.round-row:disabled {
+  opacity: 0.6;
+}
+.round-blocked {
+  margin-bottom: 2px;
+}
+.settings-form {
+  display: grid;
+  gap: 14px;
+}
+.settings-form h2 {
+  margin-bottom: 12px;
+}
+.settings-page .toggle {
+  position: relative;
+  width: 44px;
+  height: 24px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: #d8dde4;
+  flex: none;
+  display: inline-block;
+}
+.settings-page .toggle.on {
+  background: var(--red);
+}
+.settings-page .toggle.danger.on {
+  background: #a51d36;
+}
+.settings-page .toggle > span {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 20%);
+  transition: transform 0.15s;
+  display: block;
+}
+.settings-page .toggle.on > span {
+  transform: translateX(20px);
+}
+.settings-save {
+  padding-bottom: 12px;
+}
+.settings-save .primary {
+  padding: 8px 16px;
+}
+@media (max-width: 600px) {
+  .round-tools .cardhead small {
+    flex-basis: 100%;
+  }
+}
+</style>

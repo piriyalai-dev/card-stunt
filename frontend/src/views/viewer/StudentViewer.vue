@@ -16,7 +16,8 @@ import FocusMode from '@/components/viewer/FocusMode.vue'
 import FieldReadyBar from '@/components/viewer/FieldReadyBar.vue'
 import FieldHelpPanel from '@/components/viewer/FieldHelpPanel.vue'
 import WatermarkOverlay from '@/components/viewer/WatermarkOverlay.vue'
-import AppButton from '@/components/ui/AppButton.vue'
+import FieldCaseList from '@/components/viewer/FieldCaseList.vue'
+import PixelIcon from '@/components/pixel/PixelIcon.vue'
 import StagingBanner from '@/components/StagingBanner.vue'
 import { viewerCueLockKey } from '@/composables/viewerCueLock'
 import { roleLabel } from '@/constants/roles'
@@ -67,6 +68,9 @@ const view = ref<'list' | 'focus'>('list')
 const focusIndex = ref(0)
 const liveStuntId = ref<number | null>(null)
 const liveActive = ref(false)
+/** ข้อมูล queue จาก SSE ไว้แสดง meta/บรรทัด "เตรียมคิว" ตาม Reference (ไม่กระทบ ACK/seq) */
+const liveTotal = ref(0)
+const liveCurrentIndex = ref<number | null>(null)
 const lockState = computed(() => cueLock?.stateFor(slug.value))
 const viewerLocked = computed(() => lockState.value?.viewer_locked === true)
 const lockedCueIndex = computed(() => {
@@ -285,6 +289,8 @@ function stopLive(): void {
   stopStream()
   liveActive.value = false
   liveStuntId.value = null
+  liveTotal.value = 0
+  liveCurrentIndex.value = null
   streamDropped.value = false
   presence.value = null
   pendingAck = null
@@ -321,6 +327,12 @@ function applyLiveState(state: LiveState, kind: LiveStateKind = 'live'): void {
   liveSeq.value = seq
   liveStuntId.value = state.current_stunt_id
   liveActive.value = state.is_active
+  const total = Number(state.total)
+  liveTotal.value = Number.isFinite(total) && total > 0 ? Math.floor(total) : 0
+  const currentIndex = state.current_index
+  liveCurrentIndex.value = typeof currentIndex === 'number' && Number.isFinite(currentIndex)
+    ? currentIndex
+    : null
   if (state.dispatch !== undefined) liveDispatch.value = state.dispatch ?? null
   cueLock?.update(slug.value, state)
   if (viewerLocked.value && !seatLoad && seat.value && state.published_version > seat.value.published_version) {
@@ -590,6 +602,51 @@ const showFieldHelp = computed(() => {
   return fs.help_enabled || fs.cases.length > 0
 })
 
+/** Reference student() display helpers — derived from real seat/live/field data only. */
+const seatCode = computed(() => (seat.value ? `${seat.value.row_label}${seat.value.seat_label}` : ''))
+const liveScene = computed(() =>
+  seat.value && liveStuntId.value !== null
+    ? seat.value.stunts.find((stunt) => stunt.id === liveStuntId.value) ?? null
+    : null,
+)
+const focusedCueCode = computed(() => seat.value?.stunts[focusIndex.value]?.code ?? '')
+const liveCueCode = computed(() => liveScene.value?.code ?? '')
+const liveQueueNumber = computed<number | null>(() => {
+  if (liveCurrentIndex.value !== null) return liveCurrentIndex.value + 1
+  return fieldSelf.value?.ordinal ?? null
+})
+
+const fieldOrdinal = computed(() => fieldSelf.value?.ordinal ?? null)
+const fieldClosed = computed(() => fieldSelf.value?.closed === true)
+const fieldCollecting = computed(() => fieldSelf.value?.collect !== false)
+/** ปิดรอบแล้วยังแสดง "พักรอบ" ให้เหมือน Reference โดยไม่ทำให้ยอด/ปุ่มยืนยันหลอก */
+const showClosedReady = computed(() => {
+  const fs = fieldSelf.value
+  return !!fs && fs.enabled && fs.closed && !offline.value
+})
+const showReadyControl = computed(() => showFieldReady.value || showClosedReady.value)
+const showFoot = computed(() => showReadyControl.value || showFieldHelp.value)
+const showUndoReady = computed(() => showFieldReady.value && !!fieldSelf.value?.ready)
+const showCaseList = computed(() => {
+  const fs = fieldSelf.value
+  return !!fs && fs.enabled && !offline.value && fs.cases.length > 0
+})
+/** ล็อกหน้าจอ = บังคับตามคิวสด (Reference) — ใช้กับปุ่มยืนยันหลัก */
+const effectiveFollowForControls = computed(() => (viewerLocked.value ? true : followLive.value))
+const fieldReadyBindings = computed(() => ({
+  ordinal: fieldOrdinal.value,
+  ready: !!fieldSelf.value?.ready,
+  busy: fieldBusy.value,
+  message: fieldMessage.value,
+  closed: fieldClosed.value,
+  collecting: fieldCollecting.value,
+  followLive: effectiveFollowForControls.value,
+}))
+
+function onFieldNotify(message: string): void {
+  fieldMessage.value = message
+}
+
 async function sendFieldReady(target: boolean): Promise<void> {
   const fs = fieldSelf.value
   if (!fs || fieldBusy.value || !fs.dispatch || !fs.assignment || !fs.release) return
@@ -778,236 +835,477 @@ onUnmounted(() => {
        container ข้างใน (`overflow-y-auto overscroll-contain`) ⇒ **body/document ไม่มีอะไรให้เลื่อน**
        → เลื่อนสุดเนื้อหาแล้วดึงต่อ/overscroll จนเลยขอบไม่ได้
     ⚠️ อย่าเปลี่ยนกลับไป `min-h-[100dvh]` ที่ root — นั่นคือสาเหตุเดิมที่ document เลื่อนได้
+    Focus shell / student screen restyled from the Approved Reference (focusShell/student/plate).
   -->
-  <div class="flex h-[100dvh] flex-col overflow-hidden overscroll-none bg-canvas">
+  <div class="student-root pixel-ref flex h-[100dvh] flex-col overflow-hidden overscroll-none">
     <!-- 🔒 ลายน้ำไดนามิก — ครอบทุกสถานะที่มีข้อมูลที่นั่ง (Phase 5.1) -->
     <WatermarkOverlay :text="watermarkText ?? ''" :enabled="!!watermarkText" />
     <!-- ⚠️ แถบเตือน Staging — เฉพาะหน้าแรก (ไม่มี slug) ไม่ทับโหมดดูโพย -->
     <StagingBanner v-if="!hasEvent" class="shrink-0" />
 
-    <header v-if="hasEvent && view === 'list'" class="shrink-0 border-b border-line bg-surface">
-      <!-- สวิตช์สลับฉากอัตโนมัติ — ไม่ปิด SSE; ปิดแล้วยังรับคิวสดและส่ง ACK -->
-      <div class="mx-auto flex w-full max-w-2xl flex-wrap items-center justify-between gap-x-3 px-4 py-1.5">
-        <AppButton variant="text" class="-ml-2 !px-2" @click="exitToHost">
-          <i class="bi bi-arrow-left" aria-hidden="true" />
-          กลับ PIRIvoice
-        </AppButton>
-        <button
-          v-if="seat && !loading"
-          type="button"
-          class="flex min-h-11 items-center gap-2"
-          :aria-pressed="followLive"
-          @click="toggleFollowLive"
-        >
-          <span class="text-caption text-ink-3">สลับฉากอัตโนมัติ</span>
-          <span class="relative h-6 w-11 rounded-full transition-colors" :class="followLive ? 'bg-brand' : 'bg-line'">
-            <span class="absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all" :class="followLive ? 'left-[22px]' : 'left-0.5'" />
-          </span>
-        </button>
-      </div>
-    </header>
-
-    <div ref="scrollEl" class="relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
-    <!-- ไม่มี slug: แสดงทุกงานที่มีชื่อของเรา — กดงานเดียวเข้าไปดูโพยของตัวเอง -->
-    <div v-if="!hasEvent" class="mx-auto flex min-h-full w-full max-w-md flex-col px-5 py-8">
-      <div class="flex items-center gap-3">
-        <div class="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-brand font-display text-lg font-extrabold text-white">P</div>
-        <div class="min-w-0 flex-1">
-          <h1 class="font-display text-title-l font-bold whitespace-nowrap text-ink-1">Pixel Stand</h1>
-          <p class="truncate text-caption text-ink-2">แปรอักษร · โพยของฉัน</p>
-        </div>
-        <!-- ออกจาก Pixel — เฉพาะหน้าแรก (เหมือนปุ่มฝั่ง admin) · h-11 = touch target 44px -->
-        <button
-          type="button"
-          class="ml-auto flex h-11 shrink-0 items-center gap-1.5 rounded-control border border-line bg-surface px-3 text-xs font-semibold text-ink-2 transition-colors hover:border-brand hover:text-brand"
-          @click="exitToHost"
-        >
-          <i class="bi bi-box-arrow-right" aria-hidden="true" />
-          ออกจาก Pixel
-        </button>
-      </div>
-
-      <p v-if="loading" class="mt-6 text-body text-ink-2">กำลังโหลดงานของคุณ…</p>
-
-      <div v-else-if="myEvents && myEvents.length > 0" class="mt-5 w-full space-y-3">
-        <p class="text-caption font-semibold text-ink-2">งานที่คุณมีชื่ออยู่ ({{ myEvents.length }})</p>
-        <button
-          v-for="ev in myEvents"
-          :key="ev.slug"
-          type="button"
-          class="flex w-full items-center gap-3 rounded-card border border-line p-4 text-left transition-colors"
-          :class="ev.is_open ? 'bg-surface hover:border-brand active:bg-brand-tint/40' : 'cursor-not-allowed bg-canvas text-ink-3'"
-          :disabled="!ev.is_open"
-          @click="openMyEvent(ev)"
-        >
-          <span class="min-w-0 flex-1">
-            <span class="block truncate font-semibold text-ink-1">{{ ev.name }}</span>
-            <span class="mt-0.5 block text-caption text-ink-2">
-              <span v-if="ev.row_label">แถว {{ ev.row_label }} · ที่นั่ง {{ ev.seat_label }}</span>
-              <span v-if="ev.event_date"> · {{ ev.event_date }}</span>
-            </span>
-            <span
-              v-if="!ev.is_open"
-              class="mt-1.5 inline-flex rounded-full border border-warn/30 bg-warn-soft px-2 py-0.5 text-[11px] font-semibold text-warn"
-            >
-              รอผู้ดูแลเผยแพร่
-            </span>
-          </span>
-          <i
-            :class="ev.is_open ? 'bi bi-chevron-right text-ink-3' : 'bi bi-lock text-ink-3'"
-            class="shrink-0 text-lg"
-            aria-hidden="true"
-          />
-        </button>
-      </div>
-
-      <div v-else class="mt-6 w-full rounded-card border border-line bg-surface p-4">
-        <p class="font-semibold text-ink-1">ยังไม่พบงานที่มีชื่อของคุณ</p>
-        <p class="mt-1 text-caption leading-relaxed text-ink-2">
-          ระบบจับคู่บัญชีด้วย <b>รหัส PIRIvoice</b> หรือ <b>รหัสนักเรียน</b> ที่ผู้ดูแลนำเข้าในรายชื่อของงาน
-          — ตรวจว่ารหัสในไฟล์รายชื่อตรงกับบัญชีนี้ และงานถูกเผยแพร่แล้ว
-        </p>
-        <p class="mt-2 text-caption text-ink-3">
-          บัญชีที่ลงชื่ออยู่: <b>@{{ accountName }}</b><span v-if="accountRole"> · {{ accountRole }}</span>
-        </p>
-        <button
-          v-if="landingFailed && lastSlug"
-          type="button"
-          class="mt-3 h-11 w-full rounded-control bg-brand text-sm font-bold text-white"
-          @click="openLastSlug"
-        >
-          เปิดงานล่าสุดจากเครื่องนี้
-        </button>
-        <button
-          type="button"
-          class="mt-3 h-11 w-full rounded-control border border-line text-sm font-semibold text-ink-2 hover:border-brand"
-          @click="loadLanding"
-        >
-          ตรวจอีกครั้ง
-        </button>
-      </div>
-
-      <!-- เครดิตท้ายหน้าแรก — ดันลงล่างสุดด้วย mt-auto เมื่อเนื้อหาสั้น -->
-      <AppCredits inline-contact class="mt-auto pt-8 pb-5" />
-    </div>
-
-    <!-- กำลังโหลด -->
-    <div v-else-if="loading" class="mx-auto max-w-2xl px-4 py-10">
-      <div class="h-8 w-48 rounded-control bg-surface skeleton-shimmer" />
-      <div class="mt-4 h-64 rounded-card border border-line bg-surface skeleton-shimmer" />
-      <p class="mt-3 text-center text-caption text-ink-3">กำลังโหลดโพย…</p>
-    </div>
-
-    <!-- ⚠️ ไม่มี seat (403 NOT_IN_ROSTER / 404 ยังไม่เผยแพร่ / network) — ต้องมี branch นี้ ไม่งั้นจอขาว -->
-    <div v-else-if="!seat" class="mx-auto flex min-h-full max-w-md flex-col items-center justify-center px-5 text-center">
-      <i :class="seatError ? 'bi bi-person-x' : 'bi bi-wifi-off'" class="text-4xl text-ink-3" aria-hidden="true" />
-      <h1 class="mt-3 font-display text-title-m font-bold text-ink-1">
-        {{ seatError ? 'ยังเห็นโพยไม่ได้' : 'เปิดงานไม่ได้' }}
-      </h1>
-      <p class="mt-1 text-body text-ink-2">{{ seatErrorText || error || 'ไม่พบข้อมูลที่นั่ง' }}</p>
-      <button class="mt-4 h-11 rounded-control bg-brand px-5 text-sm font-bold text-white" @click="loadSeat">
-        ลองใหม่
-      </button>
-      <button class="mt-2 h-11 text-sm text-ink-2 hover:text-brand" @click="router.replace('/e')">กลับหน้าแรก</button>
-    </div>
-
-    <template v-else-if="viewerMeta">
-      <!-- แบนเนอร์สถานะ -->
-      <div v-if="showOfflineBanner" class="sticky top-0 z-30 bg-warn-soft px-4 py-2 text-center text-caption font-semibold text-warn">
-        กำลังใช้ข้อมูลออฟไลน์{{ savedAt ? ` (บันทึก ${savedAtText(savedAt)})` : '' }} —
-        ข้อมูลอาจไม่ใช่เวอร์ชันล่าสุด<span v-if="offlineIncomplete"> · ข้อมูลออฟไลน์ไม่ครบ (อาจขาดบางฉาก)</span>
-      </div>
-      <div v-if="notice" class="sticky top-0 z-30 bg-ok-soft px-4 py-2 text-center text-caption font-semibold text-ok-strong">
-        {{ notice }}
-      </div>
-
-      <FieldReadyBar
-        v-if="showFieldReady && view === 'list'"
-        :ordinal="fieldSelf?.ordinal ?? null"
-        :ready="!!fieldSelf?.ready"
-        :busy="fieldBusy"
-        :message="fieldMessage"
-        @confirm="sendFieldReady(true)"
-        @withdraw="sendFieldReady(false)"
-      />
-
-      <FieldHelpPanel
-        v-if="showFieldHelp && view === 'list'"
-        :slug="slug"
-        :cases="fieldSelf?.cases ?? []"
-        :help-enabled="!!fieldSelf?.help_enabled"
-        :disabled="fieldBusy"
-        @changed="loadFieldSelf"
-      />
-
-      <div v-if="view === 'list'" class="mx-auto max-w-2xl px-4">
-        <div
-          v-if="streamDropped"
-          class="mb-2 rounded-control bg-warn-soft px-3 py-2 text-center text-caption font-semibold text-warn"
-        >
-          ขาดการเชื่อมต่อ — แสดงฉากล่าสุด
-        </div>
-        <button
-          v-if="canResumeCompetition"
-          type="button"
-          class="mb-2 h-11 w-full rounded-control bg-brand text-sm font-bold text-white"
-          @click="resumeCompetition"
-        >
-          กลับโหมดแข่งขัน
-        </button>
-      </div>
-
-      <CueList
-        v-if="view === 'list'"
-        :meta="viewerMeta"
-        :seat="seat"
-        :offline="offline"
-        :saved-at="savedAt"
-        :live-connected="liveConnected"
-        @focus="openFocus"
-      />
-
-      <FocusMode
-        v-if="view === 'focus'"
-        :meta="viewerMeta"
-        :seat="seat"
-        :start-index="focusIndex"
-        :live-stunt-id="liveStuntId"
-        :live-active="liveActive"
-        :follow-live="followLive"
-        :viewer-locked="viewerLocked"
-        :connection="connectionState"
-        @update:index="focusIndex = $event"
-        @toggle-follow="toggleFollowLive"
-        @close="closeFocus"
-      >
-        <template v-if="showFieldReady || showFieldHelp" #field>
-          <FieldReadyBar
-            v-if="showFieldReady"
-            :ordinal="fieldSelf?.ordinal ?? null"
-            :ready="!!fieldSelf?.ready"
-            :busy="fieldBusy"
-            :message="fieldMessage"
-            @confirm="sendFieldReady(true)"
-            @withdraw="sendFieldReady(false)"
-          />
-          <FieldHelpPanel
-            v-if="showFieldHelp"
-            :slug="slug"
-            :cases="fieldSelf?.cases ?? []"
-            :help-enabled="!!fieldSelf?.help_enabled"
-            :disabled="fieldBusy"
-            @changed="loadFieldSelf"
-          />
-        </template>
-        <template #navigation>
-          <AppButton variant="text" class="!px-2" @click="exitToHost">
-            <i class="bi bi-arrow-left" aria-hidden="true" />
+    <div class="app-shell">
+      <header v-if="hasEvent && view === 'list'" class="listTop">
+        <!-- สวิตช์สลับฉากอัตโนมัติ — ไม่ปิด SSE; ปิดแล้วยังรับคิวสดและส่ง ACK -->
+        <div class="listTopInner">
+          <button type="button" class="text listBack" @click="exitToHost">
+            <PixelIcon name="left" />
             กลับ PIRIvoice
-          </AppButton>
+          </button>
+          <div v-if="seat" class="line listTopActions">
+            <b class="en seatCode">{{ seatCode }}</b>
+            <button
+              v-if="seat && !loading"
+              type="button"
+              class="pillTap"
+              aria-label="สลับฉากอัตโนมัติ"
+              :aria-pressed="followLive"
+              :title="liveActive ? 'มีคิวสด' : 'สลับฉากอัตโนมัติ'"
+              @click="toggleFollowLive"
+            >
+              <span class="pill" :class="{ yes: followLive }">{{ followLive ? 'ตามคิวสด' : 'ดูเอง' }}</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <div ref="scrollEl" class="appScroll relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <!-- ไม่มี slug: แสดงทุกงานที่มีชื่อของเรา — กดงานเดียวเข้าไปดูโพยของตัวเอง -->
+        <div v-if="!hasEvent" class="mx-auto flex min-h-full w-full max-w-md flex-col px-5 py-8">
+          <div class="flex items-center gap-3">
+            <div class="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-brand font-display text-lg font-extrabold text-white">P</div>
+            <div class="min-w-0 flex-1">
+              <h1 class="whitespace-nowrap font-bold text-ink-1">Pixel Stand</h1>
+              <p class="truncate text-caption text-ink-2">แปรอักษร · โพยของฉัน</p>
+            </div>
+            <button
+              type="button"
+              class="ml-auto flex h-11 shrink-0 items-center gap-1.5 rounded-control border border-line bg-surface px-3 text-xs font-semibold text-ink-2 transition-colors hover:border-brand hover:text-brand"
+              @click="exitToHost"
+            >
+              <i class="bi bi-box-arrow-right" aria-hidden="true" />
+              ออกจาก Pixel
+            </button>
+          </div>
+
+          <p v-if="loading" class="mt-6 text-body text-ink-2">กำลังโหลดงานของคุณ…</p>
+
+          <div v-else-if="myEvents && myEvents.length > 0" class="mt-5 w-full space-y-3">
+            <p class="text-caption font-semibold text-ink-2">งานที่คุณมีชื่ออยู่ ({{ myEvents.length }})</p>
+            <button
+              v-for="ev in myEvents"
+              :key="ev.slug"
+              type="button"
+              class="flex w-full items-center gap-3 rounded-card border border-line p-4 text-left transition-colors"
+              :class="ev.is_open ? 'bg-surface hover:border-brand active:bg-brand-tint/40' : 'cursor-not-allowed bg-canvas text-ink-3'"
+              :disabled="!ev.is_open"
+              @click="openMyEvent(ev)"
+            >
+              <span class="min-w-0 flex-1">
+                <span class="block truncate font-semibold text-ink-1">{{ ev.name }}</span>
+                <span class="mt-0.5 block text-caption text-ink-2">
+                  <span v-if="ev.row_label">แถว {{ ev.row_label }} · ที่นั่ง {{ ev.seat_label }}</span>
+                  <span v-if="ev.event_date"> · {{ ev.event_date }}</span>
+                </span>
+                <span
+                  v-if="!ev.is_open"
+                  class="mt-1.5 inline-flex rounded-full border border-warn/30 bg-warn-soft px-2 py-0.5 text-[11px] font-semibold text-warn"
+                >
+                  รอผู้ดูแลเผยแพร่
+                </span>
+              </span>
+              <i
+                :class="ev.is_open ? 'bi bi-chevron-right text-ink-3' : 'bi bi-lock text-ink-3'"
+                class="shrink-0 text-lg"
+                aria-hidden="true"
+              />
+            </button>
+          </div>
+
+          <div v-else class="mt-6 w-full rounded-card border border-line bg-surface p-4">
+            <p class="font-semibold text-ink-1">ยังไม่พบงานที่มีชื่อของคุณ</p>
+            <p class="mt-1 text-caption leading-relaxed text-ink-2">
+              ระบบจับคู่บัญชีด้วย <b>รหัส PIRIvoice</b> หรือ <b>รหัสนักเรียน</b> ที่ผู้ดูแลนำเข้าในรายชื่อของงาน
+              — ตรวจว่ารหัสในไฟล์รายชื่อตรงกับบัญชีนี้ และงานถูกเผยแพร่แล้ว
+            </p>
+            <p class="mt-2 text-caption text-ink-3">
+              บัญชีที่ลงชื่ออยู่: <b>@{{ accountName }}</b><span v-if="accountRole"> · {{ accountRole }}</span>
+            </p>
+            <button
+              v-if="landingFailed && lastSlug"
+              type="button"
+              class="mt-3 h-11 w-full rounded-control bg-brand text-sm font-bold text-white"
+              @click="openLastSlug"
+            >
+              เปิดงานล่าสุดจากเครื่องนี้
+            </button>
+            <button
+              type="button"
+              class="mt-3 h-11 w-full rounded-control border border-line text-sm font-semibold text-ink-2 hover:border-brand"
+              @click="loadLanding"
+            >
+              ตรวจอีกครั้ง
+            </button>
+          </div>
+
+          <!-- เครดิตท้ายหน้าแรก — ดันลงล่างสุดด้วย mt-auto เมื่อเนื้อหาสั้น -->
+          <AppCredits inline-contact class="mt-auto pt-8 pb-5" />
+        </div>
+
+        <!-- กำลังโหลด -->
+        <div v-else-if="loading" class="mx-auto max-w-2xl px-4 py-10">
+          <div class="h-8 w-48 rounded-control bg-surface skeleton-shimmer" />
+          <div class="mt-4 h-64 rounded-card border border-line bg-surface skeleton-shimmer" />
+          <p class="mt-3 text-center text-caption text-ink-3">กำลังโหลดโพย…</p>
+        </div>
+
+        <!-- ⚠️ ไม่มี seat (403 NOT_IN_ROSTER / 404 ยังไม่เผยแพร่ / network) — ต้องมี branch นี้ ไม่งั้นจอขาว -->
+        <div v-else-if="!seat" class="mx-auto flex min-h-full max-w-md flex-col items-center justify-center px-5 text-center">
+          <i :class="seatError ? 'bi bi-person-x' : 'bi bi-wifi-off'" class="text-4xl text-ink-3" aria-hidden="true" />
+          <h1 class="mt-3 font-bold text-ink-1">
+            {{ seatError ? 'ยังเห็นโพยไม่ได้' : 'เปิดงานไม่ได้' }}
+          </h1>
+          <p class="mt-1 text-body text-ink-2">{{ seatErrorText || error || 'ไม่พบข้อมูลที่นั่ง' }}</p>
+          <button class="mt-4 h-11 rounded-control bg-brand px-5 text-sm font-bold text-white" @click="loadSeat">
+            ลองใหม่
+          </button>
+          <button class="mt-2 h-11 text-sm text-ink-2 hover:text-brand" @click="router.replace('/e')">กลับหน้าแรก</button>
+        </div>
+
+        <template v-else-if="viewerMeta">
+          <!-- แบนเนอร์สถานะ -->
+          <div v-if="showOfflineBanner" class="notice offlineNotice" role="status">
+            กำลังใช้ข้อมูลออฟไลน์{{ savedAt ? ` (บันทึก ${savedAtText(savedAt)})` : '' }} —
+            ข้อมูลอาจไม่ใช่เวอร์ชันล่าสุด<span v-if="offlineIncomplete"> · ข้อมูลออฟไลน์ไม่ครบ (อาจขาดบางฉาก)</span>
+          </div>
+          <div v-if="notice" class="notice good noticeBar" role="status">
+            {{ notice }}
+          </div>
+
+          <template v-if="view === 'list'">
+            <div v-if="showFoot" class="foot listFoot">
+              <div class="group">
+                <FieldReadyBar
+                  v-if="showReadyControl"
+                  v-bind="fieldReadyBindings"
+                  @confirm="sendFieldReady(true)"
+                  @withdraw="sendFieldReady(false)"
+                  @resume="toggleFollowLive"
+                />
+                <FieldHelpPanel
+                  v-if="showFieldHelp"
+                  :slug="slug"
+                  :help-enabled="!!fieldSelf?.help_enabled"
+                  :disabled="fieldBusy"
+                  :seat-label="seatCode"
+                  :view-code="focusedCueCode"
+                  :live-code="liveCueCode"
+                  @changed="loadFieldSelf"
+                  @notify="onFieldNotify"
+                />
+              </div>
+              <button
+                v-if="showUndoReady"
+                type="button"
+                class="text undoReady"
+                :disabled="fieldBusy"
+                @click="sendFieldReady(false)"
+              >
+                {{ fieldBusy ? 'กำลังส่ง…' : `ถอนการยืนยันคิว ${fieldOrdinal ?? '—'}` }}
+              </button>
+              <p v-if="fieldMessage" class="small fieldMessage" role="status">{{ fieldMessage }}</p>
+            </div>
+
+            <div v-if="showCaseList" class="listCases">
+              <FieldCaseList
+                :slug="slug"
+                :cases="fieldSelf?.cases ?? []"
+                @changed="loadFieldSelf"
+                @notify="onFieldNotify"
+              />
+            </div>
+
+            <div class="listBanners">
+              <div v-if="streamDropped" class="notice">ขาดการเชื่อมต่อ — แสดงฉากล่าสุด</div>
+              <button
+                v-if="canResumeCompetition"
+                type="button"
+                class="primary full resumeButton"
+                @click="resumeCompetition"
+              >
+                กลับโหมดแข่งขัน
+              </button>
+            </div>
+
+            <CueList
+              :meta="viewerMeta"
+              :seat="seat"
+              :offline="offline"
+              :saved-at="savedAt"
+              :live-connected="liveConnected"
+              @focus="openFocus"
+            />
+          </template>
+
+          <FocusMode
+            v-if="view === 'focus'"
+            :meta="viewerMeta"
+            :seat="seat"
+            :start-index="focusIndex"
+            :live-stunt-id="liveStuntId"
+            :live-active="liveActive"
+            :follow-live="followLive"
+            :viewer-locked="viewerLocked"
+            :connection="connectionState"
+            :live-queue-number="liveQueueNumber"
+            :live-total="liveTotal"
+            :field-closed="fieldClosed"
+            @update:index="focusIndex = $event"
+            @toggle-follow="toggleFollowLive"
+            @close="closeFocus"
+          >
+            <template #field>
+              <div v-if="showFoot" class="foot focusFoot">
+                <div class="group">
+                  <FieldReadyBar
+                    v-if="showReadyControl"
+                    v-bind="fieldReadyBindings"
+                    @confirm="sendFieldReady(true)"
+                    @withdraw="sendFieldReady(false)"
+                    @resume="toggleFollowLive"
+                  />
+                  <FieldHelpPanel
+                    v-if="showFieldHelp"
+                    :slug="slug"
+                    :help-enabled="!!fieldSelf?.help_enabled"
+                    :disabled="fieldBusy"
+                    :seat-label="seatCode"
+                    :view-code="focusedCueCode"
+                    :live-code="liveCueCode"
+                    @changed="loadFieldSelf"
+                    @notify="onFieldNotify"
+                  />
+                </div>
+                <button
+                  v-if="showUndoReady"
+                  type="button"
+                  class="text undoReady"
+                  :disabled="fieldBusy"
+                  @click="sendFieldReady(false)"
+                >
+                  {{ fieldBusy ? 'กำลังส่ง…' : `ถอนการยืนยันคิว ${fieldOrdinal ?? '—'}` }}
+                </button>
+                <p v-if="fieldMessage" class="small fieldMessage" role="status">{{ fieldMessage }}</p>
+              </div>
+            </template>
+            <template #cases>
+              <FieldCaseList
+                v-if="showCaseList"
+                :slug="slug"
+                :cases="fieldSelf?.cases ?? []"
+                @changed="loadFieldSelf"
+                @notify="onFieldNotify"
+              />
+            </template>
+            <template #navigation>
+              <button type="button" class="text navBack" @click="exitToHost">
+                <PixelIcon name="left" />
+                กลับ PIRIvoice
+              </button>
+            </template>
+          </FocusMode>
         </template>
-      </FocusMode>
-    </template>
+      </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.student-root {
+  background: var(--paper);
+}
+
+.app-shell {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  max-width: 570px;
+  margin: 0 auto;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+}
+
+.listTop {
+  flex: none;
+  background: #fff;
+  border-bottom: 1px solid var(--line);
+}
+
+.listTopInner {
+  height: 54px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.listTopActions {
+  flex: none;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.listBack {
+  min-height: 48px;
+  gap: 4px;
+  padding: 0 2px;
+  background: none;
+  border: 0;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.seatCode {
+  font-size: 22px;
+  line-height: 1;
+  flex: none;
+}
+
+.pillTap {
+  flex: none;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  background: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pillTap:active {
+  transform: none;
+}
+
+.pillTap .pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 9px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #526071;
+  background: #f1f3f6;
+  white-space: nowrap;
+}
+
+.pillTap .pill.yes {
+  color: var(--green);
+  background: #e8f5ee;
+}
+
+.offlineNotice,
+.noticeBar {
+  margin: 10px 16px 0;
+}
+
+.listFoot {
+  background: #fff;
+  padding: 10px 16px 0;
+}
+
+.listFoot :deep(.group > *) {
+  flex: 1;
+  min-width: 0;
+}
+
+.listFoot :deep(.group > button) {
+  padding: 7px;
+  min-height: 52px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.listFoot :deep(.kDone) {
+  min-height: 48px;
+  display: grid;
+  place-items: center;
+}
+
+.undoReady {
+  width: 100%;
+  justify-content: center;
+  padding: 4px 8px;
+  min-height: 48px;
+}
+
+.fieldMessage {
+  margin: 2px 0 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.focusFoot .fieldMessage {
+  margin-bottom: 4px;
+}
+
+.listCases {
+  padding: 0 16px;
+}
+
+.listBanners {
+  padding: 0 16px;
+}
+
+.listBanners .notice {
+  margin: 10px 0;
+  text-align: center;
+}
+
+.resumeButton {
+  margin: 8px 0 4px;
+  min-height: 48px;
+}
+
+.navBack {
+  min-height: 48px;
+  background: none;
+  border: 0;
+  padding: 0 8px;
+  color: var(--muted);
+}
+
+@media (min-width: 961px) {
+  .listTopInner {
+    height: 66px;
+    padding: 0 18px;
+  }
+}
+
+@media (max-width: 359px) {
+  .listTopInner {
+    height: 49px;
+    padding: 0 12px;
+    gap: 4px;
+  }
+  .listTopActions {
+    gap: 4px;
+  }
+  .seatCode {
+    font-size: 20px;
+  }
+  .offlineNotice,
+  .noticeBar {
+    margin-left: 12px;
+    margin-right: 12px;
+  }
+  .listFoot,
+  .listCases,
+  .listBanners {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+}
+</style>

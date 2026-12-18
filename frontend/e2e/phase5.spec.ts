@@ -57,7 +57,7 @@ test('iframe route memory: จำ route ล่าสุดเมื่อรี�
   // รันภายใต้ <iframe> เพื่อให้ isEmbedded() เป็น true เหมือน PIRIvoice
   await page.goto('/e2e-host')
   const frame = page.frameLocator('#app-frame')
-  await expect(frame.getByRole('heading', { name: 'คิวสดวันแข่ง' })).toBeVisible()
+  await expect(frame.getByRole('heading', { name: 'คุมคิวสด' })).toBeVisible()
 })
 
 test('mobile 390×844 viewer: เปิดหน้าเข้าโฟกัสอัตโนมัติ ไม่มีปุ่มเปิดโฟกัสซ้ำ', async ({ page }) => {

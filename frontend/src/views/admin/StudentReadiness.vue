@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import AppButton from '@/components/ui/AppButton.vue'
-import PageHeader from '@/components/ui/PageHeader.vue'
+import PixelIcon from '@/components/pixel/PixelIcon.vue'
+import PixelTitle from '@/components/pixel/PixelTitle.vue'
 import StandReadinessCard from '@/components/readiness/StandReadinessCard.vue'
 import SeatInspectDrawer from '@/components/readiness/SeatInspectDrawer.vue'
 import { useEventContext } from '@/composables/eventContext'
@@ -119,12 +119,18 @@ const selectedSeat = computed<ReadinessSeat | null>(() =>
 
 const summary = computed(() => data.value?.summary ?? null)
 
-const statusChipClass: Record<string, string> = {
-  healthy: 'border-ok-line bg-ok-soft text-ok-strong',
-  degraded: 'border-warn/30 bg-warn-soft text-warn',
-  unreachable: 'border-danger/30 bg-danger-soft text-danger',
-  unknown: 'border-line bg-canvas text-ink-2',
-}
+const summaryStats = computed(() => {
+  const s = summary.value
+  if (!s) return []
+  return [
+    { key: 'healthy', label: STATUS_LABELS.healthy, value: s.healthy, tone: 'ok' },
+    { key: 'degraded', label: STATUS_LABELS.degraded, value: s.degraded, tone: 'warn' },
+    { key: 'unreachable', label: STATUS_LABELS.unreachable, value: s.unreachable, tone: 'bad' },
+    { key: 'unknown', label: STATUS_LABELS.unknown, value: s.unknown, tone: 'muted' },
+    { key: 'empty', label: 'ว่าง', value: s.empty, tone: 'muted' },
+    { key: 'blocked', label: 'บันได/ปิด', value: s.blocked, tone: 'muted' },
+  ]
+})
 
 const statusOptions: Array<{ value: 'all' | ReadinessSeatState; label: string }> = [
   { value: 'all', label: 'ทั้งหมด' },
@@ -155,188 +161,184 @@ function onMapClick(stand: ReadinessStand, cell: { row: number; col: number }): 
 function seatLabel(seat: ReadinessSeat): string {
   return `${seat.row_label}${seat.seat_label}`
 }
+
+function isSelectedRow(standId: number, seat: ReadinessSeat): boolean {
+  return selected.value?.standId === standId
+    && selected.value.row === seat.row_index
+    && selected.value.col === seat.col_index
+}
 </script>
 
 <template>
-  <div class="min-w-0 space-y-5">
-    <PageHeader
-      title="การเชื่อมต่อ"
-      description="สถานะเครือข่ายและหน้าจออุปกรณ์ขณะนี้ (ไม่ใช้แทนการมาถึงสนามหรือการยืนยันพร้อมของคน)"
-    >
-      <template #actions>
-        <AppButton
-          variant="secondary"
-          size="lg"
-          :loading="pulsing"
-          @click="checkAgain"
-        >
-          {{ pulsing ? 'กำลังตรวจ…' : 'ตรวจสัญญาณอีกครั้ง' }}
-        </AppButton>
+  <div class="pixel-ref readiness-page">
+    <PixelTitle title="การเชื่อมต่อ">
+      <template #badge>
+        <span v-if="data" :class="data.live.is_active ? 'liveTag' : 'pill'">
+          <i class="dot" />{{ data.live.is_active ? 'กำลังคุมคิวสด' : 'รอบคิวสดยังไม่เริ่ม' }}
+        </span>
       </template>
-    </PageHeader>
+      <template #actions>
+        <button type="button" class="text" :disabled="pulsing" @click="checkAgain">
+          <PixelIcon name="wifi" />{{ pulsing ? 'กำลังตรวจ…' : 'ตรวจสัญญาณอีกครั้ง' }}
+        </button>
+      </template>
+    </PixelTitle>
 
-    <p
-      v-if="stale"
-      class="rounded-control border border-warn/30 bg-warn-soft px-3 py-2 text-caption font-semibold text-warn"
-    >
+    <p class="note connectivity-note">
+      สถานะเครือข่ายและหน้าจออุปกรณ์ขณะนี้ (ไม่ใช้แทนการมาถึงสนามหรือการยืนยันพร้อมของคน)
+      · <b>สถานะเครือข่ายไม่ใช่การยืนยันพร้อม</b>
+    </p>
+
+    <div v-if="stale" class="notice" role="status">
       ข้อมูลล่าสุด {{ formatAgeMs(dataAgeMs) }} · อาจเปลี่ยนแล้ว (กำลังเชื่อมต่อใหม่)
-    </p>
+    </div>
 
-    <p
-      v-if="data && !data.presence_enabled"
-      class="rounded-control border border-line bg-canvas px-3 py-2 text-caption font-semibold text-ink-2"
-    >
+    <div v-if="data && !data.presence_enabled" class="notice">
       ระบบติดตามการเชื่อมต่อยังไม่เปิดใช้งาน (แสดงเป็น “{{ STATUS_LABELS.unknown }}” พร้อมรายชื่อในผัง)
-    </p>
-    <p
-      v-else-if="data && !data.presence_available"
-      class="rounded-control border border-warn/30 bg-warn-soft px-3 py-2 text-caption font-semibold text-warn"
-    >
+    </div>
+    <div v-else-if="data && !data.presence_available" class="notice">
       อ่านสถานะเครือข่ายชั่วคราวไม่ได้ — ตำแหน่งทั้งหมดแสดงเป็น “{{ STATUS_LABELS.unknown }}”
-    </p>
-
-    <div v-if="loading && !data" class="rounded-card border border-line bg-surface p-6 text-body text-ink-2">
-      กำลังโหลดข้อมูลการเชื่อมต่อ…
     </div>
 
-    <div
+    <section v-if="loading && !data" class="card loading-card" role="status">
+      <p class="note">กำลังโหลดข้อมูลการเชื่อมต่อ…</p>
+    </section>
+
+    <section
       v-else-if="(fatal || error) && !data"
-      class="space-y-3 rounded-card border border-danger/30 bg-danger-soft p-6 text-center text-body text-danger"
+      class="card error-card"
+      role="alert"
     >
-      <p>{{ error }}</p>
-      <AppButton v-if="!fatal" variant="secondary" size="lg" @click="refresh">
-        ลองใหม่
-      </AppButton>
-    </div>
+      <p class="red">{{ error }}</p>
+      <button v-if="!fatal" type="button" @click="refresh">ลองใหม่</button>
+    </section>
 
     <template v-else-if="data && summary">
-      <section class="rounded-card border border-line bg-surface p-4">
-        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-caption">
-          <span class="font-semibold text-ink-1">
-            {{ data.live.is_active ? 'กำลังคุมคิวสด' : 'รอบคิวสดยังไม่เริ่ม' }}
-          </span>
-          <span class="text-ink-3">
-            ล่าสุด {{ formatAgeMs(dataAgeMs) }}
-          </span>
-          <span class="ml-auto text-ink-2">
-            มีชื่อ {{ summary.assigned }}/{{ summary.seats_total }} · ว่าง {{ summary.empty }}
-          </span>
+      <div class="cols readiness-grid">
+        <div class="stack">
+          <section class="card summary-card">
+            <div class="cardhead">
+              <h2>สรุปสถานะเครือข่าย</h2>
+              <span class="small">ล่าสุด {{ formatAgeMs(dataAgeMs) }}</span>
+            </div>
+            <p class="note summary-note">
+              มีชื่อ {{ summary.assigned }}/{{ summary.seats_total }} · ว่าง {{ summary.empty }}
+              · <b>สถานะเครือข่ายไม่ใช่การยืนยันพร้อม</b>
+            </p>
+            <div class="conn-grid" role="list" aria-label="สรุปสถานะการเชื่อมต่อ">
+              <div
+                v-for="item in summaryStats"
+                :key="item.key"
+                class="conn-stat"
+                :class="`tone-${item.tone}`"
+                role="listitem"
+              >
+                <span class="conn-label">{{ item.label }}</span>
+                <b class="conn-value">{{ item.value }}</b>
+              </div>
+            </div>
+            <p v-if="summary.unmapped || summary.unassigned_identities" class="note">
+              <span v-if="summary.unmapped">ไม่ถูกวาดในผัง {{ summary.unmapped }} แถว (ช่องปิด/ซ้ำ/นอกผัง)</span>
+              <span v-if="summary.unassigned_identities"> · เชื่อมต่อแต่ไม่มีชื่อในผัง {{ summary.unassigned_identities }} คน</span>
+            </p>
+          </section>
+
+          <div v-if="data.stands.length > 0" class="stack readiness-maps">
+            <div class="between map-title">
+              <h2>ผังแสตน</h2>
+              <span class="small">{{ data.stands.length }} แสตน · แตะแถวเพื่อดูรายละเอียด</span>
+            </div>
+            <StandReadinessCard
+              v-for="stand in data.stands"
+              :key="stand.id"
+              class="readiness-stand-card"
+              :stand="stand"
+              :selected="selected && selected.standId === stand.id ? { row: selected.row, col: selected.col } : null"
+              @seat-click="onMapClick(stand, $event)"
+            />
+          </div>
+          <section v-else class="card">
+            <p class="empty">งานนี้ยังไม่มีผังแสตน</p>
+          </section>
         </div>
 
-        <div class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-          <div class="rounded-control border border-ok-line bg-ok-soft px-3 py-2">
-            <p class="text-caption font-semibold text-ok-strong">{{ STATUS_LABELS.healthy }}</p>
-            <p class="text-title-m font-bold tabular-nums text-ok-strong">{{ summary.healthy }}</p>
-          </div>
-          <div class="rounded-control border border-warn/30 bg-warn-soft px-3 py-2">
-            <p class="text-caption font-semibold text-warn">{{ STATUS_LABELS.degraded }}</p>
-            <p class="text-title-m font-bold tabular-nums text-warn">{{ summary.degraded }}</p>
-          </div>
-          <div class="rounded-control border border-danger/30 bg-danger-soft px-3 py-2">
-            <p class="text-caption font-semibold text-danger">{{ STATUS_LABELS.unreachable }}</p>
-            <p class="text-title-m font-bold tabular-nums text-danger">{{ summary.unreachable }}</p>
-          </div>
-          <div class="rounded-control border border-line bg-canvas px-3 py-2">
-            <p class="text-caption font-semibold text-ink-2">{{ STATUS_LABELS.unknown }}</p>
-            <p class="text-title-m font-bold tabular-nums text-ink-1">{{ summary.unknown }}</p>
-          </div>
-          <div class="rounded-control border border-line bg-canvas px-3 py-2">
-            <p class="text-caption font-semibold text-ink-2">ว่าง</p>
-            <p class="text-title-m font-bold tabular-nums text-ink-1">{{ summary.empty }}</p>
-          </div>
-          <div class="rounded-control border border-line bg-canvas px-3 py-2">
-            <p class="text-caption font-semibold text-ink-2">บันได/ปิด</p>
-            <p class="text-title-m font-bold tabular-nums text-ink-1">{{ summary.blocked }}</p>
-          </div>
-        </div>
+        <div class="stack">
+          <section class="card list-card">
+            <div class="cardhead">
+              <h2>รายชื่อตามตัวกรอง</h2>
+              <span class="small">{{ filteredSeats.length }} คน</span>
+            </div>
 
-        <p v-if="summary.unmapped || summary.unassigned_identities" class="mt-2 text-caption text-ink-2">
-          <span v-if="summary.unmapped">ไม่ถูกวาดในผัง {{ summary.unmapped }} แถว (ช่องปิด/ซ้ำ/นอกผัง)</span>
-          <span v-if="summary.unassigned_identities"> · เชื่อมต่อแต่ไม่มีชื่อในผัง {{ summary.unassigned_identities }} คน</span>
-        </p>
-      </section>
+            <label class="search">
+              <PixelIcon name="search" />
+              <input
+                v-model="search"
+                type="search"
+                placeholder="ค้นชื่อ / รหัส / ที่นั่ง"
+                aria-label="ค้นหาชื่อ รหัส หรือที่นั่ง"
+              />
+            </label>
 
-      <section class="rounded-card border border-line bg-surface p-4">
-        <div class="flex flex-wrap items-center gap-2">
-          <button
-            v-for="opt in statusOptions"
-            :key="opt.value"
-            type="button"
-            class="min-h-[48px] rounded-full border px-3.5 text-caption font-semibold transition-colors"
-            :class="statusFilter === opt.value ? 'border-brand bg-brand-tint text-brand' : 'border-line text-ink-2 hover:bg-canvas'"
-            :aria-pressed="statusFilter === opt.value"
-            @click="statusFilter = opt.value"
-          >
-            {{ opt.label }}
-          </button>
-          <select
-            v-model="cueFilter"
-            class="field min-h-[48px] min-w-[160px] flex-1 text-caption text-ink-1 sm:flex-none"
-            aria-label="กรองตามการรับฉาก"
-          >
-            <option v-for="opt in cueOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-          </select>
-          <input
-            v-model="search"
-            type="search"
-            class="field min-h-[48px] min-w-[160px] flex-1 text-sm text-ink-1"
-            placeholder="ค้นชื่อ / รหัส / ที่นั่ง"
-            aria-label="ค้นหาชื่อ รหัส หรือที่นั่ง"
-          />
-          <span class="text-caption text-ink-2 tabular-nums">{{ filteredSeats.length }} คน</span>
-        </div>
-      </section>
+            <div class="tabs status-tabs" role="group" aria-label="กรองตามสถานะ">
+              <button
+                v-for="opt in statusOptions"
+                :key="opt.value"
+                type="button"
+                :class="{ selected: statusFilter === opt.value }"
+                :aria-pressed="statusFilter === opt.value"
+                @click="statusFilter = opt.value"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
 
-      <div v-if="data.stands.length === 0" class="rounded-card border border-line bg-surface p-6 text-center text-body text-ink-2">
-        งานนี้ยังไม่มีผังแสตน
-      </div>
+            <select v-model="cueFilter" class="cue-filter" aria-label="กรองตามการรับฉาก">
+              <option v-for="opt in cueOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+            </select>
 
-      <StandReadinessCard
-        v-for="stand in data.stands"
-        :key="stand.id"
-        :stand="stand"
-        :selected="selected && selected.standId === stand.id ? { row: selected.row, col: selected.col } : null"
-        @seat-click="onMapClick(stand, $event)"
-      />
+            <div v-if="filteredSeats.length === 0" class="empty-block">
+              <p class="empty">
+                {{ allSeats.length === 0 ? 'ยังไม่มีรายชื่อในผังแสตน' : 'ไม่มีรายการในตัวกรองนี้' }}
+              </p>
+              <button v-if="hasActiveFilters" type="button" @click="clearFilters">
+                ล้างตัวกรอง
+              </button>
+            </div>
 
-      <section class="rounded-card border border-line bg-surface p-4">
-        <h3 class="mb-2 text-title-m font-bold text-ink-1">รายชื่อตามตัวกรอง</h3>
-        <div v-if="filteredSeats.length === 0" class="space-y-3 py-2 text-caption text-ink-2">
-          <p>{{ allSeats.length === 0 ? 'ยังไม่มีรายชื่อในผังแสตน' : 'ไม่มีรายการในตัวกรองนี้' }}</p>
-          <AppButton v-if="hasActiveFilters" variant="secondary" size="lg" @click="clearFilters">
-            ล้างตัวกรอง
-          </AppButton>
-        </div>
-        <div v-else class="space-y-3">
-          <div class="divide-y divide-line">
+            <div v-else class="seat-list">
+              <button
+                v-for="{ stand, seat } in displayedSeats"
+                :key="`${stand.id}:${seat.row_index}:${seat.col_index}`"
+                type="button"
+                class="item readiness-row"
+                :class="{ highlight: isSelectedRow(stand.id, seat) }"
+                @click="selectSeat(stand, seat)"
+              >
+                <span class="seat">{{ seatLabel(seat) }}</span>
+                <span class="grow">
+                  <b class="cut">{{ seat.student_name }}</b>
+                  <small class="cut">
+                    {{ stand.name }} · {{ STATUS_LABELS[seat.state] }}<template v-if="seat.student_code"> · {{ seat.student_code }}</template>
+                  </small>
+                </span>
+                <span class="status-pill" :class="`state-${seat.state}`">
+                  {{ STATUS_LABELS[seat.state] }}
+                </span>
+                <span class="chev"><PixelIcon name="right" /></span>
+              </button>
+            </div>
+
             <button
-              v-for="{ stand, seat } in displayedSeats"
-              :key="`${stand.id}:${seat.row_index}:${seat.col_index}`"
+              v-if="filteredSeats.length > visibleLimit"
               type="button"
-              class="flex min-h-[48px] w-full flex-wrap items-center gap-2 px-2 py-2 text-left transition-colors hover:bg-canvas"
-              @click="selectSeat(stand, seat)"
+              class="full mt"
+              @click="visibleLimit += PAGE_SIZE"
             >
-              <span class="min-w-[48px] shrink-0 font-mono text-caption font-bold text-ink-1">{{ seatLabel(seat) }}</span>
-              <span class="min-w-0 flex-1 truncate text-sm font-medium text-ink-1">
-                {{ seat.student_name }}
-                <span class="text-caption text-ink-2">· {{ stand.name }}</span>
-              </span>
-              <span class="rounded-full border px-2.5 py-0.5 text-[11px] font-bold" :class="statusChipClass[seat.state]">
-                {{ STATUS_LABELS[seat.state] }}
-              </span>
+              ดูเพิ่ม (เหลืออีก {{ filteredSeats.length - visibleLimit }} คน)
             </button>
-          </div>
-          <AppButton
-            v-if="filteredSeats.length > visibleLimit"
-            variant="secondary"
-            size="lg"
-            block
-            @click="visibleLimit += PAGE_SIZE"
-          >
-            ดูเพิ่ม (เหลืออีก {{ filteredSeats.length - visibleLimit }} คน)
-          </AppButton>
+          </section>
         </div>
-      </section>
+      </div>
     </template>
 
     <SeatInspectDrawer
@@ -349,3 +351,193 @@ function seatLabel(seat: ReadinessSeat): string {
     />
   </div>
 </template>
+
+<style scoped>
+.readiness-page {
+  display: grid;
+  gap: 4px;
+}
+.connectivity-note {
+  margin: 0 0 10px;
+}
+.readiness-grid {
+  align-items: start;
+}
+.loading-card,
+.error-card {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+.summary-card .summary-note {
+  margin-top: 0;
+}
+.conn-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+.conn-stat {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 9px 10px;
+  background: var(--paper);
+  display: grid;
+  gap: 2px;
+}
+.conn-label {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+.conn-value {
+  font-size: 22px;
+  line-height: 1.2;
+  font-weight: 700;
+}
+.conn-stat.tone-ok .conn-value {
+  color: var(--green);
+}
+.conn-stat.tone-warn .conn-value {
+  color: var(--amber);
+}
+.conn-stat.tone-bad .conn-value {
+  color: var(--red);
+}
+.conn-stat.tone-muted .conn-value {
+  color: var(--ink);
+}
+.readiness-maps {
+  gap: 12px;
+}
+.map-title {
+  gap: 8px;
+  align-items: baseline;
+}
+/* Restyle the shared readiness map card to the approved Reference card language
+   without touching its component logic or the shared StandStatusMap. */
+.readiness-stand-card {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: var(--pad);
+  box-shadow: 0 2px 3px #13244102;
+}
+.readiness-stand-card :deep(header) {
+  margin-bottom: 6px;
+}
+.readiness-stand-card :deep(h3) {
+  font-size: 19px;
+  line-height: 1.45;
+  font-weight: 700;
+}
+.readiness-stand-card :deep(ul[aria-label="คำอธิบายสีบนผัง"]) {
+  gap: 4px 10px;
+  font-size: 13px;
+  padding-top: 8px;
+}
+.readiness-stand-card :deep(select),
+.readiness-stand-card :deep(.field) {
+  border: 1px solid #d8dde4;
+  border-radius: 10px;
+  background: #fff;
+  min-height: 48px;
+}
+.list-card {
+  display: grid;
+  gap: 10px;
+}
+.list-card .cardhead {
+  margin-bottom: 0;
+}
+.status-tabs {
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin-bottom: 2px;
+}
+.status-tabs button {
+  min-height: 44px;
+}
+.cue-filter {
+  width: 100%;
+}
+.seat-list {
+  display: grid;
+}
+.readiness-row {
+  min-height: 60px;
+  gap: 10px;
+  padding: 8px 6px;
+  margin-inline: -6px;
+  border-radius: 10px;
+}
+.readiness-row.highlight {
+  background: #fff1f3;
+}
+.readiness-row .seat {
+  width: 48px;
+  height: 40px;
+  font-size: 16px;
+}
+.readiness-row .grow {
+  overflow: hidden;
+}
+.readiness-row b {
+  font-size: 15px;
+  line-height: 1.35;
+}
+.readiness-row small {
+  font-size: 13px;
+}
+.status-pill {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 7px;
+  border-radius: 6px;
+  white-space: nowrap;
+  flex: none;
+}
+.status-pill.state-healthy {
+  background: #e8f5ee;
+  color: var(--green);
+}
+.status-pill.state-degraded {
+  background: #fff3df;
+  color: var(--amber);
+}
+.status-pill.state-unreachable {
+  background: #fff0f2;
+  color: var(--red);
+}
+.status-pill.state-unknown {
+  background: #f1f3f6;
+  color: #526071;
+}
+.empty-block {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+@media (max-width: 700px) {
+  .conn-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .readiness-stand-card {
+    border-radius: 14px;
+  }
+}
+@media (max-width: 600px) {
+  .status-pill {
+    display: none;
+  }
+  .readiness-row {
+    gap: 8px;
+  }
+}
+@media (max-width: 359px) {
+  .conn-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+</style>

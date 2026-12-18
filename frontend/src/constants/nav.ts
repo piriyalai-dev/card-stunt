@@ -155,7 +155,7 @@ export const EVENT_NAV_ITEMS: EventNavItem[] = [
   {
     name: 'event-roster',
     desktopLabel: 'จัดที่นั่งและห้องเรียน',
-    mobileLabel: 'ที่นั่ง',
+    mobileLabel: 'คนและที่นั่ง',
     accessibleLabel: 'คนและที่นั่ง',
     icon: 'bi-person-check',
     permission: 'VIEW_ROSTERS',

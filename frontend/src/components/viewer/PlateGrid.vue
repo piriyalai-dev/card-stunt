@@ -63,7 +63,7 @@ function codeOf(id: number | null): string {
         :style="cellStyle(cell)"
         :title="colorOf(cell) ? `${colorOf(cell)?.code} ${colorOf(cell)?.name_th}` : 'ว่าง'"
       >
-        <span v-if="showCodes && cell !== null">{{ codeOf(cell) }}</span>
+        {{ showCodes && cell !== null ? codeOf(cell) : '' }}
       </div>
     </template>
   </div>
