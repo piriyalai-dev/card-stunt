@@ -2,6 +2,7 @@
 import asyncio
 import json
 import time
+from datetime import datetime
 from typing import Literal, Optional
 from uuid import UUID
 
@@ -16,7 +17,7 @@ from core.dependencies import get_current_user, get_db_pool
 from core.exceptions import ForbiddenError, NotFoundError
 from core.field_stream import hub as field_hub
 from routers._common import ensure_user, map_err
-from services import field_issues_service, field_ready_service
+from services import field_grants_service, field_issues_service, field_ready_service
 
 router = APIRouter(prefix="/events", tags=["Field"])
 
@@ -288,5 +289,69 @@ async def field_issues(event_id: int, response: Response, mine: bool = False,
         return await field_issues_service.list_issues(
             pool, uid, event_id, mine=mine, cursor=cursor, limit=limit,
         )
+    except Exception as e:
+        raise map_err(e)
+
+
+# ── Pilot setup: enroll event + grant management (admin, B4) ─────────────
+
+class FieldGrantCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: int = Field(gt=0)
+    scope: str
+    stand_id: Optional[int] = None
+    zone_name: Optional[str] = None
+    expires_at: Optional[datetime] = None
+
+
+@router.post("/{event_id}/field/enroll")
+async def field_enroll(event_id: int, response: Response,
+                       user_ctx: dict = Depends(get_current_user),
+                       pool: asyncpg.Pool = Depends(get_db_pool)):
+    """เปิดใช้งานโหมดสนามนำร่องให้งาน (legacy → closed) — ต้องมี MANAGE_EVENTS."""
+    response.headers["Cache-Control"] = "private, no-store"
+    uid = ensure_user(user_ctx)
+    try:
+        return await field_grants_service.enroll_event(pool, uid, event_id)
+    except Exception as e:
+        raise map_err(e)
+
+
+@router.get("/{event_id}/field/grants")
+async def field_grants_list(event_id: int, response: Response,
+                            user_ctx: dict = Depends(get_current_user),
+                            pool: asyncpg.Pool = Depends(get_db_pool)):
+    response.headers["Cache-Control"] = "private, no-store"
+    uid = ensure_user(user_ctx)
+    try:
+        return {"items": await field_grants_service.list_grants(pool, uid, event_id)}
+    except Exception as e:
+        raise map_err(e)
+
+
+@router.post("/{event_id}/field/grants")
+async def field_grant_create(event_id: int, req: FieldGrantCreate, response: Response,
+                             user_ctx: dict = Depends(get_current_user),
+                             pool: asyncpg.Pool = Depends(get_db_pool)):
+    response.headers["Cache-Control"] = "private, no-store"
+    uid = ensure_user(user_ctx)
+    try:
+        return await field_grants_service.create_grant(
+            pool, uid, event_id, user_id=req.user_id, scope=req.scope,
+            stand_id=req.stand_id, zone_name=req.zone_name, expires_at=req.expires_at,
+        )
+    except Exception as e:
+        raise map_err(e)
+
+
+@router.delete("/{event_id}/field/grants/{grant_id}")
+async def field_grant_revoke(event_id: int, grant_id: int, response: Response,
+                             user_ctx: dict = Depends(get_current_user),
+                             pool: asyncpg.Pool = Depends(get_db_pool)):
+    response.headers["Cache-Control"] = "private, no-store"
+    uid = ensure_user(user_ctx)
+    try:
+        return await field_grants_service.revoke_grant(pool, uid, event_id, grant_id)
     except Exception as e:
         raise map_err(e)

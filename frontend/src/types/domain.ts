@@ -355,6 +355,14 @@ export interface LiveAdminState {
   viewer_locked?: boolean
   live_seq?: number
   stunt_ids: number[]
+  field_state?: string
+  run?: string | null
+  dispatch?: string | null
+  run_revision?: number | null
+  release?: string | null
+  ordinal?: number | null
+  next?: number | null
+  replayed?: boolean
 }
 
 export interface LiveQueueItem {
@@ -414,6 +422,34 @@ export interface FieldSeatMap {
   collect: boolean | null
   seats: FieldSeat[]
   as_of: string
+}
+
+/** GET /events/{id}/field/runs/current — สถานะรอบสนามสำหรับผู้คุม (conductor) */
+export interface FieldRunState {
+  event_id: number
+  state: 'legacy' | 'unknown' | 'open' | 'closed'
+  revision: number
+  run_id: string | null
+  conductor_id: number | null
+  release_id: string | null
+  queue_revision: number
+  published_version: number
+  collect: boolean
+  help_enabled: boolean
+}
+
+/** รายการ field grant (admin) */
+export interface FieldGrant {
+  id: number
+  user_id: number
+  scope: string
+  stand_id: number | null
+  zone_name: string | null
+  expires_at: string | null
+  created_at: string | null
+  username: string | null
+  display_name: string | null
+  stand_name: string | null
 }
 
 export type DispatchSkipReason =

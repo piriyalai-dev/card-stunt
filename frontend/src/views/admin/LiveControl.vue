@@ -140,7 +140,10 @@ const nextItem = computed(() => {
   if (currentPos.value === null) return items[0] ?? null
   return items[currentPos.value] ?? null
 })
-const canRunLive = computed(() => legacyOnly.value)
+const canAdvancePilot = computed(() =>
+  fieldState.value === 'open' && !!fieldGuard.status.value?.field_release_id,
+)
+const canRunLive = computed(() => legacyOnly.value || canAdvancePilot.value)
 const canPrev = computed(() => canRunLive.value && currentPos.value !== null && currentPos.value > 1)
 const canNext = computed(() => {
   if (!canRunLive.value || dispatchItems.value.length === 0) return false
@@ -220,7 +223,11 @@ async function refreshState(): Promise<void> {
 
 async function handleConflict(e: unknown): Promise<void> {
   error.value = errorMessage(e)
-  if ((e as { status?: number }).status === 409) await fieldGuard.reload()
+  if ((e as { status?: number }).status === 409) {
+    await fieldGuard.reload()
+    await refreshState()
+    await refreshEffective()
+  }
 }
 
 async function advance(action: 'next' | 'prev' | 'goto', stuntId?: number): Promise<void> {
@@ -232,7 +239,18 @@ async function advance(action: 'next' | 'prev' | 'goto', stuntId?: number): Prom
   busy.value = true
   error.value = ''
   try {
-    const state = await liveService.advanceLive(event.value.id, action, stuntId)
+    const status = fieldGuard.status.value
+    const guard = !legacyOnly.value && status?.field_release_id
+      ? {
+          request_id: fieldService.newRequestId(),
+          expected_dispatch: live.value?.dispatch ?? null,
+          expected_seq: live.value?.live_seq ?? 0,
+          queue_rev: status.field_queue_revision,
+          release: status.field_release_id,
+          ...(stuntId !== undefined ? { target: stuntId } : {}),
+        }
+      : undefined
+    const state = await liveService.advanceLive(event.value.id, action, stuntId, guard)
     live.value = state
     await refreshEffective()
     showToast(
@@ -249,7 +267,7 @@ async function advance(action: 'next' | 'prev' | 'goto', stuntId?: number): Prom
 
 async function toggleViewerLock(): Promise<void> {
   if (!event?.value || !live.value || busy.value) return
-  if (!canRunLive.value) {
+  if (!legacyOnly.value) {
     error.value = liveBlockMessage()
     return
   }
@@ -564,7 +582,7 @@ onUnmounted(() => {
         <div v-if="live" class="mb-3 flex flex-wrap items-center gap-2">
           <AppButton
             variant="secondary"
-            :disabled="busy || !canRunLive || (!live.viewer_locked && (!live.is_active || currentIndex === null))"
+            :disabled="busy || !legacyOnly || (!live.viewer_locked && (!live.is_active || currentIndex === null))"
             @click="toggleViewerLock"
           >
             <i :class="live.viewer_locked ? 'bi bi-unlock' : 'bi bi-lock'" aria-hidden="true" />

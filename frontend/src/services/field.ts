@@ -7,7 +7,7 @@
 import api from './api'
 import { accessToken } from './token'
 import { apiBase } from './publicApi'
-import type { FieldSeatMap, FieldSnapshot } from '@/types/domain'
+import type { FieldGrant, FieldGuardStatus, FieldRunState, FieldSeatMap, FieldSnapshot } from '@/types/domain'
 
 export type IssueCategory = 'lost' | 'torn' | 'no_page' | 'mismatch' | 'other' | 'no_access'
 export type IssueStatus = 'waiting' | 'claimed' | 'resolved' | 'cancelled'
@@ -119,6 +119,103 @@ export async function fetchFieldMap(eventId: number): Promise<FieldSeatMap> {
     `/api/v1/events/${eventId}/field/map`,
     { noCache: true },
   )) as unknown as FieldSeatMap
+}
+
+// ── Pilot setup (admin, B4): enroll + grants + run lifecycle ──────────
+
+/** POST /events/{id}/field/enroll — legacy → closed (MANAGE_EVENTS) */
+export async function enrollFieldEvent(eventId: number): Promise<FieldGuardStatus> {
+  return (await api.post(
+    `/api/v1/events/${eventId}/field/enroll`,
+  )) as unknown as FieldGuardStatus
+}
+
+export async function listFieldGrants(eventId: number): Promise<FieldGrant[]> {
+  const res = (await api.get(
+    `/api/v1/events/${eventId}/field/grants`,
+    { noCache: true },
+  )) as unknown as { items: FieldGrant[] }
+  return res.items ?? []
+}
+
+export async function createFieldGrant(
+  eventId: number,
+  body: {
+    user_id: number
+    scope: string
+    stand_id?: number | null
+    zone_name?: string | null
+    expires_at?: string | null
+  },
+): Promise<FieldGrant> {
+  return (await api.post(
+    `/api/v1/events/${eventId}/field/grants`,
+    body,
+  )) as unknown as FieldGrant
+}
+
+export async function revokeFieldGrant(eventId: number, grantId: number): Promise<void> {
+  await api.delete(`/api/v1/events/${eventId}/field/grants/${grantId}`)
+}
+
+export async function fetchFieldRunState(eventId: number): Promise<FieldRunState> {
+  return (await api.get(
+    `/api/v1/events/${eventId}/field/runs/current`,
+    { noCache: true },
+  )) as unknown as FieldRunState
+}
+
+export async function startFieldRun(
+  eventId: number,
+  body: {
+    request_id: string
+    expected_revision: number
+    release_id: string
+    queue_revision: number
+    collect: boolean
+    help: boolean
+  },
+): Promise<FieldRunState> {
+  return (await api.post(
+    `/api/v1/events/${eventId}/field/runs`,
+    body,
+  )) as unknown as FieldRunState
+}
+
+export async function endFieldRun(
+  eventId: number,
+  runId: string,
+  body: {
+    request_id: string
+    expected_revision: number
+    release_id: string
+    queue_revision: number
+    action: 'end'
+  },
+): Promise<FieldRunState> {
+  return (await api.patch(
+    `/api/v1/events/${eventId}/field/runs/${runId}`,
+    body,
+  )) as unknown as FieldRunState
+}
+
+export async function configureFieldRun(
+  eventId: number,
+  runId: string,
+  body: {
+    request_id: string
+    expected_revision: number
+    release_id: string
+    queue_revision: number
+    action: 'configure'
+    collect: boolean
+    help: boolean
+  },
+): Promise<FieldRunState> {
+  return (await api.patch(
+    `/api/v1/events/${eventId}/field/runs/${runId}`,
+    body,
+  )) as unknown as FieldRunState
 }
 
 export interface FieldStreamHandlers {

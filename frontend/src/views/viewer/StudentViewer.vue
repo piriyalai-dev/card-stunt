@@ -981,14 +981,23 @@ onUnmounted(() => {
         @toggle-follow="toggleFollowLive"
         @close="closeFocus"
       >
-        <template v-if="showFieldReady" #field>
+        <template v-if="showFieldReady || showFieldHelp" #field>
           <FieldReadyBar
+            v-if="showFieldReady"
             :ordinal="fieldSelf?.ordinal ?? null"
             :ready="!!fieldSelf?.ready"
             :busy="fieldBusy"
             :message="fieldMessage"
             @confirm="sendFieldReady(true)"
             @withdraw="sendFieldReady(false)"
+          />
+          <FieldHelpPanel
+            v-if="showFieldHelp"
+            :slug="slug"
+            :cases="fieldSelf?.cases ?? []"
+            :help-enabled="!!fieldSelf?.help_enabled"
+            :disabled="fieldBusy"
+            @changed="loadFieldSelf"
           />
         </template>
         <template #navigation>
