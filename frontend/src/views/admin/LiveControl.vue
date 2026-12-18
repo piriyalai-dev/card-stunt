@@ -100,21 +100,9 @@ let unsubscribeField: (() => void) | undefined
 const toolsOpen = ref(false)
 const queueOpen = ref(false)
 const queueDetailId = ref<number | null>(null)
-const helpOpen = ref(false)
-const helpFilter = ref<'waiting' | 'claimed' | 'all'>('all')
-const helpDetailId = ref<string | null>(null)
 const unreadyOpen = ref(false)
 const mapOpen = ref(false)
 const mapSelected = ref<{ standId: number; row: number; col: number } | null>(null)
-
-const CATEGORY_LABEL: Record<string, string> = {
-  lost: 'สมุดหาย',
-  torn: 'สมุดฉีก',
-  no_page: 'หาหน้าไม่เจอ',
-  mismatch: 'โพยไม่ขึ้นหรือไม่ตรง',
-  other: 'อื่น ๆ',
-  no_access: 'เข้าเว็บไม่ได้',
-}
 
 const SKIP_LABELS: Record<DispatchSkipReason, string> = {
   draft: 'ร่าง',
@@ -844,34 +832,16 @@ const waitingCount = computed(() => activeIssues.value.filter((i) => i.status ==
 const claimedCount = computed(() => activeIssues.value.filter((i) => i.status === 'claimed').length)
 const topIssues = computed(() => sortedIssues.value.slice(0, 3))
 
-const helpList = computed(() => {
-  if (helpFilter.value === 'waiting') return sortedIssues.value.filter((i) => i.status === 'waiting')
-  if (helpFilter.value === 'claimed') return sortedIssues.value.filter((i) => i.status === 'claimed')
-  return sortedIssues.value
-})
-const helpDetail = computed(() =>
-  helpDetailId.value ? activeIssues.value.find((i) => i.case === helpDetailId.value) ?? null : null,
-)
-
 const unreadySeats = computed(() => {
   return (fieldSeatMap.value?.seats ?? [])
     .filter((seat) => seat.required && !seat.ready && !seat.exception)
     .map((seat) => ({ ...seat, code: seatCode(seat) }))
 })
 
-function openHelp(filter: 'waiting' | 'claimed' | 'all'): void {
-  helpFilter.value = filter
-  helpDetailId.value = null
-  helpOpen.value = true
-}
-function openHelpDetail(issue: StaffIssue): void {
-  helpFilter.value = 'all'
-  helpDetailId.value = issue.case
-  helpOpen.value = true
-}
-function onHelpSheetToggle(open: boolean): void {
-  helpOpen.value = open
-  if (!open) helpDetailId.value = null
+function goToHelpPage(): void {
+  const ev = event?.value
+  if (!ev) return
+  void router.push({ name: 'event-field', params: { eventId: ev.id } })
 }
 
 function openQueue(selectedId: number | null = null): void {
@@ -1169,7 +1139,7 @@ onUnmounted(() => {
         <section class="card tickets">
           <div class="cardhead">
             <h2>ขอความช่วยเหลือ</h2>
-            <button type="button" class="text" @click="openHelp('all')">
+            <button type="button" class="text" @click="goToHelpPage">
               ดูทั้งหมด<PixelIcon name="right" />
             </button>
           </div>
@@ -1181,17 +1151,17 @@ onUnmounted(() => {
           </template>
           <template v-else-if="issuesState === 'ready'">
             <div class="counts">
-              <button type="button" class="bare amber" @click="openHelp('waiting')">
+              <button type="button" class="bare amber" @click="goToHelpPage">
                 <i class="dot" aria-hidden="true" />รอรับ <b>{{ waitingCount }}</b>
               </button>
-              <button type="button" class="bare muted" @click="openHelp('claimed')">
+              <button type="button" class="bare muted" @click="goToHelpPage">
                 <i class="dot" aria-hidden="true" />กำลังช่วย <b>{{ claimedCount }}</b>
               </button>
             </div>
             <div v-if="topIssues.length === 0" class="empty">ไม่มีเรื่องในกลุ่มนี้</div>
             <div v-else>
               <div v-for="issue in topIssues" :key="issue.case" class="caseRow">
-                <button type="button" class="bare grow" @click="openHelpDetail(issue)">
+                <button type="button" class="bare grow" @click="goToHelpPage">
                   <span class="seat">{{ issueSeatLabel(issue) }}</span>
                   <span class="grow">
                     <b>{{ issueStatusLabel(issue) }}</b>
@@ -1472,57 +1442,6 @@ onUnmounted(() => {
           <span class="grow"><b>ไปตั้งค่ารอบและงาน</b><small>เริ่ม/จบรอบ · การยืนยัน · ความปลอดภัยผู้ชม</small></span>
           <span class="chev"><PixelIcon name="right" /></span>
         </RouterLink>
-      </div>
-    </PixelSheet>
-
-    <!-- help list / detail -->
-    <PixelSheet
-      :model-value="helpOpen"
-      :title="helpDetail ? `ที่นั่ง ${issueSeatLabel(helpDetail)}` : helpFilter === 'waiting' ? 'รอรับเรื่อง' : helpFilter === 'claimed' ? 'กำลังช่วย' : 'เรื่องที่เปิดอยู่'"
-      :show-back="!!helpDetail"
-      @update:model-value="onHelpSheetToggle"
-      @back="helpDetailId = null"
-    >
-      <div class="pixel-ref sheet-body">
-        <template v-if="helpDetail">
-          <h2>{{ issueStatusLabel(helpDetail) }}</h2>
-          <p class="note">
-            <template v-if="helpDetail.opened_at">
-              เปิดเมื่อ {{ new Date(helpDetail.opened_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) }}
-              · {{ issueWaitText(helpDetail) }}
-            </template>
-            <template v-else>{{ issueWaitText(helpDetail) }}</template>
-          </p>
-          <p v-if="helpDetail.category" class="note">เหตุผล: {{ CATEGORY_LABEL[helpDetail.category] ?? helpDetail.category }}</p>
-          <p v-if="helpDetail.assignee_name" class="note">ผู้รับ: {{ helpDetail.assignee_name }}</p>
-          <p v-if="!helpDetail.category && !helpDetail.assignee_name" class="note">
-            ข้อมูลรายละเอียดถูกจำกัดตามสิทธิ์ผู้ควบคุมคิว — แสดงเฉพาะตำแหน่งและสถานะ
-          </p>
-        </template>
-        <template v-else>
-          <div class="tabs" role="tablist" aria-label="กรองเรื่องช่วยเหลือ">
-            <button type="button" role="tab" :aria-selected="helpFilter === 'waiting'" :class="{ selected: helpFilter === 'waiting' }" @click="helpFilter = 'waiting'">
-              รอรับ <span>{{ waitingCount }}</span>
-            </button>
-            <button type="button" role="tab" :aria-selected="helpFilter === 'claimed'" :class="{ selected: helpFilter === 'claimed' }" @click="helpFilter = 'claimed'">
-              กำลังช่วย <span>{{ claimedCount }}</span>
-            </button>
-            <button type="button" role="tab" :aria-selected="helpFilter === 'all'" :class="{ selected: helpFilter === 'all' }" @click="helpFilter = 'all'">
-              ทั้งหมด <span>{{ activeIssues.length }}</span>
-            </button>
-          </div>
-          <p v-if="helpList.length === 0" class="empty">ไม่มีเรื่องในกลุ่มนี้</p>
-          <div v-for="issue in helpList" :key="issue.case" class="caseRow">
-            <button type="button" class="bare grow" @click="helpDetailId = issue.case">
-              <span class="seat">{{ issueSeatLabel(issue) }}</span>
-              <span class="grow">
-                <b>{{ issueStatusLabel(issue) }}</b>
-                <small>{{ issueWaitText(issue) }}</small>
-              </span>
-              <span class="chev"><PixelIcon name="right" /></span>
-            </button>
-          </div>
-        </template>
       </div>
     </PixelSheet>
 
