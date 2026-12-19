@@ -867,6 +867,15 @@ onMounted(load)
               <PixelIcon name="list" /><span class="grow">สรุปไซส์เสื้อ</span>
               <span class="chev"><PixelIcon name="right" /></span>
             </RouterLink>
+            <RouterLink
+              v-if="auth.hasPermission('VIEW_ROSTERS')"
+              class="line"
+              :to="{ name: 'event-roster-legacy', params: { eventId }, query: { tab: 'seats' } }"
+              @click="sheet = null"
+            >
+              <PixelIcon name="people" /><span class="grow">จัดการที่นั่งและตำแหน่ง<small>เครื่องมือจัดที่นั่ง/รายห้องแบบเดิม</small></span>
+              <span class="chev"><PixelIcon name="right" /></span>
+            </RouterLink>
           </div>
         </template>
 

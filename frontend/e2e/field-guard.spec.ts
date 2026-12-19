@@ -180,9 +180,9 @@ test('งานช่วยเหลือเป็นหน้าเดีย�
   await page.setViewportSize({ width: 360, height: 800 })
   await page.goto('/admin/events/1')
   await page.getByRole('button', { name: 'เพิ่มเติม', exact: true }).filter({ visible: true }).first().click()
-  const more = page.getByRole('dialog', { name: 'เพิ่มเติม' })
-  await expect(more.getByRole('link', { name: /งานช่วยเหลือ/ })).toHaveCount(1)
-  await expect(more.getByRole('link', { name: /เรื่องช่วยเหลือ|Help Desk/ })).toHaveCount(0)
+  await expect(page).toHaveURL(/\/admin\/events\/1\/more$/)
+  await expect(page.getByRole('link', { name: 'งานช่วยเหลือ', exact: true })).toHaveCount(1)
+  await expect(page.getByRole('link', { name: /เรื่องช่วยเหลือ|Help Desk/ })).toHaveCount(0)
 })
 
 test('เริ่มรอบสนามจากรอบที่ปิดอยู่ต้องเปิดรับยืนยันและรับเรื่องช่วยเหลือเป็นค่าเริ่มต้น', async ({ page }) => {

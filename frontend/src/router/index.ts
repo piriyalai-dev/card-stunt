@@ -161,7 +161,14 @@ const router = createRouter({
           meta: { requiresAuth: true },
         },
         {
+          // เครื่องมือจัดการที่นั่ง/ตำแหน่ง/ไซส์แบบเดิม (ยังใช้ต่อได้)
           path: 'roster',
+          name: 'event-roster-legacy',
+          component: () => import('@/views/admin/EventRosterHub.vue'),
+          meta: eventRouteMeta('event-roster'),
+        },
+        {
+          path: 'people',
           name: 'event-roster',
           component: () => import('@/views/admin/PixelRosterView.vue'),
           meta: eventRouteMeta('event-roster'),

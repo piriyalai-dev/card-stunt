@@ -131,17 +131,16 @@ test.describe('mobile bottom nav', () => {
 
     const moreBtn = nav.getByRole('button', { name: 'เพิ่มเติม' })
     await moreBtn.click()
-    const sheet = page.getByRole('dialog', { name: 'เพิ่มเติม' })
-    await expect(sheet).toBeVisible()
+    await expect(page).toHaveURL(/\/admin\/events\/1\/more$/)
+    await expect(page.getByRole('heading', { name: 'เพิ่มเติม' })).toBeVisible()
 
-    // กด Escape ปิดแผ่นและคืน focus กลับปุ่มเพิ่มเติม
-    await page.keyboard.press('Escape')
-    await expect(sheet).toBeHidden()
-    await expect(moreBtn).toBeFocused()
+    // ปุ่มย้อนกลับกลับเข้าหน้างานเดิม
+    await page.goBack()
+    await expect(page).toHaveURL(/\/admin\/events\/1$/)
 
-    // เปิดอีกครั้งแล้วเข้าตรวจโพยรายที่นั่ง
+    // เข้าหน้าเพิ่มเติมอีกครั้งแล้วเข้าตรวจโพยรายที่นั่ง
     await moreBtn.click()
-    await sheet.getByRole('link', { name: /ตรวจโพยรายที่นั่ง/ }).click()
+    await page.getByRole('link', { name: 'ตรวจโพย', exact: true }).click()
     await expect(page).toHaveURL(/\/admin\/events\/1\/seat-viewer$/)
     await expect(page.getByRole('heading', { name: 'แถว A · ที่นั่ง 1' })).toBeVisible()
 
