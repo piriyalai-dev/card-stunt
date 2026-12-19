@@ -16,6 +16,7 @@ from core.grid import StandGeometry, is_blocked, seat_labels, extract_plate
 from core.logger import AuditLogger
 from core.rbac import has_field_grant, require_event_permission, require_field_grant
 from services.attendance_service import record_viewer_activity
+from services.checkin import access as checkin_access
 
 
 # ── identity matching ──────────────────────────────────────────────
@@ -172,10 +173,11 @@ async def my_events(pool: asyncpg.Pool, user_id: int) -> list:
         pvid, sc = await _user_identity(conn, user_id)
         rows = await conn.fetch(
             f"""
-            SELECT DISTINCT ON (e.id) e.slug, e.name, e.event_date,
+            SELECT DISTINCT ON (e.id) e.id AS event_id, e.slug, e.name, e.event_date,
                    e.public_access_enabled, e.published_version,
                    e.viewer_locked, e.viewer_access_start, e.viewer_access_end,
-                   r.row_label, r.seat_label
+                   r.id, r.stand_id, r.row_index, r.col_index,
+                   r.pirivoice_user_id, r.row_label, r.seat_label
             FROM seat_rosters r
             JOIN events e ON e.id = r.event_id
             WHERE r.deleted_at IS NULL
@@ -186,26 +188,80 @@ async def my_events(pool: asyncpg.Pool, user_id: int) -> list:
             """,
             pvid, sc,
         )
+        reserve_rows = await conn.fetch(
+            """
+            SELECT DISTINCT ON (e.id) e.id AS event_id, e.slug, e.name, e.event_date,
+                   e.public_access_enabled, e.published_version,
+                   e.viewer_locked, e.viewer_access_start, e.viewer_access_end
+            FROM position_assignments pa
+            JOIN positions p ON p.id = pa.position_id
+                AND p.deleted_at IS NULL AND p.system_key = 'reserve'
+            JOIN events e ON e.id = pa.event_id
+            WHERE pa.deleted_at IS NULL
+              AND e.deleted_at IS NULL AND e.status != 'archived'
+              AND e.project_mode = 'card_stunt'
+              AND (($1::int IS NOT NULL AND pa.pirivoice_user_id = $1)
+                   OR ($2::text IS NOT NULL AND pa.student_code = $2))
+            ORDER BY e.id, pa.id
+            """,
+            pvid, sc,
+        )
+        roster_event_ids = {int(r["event_id"]) for r in rows}
+        # Temporary substitute rights are governed by active check-in coverages.
+        reserve_out = []
+        for r in reserve_rows:
+            if int(r["event_id"]) in roster_event_ids:
+                continue
+            cov = await checkin_access.substitute_active_coverage(
+                conn, int(r["event_id"]), int(user_id), pvid,
+            )
+            reserve_out.append((r, cov))
+        owner_covered = {
+            int(r["event_id"]): bool(await checkin_access.owner_active_coverage(conn, int(r["event_id"]), r))
+            for r in rows
+        }
     now = datetime.now(timezone.utc)
 
     def _window_open(r) -> bool:
         start, end = r["viewer_access_start"], r["viewer_access_end"]
         return (start is None or now >= start) and (end is None or now <= end)
 
-    return [
+    def _is_open(r) -> bool:
+        return bool(
+            r["public_access_enabled"] and r["published_version"] > 0
+            and not r["viewer_locked"] and _window_open(r)
+        )
+
+    events = [
         {
             "slug": r["slug"],
             "name": r["name"],
             "event_date": r["event_date"].isoformat() if r["event_date"] else None,
             "row_label": r["row_label"],
             "seat_label": r["seat_label"],
-            "is_open": bool(
-                r["public_access_enabled"] and r["published_version"] > 0
-                and not r["viewer_locked"] and _window_open(r)
-            ),
+            "is_open": _is_open(r),
+            "role": "owner",
+            # True while another person is temporarily covering this seat:
+            # the viewer pauses the owner's paper until the seat is returned.
+            "substituted": owner_covered.get(int(r["event_id"]), False),
         }
         for r in rows
     ]
+    events.extend(
+        {
+            "slug": r["slug"],
+            "name": r["name"],
+            "event_date": r["event_date"].isoformat() if r["event_date"] else None,
+            "row_label": "",
+            "seat_label": cov["label"] if cov else "",
+            "is_open": _is_open(r),
+            "role": "reserve",
+            "reserve_status": "assigned" if cov else "waiting",
+        }
+        for r, cov in reserve_out
+    )
+    events.sort(key=lambda e: (e["event_date"] or "", e["slug"]))
+    return events
 
 
 async def _record_viewer_http(
@@ -222,55 +278,115 @@ async def _record_viewer_http(
             pass
 
 
+async def _resolve_viewer_access(conn, ev, user_id: int, pvid, sc) -> dict:
+    """Who may view which seat right now.
+
+    * permanent roster owner — unless a temporary substitute currently covers
+      that exact seat in an open check-in round;
+    * assigned substitute (waiting/confirmed coverage in an open round) — sees
+      the covered seat's paper as themselves;
+    * reserve without an active assignment — 403 RESERVE_WAITING;
+    * former substitute whose round ended / assignment ended — 403
+      SUBSTITUTION_ENDED;
+    * everyone else — 403 NOT_IN_ROSTER.
+    """
+    roster = await conn.fetchrow(
+        f"SELECT r.id, r.stand_id, r.row_index, r.col_index, r.student_code, r.student_name,"
+        f" r.pirivoice_user_id"
+        f" FROM seat_rosters r"
+        f" WHERE r.event_id = $3 AND r.deleted_at IS NULL AND {_match_condition()}"
+        f" ORDER BY r.id LIMIT 1",
+        pvid, sc, ev["id"],
+    )
+    if roster:
+        cov = await checkin_access.owner_active_coverage(conn, int(ev["id"]), roster)
+        if cov:
+            raise ForbiddenError("SEAT_SUBSTITUTED")
+        return {
+            "roster": roster, "stand_id": roster["stand_id"],
+            "row_index": roster["row_index"], "col_index": roster["col_index"],
+            "substitution": None,
+        }
+    cov = await checkin_access.substitute_active_coverage(
+        conn, int(ev["id"]), int(user_id), pvid,
+    )
+    if cov:
+        user_row = await conn.fetchrow(
+            "SELECT pirivoice_user_id, student_code, display_name FROM users WHERE id = $1",
+            int(user_id),
+        )
+        sub_roster = {
+            "pirivoice_user_id": pvid if pvid is not None else (
+                user_row["pirivoice_user_id"] if user_row else None
+            ),
+            "student_code": sc or (user_row["student_code"] if user_row else None),
+            "student_name": (user_row["display_name"] if user_row else None) or "ผู้แทนชั่วคราว",
+        }
+        return {
+            "roster": sub_roster, "stand_id": cov["stand_id"],
+            "row_index": cov["row_index"], "col_index": cov["col_index"],
+            "substitution": cov,
+        }
+    if await checkin_access.is_event_reserve(conn, int(ev["id"]), pvid, sc):
+        # Still a reserve of this event: after a coverage ends (cancel, return,
+        # closed round) they go back to the waiting room for the next assignment.
+        raise ForbiddenError("RESERVE_WAITING")
+    if await checkin_access.substitute_ever_had_coverage(conn, int(ev["id"]), int(user_id), pvid):
+        raise ForbiddenError("SUBSTITUTION_ENDED")
+    raise ForbiddenError("NOT_IN_ROSTER")
+
+
 async def my_seat(pool: asyncpg.Pool, user_id: int, slug: str):
-    """โพยที่นั่งของ user ใน event นี้ — คืน (seat, published_version) · 403 NOT_IN_ROSTER ถ้าไม่มีชื่อ."""
+    """โพยที่นั่งของ user ใน event นี้ — คืน (seat, published_version).
+
+    ผู้แทนชั่วคราวที่ได้รับมอบหมายในรอบที่เปิดอยู่เห็นโพยของที่นั่งที่ถูกแทน
+    ในนามของตัวเอง; เจ้าของที่นั่งถูกพักสิทธิ์เฉพาะตำแหน่งนั้นระหว่างถูกแทน
+    """
     async with pool.acquire() as conn:
         pvid, sc = await _user_identity(conn, user_id)
         ev = await _get_public_event(conn, slug)
         await assert_viewer_window(conn, ev, user_id)
-        roster = await conn.fetchrow(
-            f"SELECT stand_id, row_index, col_index, student_code, student_name, pirivoice_user_id"
-            f" FROM seat_rosters r"
-            f" WHERE r.event_id = $3 AND r.deleted_at IS NULL AND {_match_condition()}"
-            f" ORDER BY r.id LIMIT 1",
-            pvid, sc, ev["id"],
-        )
-        if not roster:
-            raise ForbiddenError("NOT_IN_ROSTER")
+        access = await _resolve_viewer_access(conn, ev, user_id, pvid, sc)
+        roster = access["roster"]
         stand = await conn.fetchrow(
             "SELECT * FROM stands WHERE id = $1 AND event_id = $2 AND deleted_at IS NULL",
-            roster["stand_id"], ev["id"],
+            access["stand_id"], ev["id"],
         )
         if not stand:
             raise NotFoundError("ไม่พบ stand ของที่นั่งนี้")
         g = StandGeometry(rows=stand["rows"], cols=stand["cols"], sub_rows=stand["sub_rows"],
                           sub_cols=stand["sub_cols"], row_direction=stand["row_direction"],
                           col_direction=stand["col_direction"])
-        r0, c0 = roster["row_index"], roster["col_index"]
+        r0, c0 = access["row_index"], access["col_index"]
         if is_blocked(r0, c0, _jsonb(stand["blocked_seats"])):
             raise NotFoundError("ที่นั่งนี้เป็นช่องปิด")
         seat = await _build_seat(conn, ev, stand, g, r0, c0, roster)
         seat["watermark"] = _watermark_payload(ev, seat["row_label"], seat["seat_label"], roster)
-        await _audit_view(conn, "VIEW_SEAT", user_id, ev["id"])
+        cov = access["substitution"]
+        if cov is not None:
+            seat["substitution"] = {
+                "active": True,
+                "status": cov["status"],
+                "coverage_id": str(cov["coverage_id"]),
+                "round_id": int(cov["round_id"]),
+                "period_key": cov["period_key"],
+                "label": cov["label"],
+            }
+            await _audit_view(conn, "VIEW_SEAT_SUBSTITUTE", user_id, ev["id"], cov["label"])
+        else:
+            await _audit_view(conn, "VIEW_SEAT", user_id, ev["id"])
         await _record_viewer_http(conn, ev["id"], user_id, roster)
         return seat, ev["published_version"]
 
 
 async def version(pool: asyncpg.Pool, user_id: int, slug: str) -> dict:
-    """published_version ของ event — ตรวจว่าอยู่ใน roster ก่อน (เล็ก < 100 bytes)."""
+    """published_version ของ event — ตรวจสิทธิ์ผู้ชมก่อน (เล็ก < 100 bytes)."""
     async with pool.acquire() as conn:
         pvid, sc = await _user_identity(conn, user_id)
         ev = await _get_public_event(conn, slug)
         await assert_viewer_window(conn, ev, user_id, audit=False)
-        roster = await conn.fetchrow(
-            f"SELECT r.pirivoice_user_id, r.student_code FROM seat_rosters r"
-            f" WHERE r.event_id = $3 AND r.deleted_at IS NULL AND {_match_condition()}"
-            f" ORDER BY r.id LIMIT 1",
-            pvid, sc, ev["id"],
-        )
-        if not roster:
-            raise ForbiddenError("NOT_IN_ROSTER")
-        await _record_viewer_http(conn, ev["id"], user_id, roster)
+        access = await _resolve_viewer_access(conn, ev, user_id, pvid, sc)
+        await _record_viewer_http(conn, ev["id"], user_id, access["roster"])
         return {
             "published_version": ev["published_version"],
             "updated_at": ev["updated_at"].isoformat(),
@@ -293,31 +409,39 @@ async def live_presence_context(pool: asyncpg.Pool, user_id: int, slug: str) -> 
         pvid, sc = await _user_identity(conn, user_id)
         ev = await _get_public_event(conn, slug)
         await assert_viewer_window(conn, ev, user_id)
-        roster = await conn.fetchrow(
-            f"SELECT r.id, r.stand_id, r.row_index, r.col_index,"
-            f" r.student_code, r.pirivoice_user_id"
-            f" FROM seat_rosters r"
-            f" WHERE r.event_id = $3 AND r.deleted_at IS NULL AND {_match_condition()}"
-            f" ORDER BY r.id LIMIT 1",
-            pvid, sc, ev["id"],
-        )
-        if not roster:
-            raise ForbiddenError("NOT_IN_ROSTER")
+        access = await _resolve_viewer_access(conn, ev, user_id, pvid, sc)
+        roster = access["roster"]
         ident = presence.identity_key(roster["pirivoice_user_id"], roster["student_code"])
         if not ident:
             raise ForbiddenError("NOT_IN_ROSTER")
         from services.field_assignments_service import subject_key as _subject_key
+        if access["substitution"] is not None:
+            # Position notifications (field owned stream) stay keyed to the
+            # covered seat's roster so the substitute receives them; presence
+            # identity above remains the substitute's own.
+            owner_roster = await checkin_access.owner_roster_for_coverage(
+                conn, int(ev["id"]), access["substitution"],
+            )
+            if owner_roster is None:
+                raise ForbiddenError("NOT_IN_ROSTER")
+            subject = _subject_key(
+                owner_roster["pirivoice_user_id"], owner_roster["student_code"],
+                owner_roster["id"],
+            )
+        else:
+            subject = _subject_key(
+                roster["pirivoice_user_id"], roster["student_code"], roster["id"],
+            )
         return {
             "event_id": int(ev["id"]),
             "slug": ev["slug"],
             "user_id": int(user_id),
             "identity": ident,
-            "subject_key": _subject_key(
-                roster["pirivoice_user_id"], roster["student_code"], roster["id"],
-            ),
-            "stand_id": roster["stand_id"],
-            "row_index": roster["row_index"],
-            "col_index": roster["col_index"],
+            "subject_key": subject,
+            "stand_id": access["stand_id"],
+            "row_index": access["row_index"],
+            "col_index": access["col_index"],
+            "substitution": access["substitution"] is not None,
         }
 
 

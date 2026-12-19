@@ -17,6 +17,7 @@ from core.rbac import (
     authorized_scope_cells, has_field_grant, require_event_permission, require_field_grant,
 )
 from services import field_assignments_service, field_issues_service, viewer_service
+from services.checkin import access as checkin_access
 
 MAX_NOTE_CHARS = 200
 
@@ -96,7 +97,8 @@ async def _member_row(conn, dispatch_id, subject_key: str | None, roster_id: int
     """, *params)
 
 
-async def _own_state(conn, ev, roster, identity_subject: str, owner_id: int) -> dict:
+async def _own_state(conn, ev, roster, identity_subject: str, owner_id: int, *,
+                     as_substitute: bool = False) -> dict:
     event_id = ev["id"]
     state = {
         "enabled": True,
@@ -145,7 +147,12 @@ async def _own_state(conn, ev, roster, identity_subject: str, owner_id: int) -> 
                 "stand_id": member["seat_stand_id"], "row": member["seat_row"],
                 "col": member["seat_col"],
             }
-            state["ready"] = bool(member["ready"])
+            # A substitute never inherits the permanent owner's readiness:
+            # only readiness confirmed by the substitute themselves counts.
+            effective_ready = bool(member["ready"]) and (
+                not as_substitute or member["ready_by"] == owner_id
+            )
+            state["ready"] = effective_ready
             state["revision"] = int(member["revision"])
     return state
 
@@ -163,23 +170,41 @@ async def _viewer_member_context(conn, user_id: int, slug: str):
     await viewer_service.assert_viewer_window(conn, ev, user_id, audit=False)
     roster = await conn.fetchrow(
         f"SELECT r.id, r.stand_id, r.row_index, r.col_index, r.student_code,"
-        f" r.pirivoice_user_id FROM seat_rosters r"
+        f" r.pirivoice_user_id, r.student_name FROM seat_rosters r"
         f" WHERE r.event_id = $3 AND r.deleted_at IS NULL AND {viewer_service._match_condition()}"
         f" ORDER BY r.id LIMIT 1",
         pvid, sc, ev["id"],
     )
-    if not roster:
+    if roster:
+        # While a temporary substitute covers this seat, the permanent owner's
+        # position controls (ready/withdraw) are paused, just like the seat viewer.
+        if await checkin_access.owner_active_coverage(conn, int(ev["id"]), roster):
+            raise ForbiddenError("SEAT_SUBSTITUTED")
+        subject = await _public_subject(conn, roster)
+        return ev, roster, subject, False
+    # A substitute with an active coverage operates the covered position's
+    # dispatch member under their own user id (ready_by = substitute), without
+    # inheriting the owner's readiness or help cases.
+    cov = await checkin_access.substitute_active_coverage(
+        conn, int(ev["id"]), int(user_id), pvid,
+    )
+    if cov is None:
         raise ForbiddenError("NOT_IN_ROSTER")
-    subject = await _public_subject(conn, roster)
-    return ev, roster, subject
+    owner_roster = await checkin_access.owner_roster_for_coverage(conn, int(ev["id"]), cov)
+    if owner_roster is None:
+        raise ForbiddenError("NOT_IN_ROSTER")
+    subject = await _public_subject(conn, owner_roster)
+    return ev, owner_roster, subject, True
 
 
 async def get_self(pool: asyncpg.Pool, user_id: int, slug: str) -> dict:
     async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
-        ev, roster, subject = await _viewer_member_context(conn, user_id, slug)
+        ev, roster, subject, as_substitute = await _viewer_member_context(conn, user_id, slug)
         if ev["field_state"] == "legacy":
             raise NotFoundError("งานนี้ยังไม่เปิดโหมดสนาม")
-        return await _own_state(conn, ev, roster, subject, user_id)
+        return await _own_state(
+            conn, ev, roster, subject, user_id, as_substitute=as_substitute,
+        )
 
 
 async def put_self(
@@ -192,7 +217,7 @@ async def put_self(
     event_id = None
     async with pool.acquire() as conn:
         async with conn.transaction():
-            ev0, roster, subject = await _viewer_member_context(conn, user_id, slug)
+            ev0, roster, subject, as_substitute = await _viewer_member_context(conn, user_id, slug)
             event_id = ev0["id"]
             ev = await conn.fetchrow(
                 "SELECT * FROM events WHERE id=$1 AND deleted_at IS NULL FOR UPDATE", event_id,
@@ -216,7 +241,9 @@ async def put_self(
                     raise ConflictError("request_id นี้ถูกใช้กับคำขออื่นแล้ว")
                 stored = prior["result_ref"]
                 return json.loads(stored) if isinstance(stored, str) else stored
-            current_state = await _own_state(conn, ev, roster, subject, user_id)
+            current_state = await _own_state(
+                conn, ev, roster, subject, user_id, as_substitute=as_substitute,
+            )
             if effective != "open" or run is None or dispatch is None:
                 raise ReadyConflict(current_state, "ยังไม่เปิดรับยืนยันสำหรับคิวนี้")
             if not bool(run["collect"]):
@@ -237,9 +264,12 @@ async def put_self(
                     **current_state, "ready": bool(member["ready"]),
                     "revision": int(member["revision"]),
                 }, "มีคำตอบใหม่กว่าที่ส่งมา กรุณาตรวจสถานะล่าสุด")
-            if bool(member["ready"]) == bool(ready):
+            current_ready = bool(member["ready"]) and (
+                not as_substitute or member["ready_by"] == user_id
+            )
+            if current_ready == bool(ready):
                 result = {
-                    "ready": bool(member["ready"]),
+                    "ready": current_ready,
                     "revision": int(member["revision"]),
                     "dispatch": str(dispatch["dispatch_id"]),
                 }

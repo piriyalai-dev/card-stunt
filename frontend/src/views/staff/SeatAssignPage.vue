@@ -64,7 +64,7 @@ const conflict = ref<ConflictSeat | null>(null)
 const eventVersion = computed(() => event.value?.version ?? null)
 
 const backTarget = computed(() => ({
-  name: 'event-roster',
+  name: 'event-roster-legacy',
   params: { eventId: eventId.value },
   query: {
     tab: 'seats',

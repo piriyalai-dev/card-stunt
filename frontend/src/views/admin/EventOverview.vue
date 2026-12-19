@@ -120,10 +120,6 @@ const readyPct = computed<number | null>(() =>
     ? (100 * readyCount.value) / requiredCount.value
     : null,
 )
-const readinessLine = computed(() => {
-  if (isCountable.value) return `${readyCount.value}/${requiredCount.value} พร้อม (${(readyPct.value ?? 0).toFixed(1)}%)`
-  return countStateText.value
-})
 const countStateText = computed(() => {
   if (fieldState.value === 'legacy') return 'โหมดเดิม — ไม่มีการนับยืนยันในรอบนี้'
   if (snapshotState.value === 'loading' || fieldState.value === 'loading') return 'กำลังโหลดยอดยืนยัน…'
@@ -150,11 +146,13 @@ const sortedIssues = computed(() =>
 const topIssues = computed(() => sortedIssues.value.slice(0, 3))
 const waitingCount = computed(() => activeIssues.value.filter((i) => i.status === 'waiting').length)
 const claimedCount = computed(() => activeIssues.value.filter((i) => i.status === 'claimed').length)
-const waitingLine = computed(() => {
-  if (issuesState.value === 'ready') return `รอรับ ${waitingCount.value} เรื่อง`
-  if (issuesState.value === 'error') return 'โหลดเรื่องช่วยเหลือไม่ได้'
-  return 'กำลังโหลดเรื่องช่วยเหลือ…'
-})
+const helpCount = computed(() => activeIssues.value.length)
+const readinessSummary = computed(() =>
+  isCountable.value
+    ? `พร้อม ${readyCount.value} จาก ${requiredCount.value} คน`
+    : countStateText.value,
+)
+const hasFieldNav = computed(() => canNav('event-field'))
 
 function seatLabel(seat: StaffIssue['seat']): string {
   if (!seat) return 'ไม่ระบุที่นั่ง'
@@ -379,7 +377,13 @@ onUnmounted(() => {
             </div>
           </template>
 
-          <p class="note">{{ readinessLine }} · {{ waitingLine }}</p>
+          <p class="note summaryLine">
+            <button v-if="canControlLive" type="button" @click="go('event-live')">{{ readinessSummary }}</button>
+            <span v-else>{{ readinessSummary }}</span>
+            <span aria-hidden="true"> · </span>
+            <button v-if="hasFieldNav" type="button" @click="go('event-field')">รอช่วย {{ helpCount }}</button>
+            <span v-else>รอช่วย {{ helpCount }}</span>
+          </p>
 
           <button v-if="canControlLive" type="button" class="primary full mt" @click="go('event-live')">
             {{ fieldState === 'open' ? 'ไปคุมคิวสด' : 'ไปคุมคิวสด' }}<PixelIcon name="next" />
@@ -425,7 +429,10 @@ onUnmounted(() => {
             <PixelIcon name="image" />
             <span class="grow">
               <b>เผยแพร่แล้ว {{ stats.publishedStunts }}/{{ stats.stunts }} ฉาก</b>
-              <small>ไม่มีสิทธิ์ตรวจการเผยแพร่</small>
+              <small>
+                ฉบับ v.{{ event.published_version }} ·
+                {{ draftCount > 0 ? `รอเผยแพร่ ${draftCount} ฉาก` : 'ครบแล้ว' }}
+              </small>
             </span>
           </div>
           <PublishReview v-if="canPublish && event" ref="publishRef" :event-id="event.id" :trigger="false" />
@@ -440,7 +447,10 @@ onUnmounted(() => {
           </button>
           <div v-else class="item">
             <PixelIcon name="people" />
-            <span class="grow"><b>จัดที่นั่ง {{ formatNumber(stats.seats) }} ที่นั่ง</b><small>ไม่มีสิทธิ์ดูรายชื่อ</small></span>
+            <span class="grow">
+              <b>จัดที่นั่ง {{ formatNumber(stats.seats) }} ที่นั่ง</b>
+              <small>{{ stats.stands }} แสตน · ตรวจรายชื่อและความพร้อม</small>
+            </span>
           </div>
 
           <button v-if="canReadiness" type="button" class="item" @click="go('event-readiness')">
@@ -451,7 +461,7 @@ onUnmounted(() => {
 
           <button v-if="shareAvailable" type="button" class="item" @click="openShare">
             <PixelIcon name="grid" />
-            <span class="grow"><b>แชร์ลิงก์นักเรียน</b><small>เปิด QR และลิงก์เมื่อเลือก</small></span>
+            <span class="grow"><b>แชร์ลิงก์นักเรียน</b><small>แสดง QR หรือคัดลอกลิงก์</small></span>
             <span class="chev"><PixelIcon name="right" /></span>
           </button>
           <div v-else class="item">
@@ -476,13 +486,13 @@ onUnmounted(() => {
         </section>
 
         <section class="card after">
-          <h2>หลังซ้อม</h2>
+          <h2>ผลและเอกสาร</h2>
           <button v-if="canAttendance" type="button" class="item" @click="go('event-attendance')">
             <PixelIcon name="clock" />
             <span class="grow">
-              <b>ผลเช็กชื่อ</b>
+              <b>สถิติการเข้าใช้งาน</b>
               <small v-if="latestRound">รอบ {{ formatDateTime(latestRound.started_at) }}{{ latestRound.ended_at ? ' · สิ้นสุดแล้ว' : ' · กำลังเปิด' }}</small>
-              <small v-else>ยังไม่มีรอบเช็กชื่อ</small>
+              <small v-else>ยังไม่มีรอบสถิติ</small>
             </span>
             <span class="chev"><PixelIcon name="right" /></span>
           </button>
@@ -535,7 +545,7 @@ onUnmounted(() => {
                   <i class="dot" aria-hidden="true" />กำลังช่วย <b>{{ claimedCount }}</b>
                 </span>
               </div>
-              <div v-if="topIssues.length === 0" class="empty">ไม่มีเรื่องในกลุ่มนี้</div>
+              <div v-if="topIssues.length === 0" class="empty">ยังไม่มีคำขอ</div>
               <div v-for="issue in topIssues" :key="issue.case" class="caseRow">
                 <button
                   type="button"
@@ -585,7 +595,22 @@ onUnmounted(() => {
   margin-top: 0;
 }
 .overview-page .hero .now {
-  margin-bottom: 2px;
+  margin-bottom: 10px;
+}
+.overview-page .summaryLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  font-weight: 600;
+}
+.overview-page .summaryLine button {
+  color: var(--brand);
+  font-weight: 600;
+  padding: 0;
+  min-height: 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .overview-page .hero-empty {
   background: #f3f5f8;
@@ -603,9 +628,9 @@ onUnmounted(() => {
   min-height: 44px;
 }
 .overview-page .prep-details {
-  border-top: 1px solid var(--line);
-  padding-top: 10px;
-  margin-top: 4px;
+  border-top: 0;
+  padding-top: 4px;
+  margin-top: 0;
 }
 .overview-page .prep-details summary {
   cursor: pointer;

@@ -222,7 +222,7 @@ describe('Single-source navigation & RBAC parity', () => {
     expect(text).toContain('ตรวจโพยรายที่นั่ง')
     expect(text).toContain('พิมพ์และส่งออก')
     expect(text).toContain('การเชื่อมต่อ')
-    expect(text).toContain('เช็กชื่อรายรอบ')
+    expect(text).toContain('สถิติการเข้าใช้งาน')
     expect(text).not.toContain('ตั้งค่าแสตน')
     expect(text).not.toContain('ชุดสี')
     expect(text).not.toContain('ตั้งค่างาน')

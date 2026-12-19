@@ -6,7 +6,7 @@
  * 1. StandSeatTab: ค้นหาที่นั่ง + ผังย่อ + จัดคนในแสตน
  * 2. RoomPositionTab: กำหนดตำแหน่ง/ฝ่ายรายห้อง + สลับสำรอง
  * 3. สรุปไซส์เสื้อ / นำเข้าไฟล์ — เครื่องมือเสริม (query tab เดิมยังใช้ได้)
- * แท็บ "เช็กชื่อรายรอบ" เปิดหน้า AttendanceView (route เดิม)
+ * แท็บ "สถิติการเข้าใช้งาน" เปิดหน้า AttendanceView (route เดิม)
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -127,7 +127,7 @@ onMounted(loadStands)
           รายห้อง
         </button>
         <button type="button" role="tab" aria-selected="false" @click="openAttendance">
-          เช็กชื่อรายรอบ
+          สถิติการเข้าใช้งาน
         </button>
       </div>
       <div class="rosterTools" role="tablist" aria-label="เครื่องมือรายชื่อ">

@@ -76,6 +76,7 @@ const canExports = computed(() => {
   return !!item && hasEventNavAccess(item, (perm) => authStore.hasPermission(perm))
 })
 const moreActive = computed(() => isEventMoreRoute(route.name))
+const focusFlow = computed(() => route.name === 'event-checkin')
 
 async function reload() {
   const request = ++eventRequest
@@ -280,10 +281,9 @@ onBeforeUnmount(() => {
     </div>
 
     <EventBottomNav
-      v-if="event"
+      v-if="event && !focusFlow"
       :event-id="event.id"
       :more-open="moreOpen"
-      @open-more="openMore"
     />
 
     <EventMoreSheet

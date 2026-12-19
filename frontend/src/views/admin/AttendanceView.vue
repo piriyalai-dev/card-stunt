@@ -85,10 +85,10 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="pixel-ref attendance-page">
-    <PixelTitle title="เช็กชื่อรายรอบ">
+    <PixelTitle title="สถิติการเข้าใช้งาน">
       <template v-if="canManage && data && data.active_round_id === null" #actions>
         <button type="button" class="primary" :disabled="starting" @click="startRound">
-          {{ starting ? 'กำลังเริ่ม…' : 'เพิ่มรอบเช็กชื่อ' }}
+          {{ starting ? 'กำลังเริ่ม…' : 'เริ่มเก็บสถิติ' }}
         </button>
       </template>
     </PixelTitle>
@@ -103,7 +103,7 @@ onBeforeUnmount(() => {
     </div>
 
     <section v-if="!data && !error" class="card" role="status">
-      <p class="note">กำลังโหลดรอบเช็กชื่อ…</p>
+      <p class="note">กำลังโหลดรอบสถิติ…</p>
     </section>
 
     <template v-if="data">
@@ -122,21 +122,21 @@ onBeforeUnmount(() => {
 
       <section v-if="!data.items.length && !error" class="card empty-card">
         <div class="cardhead">
-          <h2>{{ before === null ? 'ยังไม่มีรอบเช็กชื่อ' : 'ไม่มีรอบเก่ากว่านี้' }}</h2>
+          <h2>{{ before === null ? 'ยังไม่มีรอบสถิติ' : 'ไม่มีรอบเก่ากว่านี้' }}</h2>
           <span v-if="before === null" class="pill">ยังไม่เริ่ม</span>
         </div>
         <p v-if="before === null && canManage" class="note">
-          กดเพิ่มรอบเช็กชื่อเพื่อเริ่มนับการเข้าเว็บจากเวลาปัจจุบัน
+          กดเริ่มเก็บสถิติเพื่อเริ่มนับการเข้าเว็บจากเวลาปัจจุบัน
         </p>
         <p v-else-if="before === null" class="note">
-          ยังไม่มีผู้ดูแลเริ่มรอบเช็กชื่อสำหรับงานนี้
+          ยังไม่มีผู้ดูแลเริ่มรอบสถิติสำหรับงานนี้
         </p>
         <p v-else class="note">รอบที่แสดงอยู่เป็นรอบเก่าสุดที่มีในระบบแล้ว</p>
       </section>
 
-      <section v-else-if="data.items.length" class="card rounds-card" aria-label="รายการรอบเช็กชื่อ">
+      <section v-else-if="data.items.length" class="card rounds-card" aria-label="รายการรอบสถิติ">
         <div class="cardhead">
-          <h2>ประวัติรอบเช็กชื่อ</h2>
+          <h2>ประวัติรอบสถิติ</h2>
           <span class="small">{{ data.items.length }} รอบ</span>
         </div>
         <div class="round-list">
@@ -155,7 +155,7 @@ onBeforeUnmount(() => {
               <small v-else>กำลังเปิดรับการเข้าเว็บจากอุปกรณ์</small>
             </span>
             <span v-if="round.ended_at" class="pill">สิ้นสุดแล้ว</span>
-            <span v-else class="pill yes">กำลังเช็กชื่อ</span>
+            <span v-else class="pill yes">กำลังเก็บสถิติ</span>
             <span class="chev"><PixelIcon name="right" /></span>
           </RouterLink>
         </div>

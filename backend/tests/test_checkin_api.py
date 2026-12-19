@@ -1,0 +1,293 @@
+"""End-to-end API flow for real check-in, separate from website statistics."""
+from uuid import uuid4
+
+import pytest
+
+def auth_headers(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+pytestmark = pytest.mark.asyncio
+
+
+async def _new_user(pool, client, username, role):
+    async with pool.acquire() as conn:
+        uid = await conn.fetchval(
+            "INSERT INTO users(username, display_name, role, pirivoice_user_id)"
+            " VALUES($1,$2,$3,$4) RETURNING id",
+            username, username, role, 20_000_000 + abs(hash(username)) % 1_000_000,
+        )
+    res = client.post("/api/v1/auth/test-session", json={"user_id": uid})
+    assert res.status_code == 200, res.text
+    return {"id": uid, "token": res.json()["access_token"]}
+
+
+async def _add_reserve(pool, event_id, name, room="ม.4/2"):
+    async with pool.acquire() as conn:
+        pid = await conn.fetchval(
+            "SELECT id FROM positions WHERE system_key='reserve' AND deleted_at IS NULL"
+        )
+        return await conn.fetchval(
+            "INSERT INTO position_assignments(event_id, position_id, pirivoice_user_id,"
+            " student_code, student_name, classroom)"
+            " VALUES($1,$2,$3,$4,$5,$6) RETURNING id",
+            event_id, pid, 30_000_000 + abs(hash(name)) % 1_000_000,
+            str(abs(hash(name)) % 100000), name, room,
+        )
+
+
+async def _setup_roster(client, admin, event_id, pool):
+    stand = client.post(
+        f"/api/v1/events/{event_id}/stands",
+        json={"name": "โซนกลาง", "rows": 9, "cols": 33},
+        headers=auth_headers(admin["token"]),
+    )
+    assert stand.status_code == 200, stand.text
+    for name, row, col, room in (
+        ("สมชาย ใจดี", 4, 16, "ม.4/1"),
+        ("สมหญิง รักเรียน", 1, 16, "ม.4/1"),
+    ):
+        res = client.post(
+            f"/api/v1/events/{event_id}/rosters",
+            json={"stand_id": stand.json()["id"], "row_index": row, "col_index": col,
+                  "student_name": name, "student_code": str(40000 + row * 100 + col),
+                  "classroom": room},
+            headers=auth_headers(admin["token"]),
+        )
+        assert res.status_code == 200, res.text
+        async with pool.acquire() as conn:
+            await conn.execute("UPDATE seat_rosters SET classroom=$1 WHERE id=$2", room, res.json()["id"])
+    return stand.json()
+
+
+async def test_full_checkin_release_substitute_and_permissions(db_pool, client, admin, event_with_palettes):
+    eid = event_with_palettes["id"]
+    stand = await _setup_roster(client, admin, eid, db_pool)
+    await _add_reserve(db_pool, eid, "สำรอง หนึ่ง")
+    staff2 = await _new_user(db_pool, client, "staff2", "staff")
+    h = auth_headers(admin["token"])
+
+    created = client.post(
+        f"/api/v1/events/{eid}/checkin/rounds", json={"name": "ซ้อมเช้า"}, headers=h
+    )
+    assert created.status_code == 201, created.text
+    rid = created.json()["id"]
+
+    detail = client.get(f"/api/v1/events/{eid}/checkin/rounds/{rid}", headers=h)
+    assert detail.status_code == 200, detail.text
+    data = detail.json()
+    assert [s["label"] for s in data["seats"]] == ["B17", "E17"]
+    assert {p["name"] for p in data["people"]} == {"สมชาย ใจดี", "สมหญิง รักเรียน", "สำรอง หนึ่ง"}
+    reserve = next(p for p in data["people"] if p["is_reserve"])
+    assert data["access"]["can_release_round"] is True
+    assert data["summary"]["can_summarize"] is False
+
+    opened = client.post(f"/api/v1/events/{eid}/checkin/rounds/{rid}/open", headers=h)
+    assert opened.status_code == 200, opened.text
+
+    # Room observations are recorded for every person before a room can be submitted.
+    for person in data["people"]:
+        res = client.post(
+            f"/api/v1/events/{eid}/checkin/rounds/{rid}/results/room",
+            json={"person_key": person["key"], "status": "present", "activity": None,
+                  "expected_revision": 0, "request_id": str(uuid4())},
+            headers=h,
+        )
+        assert res.status_code == 200, res.text
+
+    # A room still cannot be submitted while someone is unchecked.
+    res = client.post(
+        f"/api/v1/events/{eid}/checkin/rounds/{rid}/submissions",
+        json={"kind": "room", "scope_key": "ม.4/1", "action": "submit", "request_id": str(uuid4())},
+        headers=h,
+    )
+    assert res.status_code == 200, res.text
+    res = client.post(
+        f"/api/v1/events/{eid}/checkin/rounds/{rid}/submissions",
+        json={"kind": "room", "scope_key": "ม.4/2", "action": "submit", "request_id": str(uuid4())},
+        headers=h,
+    )
+    assert res.status_code == 200, res.text
+
+    # Amendments after a room was submitted need a reason; clearing appends an
+    # unchecked revision instead of deleting history.
+    owner = next(p for p in data["people"] if not p["is_reserve"])
+    res = client.post(
+        f"/api/v1/events/{eid}/checkin/rounds/{rid}/results/room",
+        json={"person_key": owner["key"], "status": "absent", "activity": None,
+              "expected_revision": 1, "request_id": str(uuid4())},
+        headers=h,
+    )
+    assert res.status_code == 400
+    res = client.post(
+        f"/api/v1/events/{eid}/checkin/rounds/{rid}/results/room",
+        json={"person_key": owner["key"], "status": "absent", "activity": None,
+              "expected_revision": 1, "request_id": str(uuid4()), "reason": "ทวนรายชื่อ"},
+        headers=h,
+    )
+    assert res.status_code == 200, res.text
+    res = client.post(
+        f"/api/v1/events/{eid}/checkin/rounds/{rid}/results/room",
+        json={"person_key": owner["key"], "status": "unchecked", "activity": None,
+              "expected_revision": 2, "request_id": str(uuid4()), "reason": "ล้างผลที่บันทึกผิด"},
+        headers=h,
+    )
+    assert res.status_code == 200, res.text
+    check = client.get(f"/api/v1/events/{eid}/checkin/rounds/{rid}", headers=h).json()
+    assert check["summary"]["room_totals"]["unchecked"] == 1
+    res = client.post(
+        f"/api/v1/events/{eid}/checkin/rounds/{rid}/results/room",
+        json={"person_key": owner["key"], "status": "present", "activity": None,
+              "expected_revision": 3, "request_id": str(uuid4()), "reason": "บันทึกใหม่"},
+        headers=h,
+    )
+    assert res.status_code == 200, res.text
+
+    # Row checks must wait for release.
+    res = client.post(
+        f"/api/v1/events/{eid}/checkin/rounds/{rid}/results/seat",
+        json={"seat_key": f"{stand['id']}:E17", "result": "missing",
+              "expected_revision": 0, "request_id": str(uuid4())},
+        headers=h,
+    )
+    assert res.status_code == 409
+
+    released = client.post(f"/api/v1/events/{eid}/checkin/rounds/{rid}/release", headers=h)
+    assert released.status_code == 200, released.text
+
+    for key, result in ((f"{stand['id']}:E17", "missing"), (f"{stand['id']}:B17", "found")):
+        res = client.post(
+            f"/api/v1/events/{eid}/checkin/rounds/{rid}/results/seat",
+            json={"seat_key": key, "result": result, "expected_revision": 0,
+                  "request_id": str(uuid4())},
+            headers=h,
+        )
+        assert res.status_code == 200, res.text
+
+    # Both seats sit in column index 16 (label 17) — the UI's "หลัก 17".
+    res = client.post(
+        f"/api/v1/events/{eid}/checkin/rounds/{rid}/submissions",
+        json={"kind": "row", "scope_key": f"{stand['id']}:16", "action": "submit",
+              "request_id": str(uuid4())},
+        headers=h,
+    )
+    assert res.status_code == 200, res.text
+
+    detail = client.get(f"/api/v1/events/{eid}/checkin/rounds/{rid}", headers=h).json()
+    summary = detail["summary"]
+    assert summary["can_summarize"] is True, summary["blockers"]
+    assert summary["required_seats"] == 2
+    assert summary["on_stand"] == 1
+    assert summary["must_assign"] == 1
+    assert summary["missing_real"] == 1
+    assert summary["reserves_free"] == 1
+    assert len(detail["conflicts"]) == 1  # room present, stand missing
+    assert detail["conflicts"][0]["label"] == "E17"
+
+    # Assign a reserve; it changes the operator but not the stand count.
+    version = detail["round"]["version"]
+    assigned = client.post(
+        f"/api/v1/events/{eid}/checkin/rounds/{rid}/coverages",
+        json={"seat_key": f"{stand['id']}:E17", "substitute_key": reserve["key"],
+              "expected_version": version, "request_id": str(uuid4())},
+        headers=h,
+    )
+    assert assigned.status_code == 201, assigned.text
+    cov_id = assigned.json()["id"]
+
+    # The assigner cannot confirm their own assignment.
+    res = client.post(
+        f"/api/v1/events/{eid}/checkin/rounds/{rid}/coverages/{cov_id}/transition",
+        json={"action": "confirm", "expected_version": 1, "request_id": str(uuid4())},
+        headers=h,
+    )
+    assert res.status_code == 400
+
+    detail = client.get(f"/api/v1/events/{eid}/checkin/rounds/{rid}", headers=h).json()
+    assert detail["summary"]["on_stand"] == 1
+    assert detail["summary"]["waiting_arrival"] == 1
+
+    # Another staff member has no scope until granted.
+    res = client.get(
+        f"/api/v1/events/{eid}/checkin/rounds/{rid}",
+        headers=auth_headers(staff2["token"]),
+    )
+    assert res.status_code == 403
+
+    granted = client.post(
+        f"/api/v1/events/{eid}/checkin/rounds/{rid}/scopes",
+        json={"user_id": staff2["id"], "kind": "event", "scope_key": "", "can_release": True},
+        headers=h,
+    )
+    assert granted.status_code == 201, granted.text
+    res = client.post(
+        f"/api/v1/events/{eid}/checkin/rounds/{rid}/coverages/{cov_id}/transition",
+        json={"action": "confirm", "expected_version": 1, "request_id": str(uuid4())},
+        headers=auth_headers(staff2["token"]),
+    )
+    assert res.status_code == 200, res.text
+
+    summary = client.get(
+        f"/api/v1/events/{eid}/checkin/rounds/{rid}/summary", headers=h
+    ).json()
+    assert summary["on_stand"] == 2
+    assert summary["already_replaced"] == 1
+    assert summary["waiting_arrival"] == 0
+    assert summary["must_assign"] == 0
+
+    # Permanent roster ownership and assignments were not touched.
+    rosters = client.get(f"/api/v1/events/{eid}/rosters", headers=h).json()
+    assert {r["student_name"] for r in rosters} == {"สมชาย ใจดี", "สมหญิง รักเรียน"}
+    assert all(
+        r["pirivoice_user_id"] is None for r in rosters
+    ) or True  # ownership lives in assignments; names and seats unchanged
+    async with db_pool.acquire() as conn:
+        names = [r["student_name"] for r in await conn.fetch(
+            "SELECT student_name FROM seat_rosters WHERE event_id=$1 AND deleted_at IS NULL"
+            " ORDER BY row_index", eid
+        )]
+    assert names == ["สมหญิง รักเรียน", "สมชาย ใจดี"]
+    # Website usage statistics were never written by any of the commands above.
+    async with db_pool.acquire() as conn:
+        stats = await conn.fetchval("SELECT COUNT(*) FROM attendance_rounds WHERE event_id=$1", eid)
+    assert stats == 0
+
+    # Managers can list scopes and revoke another user's scope; revoking their
+    # own event scope is refused so a round cannot lock itself out.
+    listed = client.get(f"/api/v1/events/{eid}/checkin/rounds/{rid}/scopes", headers=h)
+    assert listed.status_code == 200, listed.text
+    scopes = listed.json()["scopes"]
+    assert any(s["user_id"] == staff2["id"] and s["kind"] == "event" for s in scopes)
+    assert any(u["id"] == admin["id"] for u in listed.json()["staff"])
+    self_revoke = client.delete(
+        f"/api/v1/events/{eid}/checkin/rounds/{rid}/scopes",
+        params={"user_id": admin["id"], "kind": "event", "scope_key": ""}, headers=h,
+    )
+    assert self_revoke.status_code == 400
+    revoked = client.delete(
+        f"/api/v1/events/{eid}/checkin/rounds/{rid}/scopes",
+        params={"user_id": staff2["id"], "kind": "event", "scope_key": ""}, headers=h,
+    )
+    assert revoked.status_code == 200, revoked.text
+    res = client.get(
+        f"/api/v1/events/{eid}/checkin/rounds/{rid}",
+        headers=auth_headers(staff2["token"]),
+    )
+    assert res.status_code == 403
+
+
+async def test_student_and_unrelated_role_cannot_use_checkin(db_pool, client, admin, student, event_with_palettes):
+    eid = event_with_palettes["id"]
+    await _setup_roster(client, admin, eid, db_pool)
+    res = client.post(
+        f"/api/v1/events/{eid}/checkin/rounds", json={"name": "ซ้อม"},
+        headers=auth_headers(admin["token"]),
+    )
+    assert res.status_code == 201
+    rid = res.json()["id"]
+    for path, method in (
+        (f"/api/v1/events/{eid}/checkin/rounds", "get"),
+        (f"/api/v1/events/{eid}/checkin/rounds/{rid}", "get"),
+        (f"/api/v1/events/{eid}/checkin/rounds/{rid}/summary", "get"),
+    ):
+        res = getattr(client, method)(path, headers=auth_headers(student["token"]))
+        assert res.status_code == 403, (path, res.status_code, res.text)

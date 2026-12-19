@@ -979,3 +979,168 @@ async def test_field_map_seat_projection(pilot, client, dispatch, admin, staff, 
 
     # student ไม่มี field scope → 403
     assert client.get(f"{base}/field/map", headers=_headers(student)).status_code == 403
+
+
+async def test_substitute_ready_does_not_inherit_owner_readiness(
+    pilot, dispatch, client, db_pool, admin, student, monkeypatch,
+):
+    """Temporary substitute operates the covered dispatch member as themselves.
+
+    The owner is paused (403 SEAT_SUBSTITUTED), the substitute sees ready=false
+    even though the owner confirmed ready, and their confirmation is stored with
+    ready_by = substitute user id. Cancelling the coverage restores the owner.
+    """
+    eid, base, sid = pilot["eid"], pilot["base"], pilot["sid"]
+    # Reserve identity linked to a real login user (matched by pirivoice id).
+    pvid = 710001
+    sub_uid = await db_pool.fetchval(
+        "INSERT INTO users(username, display_name, role, pirivoice_user_id, student_code)"
+        " VALUES('sub_ready','ผู้แทน หนึ่ง','student',$1,'71001') RETURNING id",
+        pvid,
+    )
+    sub_token = await _token(client, sub_uid)
+    sub = {"id": sub_uid, "token": sub_token}
+    pid = await db_pool.fetchval(
+        "SELECT id FROM positions WHERE system_key='reserve' AND deleted_at IS NULL"
+    )
+    await db_pool.execute(
+        "INSERT INTO position_assignments(event_id, position_id, pirivoice_user_id,"
+        " student_code, student_name, classroom) VALUES($1,$2,$3,'71001','ผู้แทน หนึ่ง','ม.4/1')",
+        eid, pid, pvid,
+    )
+
+    # Owner confirms ready before any substitution.
+    own = client.get("/api/v1/viewer/events/sport69/field/self", headers=_headers(student))
+    assert own.status_code == 200, own.text
+    own_state = own.json()
+    assert own_state["ready"] is False and own_state["revision"] == 0
+    ready_body = {
+        "dispatch": own_state["dispatch"], "assignment": own_state["assignment"],
+        "release": own_state["release"], "ready": True,
+        "expected_revision": own_state["revision"], "request_id": str(uuid4()),
+    }
+    res = client.put("/api/v1/viewer/events/sport69/field/ready",
+                     headers=_headers(student), json=ready_body)
+    assert res.status_code == 200, res.text
+    assert res.json()["ready"] is True and res.json()["revision"] == 1
+
+    # Build and run the check-in round up to assigning the reserve.
+    h = pilot["h"]
+    created = client.post(f"{base}/checkin/rounds", json={"name": "รอบทดสอบผู้แทน"}, headers=h)
+    assert created.status_code == 201, created.text
+    rid = created.json()["id"]
+    detail = client.get(f"{base}/checkin/rounds/{rid}", headers=h).json()
+    assert client.post(f"{base}/checkin/rounds/{rid}/open", headers=h).status_code == 200
+    for person in detail["people"]:
+        res = client.post(
+            f"{base}/checkin/rounds/{rid}/results/room",
+            json={"person_key": person["key"], "status": "present", "activity": None,
+                  "expected_revision": 0, "request_id": str(uuid4())},
+            headers=h,
+        )
+        assert res.status_code == 200, res.text
+    for room in {p["room"] for p in detail["people"]}:
+        res = client.post(
+            f"{base}/checkin/rounds/{rid}/submissions",
+            json={"kind": "room", "scope_key": room, "action": "submit",
+                  "request_id": str(uuid4())},
+            headers=h,
+        )
+        assert res.status_code == 200, res.text
+    assert client.post(f"{base}/checkin/rounds/{rid}/release", headers=h).status_code == 200
+    seats = sorted(detail["seats"], key=lambda s: s["col_index"])
+    target = seats[0]  # owner = student (code 10001, col 0)
+    for seat in seats:
+        result = "missing" if seat["key"] == target["key"] else "found"
+        res = client.post(
+            f"{base}/checkin/rounds/{rid}/results/seat",
+            json={"seat_key": seat["key"], "result": result, "expected_revision": 0,
+                  "request_id": str(uuid4())},
+            headers=h,
+        )
+        assert res.status_code == 200, res.text
+    for col in {s["col_index"] for s in seats}:
+        res = client.post(
+            f"{base}/checkin/rounds/{rid}/submissions",
+            json={"kind": "row", "scope_key": f"{sid}:{col}", "action": "submit",
+                  "request_id": str(uuid4())},
+            headers=h,
+        )
+        assert res.status_code == 200, res.text
+    detail = client.get(f"{base}/checkin/rounds/{rid}", headers=h).json()
+    reserve = next(p for p in detail["people"] if p["is_reserve"])
+    assigned = client.post(
+        f"{base}/checkin/rounds/{rid}/coverages",
+        json={"seat_key": target["key"], "substitute_key": reserve["key"],
+              "expected_version": detail["round"]["version"], "request_id": str(uuid4())},
+        headers=h,
+    )
+    assert assigned.status_code == 201, assigned.text
+    cov_id = assigned.json()["id"]
+
+    # Owner is paused for the covered position.
+    paused = client.get("/api/v1/viewer/events/sport69/field/self", headers=_headers(student))
+    assert paused.status_code == 403 and paused.json()["detail"] == "SEAT_SUBSTITUTED"
+
+    # Substitute sees the covered position but not the owner's readiness.
+    sub_self = client.get("/api/v1/viewer/events/sport69/field/self", headers=_headers(sub))
+    assert sub_self.status_code == 200, sub_self.text
+    sub_state = sub_self.json()
+    assert sub_state["assignment"] == own_state["assignment"]
+    assert sub_state["ready"] is False
+    assert sub_state["revision"] == 1  # same member row, owner's ready masked
+    sub_ready = client.put(
+        "/api/v1/viewer/events/sport69/field/ready", headers=_headers(sub), json={
+            "dispatch": sub_state["dispatch"], "assignment": sub_state["assignment"],
+            "release": sub_state["release"], "ready": True,
+            "expected_revision": sub_state["revision"], "request_id": str(uuid4()),
+        },
+    )
+    assert sub_ready.status_code == 200, sub_ready.text
+    assert sub_ready.json()["revision"] == 2
+    row = await db_pool.fetchrow(
+        "SELECT ready, ready_by FROM dispatch_members WHERE dispatch_id=$1 AND assignment_id=$2",
+        UUID(sub_state["dispatch"]), UUID(sub_state["assignment"]),
+    )
+    assert row["ready"] is True and row["ready_by"] == sub_uid
+
+    # The substitute may open a help case for the covered seat under their own
+    # identity; the permanent owner's cases are not copied or shown to them.
+    from core.config import settings
+    monkeypatch.setattr(settings, "FIELD_HELP_MASTER_ENABLED", True)
+    await db_pool.execute(
+        "UPDATE field_runs SET help_enabled=TRUE WHERE event_id=$1 AND ended_at IS NULL", eid
+    )
+    case = client.post(
+        "/api/v1/viewer/events/sport69/field/issues", headers=_headers(sub),
+        json={"category": "other", "viewed_stunt": None, "request_id": str(uuid4())},
+    )
+    assert case.status_code in (200, 201), case.text
+    case_id = case.json()["case"]
+    c = await db_pool.fetchrow(
+        "SELECT owner_id, recorded_by, seat_stand_id, seat_row, seat_col, live_dispatch"
+        " FROM help_cases WHERE case_id=$1", UUID(case_id),
+    )
+    assert c["owner_id"] == sub_uid and c["recorded_by"] == sub_uid
+    assert (c["seat_stand_id"], c["seat_row"], c["seat_col"]) == (
+        sid, target["row_index"], target["col_index"],
+    )
+    assert str(c["live_dispatch"]) == str(sub_state["dispatch"])
+    sub_cases = client.get(
+        "/api/v1/viewer/events/sport69/field/issues", headers=_headers(sub)
+    ).json()["cases"]
+    assert [str(x["case"]) for x in sub_cases] == [case_id]
+
+    # Cancelling coverage restores the owner and ends the substitute's control.
+    res = client.post(
+        f"{base}/checkin/rounds/{rid}/coverages/{cov_id}/transition",
+        json={"action": "cancel", "expected_version": 1,
+              "request_id": str(uuid4()), "reason": "คืนที่"},
+        headers=h,
+    )
+    assert res.status_code == 200, res.text
+    restored = client.get("/api/v1/viewer/events/sport69/field/self", headers=_headers(student))
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["cases"] == []
+    blocked = client.get("/api/v1/viewer/events/sport69/field/self", headers=_headers(sub))
+    assert blocked.status_code == 403
