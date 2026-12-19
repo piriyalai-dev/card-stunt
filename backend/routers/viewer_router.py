@@ -199,11 +199,23 @@ async def live(
                 if settings.LIVE_SYNC_ENABLED else float("inf")
             )
             next_keepalive = loop.time() + max(1.0, settings.STREAM_HEARTBEAT_SECONDS)
+            # Re-check viewer/substitute access while the stream is open so a
+            # revoked seat (owner paused, substitution cancelled, round closed)
+            # cannot keep receiving live cues on an already-open connection.
+            next_access_check = loop.time() + 10.0
             first_probe = True
             interval_ms = max(1000, int(interval * 1000))
 
             while True:
                 now = loop.time()
+                if now >= next_access_check:
+                    next_access_check = now + 10.0
+                    try:
+                        await viewer_service.live_presence_context(
+                            pool, user_ctx["user_id"], slug,
+                        )
+                    except Exception:  # noqa: BLE001 — access/DB failure closes the stream
+                        break
                 deadline = min(next_probe, next_sync, next_keepalive)
                 timeout = max(0.1, deadline - now)
                 payload = None

@@ -120,10 +120,6 @@ const readyPct = computed<number | null>(() =>
     ? (100 * readyCount.value) / requiredCount.value
     : null,
 )
-const readinessLine = computed(() => {
-  if (isCountable.value) return `${readyCount.value}/${requiredCount.value} พร้อม (${(readyPct.value ?? 0).toFixed(1)}%)`
-  return countStateText.value
-})
 const countStateText = computed(() => {
   if (fieldState.value === 'legacy') return 'โหมดเดิม — ไม่มีการนับยืนยันในรอบนี้'
   if (snapshotState.value === 'loading' || fieldState.value === 'loading') return 'กำลังโหลดยอดยืนยัน…'
@@ -150,11 +146,6 @@ const sortedIssues = computed(() =>
 const topIssues = computed(() => sortedIssues.value.slice(0, 3))
 const waitingCount = computed(() => activeIssues.value.filter((i) => i.status === 'waiting').length)
 const claimedCount = computed(() => activeIssues.value.filter((i) => i.status === 'claimed').length)
-const waitingLine = computed(() => {
-  if (issuesState.value === 'ready') return `รอรับ ${waitingCount.value} เรื่อง`
-  if (issuesState.value === 'error') return 'โหลดเรื่องช่วยเหลือไม่ได้'
-  return 'กำลังโหลดเรื่องช่วยเหลือ…'
-})
 
 function seatLabel(seat: StaffIssue['seat']): string {
   if (!seat) return 'ไม่ระบุที่นั่ง'
@@ -379,123 +370,12 @@ onUnmounted(() => {
             </div>
           </template>
 
-          <p class="note">{{ readinessLine }} · {{ waitingLine }}</p>
-
           <button v-if="canControlLive" type="button" class="primary full mt" @click="go('event-live')">
             {{ fieldState === 'open' ? 'ไปคุมคิวสด' : 'ไปคุมคิวสด' }}<PixelIcon name="next" />
           </button>
           <p v-else class="note">บัญชีนี้ไม่มีสิทธิ์ควบคุมคิวสด</p>
         </section>
 
-      </div>
-
-      <div class="stack">
-        <section class="card prep">
-          <div class="cardhead">
-            <h2>เตรียมงาน</h2>
-            <span class="pill" :class="{ yes: allStepsDone }">ตั้งค่าครบ {{ doneCount }}/{{ steps.length }}</span>
-          </div>
-
-          <button
-            v-if="canPublish"
-            type="button"
-            class="item"
-            aria-label="ตรวจผลเผยแพร่"
-            @click="openPublish"
-          >
-            <PixelIcon name="image" />
-            <span class="grow">
-              <b>เผยแพร่แล้ว {{ stats.publishedStunts }}/{{ stats.stunts }} ฉาก</b>
-              <small>
-                ฉบับ v.{{ event.published_version }} ·
-                {{ draftCount > 0 ? `รอเผยแพร่ ${draftCount} ฉาก` : 'ครบแล้ว' }}
-              </small>
-            </span>
-            <span class="chev"><PixelIcon name="right" /></span>
-          </button>
-          <button v-else-if="canStunts" type="button" class="item" @click="go('event-stunts')">
-            <PixelIcon name="image" />
-            <span class="grow">
-              <b>เผยแพร่แล้ว {{ stats.publishedStunts }}/{{ stats.stunts }} ฉาก</b>
-              <small>ฉบับ v.{{ event.published_version }} · ตรวจชุดคิว</small>
-            </span>
-            <span class="chev"><PixelIcon name="right" /></span>
-          </button>
-          <div v-else class="item">
-            <PixelIcon name="image" />
-            <span class="grow">
-              <b>เผยแพร่แล้ว {{ stats.publishedStunts }}/{{ stats.stunts }} ฉาก</b>
-              <small>ไม่มีสิทธิ์ตรวจการเผยแพร่</small>
-            </span>
-          </div>
-          <PublishReview v-if="canPublish && event" ref="publishRef" :event-id="event.id" :trigger="false" />
-
-          <button v-if="canRoster" type="button" class="item" @click="go('event-roster')">
-            <PixelIcon name="people" />
-            <span class="grow">
-              <b>จัดที่นั่ง {{ formatNumber(stats.seats) }} ที่นั่ง</b>
-              <small>{{ stats.stands }} แสตน · ตรวจรายชื่อและความพร้อม</small>
-            </span>
-            <span class="chev"><PixelIcon name="right" /></span>
-          </button>
-          <div v-else class="item">
-            <PixelIcon name="people" />
-            <span class="grow"><b>จัดที่นั่ง {{ formatNumber(stats.seats) }} ที่นั่ง</b><small>ไม่มีสิทธิ์ดูรายชื่อ</small></span>
-          </div>
-
-          <button v-if="canReadiness" type="button" class="item" @click="go('event-readiness')">
-            <PixelIcon name="wifi" />
-            <span class="grow"><b>ตรวจการเชื่อมต่อ</b><small>สถานะเครือข่ายอุปกรณ์ — ไม่ใช่การยืนยันพร้อม</small></span>
-            <span class="chev"><PixelIcon name="right" /></span>
-          </button>
-
-          <button v-if="shareAvailable" type="button" class="item" @click="openShare">
-            <PixelIcon name="grid" />
-            <span class="grow"><b>แชร์ลิงก์นักเรียน</b><small>เปิด QR และลิงก์เมื่อเลือก</small></span>
-            <span class="chev"><PixelIcon name="right" /></span>
-          </button>
-          <div v-else class="item">
-            <PixelIcon name="grid" />
-            <span class="grow"><b>แชร์ลิงก์นักเรียน</b><small>ยังเผยแพร่งานไม่ได้ — ต้องเผยแพร่ก่อนจึงแชร์</small></span>
-          </div>
-
-          <details class="prep-details">
-            <summary>รายละเอียดการเตรียมงาน</summary>
-            <p class="small">{{ formatNumber(stats.seats) }} ที่นั่ง · {{ formatNumber(stats.colorSets) }} ชุดสี · {{ formatNumber(stats.stunts) }} ฉาก</p>
-            <p class="small">อัปเดตล่าสุด {{ formatDateTime(event.updated_at) }}</p>
-            <p v-for="entry in sideReadiness" :key="entry.side" class="small">ด้าน {{ entry.side }} · {{ entry.label }}</p>
-            <div v-for="step in steps" :key="step.name" class="step-row">
-              <template v-if="step.can">
-                <button type="button" class="text" @click="go(step.name)">
-                  {{ step.done ? '✓' : '○' }} {{ step.title }} — {{ step.desc }}
-                </button>
-              </template>
-              <span v-else class="small">{{ step.done ? '✓' : '○' }} {{ step.title }} — {{ step.desc }}</span>
-            </div>
-          </details>
-        </section>
-
-        <section class="card after">
-          <h2>หลังซ้อม</h2>
-          <button v-if="canAttendance" type="button" class="item" @click="go('event-attendance')">
-            <PixelIcon name="clock" />
-            <span class="grow">
-              <b>ผลเช็กชื่อ</b>
-              <small v-if="latestRound">รอบ {{ formatDateTime(latestRound.started_at) }}{{ latestRound.ended_at ? ' · สิ้นสุดแล้ว' : ' · กำลังเปิด' }}</small>
-              <small v-else>ยังไม่มีรอบเช็กชื่อ</small>
-            </span>
-            <span class="chev"><PixelIcon name="right" /></span>
-          </button>
-          <button v-if="canExports" type="button" class="item" @click="go('event-exports')">
-            <PixelIcon name="print" />
-            <span class="grow"><b>พิมพ์และส่งออก</b><small>ใบโค้ด · รายชื่อ · ป้ายชื่อ</small></span>
-            <span class="chev"><PixelIcon name="right" /></span>
-          </button>
-        </section>
-      </div>
-    </div>
-
-    <div class="cols overview overviewExtra">
         <section class="card stats">
             <div class="cardhead">
               <h2>ความพร้อม</h2>
@@ -535,7 +415,7 @@ onUnmounted(() => {
                   <i class="dot" aria-hidden="true" />กำลังช่วย <b>{{ claimedCount }}</b>
                 </span>
               </div>
-              <div v-if="topIssues.length === 0" class="empty">ไม่มีเรื่องในกลุ่มนี้</div>
+              <div v-if="topIssues.length === 0" class="empty">ยังไม่มีคำขอ</div>
               <div v-for="issue in topIssues" :key="issue.case" class="caseRow">
                 <button
                   type="button"
@@ -555,8 +435,122 @@ onUnmounted(() => {
             <p v-else-if="issuesState === 'loading' || issuesState === 'idle'" class="note">กำลังโหลดรายการช่วยเหลือ…</p>
             <p v-else class="note">โหลดรายการช่วยเหลือไม่ได้</p>
           </section>
+
+      </div>
+
+      <div class="stack">
+        <section class="card prep">
+          <div class="cardhead">
+            <h2>เตรียมงาน</h2>
+            <span class="pill" :class="{ yes: allStepsDone }">ตั้งค่าครบ {{ doneCount }}/{{ steps.length }}</span>
+          </div>
+
+          <button
+            v-if="canPublish"
+            type="button"
+            class="item"
+            aria-label="ตรวจผลเผยแพร่"
+            @click="openPublish"
+          >
+            <PixelIcon name="image" />
+            <span class="grow">
+              <b>เผยแพร่แล้ว {{ stats.publishedStunts }}/{{ stats.stunts }} ฉาก</b>
+              <small>
+                ฉบับ v.{{ event.published_version }} ·
+                {{ draftCount > 0 ? `รอเผยแพร่ ${draftCount} ฉาก` : 'ครบแล้ว' }}
+              </small>
+            </span>
+            <span class="chev"><PixelIcon name="right" /></span>
+          </button>
+          <button v-else-if="canStunts" type="button" class="item" @click="go('event-stunts')">
+            <PixelIcon name="image" />
+            <span class="grow">
+              <b>เผยแพร่แล้ว {{ stats.publishedStunts }}/{{ stats.stunts }} ฉาก</b>
+              <small>ฉบับ v.{{ event.published_version }} · ตรวจชุดคิว</small>
+            </span>
+            <span class="chev"><PixelIcon name="right" /></span>
+          </button>
+          <div v-else class="item">
+            <PixelIcon name="image" />
+            <span class="grow">
+              <b>เผยแพร่แล้ว {{ stats.publishedStunts }}/{{ stats.stunts }} ฉาก</b>
+              <small>
+                ฉบับ v.{{ event.published_version }} ·
+                {{ draftCount > 0 ? `รอเผยแพร่ ${draftCount} ฉาก` : 'ครบแล้ว' }}
+              </small>
+            </span>
+          </div>
+          <PublishReview v-if="canPublish && event" ref="publishRef" :event-id="event.id" :trigger="false" />
+
+          <button v-if="canRoster" type="button" class="item" @click="go('event-roster')">
+            <PixelIcon name="people" />
+            <span class="grow">
+              <b>จัดที่นั่ง {{ formatNumber(stats.seats) }} ที่นั่ง</b>
+              <small>{{ stats.stands }} แสตน · ตรวจรายชื่อและความพร้อม</small>
+            </span>
+            <span class="chev"><PixelIcon name="right" /></span>
+          </button>
+          <div v-else class="item">
+            <PixelIcon name="people" />
+            <span class="grow">
+              <b>จัดที่นั่ง {{ formatNumber(stats.seats) }} ที่นั่ง</b>
+              <small>{{ stats.stands }} แสตน · ตรวจรายชื่อและความพร้อม</small>
+            </span>
+          </div>
+
+          <button v-if="canReadiness" type="button" class="item" @click="go('event-readiness')">
+            <PixelIcon name="wifi" />
+            <span class="grow"><b>ตรวจการเชื่อมต่อ</b><small>สถานะเครือข่ายอุปกรณ์ — ไม่ใช่การยืนยันพร้อม</small></span>
+            <span class="chev"><PixelIcon name="right" /></span>
+          </button>
+
+          <button v-if="shareAvailable" type="button" class="item" @click="openShare">
+            <PixelIcon name="grid" />
+            <span class="grow"><b>แชร์ลิงก์นักเรียน</b><small>แสดง QR หรือคัดลอกลิงก์</small></span>
+            <span class="chev"><PixelIcon name="right" /></span>
+          </button>
+          <div v-else class="item">
+            <PixelIcon name="grid" />
+            <span class="grow"><b>แชร์ลิงก์นักเรียน</b><small>ยังเผยแพร่งานไม่ได้ — ต้องเผยแพร่ก่อนจึงแชร์</small></span>
+          </div>
+
+          <details class="prep-details">
+            <summary>รายละเอียดการเตรียมงาน</summary>
+            <p class="small">{{ formatNumber(stats.seats) }} ที่นั่ง · {{ formatNumber(stats.colorSets) }} ชุดสี · {{ formatNumber(stats.stunts) }} ฉาก</p>
+            <p class="small">อัปเดตล่าสุด {{ formatDateTime(event.updated_at) }}</p>
+            <p v-for="entry in sideReadiness" :key="entry.side" class="small">ด้าน {{ entry.side }} · {{ entry.label }}</p>
+            <div v-for="step in steps" :key="step.name" class="step-row">
+              <template v-if="step.can">
+                <button type="button" class="text" @click="go(step.name)">
+                  {{ step.done ? '✓' : '○' }} {{ step.title }} — {{ step.desc }}
+                </button>
+              </template>
+              <span v-else class="small">{{ step.done ? '✓' : '○' }} {{ step.title }} — {{ step.desc }}</span>
+            </div>
+          </details>
+        </section>
+
+        <section class="card after">
+          <h2>ผลและเอกสาร</h2>
+          <button v-if="canAttendance" type="button" class="item" @click="go('event-attendance')">
+            <PixelIcon name="clock" />
+            <span class="grow">
+              <b>สถิติการเข้าใช้งาน</b>
+              <small v-if="latestRound">รอบ {{ formatDateTime(latestRound.started_at) }}{{ latestRound.ended_at ? ' · สิ้นสุดแล้ว' : ' · กำลังเปิด' }}</small>
+              <small v-else>ยังไม่มีรอบสถิติ</small>
+            </span>
+            <span class="chev"><PixelIcon name="right" /></span>
+          </button>
+          <button v-if="canExports" type="button" class="item" @click="go('event-exports')">
+            <PixelIcon name="print" />
+            <span class="grow"><b>พิมพ์และส่งออก</b><small>ใบโค้ด · รายชื่อ · ป้ายชื่อ</small></span>
+            <span class="chev"><PixelIcon name="right" /></span>
+          </button>
+        </section>
+      </div>
     </div>
 
+    
     <PixelSheet v-model="shareOpen" title="แชร์ลิงก์นักเรียน">
       <div class="pixel-ref share-sheet">
         <p class="note">นักเรียนเปิดลิงก์นี้บนมือถือเพื่อดูโพยของตัวเอง · ต้องมีชื่อในรายชื่อที่นั่งก่อน</p>
@@ -585,7 +579,22 @@ onUnmounted(() => {
   margin-top: 0;
 }
 .overview-page .hero .now {
-  margin-bottom: 2px;
+  margin-bottom: 10px;
+}
+.overview-page .summaryLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  font-weight: 600;
+}
+.overview-page .summaryLine button {
+  color: var(--brand);
+  font-weight: 600;
+  padding: 0;
+  min-height: 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .overview-page .hero-empty {
   background: #f3f5f8;
@@ -603,9 +612,9 @@ onUnmounted(() => {
   min-height: 44px;
 }
 .overview-page .prep-details {
-  border-top: 1px solid var(--line);
-  padding-top: 10px;
-  margin-top: 4px;
+  border-top: 0;
+  padding-top: 4px;
+  margin-top: 0;
 }
 .overview-page .prep-details summary {
   cursor: pointer;

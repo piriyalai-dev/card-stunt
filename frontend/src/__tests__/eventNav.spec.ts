@@ -106,10 +106,12 @@ describe('Single-source navigation & RBAC parity', () => {
   it('staff เห็นสิทธิ์ตรงกันระหว่าง desktop sidebar, bottom nav และเพิ่มเติม', () => {
     const check = checkerFor('staff')
     const sidebarNames = getEventSidebarGroups(check).flatMap((g) => g.items.map((i) => i.name))
-    const bottomNames = getEventBottomNavItems(check).map((i) => i.name)
+    const bottom = getEventBottomNavItems(check, 'staff')
+    const bottomNames = bottom.map((i) => i.name)
     const moreNames = getEventMoreSections(check).flatMap((s) => s.items.map((i) => i.name))
 
-    expect(bottomNames).toEqual(['event-overview', 'event-roster', 'event-live'])
+    expect(bottomNames).toEqual(['event-overview', 'event-field', 'event-roster', 'event-live'])
+    expect(bottom.find((i) => i.name === 'event-field')?.mobileLabel).toBe('ขอความช่วยเหลือ')
     expect(moreNames).toEqual([
       'event-exports',
       'event-seat-viewer',
@@ -222,7 +224,7 @@ describe('Single-source navigation & RBAC parity', () => {
     expect(text).toContain('ตรวจโพยรายที่นั่ง')
     expect(text).toContain('พิมพ์และส่งออก')
     expect(text).toContain('การเชื่อมต่อ')
-    expect(text).toContain('เช็กชื่อรายรอบ')
+    expect(text).toContain('สถิติการเข้าใช้งาน')
     expect(text).not.toContain('ตั้งค่าแสตน')
     expect(text).not.toContain('ชุดสี')
     expect(text).not.toContain('ตั้งค่างาน')

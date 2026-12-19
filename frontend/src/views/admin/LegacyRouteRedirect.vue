@@ -43,7 +43,7 @@ onMounted(async () => {
       return
     }
     await router.replace({
-      name: 'event-roster',
+      name: 'event-roster-legacy',
       params: { eventId: chosen.id },
       query: { tab: target === 'roster-rooms' ? 'rooms' : 'seats' },
     })

@@ -38,6 +38,8 @@ _PUBLIC_TABLES = (
     "field_grants", "field_runs", "release_manifests",
     "assignments", "dispatches", "dispatch_members", "field_requests", "field_changes",
     "help_cases",
+    "checkin_events", "seat_coverages", "checkin_seat_results", "checkin_room_results",
+    "checkin_scopes", "checkin_people", "checkin_seats", "checkin_rounds",
     "attendance_rounds", "attendance_members", "attendance_network_samples",
     "shirt_size_sets", "shirt_sizes", "event_shirt_settings", "student_shirt_sizes",
 )

@@ -17,8 +17,10 @@ test.describe('desktop', () => {
       .filter({ visible: true })
       .first()
       .click()
-    const more = page.getByRole('dialog', { name: 'เพิ่มเติม' })
-    await more.getByRole('link', { name: /พรีวิว 3D/ }).click()
+    await expect(page).toHaveURL(/\/admin\/events\/1\/more$/)
+    await page.getByRole('button', { name: /เอกสารและรายงาน/ }).click()
+    const more = page.getByRole('dialog', { name: 'เอกสารและรายงาน' })
+    await more.getByRole('link', { name: /พรีวิวแสตน 3D/ }).click()
     await expect(page).toHaveURL(/\/admin\/events\/1\/stadium$/)
     await expect(page.getByRole('heading', { name: 'พรีวิว 3D' })).toBeVisible()
 

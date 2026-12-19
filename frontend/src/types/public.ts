@@ -41,6 +41,17 @@ export interface PublicSeat {
   watermark?: WatermarkInfo
   palettes: PublicPalette[]
   stunts: PublicSeatStunt[]
+  /** มีเฉพาะผู้แทนชั่วคราวที่กำลังปฏิบัติหน้าที่แทนที่นั่งนี้ */
+  substitution?: PublicSeatSubstitution
+}
+
+export interface PublicSeatSubstitution {
+  active: boolean
+  status: 'waiting' | 'confirmed'
+  coverage_id: string
+  round_id: number
+  period_key: string
+  label: string
 }
 
 export interface PublicVersion {
@@ -57,6 +68,12 @@ export interface MyEvent {
   seat_label: string
   /** งานเปิดให้ผู้ชมแล้วหรือยัง (published + public access) — false = รอผู้ดูแลเผยแพร่ */
   is_open: boolean
+  /** เจ้าของที่นั่ง (ไม่ระบุ = เจ้าของเดิม), สำรอง, หรือผู้แทน */
+  role?: 'owner' | 'reserve'
+  /** ผลการจัดสำรอง: waiting = รอสตาฟจัดที่นั่ง, assigned = ได้รับมอบหมายแล้ว */
+  reserve_status?: 'waiting' | 'assigned'
+  /** เจ้าของที่นั่งถูกพักสิทธิ์ชั่วคราวเพราะมีผู้แทนปฏิบัติหน้าที่อยู่ */
+  substituted?: boolean
 }
 
 /** payload ของ SSE live (viewer) — ตัด stunt_ids/event_id/slug (ล็อกดาวน์) */

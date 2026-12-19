@@ -114,8 +114,9 @@ const roundStateSubtitle = computed(() => {
 
 const runId = computed(() => pilotRun.value?.run_id ?? null)
 const runRelease = computed(() => pilotRun.value?.release_id ?? null)
+const canManageRound = computed(() => authStore.hasPermission('CONTROL_LIVE'))
 const canConfigureRun = computed(
-  () => pilotState.value === 'open' && !!runId.value && !!runRelease.value && !pilotBusy.value,
+  () => canManageRound.value && pilotState.value === 'open' && !!runId.value && !!runRelease.value && !pilotBusy.value,
 )
 
 const configureBlockedReason = computed(() => {
@@ -128,6 +129,7 @@ const configureBlockedReason = computed(() => {
 })
 
 const roundActionBlockedReason = computed(() => {
+  if (!canManageRound.value) return 'บัญชีนี้ไม่มีสิทธิ์ควบคุมคิวสด'
   if (pilotBusy.value) return 'กำลังบันทึกคำสั่งรอบ…'
   if (pilotState.value === 'loading') return 'กำลังตรวจสถานะรอบ…'
   if (!pilotRun.value) return 'ตรวจสอบสถานะรอบไม่ได้ — ยังเริ่มหรือจบรอบไม่ได้'
@@ -147,8 +149,8 @@ const collectSubtitle = computed(() => {
   if (pilotState.value !== 'open') return 'พักรอบ — เปิดรอบก่อนจึงรับยืนยัน'
   if (pilotBusy.value) return 'กำลังบันทึก…'
   return runCollect.value
-    ? 'กำลังรับยืนยันความพร้อมจากนักเรียน'
-    : 'ปิดรับการยืนยัน — เปิดรับตั้งแต่คิวถัดไป'
+    ? 'กำลังรับการยืนยัน — แตะเพื่อปิดรับการยืนยัน (นักเรียนจะยืนยันไม่ได้จนกว่าจะเปิดใหม่)'
+    : 'ปิดรับการยืนยัน — แตะเพื่อเปิดรับตั้งแต่คิวถัดไป'
 })
 
 const helpSubtitle = computed(() => {
@@ -157,8 +159,8 @@ const helpSubtitle = computed(() => {
   if (pilotState.value !== 'open') return 'พักรอบ — เปิดรอบก่อนจึงรับเรื่องช่วยเหลือ'
   if (pilotBusy.value) return 'กำลังบันทึก…'
   return runHelp.value
-    ? 'นักเรียนส่งเรื่องขอความช่วยเหลือได้'
-    : 'ปิดรับเรื่องช่วยเหลือชั่วคราว'
+    ? 'กำลังรับเรื่องช่วยเหลือ — แตะเพื่อปิดรับเรื่องช่วยเหลือ'
+    : 'ปิดรับเรื่องช่วยเหลือ — แตะเพื่อเปิดรับเรื่องช่วยเหลือ'
 })
 
 const viewerLockDirty = computed(
@@ -379,7 +381,7 @@ async function saveSettings() {
         <h2 id="round-tools-title">ตั้งค่ารอบ</h2>
         <small>{{ roundStateSubtitle }}</small>
       </div>
-      <p class="note">คำสั่งในแผงนี้มีผลกับทั้งแสตนในงานนี้ · ระหว่างรอบเปิดแก้เนื้อหาไม่ได้</p>
+      <p class="note">คำสั่งในแผงนี้มีผลกับทั้งแสตนในงานนี้ · ระหว่างรอบเปิดจะแก้ชุดคิวและเผยแพร่ไม่ได้ แต่ยังส่งคิวสดได้ตามปกติ</p>
 
       <p v-if="pilotError" class="notice" role="alert" style="background: #fdecee; color: #a51d36">
         {{ pilotError }}
@@ -387,6 +389,7 @@ async function saveSettings() {
       <p v-if="pilotMessage" class="notice good" role="status">{{ pilotMessage }}</p>
 
       <button
+        v-if="canManageRound"
         type="button"
         class="item round-row"
         :disabled="!canConfigureRun"
@@ -394,13 +397,14 @@ async function saveSettings() {
       >
         <PixelIcon name="check" />
         <span class="grow">
-          <b>{{ runCollect ? 'ปิดรับการยืนยัน' : 'เปิดรับตั้งแต่คิวถัดไป' }}</b>
+          <b>รับการยืนยัน <span class="pill" :class="{ yes: runCollect }">{{ runCollect ? 'เปิด' : 'ปิด' }}</span></b>
           <small>{{ collectSubtitle }}</small>
         </span>
         <span class="chev"><PixelIcon name="right" /></span>
       </button>
 
       <button
+        v-if="canManageRound"
         type="button"
         class="item round-row"
         :disabled="!canConfigureRun"
@@ -408,7 +412,7 @@ async function saveSettings() {
       >
         <PixelIcon name="bell" />
         <span class="grow">
-          <b>{{ runHelp ? 'ปิดรับเรื่องช่วยเหลือ' : 'เปิดรับเรื่องช่วยเหลือ' }}</b>
+          <b>รับเรื่องช่วยเหลือ <span class="pill" :class="{ yes: runHelp }">{{ runHelp ? 'เปิด' : 'ปิด' }}</span></b>
           <small>{{ helpSubtitle }}</small>
         </span>
         <span class="chev"><PixelIcon name="right" /></span>
@@ -437,6 +441,7 @@ async function saveSettings() {
       </RouterLink>
 
       <button
+        v-if="canManageRound"
         type="button"
         class="item round-row"
         :disabled="!!roundActionBlockedReason"

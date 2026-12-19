@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import PixelIcon from '@/components/pixel/PixelIcon.vue'
 import {
   getEventBottomNavItems,
@@ -21,26 +21,29 @@ const props = withDefaults(
   { moreOpen: false },
 )
 
-const emit = defineEmits<{ 'open-more': [] }>()
-
 const route = useRoute()
+const router = useRouter()
+function openMore() {
+  void router.push({ name: 'event-more', params: { eventId: props.eventId } })
+}
 const authStore = useAuthStore()
 
 const ICONS: Record<string, string> = {
   'event-overview': 'home',
   'event-stunts': 'image',
+  'event-field': 'flag',
   'event-roster': 'people',
   'event-live': 'live',
 }
 
 const items = computed(() =>
-  getEventBottomNavItems((perm) => authStore.hasPermission(perm)).map((item) => ({
+  getEventBottomNavItems((perm) => authStore.hasPermission(perm), authStore.role).map((item) => ({
     ...item,
     refIcon: ICONS[item.name] ?? 'grid',
   })),
 )
 const activeParent = computed(() => resolveEventWorkspaceParent(route.name))
-const moreActive = computed(() => isEventMoreRoute(route.name))
+const moreActive = computed(() => isEventMoreRoute(route.name) || route.name === 'event-more')
 </script>
 
 <template>
@@ -59,14 +62,19 @@ const moreActive = computed(() => isEventMoreRoute(route.name))
 
     <button
       type="button"
-      aria-haspopup="dialog"
-      :aria-expanded="props.moreOpen"
-      :aria-current="moreActive && !props.moreOpen ? 'page' : undefined"
-      :class="{ active: moreActive || props.moreOpen }"
-      @click="emit('open-more')"
+      :aria-current="moreActive ? 'page' : undefined"
+      :class="{ active: moreActive }"
+      @click="openMore"
     >
       <PixelIcon name="menu" />
       <span>เพิ่มเติม</span>
     </button>
   </nav>
 </template>
+
+<style scoped>
+@media(max-width:799px){
+  .mobileNav a,.mobileNav button{min-height:56px;padding-block:4px}
+  .mobileNav a span,.mobileNav button span{max-width:100%;text-align:center;line-height:1.1;font-size:10.5px;overflow-wrap:anywhere}
+}
+</style>

@@ -22,7 +22,7 @@ from routers import (
     stunts_router, rosters_router, exports_router, live_router,
     audit_router, version_router, media_router, queue_router, viewer_router,
     attendance_router, pirivoice_users_router, positions_router, presence_router,
-    shirt_sizes_router, badges_router, field_router,
+    shirt_sizes_router, badges_router, field_router, checkin_router,
 )
 from routers.stand import stand_router
 
@@ -218,6 +218,7 @@ app.include_router(events_router.router, prefix="/api/v1")
 # 🎯 ตรวจความพร้อมนักเรียน (Phase 4) — แยกจาก LiveControl
 app.include_router(presence_router.router, prefix="/api/v1")
 app.include_router(attendance_router.router, prefix="/api/v1")
+app.include_router(checkin_router.router, prefix="/api/v1")
 app.include_router(stands_router.router, prefix="/api/v1")
 app.include_router(palettes_router.router, prefix="/api/v1")
 app.include_router(stunts_router.router, prefix="/api/v1")

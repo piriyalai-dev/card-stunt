@@ -298,15 +298,19 @@ test('mobile shell: staff เห็นสิทธิ์ตรงกันใน
 
   const moreBtn = nav.getByRole('button', { name: 'เพิ่มเติม' })
   await moreBtn.click()
-  const sheet = page.getByRole('dialog', { name: 'เพิ่มเติม' })
-  await expect(sheet).toBeVisible()
-  await expect(sheet.getByRole('link', { name: /ตรวจโพยรายที่นั่ง/ })).toBeVisible()
+  await expect(page).toHaveURL(/\/admin\/events\/1\/more$/)
+  await expect(page.getByRole('heading', { name: 'เพิ่มเติม' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'ตรวจโพย', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: /เอกสารและรายงาน/ }).click()
+  const sheet = page.getByRole('dialog')
   await expect(sheet.getByRole('link', { name: /พิมพ์และส่งออก/ })).toBeVisible()
   await expect(sheet.getByRole('link', { name: /ตั้งค่าแสตน/ })).toHaveCount(0)
   await expect(sheet.getByRole('link', { name: /ตั้งค่างาน/ })).toHaveCount(0)
 
-  // กด Back ของเบราว์เซอร์ปิดแผงเพิ่มเติมโดยอยู่หน้าเดิม
+  // กด Back ของเบราว์เซอร์ปิดแผงย่อยก่อน แล้วจึงย้อนกลับหน้าเดิม
   await page.goBack()
   await expect(sheet).toBeHidden()
+  await expect(page).toHaveURL(/\/admin\/events\/1\/more$/)
+  await page.goBack()
   await expect(page).toHaveURL(/\/admin\/events\/1\/live$/)
 })

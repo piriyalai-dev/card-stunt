@@ -211,9 +211,9 @@ export const EVENT_NAV_ITEMS: EventNavItem[] = [
   },
   {
     name: 'event-attendance',
-    desktopLabel: 'เช็กชื่อนักเรียน',
-    mobileLabel: 'เช็กชื่อรายรอบ',
-    description: 'เช็กชื่อนักเรียนและผลรอบย้อนหลัง',
+    desktopLabel: 'สถิติการเข้าใช้งาน',
+    mobileLabel: 'สถิติการเข้าใช้งาน',
+    description: 'การเข้าเว็บและผลรอบย้อนหลัง',
     icon: 'bi-clipboard-check',
     permission: null,
     permissionAny: ['CONTROL_LIVE', 'VIEW_ROSTERS'],
@@ -296,10 +296,31 @@ export function getEventSidebarGroups(hasPermission: PermissionChecker): EventNa
     .filter((group) => group.items.length > 0)
 }
 
-export function getEventBottomNavItems(hasPermission: PermissionChecker): EventNavItem[] {
-  return EVENT_NAV_ITEMS.filter(
+export function getEventBottomNavItems(
+  hasPermission: PermissionChecker,
+  role?: string | null,
+): EventNavItem[] {
+  const items = EVENT_NAV_ITEMS.filter(
     (item) => item.bottomNavOrder !== undefined && hasEventNavAccess(item, hasPermission),
   ).sort((a, b) => (a.bottomNavOrder ?? 0) - (b.bottomNavOrder ?? 0))
+  // Staff get direct access to help requests in the second slot. Admin and
+  // designer keep the Stunts slot exactly as before.
+  if (role === 'staff') {
+    const field = EVENT_NAV_ITEMS.find((item) => item.name === 'event-field')
+    if (field && hasEventNavAccess(field, hasPermission)) {
+      const staffItem: EventNavItem = {
+        ...field,
+        mobileLabel: 'ขอความช่วยเหลือ',
+        accessibleLabel: 'ขอความช่วยเหลือ',
+        bottomNavOrder: 2,
+      }
+      const stuntsIndex = items.findIndex((item) => item.name === 'event-stunts')
+      if (stuntsIndex >= 0) items[stuntsIndex] = staffItem
+      else items.push(staffItem)
+      items.sort((a, b) => (a.bottomNavOrder ?? 0) - (b.bottomNavOrder ?? 0))
+    }
+  }
+  return items
 }
 
 export function getEventMoreSections(hasPermission: PermissionChecker): EventMoreSection[] {
@@ -364,8 +385,11 @@ export const routeTitles: Record<string, string> = {
   'event-roster': 'ที่นั่ง & รายชื่อ',
   'event-live': 'คิวสดวันแข่ง',
   'event-field': 'งานช่วยเหลือ',
-  'event-attendance': 'เช็กชื่อนักเรียน',
-  'event-attendance-round': 'รายละเอียดรอบเช็กชื่อ',
+  'event-attendance': 'สถิติการเข้าใช้งาน',
+  'event-checkin': 'เช็กชื่อสนาม',
+  'event-checkin-round': 'เช็กชื่อสนาม',
+  'event-more': 'เพิ่มเติม',
+  'event-attendance-round': 'รายละเอียดรอบสถิติ',
   'event-readiness': 'ตรวจความพร้อมนักเรียน',
   'event-seat-viewer': 'ดูโพยรายที่นั่ง',
   'event-stadium': 'พรีวิว 3D',

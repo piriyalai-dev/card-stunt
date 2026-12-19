@@ -193,7 +193,8 @@ test('readiness: mobile เข้าผ่านเมนูเพิ่มเ�
   await page.goto('/admin/events/1')
 
   await page.getByRole('navigation', { name: 'เมนูงาน' }).getByRole('button', { name: 'เพิ่มเติม', exact: true }).click()
-  await page.getByRole('dialog', { name: 'เพิ่มเติม' }).getByRole('link', { name: /การเชื่อมต่อ/ }).click()
+  await page.getByRole('button', { name: /รอบและอุปกรณ์/ }).click()
+  await page.getByRole('dialog').getByRole('link', { name: /การเชื่อมต่อ/ }).click()
 
   await expect(page).toHaveURL(/\/admin\/events\/1\/readiness$/)
   await expect(page.getByRole('heading', { name: 'การเชื่อมต่อ' })).toBeVisible()
