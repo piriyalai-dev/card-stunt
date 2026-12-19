@@ -95,28 +95,30 @@ describe('Single-source navigation & RBAC parity', () => {
 
     expect(bottom.map((i) => i.name)).toEqual([
       'event-overview',
-      'event-field',
+      'event-stunts',
       'event-roster',
       'event-live',
     ])
     expect(bottom.find((i) => i.name === 'event-roster')?.accessibleLabel).toBe('คนและที่นั่ง')
-    expect(bottom.find((i) => i.name === 'event-field')?.mobileLabel).toBe('ขอความช่วยเหลือ')
     expect(new Set([...bottom.map((i) => i.name), ...more])).toEqual(new Set(sidebar))
   })
 
   it('staff เห็นสิทธิ์ตรงกันระหว่าง desktop sidebar, bottom nav และเพิ่มเติม', () => {
     const check = checkerFor('staff')
     const sidebarNames = getEventSidebarGroups(check).flatMap((g) => g.items.map((i) => i.name))
-    const bottomNames = getEventBottomNavItems(check).map((i) => i.name)
+    const bottom = getEventBottomNavItems(check, 'staff')
+    const bottomNames = bottom.map((i) => i.name)
     const moreNames = getEventMoreSections(check).flatMap((s) => s.items.map((i) => i.name))
 
     expect(bottomNames).toEqual(['event-overview', 'event-field', 'event-roster', 'event-live'])
+    expect(bottom.find((i) => i.name === 'event-field')?.mobileLabel).toBe('ขอความช่วยเหลือ')
     expect(moreNames).toEqual([
       'event-exports',
       'event-seat-viewer',
       'event-stadium',
       'event-readiness',
       'event-attendance',
+      'event-field',
     ])
     expect(new Set([...bottomNames, ...moreNames])).toEqual(new Set(sidebarNames))
     expect(EVENT_NAV_ITEMS.filter((item) => item.name.includes('field'))).toHaveLength(1)
@@ -172,7 +174,7 @@ describe('Single-source navigation & RBAC parity', () => {
     await nextTick()
 
     const links = Array.from(host.querySelectorAll('a'))
-    expect(links.map((a) => a.textContent?.trim())).toEqual(['ภาพรวม', 'ขอความช่วยเหลือ', 'คนและที่นั่ง', 'คิวสด'])
+    expect(links.map((a) => a.textContent?.trim())).toEqual(['ภาพรวม', 'ฉาก', 'คนและที่นั่ง', 'คิวสด'])
     const rosterLink = links.find((a) => a.textContent?.trim() === 'คนและที่นั่ง')
     expect(rosterLink?.getAttribute('aria-label')).toBe('คนและที่นั่ง')
     expect(rosterLink?.getAttribute('aria-current')).toBe('page')

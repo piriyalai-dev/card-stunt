@@ -51,7 +51,6 @@ const has = (row: Row) => {
 const reportRows: Row[] = [
   { key: 'exports', label: 'พิมพ์และส่งออก', icon: 'print', route: 'event-exports' },
   { key: 'checkin', label: 'เช็กชื่อสนาม', icon: 'clock', route: 'event-checkin' },
-  { key: 'stunts', label: 'ฉากแปรอักษร', icon: 'image', route: 'event-stunts', permission: 'MANAGE_STUNTS' },
   { key: 'usage', label: 'สถิติการเข้าใช้งาน', icon: 'live', route: 'event-attendance' },
   { key: 'stadium', label: 'พรีวิวแสตน 3D', icon: 'image', route: 'event-stadium' },
 ]

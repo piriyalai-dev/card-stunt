@@ -171,8 +171,7 @@ export const EVENT_NAV_ITEMS: EventNavItem[] = [
     permission: 'MANAGE_STUNTS',
     sidebarGroup: 'design',
     sidebarOrder: 1,
-    moreSection: 'documents',
-    moreOrder: 5,
+    bottomNavOrder: 2,
   },
   {
     name: 'event-live',
@@ -187,15 +186,15 @@ export const EVENT_NAV_ITEMS: EventNavItem[] = [
   {
     name: 'event-field',
     desktopLabel: 'งานช่วยเหลือ',
-    mobileLabel: 'ขอความช่วยเหลือ',
-    accessibleLabel: 'ขอความช่วยเหลือ',
+    mobileLabel: 'งานช่วยเหลือ',
     description: 'รับ · โอน · ปิดเรื่องหน้างาน · ผังแสตน',
     icon: 'bi-headset',
     permission: null,
     permissionAny: ['CONTROL_LIVE', 'VIEW_ROSTERS'],
     sidebarGroup: 'design',
     sidebarOrder: 3,
-    bottomNavOrder: 2,
+    moreSection: 'settings',
+    moreOrder: 5,
   },
   {
     name: 'event-readiness',
@@ -297,10 +296,31 @@ export function getEventSidebarGroups(hasPermission: PermissionChecker): EventNa
     .filter((group) => group.items.length > 0)
 }
 
-export function getEventBottomNavItems(hasPermission: PermissionChecker): EventNavItem[] {
-  return EVENT_NAV_ITEMS.filter(
+export function getEventBottomNavItems(
+  hasPermission: PermissionChecker,
+  role?: string | null,
+): EventNavItem[] {
+  const items = EVENT_NAV_ITEMS.filter(
     (item) => item.bottomNavOrder !== undefined && hasEventNavAccess(item, hasPermission),
   ).sort((a, b) => (a.bottomNavOrder ?? 0) - (b.bottomNavOrder ?? 0))
+  // Staff get direct access to help requests in the second slot. Admin and
+  // designer keep the Stunts slot exactly as before.
+  if (role === 'staff') {
+    const field = EVENT_NAV_ITEMS.find((item) => item.name === 'event-field')
+    if (field && hasEventNavAccess(field, hasPermission)) {
+      const staffItem: EventNavItem = {
+        ...field,
+        mobileLabel: 'ขอความช่วยเหลือ',
+        accessibleLabel: 'ขอความช่วยเหลือ',
+        bottomNavOrder: 2,
+      }
+      const stuntsIndex = items.findIndex((item) => item.name === 'event-stunts')
+      if (stuntsIndex >= 0) items[stuntsIndex] = staffItem
+      else items.push(staffItem)
+      items.sort((a, b) => (a.bottomNavOrder ?? 0) - (b.bottomNavOrder ?? 0))
+    }
+  }
+  return items
 }
 
 export function getEventMoreSections(hasPermission: PermissionChecker): EventMoreSection[] {

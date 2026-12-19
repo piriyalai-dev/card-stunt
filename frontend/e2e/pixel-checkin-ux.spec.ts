@@ -189,10 +189,10 @@ test.describe('pixel check-in UX', () => {
 
     const nav = page.getByRole('navigation', { name: 'เมนูงาน' })
     await expect(nav.getByRole('link', { name: 'ภาพรวม' })).toBeVisible()
-    await expect(nav.getByRole('link', { name: 'ขอความช่วยเหลือ' })).toBeVisible()
+    await expect(nav.getByRole('link', { name: 'ฉาก' })).toBeVisible()
     await expect(nav.getByRole('link', { name: 'คนและที่นั่ง' })).toBeVisible()
     await expect(nav.getByRole('link', { name: 'คิวสด' })).toBeVisible()
-    await expect(nav.getByRole('link', { name: 'ฉาก' })).toHaveCount(0)
+    await expect(nav.getByRole('link', { name: 'ขอความช่วยเหลือ' })).toHaveCount(0)
   })
 
   test('checkin list shows empty state without stuck loading and can create', async ({ page }) => {
@@ -302,11 +302,28 @@ test.describe('pixel check-in UX', () => {
     expect(assignedBody).toMatchObject({ seat_key: '11:0:0', substitute_key: 'reserve:1' })
   })
 
-  test('320px: bottom nav fits with ขอความช่วยเหลือ and no horizontal overflow', async ({ page }) => {
+  test('320px: staff bottom nav uses ขอความช่วยเหลือ instead of ฉาก and fits without overflow', async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 700 })
     await mockAdminApi(page)
+    const staffUser = {
+      id: 2,
+      username: 'staff1',
+      display_name: 'สตาฟสนาม',
+      role: 'staff',
+      is_admin: false,
+      must_change_password: false,
+      permissions: ['VIEW_EVENTS', 'VIEW_STUNTS', 'VIEW_ROSTERS', 'MANAGE_ROSTERS', 'CONTROL_LIVE', 'EXPORT'],
+    }
+    await page.route('**/api/v1/auth/refresh', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ access_token: 'e2e', user: staffUser }) }),
+    )
+    await page.route('**/api/v1/auth/me', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(staffUser) }),
+    )
     await page.goto('/admin/events/1')
-    await expect(page.getByRole('navigation', { name: 'เมนูงาน' }).getByRole('link', { name: 'ขอความช่วยเหลือ' })).toBeVisible()
+    const nav = page.getByRole('navigation', { name: 'เมนูงาน' })
+    await expect(nav.getByRole('link', { name: 'ขอความช่วยเหลือ' })).toBeVisible()
+    await expect(nav.getByRole('link', { name: 'ฉาก' })).toHaveCount(0)
     const metrics = await page.evaluate(() => {
       const nav = document.querySelector('nav[aria-label="เมนูงาน"]')!
       const items = Array.from(nav.querySelectorAll('a, button'))

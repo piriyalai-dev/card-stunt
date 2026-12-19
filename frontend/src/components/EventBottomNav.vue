@@ -30,13 +30,14 @@ const authStore = useAuthStore()
 
 const ICONS: Record<string, string> = {
   'event-overview': 'home',
+  'event-stunts': 'image',
   'event-field': 'flag',
   'event-roster': 'people',
   'event-live': 'live',
 }
 
 const items = computed(() =>
-  getEventBottomNavItems((perm) => authStore.hasPermission(perm)).map((item) => ({
+  getEventBottomNavItems((perm) => authStore.hasPermission(perm), authStore.role).map((item) => ({
     ...item,
     refIcon: ICONS[item.name] ?? 'grid',
   })),

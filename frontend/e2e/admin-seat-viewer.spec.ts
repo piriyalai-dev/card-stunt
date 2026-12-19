@@ -124,7 +124,7 @@ test.describe('mobile bottom nav', () => {
 
     const nav = page.getByRole('navigation', { name: 'เมนูงาน' })
     await expect(nav.getByRole('link', { name: 'ภาพรวม' })).toBeVisible()
-    await expect(nav.getByRole('link', { name: 'ขอความช่วยเหลือ' })).toBeVisible()
+    await expect(nav.getByRole('link', { name: 'ฉาก' })).toBeVisible()
     await expect(nav.getByRole('link', { name: 'คนและที่นั่ง' })).toBeVisible()
     await expect(nav.getByRole('link', { name: 'คิวสด' })).toBeVisible()
     await expect(nav.getByRole('link', { name: /ดูโพย/ })).toHaveCount(0)
