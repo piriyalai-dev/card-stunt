@@ -311,11 +311,29 @@ async def create_self(pool, user_id: int, slug: str, *, category: str,
             f" ORDER BY r.id LIMIT 1",
             pvid, sc, ev["id"],
         )
-        if not roster:
-            raise ForbiddenError("NOT_IN_ROSTER")
-        subject = field_assignments_service.subject_key(
-            roster["pirivoice_user_id"], roster["student_code"], roster["id"],
-        )
+        if roster:
+            subject = field_assignments_service.subject_key(
+                roster["pirivoice_user_id"], roster["student_code"], roster["id"],
+            )
+        else:
+            # An assigned substitute may open their own help case for the seat
+            # they currently cover. The case belongs to the substitute (not the
+            # permanent owner) and never copies the owner's existing cases.
+            from services.checkin import access as checkin_access
+            cov = await checkin_access.substitute_active_coverage(
+                conn, int(ev["id"]), int(user_id), pvid,
+            )
+            if cov is None:
+                raise ForbiddenError("NOT_IN_ROSTER")
+            roster = await checkin_access.owner_roster_for_coverage(conn, int(ev["id"]), cov)
+            if roster is None:
+                raise ForbiddenError("NOT_IN_ROSTER")
+            subject = (
+                f"pv:{int(pvid)}" if pvid is not None
+                else (f"sc:{sc}" if sc else None)
+            ) or field_assignments_service.subject_key(
+                roster["pirivoice_user_id"], roster["student_code"], roster["id"],
+            )
         event_id = ev["id"]
     return await _create(
         pool, event_id=event_id, actor_id=user_id, owner_id=user_id,

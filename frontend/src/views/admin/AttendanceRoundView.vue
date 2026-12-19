@@ -62,7 +62,7 @@ let detailRequest: AbortController | undefined
 let pollTimer: number | undefined
 
 const menuItems: DropdownItem[] = [{
-  label: 'ลบรอบเช็กชื่อ',
+  label: 'ลบรอบสถิติ',
   icon: 'bi-trash',
   danger: true,
   onClick: () => {
@@ -235,7 +235,7 @@ async function refreshDetail(): Promise<void> {
   detailRequest?.abort()
   const id = roundId.value
   if (!Number.isSafeInteger(id) || id < 1) {
-    detailError.value = 'ไม่พบรอบเช็กชื่อ'
+    detailError.value = 'ไม่พบรอบสถิติ'
     return
   }
   const controller = new AbortController()
@@ -351,10 +351,10 @@ onBeforeUnmount(() => {
       <PixelIcon name="left" />กลับรายการรอบ
     </RouterLink>
 
-    <PixelTitle :title="detail ? attendanceTime(detail.started_at) : 'รายละเอียดรอบเช็กชื่อ'">
+    <PixelTitle :title="detail ? attendanceTime(detail.started_at) : 'รายละเอียดรอบสถิติ'">
       <template v-if="detail" #badge>
         <span class="pill" :class="{ yes: !isStopped }">
-          {{ isStopped ? 'สิ้นสุดแล้ว' : 'กำลังเช็กชื่อ' }}
+          {{ isStopped ? 'สิ้นสุดแล้ว' : 'กำลังเก็บสถิติ' }}
         </span>
       </template>
       <template v-if="detail" #actions>
@@ -375,7 +375,7 @@ onBeforeUnmount(() => {
         >
           หยุดรอบที่กำลังเปิด
         </button>
-        <AppDropdown v-if="canManage && !stopping" :items="menuItems" label="ตัวเลือกรอบเช็กชื่อ" />
+        <AppDropdown v-if="canManage && !stopping" :items="menuItems" label="ตัวเลือกรอบสถิติ" />
       </template>
     </PixelTitle>
 
@@ -407,13 +407,13 @@ onBeforeUnmount(() => {
 
     <AppModal
       :model-value="confirmDelete"
-      title="ลบรอบเช็กชื่อ"
+      title="ลบรอบสถิติ"
       :close-on-backdrop="!deleting"
       @update:model-value="!deleting && (confirmDelete = $event)"
     >
       <p class="text-sm text-ink-2">
-        รอบ {{ attendanceTime(detail?.started_at ?? null) }} จะหายจากรายการพร้อมผลเช็กชื่อและประวัติการเชื่อมต่อ
-        <template v-if="detail && !detail.ended_at"> การเช็กชื่อของรอบนี้จะหยุดทันที</template>
+        รอบ {{ attendanceTime(detail?.started_at ?? null) }} จะหายจากรายการพร้อมผลการเข้าใช้งานและประวัติการเชื่อมต่อ
+        <template v-if="detail && !detail.ended_at"> การเก็บสถิติของรอบนี้จะหยุดทันที</template>
       </p>
       <p v-if="deleteError" role="alert" class="mt-3 text-sm text-danger">{{ deleteError }}</p>
       <template #footer>
@@ -429,7 +429,7 @@ onBeforeUnmount(() => {
         รอบนี้ยังนับการเข้าเว็บได้ ระบบวัดปิงขณะนี้ถูกปิดอยู่
       </p>
 
-      <section class="card round-summary" aria-label="สรุปรอบเช็กชื่อ">
+      <section class="card round-summary" aria-label="สรุปรอบสถิติ">
         <div class="cardhead">
           <h2>สรุปการเข้าเว็บในรอบ</h2>
           <span class="small">{{ isStopped ? 'ภาพ ณ เปิดรอบ' : 'อัปเดตระหว่างรอบ' }}</span>

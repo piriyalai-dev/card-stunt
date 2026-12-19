@@ -1150,7 +1150,7 @@ onUnmounted(() => {
             </p>
           </template>
           <template v-else-if="issuesState === 'ready'">
-            <div class="counts">
+            <div v-if="topIssues.length > 0" class="counts">
               <button type="button" class="bare amber" @click="goToHelpPage">
                 <i class="dot" aria-hidden="true" />รอรับ <b>{{ waitingCount }}</b>
               </button>
@@ -1158,7 +1158,7 @@ onUnmounted(() => {
                 <i class="dot" aria-hidden="true" />กำลังช่วย <b>{{ claimedCount }}</b>
               </button>
             </div>
-            <div v-if="topIssues.length === 0" class="empty">ไม่มีเรื่องในกลุ่มนี้</div>
+            <p v-if="topIssues.length === 0" class="note empty-one">ยังไม่มีคำขอ</p>
             <div v-else>
               <div v-for="issue in topIssues" :key="issue.case" class="caseRow">
                 <button type="button" class="bare grow" @click="goToHelpPage">
@@ -1578,9 +1578,18 @@ onUnmounted(() => {
 }
 .upnext.end {
   justify-content: center;
-  min-height: 40px;
-  margin: 9px 0 12px;
+  min-height: 36px;
+  margin: 4px 0 4px;
   border: 0;
+}
+.desk-page .send button:disabled {
+  opacity: 1;
+  background: #e9edf2;
+  color: #556170;
+  font-weight: 600;
+}
+.empty-one {
+  margin: 2px 0 0;
 }
 .upnext .endText {
   color: var(--muted);

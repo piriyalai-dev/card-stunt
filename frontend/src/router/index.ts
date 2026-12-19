@@ -155,10 +155,22 @@ const router = createRouter({
           meta: { requiresAuth: true, requiresPermission: 'MANAGE_STUNTS' },
         },
         {
+          path: 'more',
+          name: 'event-more',
+          component: () => import('@/views/admin/EventMoreView.vue'),
+          meta: { requiresAuth: true },
+        },
+        {
           path: 'roster',
           name: 'event-roster',
-          component: () => import('@/views/admin/EventRosterHub.vue'),
+          component: () => import('@/views/admin/PixelRosterView.vue'),
           meta: eventRouteMeta('event-roster'),
+        },
+        {
+          path: 'checkin',
+          name: 'event-checkin',
+          component: () => import('@/views/admin/PixelCheckinView.vue'),
+          meta: eventRouteMeta('event-checkin'),
         },
         {
           path: 'roster/assign/:standId/:rowIndex/:colIndex',

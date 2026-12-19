@@ -62,6 +62,9 @@ const seat = ref<PublicSeat | null>(null)
 const loading = ref(true)
 const error = ref('')
 const seatError = ref('')
+/** สำรองที่ยังไม่ได้รับมอบหมายที่นั่ง — แสดงหน้ารอสตาฟและตรวจซ้ำเป็นระยะ */
+const reserveWaiting = ref(false)
+let reserveTimer: number | null = null
 const offline = ref(false)
 const savedAt = ref<number | null>(null)
 const view = ref<'list' | 'focus'>('list')
@@ -159,6 +162,15 @@ const watermarkText = computed<string | null>(() => {
 const seatErrorText = computed(() => {
   const raw = seatError.value
   if (!raw) return ''
+  if (raw.includes('RESERVE_WAITING')) {
+    return 'คุณอยู่ในรายชื่อสำรองของงานนี้ — ยังไม่ได้รับมอบหมายที่นั่ง กรุณารอสตาฟจัดที่นั่ง'
+  }
+  if (raw.includes('SUBSTITUTION_ENDED')) {
+    return 'สิทธิ์ผู้แทนชั่วคราวสิ้นสุดแล้ว (คืนที่ ยกเลิก หรือจบรอบเช็กชื่อ) — กลับสู่สถานะสำรอง'
+  }
+  if (raw.includes('SEAT_SUBSTITUTED')) {
+    return 'ที่นั่งนี้มีผู้แทนปฏิบัติหน้าที่อยู่ชั่วคราว — สิทธิ์ดูโพยของเจ้าของถูกพักไว้จนกว่าจะคืนที่'
+  }
   if (raw.includes('NOT_IN_ROSTER')) {
     return 'บัญชีนี้ยังไม่มีชื่อในรายชื่อที่นั่งของงานนี้ — หรือผู้ดูแลยังไม่เพิ่มชื่อ / ยังไม่เผยแพร่งาน'
   }
@@ -202,6 +214,22 @@ async function loadContent(): Promise<void> {
   await loadSeat()
 }
 
+function stopReservePolling(): void {
+  if (reserveTimer !== null) {
+    window.clearInterval(reserveTimer)
+    reserveTimer = null
+  }
+}
+
+function startReservePolling(): void {
+  if (reserveTimer !== null) return
+  // ตรวจการมอบหมายซ้ำเป็นระยะ — หลังได้รับงาน my-seat จะคืนโพยให้เอง
+  reserveTimer = window.setInterval(() => {
+    if (!reserveWaiting.value || document.hidden || !slug.value) return
+    void loadSeat()
+  }, 4000)
+}
+
 async function loadSeat(): Promise<void> {
   seatLoad?.abort()
   const controller = new AbortController()
@@ -211,12 +239,16 @@ async function loadSeat(): Promise<void> {
   try {
     const result = await loadMySeat(currentSlug, controller.signal)
     if (controller.signal.aborted || currentSlug !== slug.value) return
+    reserveWaiting.value = false
+    stopReservePolling()
     const selected = seat.value?.stunts[focusIndex.value]?.id
     seat.value = result.data
     offline.value = result.offline
     savedAt.value = result.saved_at
     cacheComplete.value = result.cache_complete
     void loadFieldSelf()
+    // เปิด live stream หลังได้รับโพย (รวมกรณีสำรองที่เพิ่งได้งานผ่าน polling)
+    if (!closeLive) startLive()
     if (view.value === 'focus') {
       const nextIndex = result.data.stunts.findIndex((scene) => scene.id === selected)
       if (nextIndex < 0) closeFocus()
@@ -236,6 +268,18 @@ async function loadSeat(): Promise<void> {
       closeFocus()
     }
     seatError.value = errorMessage(e)
+    if (seatError.value.includes('RESERVE_WAITING')) {
+      reserveWaiting.value = true
+      startReservePolling()
+    } else if (
+      seatError.value.includes('SUBSTITUTION_ENDED')
+      || seatError.value.includes('NOT_IN_ROSTER')
+      || seatError.value.includes('SEAT_SUBSTITUTED')
+      || seatError.value.includes('VIEWER_')
+    ) {
+      reserveWaiting.value = false
+      stopReservePolling()
+    }
   } finally {
     if (seatLoad === controller) seatLoad = null
   }
@@ -522,6 +566,12 @@ function startLive(): void {
       if (generation !== liveGeneration) return
       void loadFieldSelf()
     },
+    onForbidden() {
+      if (generation !== liveGeneration) return
+      // สิทธิ์ถูกถอดระหว่างเปิดสตรีม (เจ้าของถูกแทน / ผู้แทนหมดสิทธิ์ / ปิดรอบ)
+      // → โหลด my-seat ใหม่เพื่อปิดโพยและแสดงสถานะล่าสุด
+      void loadSeat()
+    },
     onError() {
       if (generation !== liveGeneration) return
       // คง liveStuntId/liveActive/seq ไว้ — reconnect snapshot (>=) จะกู้ state เอง
@@ -717,7 +767,7 @@ async function init(): Promise<void> {
   error.value = ''
   try {
     await loadContent()
-    if (generation === contextGeneration) startLive()
+    if (generation === contextGeneration && !closeLive) startLive()
   } catch (e) {
     if (generation === contextGeneration) error.value = errorMessage(e)
   } finally {
@@ -789,6 +839,8 @@ watch(slug, () => {
   cacheComplete.value = false
   focusIndex.value = 0
   seatError.value = ''
+  reserveWaiting.value = false
+  stopReservePolling()
   myEvents.value = null
   view.value = 'list'
   autoFocusDismissed.value = false
@@ -820,6 +872,7 @@ onMounted(() => {
 onUnmounted(() => {
   contextGeneration += 1
   seatLoad?.abort()
+  stopReservePolling()
   stopLive()
   if (versionTimer) window.clearInterval(versionTimer)
   if (noticeTimer) window.clearTimeout(noticeTimer)
@@ -903,7 +956,16 @@ onUnmounted(() => {
               <span class="min-w-0 flex-1">
                 <span class="block truncate font-semibold text-ink-1">{{ ev.name }}</span>
                 <span class="mt-0.5 block text-caption text-ink-2">
-                  <span v-if="ev.row_label">แถว {{ ev.row_label }} · ที่นั่ง {{ ev.seat_label }}</span>
+                  <template v-if="ev.role === 'reserve'">
+                    <span v-if="ev.reserve_status === 'assigned' && ev.seat_label">
+                      สำรอง · ปฏิบัติหน้าที่แทนที่นั่ง {{ ev.seat_label }}
+                    </span>
+                    <span v-else>สำรอง · รอสตาฟจัดที่นั่ง</span>
+                  </template>
+                  <template v-else>
+                    <span v-if="ev.row_label">แถว {{ ev.row_label }} · ที่นั่ง {{ ev.seat_label }}</span>
+                    <span v-if="ev.substituted"> · มีผู้แทนปฏิบัติหน้าที่ชั่วคราว</span>
+                  </template>
                   <span v-if="ev.event_date"> · {{ ev.event_date }}</span>
                 </span>
                 <span
@@ -911,6 +973,12 @@ onUnmounted(() => {
                   class="mt-1.5 inline-flex rounded-full border border-warn/30 bg-warn-soft px-2 py-0.5 text-[11px] font-semibold text-warn"
                 >
                   รอผู้ดูแลเผยแพร่
+                </span>
+                <span
+                  v-else-if="ev.role === 'reserve' && ev.reserve_status !== 'assigned'"
+                  class="mt-1.5 inline-flex rounded-full border border-line bg-canvas px-2 py-0.5 text-[11px] font-semibold text-ink-2"
+                >
+                  รอสตาฟจัดที่นั่ง
                 </span>
               </span>
               <i
@@ -958,6 +1026,20 @@ onUnmounted(() => {
           <p class="mt-3 text-center text-caption text-ink-3">กำลังโหลดโพย…</p>
         </div>
 
+        <!-- สำรองที่ยังไม่ได้รับมอบหมายที่นั่ง — เห็นสถานะรอโดยไม่เปิด roster/โพย -->
+        <div v-else-if="reserveWaiting" class="mx-auto flex min-h-full max-w-md flex-col items-center justify-center px-5 text-center">
+          <i class="bi bi-hourglass-split text-4xl text-ink-3" aria-hidden="true" />
+          <h1 class="mt-3 font-bold text-ink-1">รอสตาฟจัดที่นั่ง</h1>
+          <p class="mt-1 text-body text-ink-2">
+            คุณอยู่ในรายชื่อสำรองของงานนี้ — เมื่อสตาฟมอบหมายที่นั่งให้ ระบบจะเปิดโพยให้อัตโนมัติ
+          </p>
+          <p class="mt-2 text-caption text-ink-3">กำลังตรวจสอบทุก 4 วินาที</p>
+          <button class="mt-4 h-11 rounded-control bg-brand px-5 text-sm font-bold text-white" @click="loadSeat">
+            ตรวจอีกครั้ง
+          </button>
+          <button class="mt-2 h-11 text-sm text-ink-2 hover:text-brand" @click="router.replace('/e')">กลับหน้าแรก</button>
+        </div>
+
         <!-- ⚠️ ไม่มี seat (403 NOT_IN_ROSTER / 404 ยังไม่เผยแพร่ / network) — ต้องมี branch นี้ ไม่งั้นจอขาว -->
         <div v-else-if="!seat" class="mx-auto flex min-h-full max-w-md flex-col items-center justify-center px-5 text-center">
           <i :class="seatError ? 'bi bi-person-x' : 'bi bi-wifi-off'" class="text-4xl text-ink-3" aria-hidden="true" />
@@ -979,6 +1061,11 @@ onUnmounted(() => {
           </div>
           <div v-if="notice" class="notice good noticeBar" role="status">
             {{ notice }}
+          </div>
+          <div v-if="seat.substitution?.active" class="notice good noticeBar" role="status">
+            ปฏิบัติหน้าที่แทนที่นั่ง {{ seat.substitution.label }} ชั่วคราว
+            · สถานะ{{ seat.substitution.status === 'confirmed' ? 'ยืนยันแล้ว' : 'รอพี่หลักยืนยันการเข้าที่' }}
+            — สิทธิ์สิ้นสุดเมื่อคืนที่ ยกเลิก หรือจบรอบเช็กชื่อ
           </div>
 
           <template v-if="view === 'list'">

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import PixelIcon from '@/components/pixel/PixelIcon.vue'
 import {
   getEventBottomNavItems,
@@ -21,9 +21,11 @@ const props = withDefaults(
   { moreOpen: false },
 )
 
-const emit = defineEmits<{ 'open-more': [] }>()
-
 const route = useRoute()
+const router = useRouter()
+function openMore() {
+  void router.push({ name: 'event-more', params: { eventId: props.eventId } })
+}
 const authStore = useAuthStore()
 
 const ICONS: Record<string, string> = {
@@ -40,7 +42,7 @@ const items = computed(() =>
   })),
 )
 const activeParent = computed(() => resolveEventWorkspaceParent(route.name))
-const moreActive = computed(() => isEventMoreRoute(route.name))
+const moreActive = computed(() => isEventMoreRoute(route.name) || route.name === 'event-more')
 </script>
 
 <template>
@@ -59,11 +61,9 @@ const moreActive = computed(() => isEventMoreRoute(route.name))
 
     <button
       type="button"
-      aria-haspopup="dialog"
-      :aria-expanded="props.moreOpen"
-      :aria-current="moreActive && !props.moreOpen ? 'page' : undefined"
-      :class="{ active: moreActive || props.moreOpen }"
-      @click="emit('open-more')"
+      :aria-current="moreActive ? 'page' : undefined"
+      :class="{ active: moreActive }"
+      @click="openMore"
     >
       <PixelIcon name="menu" />
       <span>เพิ่มเติม</span>
