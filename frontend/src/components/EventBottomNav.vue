@@ -30,7 +30,7 @@ const authStore = useAuthStore()
 
 const ICONS: Record<string, string> = {
   'event-overview': 'home',
-  'event-stunts': 'image',
+  'event-field': 'flag',
   'event-roster': 'people',
   'event-live': 'live',
 }
@@ -70,3 +70,10 @@ const moreActive = computed(() => isEventMoreRoute(route.name) || route.name ===
     </button>
   </nav>
 </template>
+
+<style scoped>
+@media(max-width:799px){
+  .mobileNav a,.mobileNav button{min-height:56px;padding-block:4px}
+  .mobileNav a span,.mobileNav button span{max-width:100%;text-align:center;line-height:1.1;font-size:10.5px;overflow-wrap:anywhere}
+}
+</style>

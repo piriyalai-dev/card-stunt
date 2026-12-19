@@ -146,13 +146,6 @@ const sortedIssues = computed(() =>
 const topIssues = computed(() => sortedIssues.value.slice(0, 3))
 const waitingCount = computed(() => activeIssues.value.filter((i) => i.status === 'waiting').length)
 const claimedCount = computed(() => activeIssues.value.filter((i) => i.status === 'claimed').length)
-const helpCount = computed(() => activeIssues.value.length)
-const readinessSummary = computed(() =>
-  isCountable.value
-    ? `พร้อม ${readyCount.value} จาก ${requiredCount.value} คน`
-    : countStateText.value,
-)
-const hasFieldNav = computed(() => canNav('event-field'))
 
 function seatLabel(seat: StaffIssue['seat']): string {
   if (!seat) return 'ไม่ระบุที่นั่ง'
@@ -377,19 +370,71 @@ onUnmounted(() => {
             </div>
           </template>
 
-          <p class="note summaryLine">
-            <button v-if="canControlLive" type="button" @click="go('event-live')">{{ readinessSummary }}</button>
-            <span v-else>{{ readinessSummary }}</span>
-            <span aria-hidden="true"> · </span>
-            <button v-if="hasFieldNav" type="button" @click="go('event-field')">รอช่วย {{ helpCount }}</button>
-            <span v-else>รอช่วย {{ helpCount }}</span>
-          </p>
-
           <button v-if="canControlLive" type="button" class="primary full mt" @click="go('event-live')">
             {{ fieldState === 'open' ? 'ไปคุมคิวสด' : 'ไปคุมคิวสด' }}<PixelIcon name="next" />
           </button>
           <p v-else class="note">บัญชีนี้ไม่มีสิทธิ์ควบคุมคิวสด</p>
         </section>
+
+        <section class="card stats">
+            <div class="cardhead">
+              <h2>ความพร้อม</h2>
+              <button v-if="canReadiness" type="button" class="text" @click="go('event-readiness')">
+                ตรวจการเชื่อมต่อ<PixelIcon name="right" />
+              </button>
+            </div>
+            <template v-if="isCountable">
+              <div class="between pair">
+                <div class="bare">
+                  <span class="big">{{ readyCount }}</span>
+                  <span class="base">/ {{ requiredCount }} คน</span>
+                </div>
+                <span class="pct">{{ (readyPct ?? 0).toFixed(1) }}%</span>
+              </div>
+              <div class="bar" role="progressbar" :aria-valuenow="Math.round(readyPct ?? 0)" aria-valuemin="0" aria-valuemax="100" aria-label="ความคืบหน้าการยืนยัน">
+                <div :style="{ width: `${Math.max(0, Math.min(100, readyPct ?? 0))}%` }" />
+              </div>
+              <p class="note" style="margin-bottom: 0">ยังไม่ยืนยัน <b>{{ unreadyCount ?? 0 }} คน</b></p>
+            </template>
+            <p v-else class="note mt">{{ countStateText }}</p>
+          </section>
+
+          <section class="card tickets">
+            <div class="cardhead">
+              <h2>ขอความช่วยเหลือ</h2>
+              <button v-if="canNav('event-field')" type="button" class="text" @click="go('event-field')">
+                ดูทั้งหมด<PixelIcon name="right" />
+              </button>
+            </div>
+            <template v-if="issuesState === 'ready'">
+              <div class="counts">
+                <button type="button" class="bare amber" @click="canNav('event-field') && go('event-field')">
+                  <i class="dot" aria-hidden="true" />รอรับ <b>{{ waitingCount }}</b>
+                </button>
+                <span class="bare muted" style="display: inline-flex; align-items: center; gap: 6px">
+                  <i class="dot" aria-hidden="true" />กำลังช่วย <b>{{ claimedCount }}</b>
+                </span>
+              </div>
+              <div v-if="topIssues.length === 0" class="empty">ยังไม่มีคำขอ</div>
+              <div v-for="issue in topIssues" :key="issue.case" class="caseRow">
+                <button
+                  type="button"
+                  class="bare grow"
+                  :disabled="!canNav('event-field')"
+                  @click="go('event-field')"
+                >
+                  <span class="seat">{{ seatLabel(issue.seat) }}</span>
+                  <span class="grow">
+                    <b>{{ issueStatusLabel(issue) }}</b>
+                    <small>{{ issueWaitText(issue) }}</small>
+                  </span>
+                  <span class="chev"><PixelIcon name="right" /></span>
+                </button>
+              </div>
+            </template>
+            <p v-else-if="issuesState === 'loading' || issuesState === 'idle'" class="note">กำลังโหลดรายการช่วยเหลือ…</p>
+            <p v-else class="note">โหลดรายการช่วยเหลือไม่ได้</p>
+          </section>
 
       </div>
 
@@ -505,68 +550,7 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <div class="cols overview overviewExtra">
-        <section class="card stats">
-            <div class="cardhead">
-              <h2>ความพร้อม</h2>
-              <button v-if="canReadiness" type="button" class="text" @click="go('event-readiness')">
-                ตรวจการเชื่อมต่อ<PixelIcon name="right" />
-              </button>
-            </div>
-            <template v-if="isCountable">
-              <div class="between pair">
-                <div class="bare">
-                  <span class="big">{{ readyCount }}</span>
-                  <span class="base">/ {{ requiredCount }} คน</span>
-                </div>
-                <span class="pct">{{ (readyPct ?? 0).toFixed(1) }}%</span>
-              </div>
-              <div class="bar" role="progressbar" :aria-valuenow="Math.round(readyPct ?? 0)" aria-valuemin="0" aria-valuemax="100" aria-label="ความคืบหน้าการยืนยัน">
-                <div :style="{ width: `${Math.max(0, Math.min(100, readyPct ?? 0))}%` }" />
-              </div>
-              <p class="note" style="margin-bottom: 0">ยังไม่ยืนยัน <b>{{ unreadyCount ?? 0 }} คน</b></p>
-            </template>
-            <p v-else class="note mt">{{ countStateText }}</p>
-          </section>
-
-          <section class="card tickets">
-            <div class="cardhead">
-              <h2>ขอความช่วยเหลือ</h2>
-              <button v-if="canNav('event-field')" type="button" class="text" @click="go('event-field')">
-                ดูทั้งหมด<PixelIcon name="right" />
-              </button>
-            </div>
-            <template v-if="issuesState === 'ready'">
-              <div class="counts">
-                <button type="button" class="bare amber" @click="canNav('event-field') && go('event-field')">
-                  <i class="dot" aria-hidden="true" />รอรับ <b>{{ waitingCount }}</b>
-                </button>
-                <span class="bare muted" style="display: inline-flex; align-items: center; gap: 6px">
-                  <i class="dot" aria-hidden="true" />กำลังช่วย <b>{{ claimedCount }}</b>
-                </span>
-              </div>
-              <div v-if="topIssues.length === 0" class="empty">ยังไม่มีคำขอ</div>
-              <div v-for="issue in topIssues" :key="issue.case" class="caseRow">
-                <button
-                  type="button"
-                  class="bare grow"
-                  :disabled="!canNav('event-field')"
-                  @click="go('event-field')"
-                >
-                  <span class="seat">{{ seatLabel(issue.seat) }}</span>
-                  <span class="grow">
-                    <b>{{ issueStatusLabel(issue) }}</b>
-                    <small>{{ issueWaitText(issue) }}</small>
-                  </span>
-                  <span class="chev"><PixelIcon name="right" /></span>
-                </button>
-              </div>
-            </template>
-            <p v-else-if="issuesState === 'loading' || issuesState === 'idle'" class="note">กำลังโหลดรายการช่วยเหลือ…</p>
-            <p v-else class="note">โหลดรายการช่วยเหลือไม่ได้</p>
-          </section>
-    </div>
-
+    
     <PixelSheet v-model="shareOpen" title="แชร์ลิงก์นักเรียน">
       <div class="pixel-ref share-sheet">
         <p class="note">นักเรียนเปิดลิงก์นี้บนมือถือเพื่อดูโพยของตัวเอง · ต้องมีชื่อในรายชื่อที่นั่งก่อน</p>

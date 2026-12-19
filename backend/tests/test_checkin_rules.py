@@ -72,11 +72,15 @@ def test_room_absence_never_creates_stand_demand():
     assert summary.room_totals  # complete within the five room values
 
 
-def test_unchecked_and_recheck_block_instead_of_counting_as_missing():
-    assert not summarize([], _seats(found=1, none=1), []).can_summarize
+def test_unchecked_and_recheck_warn_instead_of_counting_as_missing():
+    summary = summarize([], _seats(found=1, none=1), [])
+    assert summary.can_summarize
+    assert not summary.complete
+    assert summary.blockers == ("seat_unchecked",)
     seats = [Seat(True, True, "A", SeatResult.RECHECK)]
     summary = summarize([], seats, [])
-    assert not summary.can_summarize
+    assert summary.can_summarize
+    assert not summary.complete
     assert summary.blockers == ("seat_recheck_pending",)
     assert summary.missing_real == 0
 
@@ -88,10 +92,11 @@ def test_blocked_seat_is_excluded_from_denominator():
     assert summary.required_seats == 2
 
 
-def test_ownerless_required_seat_must_be_fixed_before_summary():
+def test_ownerless_required_seat_is_a_warning_not_a_summary_blocker():
     seats = [Seat(True, False, "A", SeatResult.FOUND)]
     summary = summarize([], seats, [])
-    assert not summary.can_summarize
+    assert summary.can_summarize
+    assert not summary.complete
     assert "seat_without_owner" in summary.blockers
 
 
@@ -116,3 +121,26 @@ def test_assignment_changes_operator_but_not_occupancy():
     assert effective_operator("owner", CoverageState.NONE, None) == "owner"
     with pytest.raises(ValueError):
         effective_operator("owner", CoverageState.WAITING, None)
+
+
+def test_substitute_on_found_seat_counts_once():
+    waiting = summarize([], [Seat(True, True, "A", SeatResult.FOUND, CoverageState.WAITING)], [])
+    assert waiting.complete
+    assert (waiting.found_real, waiting.already_replaced, waiting.waiting_arrival) == (1, 0, 1)
+    assert waiting.on_stand == 1  # waiting substitute is not a second person
+
+    confirmed = summarize([], [Seat(True, True, "A", SeatResult.FOUND, CoverageState.CONFIRMED)], [])
+    assert confirmed.complete
+    assert "coverage_on_found_seat" not in confirmed.blockers
+    assert (confirmed.found_real, confirmed.already_replaced, confirmed.waiting_arrival) == (0, 1, 0)
+    assert confirmed.on_stand == 1
+    assert confirmed.missing_real == 0
+
+
+def test_summary_can_be_taken_with_unresolved_shortage():
+    seats = _seats(found=1, missing=2)
+    summary = summarize([], seats, [])
+    assert summary.can_summarize
+    assert summary.must_assign == 2
+    assert summary.net_shortage == 2
+    assert summary.on_stand == 1

@@ -56,6 +56,7 @@ class Reserve:
 @dataclass(frozen=True)
 class Summary:
     can_summarize: bool
+    complete: bool
     blockers: tuple[str, ...]
     room_totals: dict[str, int]
     required_seats: int
@@ -84,9 +85,11 @@ def summarize(
     """Compute the authoritative stand summary.
 
     A seat is required only when flagged required (blocked/step seats are
-    excluded by the snapshot producer). An unobserved result or a re-check is a
-    blocker, not a missing person. Room absence is reported separately and is
-    never used to demand a substitute.
+    excluded by the snapshot producer). Unobserved results, re-checks and
+    missing people without a replacement are reported as warnings, never as a
+    reason to withhold the summary: an event may end with a real shortage.
+    Room absence is reported separately and is never used to demand a
+    substitute.
     """
     blockers: list[str] = []
     required = [seat for seat in seats if seat.required]
@@ -97,17 +100,21 @@ def summarize(
         blockers.append("seat_unchecked")
     if any(seat.result is SeatResult.RECHECK for seat in required):
         blockers.append("seat_recheck_pending")
-    if any(
-        seat.result is SeatResult.FOUND and seat.coverage is not CoverageState.NONE
-        for seat in required
-    ):
-        blockers.append("coverage_on_found_seat")
 
-    found = sum(seat.result is SeatResult.FOUND for seat in required)
+    # Count each required seat at most once. A confirmed substitute occupies
+    # the seat even when the permanent owner was found earlier; a waiting
+    # substitute does not add a second person to the stand.
+    found_holding = [
+        seat for seat in required
+        if seat.result is SeatResult.FOUND and seat.coverage is not CoverageState.CONFIRMED
+    ]
     missing = [seat for seat in required if seat.result is SeatResult.MISSING]
+    unresolved_missing = [
+        seat for seat in missing if seat.coverage is not CoverageState.CONFIRMED
+    ]
     must_assign = sum(seat.coverage is CoverageState.NONE for seat in missing)
-    waiting = sum(seat.coverage is CoverageState.WAITING for seat in missing)
-    replaced = sum(seat.coverage is CoverageState.CONFIRMED for seat in missing)
+    waiting = sum(seat.coverage is CoverageState.WAITING for seat in required)
+    replaced = sum(seat.coverage is CoverageState.CONFIRMED for seat in required)
 
     # Only missing, still-unreplaced seats demand a reserve. Seats already
     # waiting or confirmed already consumed their reserve and must not be
@@ -129,13 +136,14 @@ def summarize(
         shortage = sum(max(0, count - free[zone]) for zone, count in demand.items())
 
     return Summary(
-        can_summarize=not blockers,
+        can_summarize=True,
+        complete=not blockers,
         blockers=tuple(blockers),
         room_totals=room_totals(rooms),
         required_seats=len(required),
-        found_real=found,
-        missing_real=len(missing),
-        on_stand=found + replaced,
+        found_real=len(found_holding),
+        missing_real=len(unresolved_missing),
+        on_stand=len(found_holding) + replaced,
         must_assign=must_assign,
         waiting_arrival=waiting,
         already_replaced=replaced,

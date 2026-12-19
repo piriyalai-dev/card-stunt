@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { provideEventContext } from '@/composables/eventContext'
 import { useShellLayout } from '@/composables/useShellLayout'
@@ -15,10 +15,7 @@ import { clearSavedRoute, markRestoredBoot, wasRestoredBoot } from '@/lib/routeM
 import * as eventsService from '@/services/events'
 import type { ApiError } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
-import { exitToHost } from '@/services/hostBridge'
-import { setAppChoice } from '@/lib/appChoice'
 import EventBottomNav from '@/components/EventBottomNav.vue'
-import EventMoreSheet from '@/components/EventMoreSheet.vue'
 import PixelIcon from '@/components/pixel/PixelIcon.vue'
 import PixelLogo from '@/components/pixel/PixelLogo.vue'
 import type { EventOut } from '@/types/domain'
@@ -37,9 +34,6 @@ const { isLargeFont, isShortLandscape } = useShellLayout()
 const event = ref<EventOut | null>(null)
 const loading = ref(true)
 const error = ref('')
-const moreOpen = ref(false)
-let moreOpenedPath = ''
-let moreNavigating = false
 
 const eventId = computed(() => Number(route.params.eventId))
 const workspaceParent = computed(() => resolveEventWorkspaceParent(route.name))
@@ -54,12 +48,6 @@ const PRIMARY_NAV = [
 ] as const
 
 let eventRequest = 0
-
-const publicPath = computed(() =>
-  event.value && event.value.public_access_enabled && event.value.published_version > 0
-    ? `/e/${event.value.slug}`
-    : null,
-)
 
 const displayName = computed(() => authStore.displayName || '—')
 const roleText = computed(() => roleLabel(authStore.role))
@@ -76,7 +64,7 @@ const canExports = computed(() => {
   return !!item && hasEventNavAccess(item, (perm) => authStore.hasPermission(perm))
 })
 const moreActive = computed(() => isEventMoreRoute(route.name))
-const focusFlow = computed(() => route.name === 'event-checkin')
+const focusFlow = computed(() => route.name === 'event-checkin-round')
 
 async function reload() {
   const request = ++eventRequest
@@ -121,58 +109,17 @@ watch(eventId, reload)
 
 provideEventContext({ event, reload })
 
-function handleLogout() {
-  authStore.logout()
-}
-
-function switchToStand() {
-  setAppChoice('stand', authStore.user?.id)
-  void router.push({ name: 'stand-home' })
-}
-
-function goBackToPirivoice() {
-  exitToHost()
-}
-
-function openPublic() {
-  if (publicPath.value) window.open(publicPath.value, '_blank', 'noopener')
-}
-
 function openMore() {
-  moreNavigating = false
-  moreOpenedPath = route.path
-  moreOpen.value = true
-  if (!route.hash) {
-    void router.push({ path: route.path, query: route.query, hash: '#more' })
-  }
+  void router.push({ name: 'event-more', params: { eventId: eventId.value } })
 }
 
-function onMoreNavigate() {
-  moreNavigating = true
-  moreOpen.value = false
+function openAccount() {
+  void router.push({
+    name: 'event-more',
+    params: { eventId: eventId.value },
+    query: { panel: 'account' },
+  })
 }
-
-function onMoreVisibilityChange(nextOpen: boolean) {
-  moreOpen.value = nextOpen
-  if (!nextOpen && !moreNavigating) {
-    const openedPath = moreOpenedPath
-    void nextTick(() => {
-      if (!moreNavigating && route.path === openedPath && route.hash === '#more') {
-        void router.replace({ path: route.path, query: route.query, hash: '' })
-      }
-    })
-  }
-}
-
-watch(
-  () => route.fullPath,
-  () => {
-    moreNavigating = false
-    if (moreOpen.value && route.hash !== '#more') {
-      moreOpen.value = false
-    }
-  },
-)
 
 watch(
   [event, flowMode, railMode],
@@ -215,9 +162,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="sideLink"
-          :class="{ active: moreActive || moreOpen }"
-          aria-haspopup="dialog"
-          :aria-expanded="moreOpen"
+          :class="{ active: moreActive }"
           @click="openMore"
         >
           <PixelIcon name="menu" />
@@ -235,7 +180,7 @@ onBeforeUnmount(() => {
           <PixelIcon name="print" />
           <span>พิมพ์และส่งออก</span>
         </RouterLink>
-        <button type="button" class="line sideUser" aria-haspopup="dialog" @click="openMore">
+        <button type="button" class="line sideUser" @click="openAccount">
           <span class="avatar" aria-hidden="true">{{ avatarText }}</span>
           <span>
             <b>{{ displayName }}</b>
@@ -283,22 +228,6 @@ onBeforeUnmount(() => {
     <EventBottomNav
       v-if="event && !focusFlow"
       :event-id="event.id"
-      :more-open="moreOpen"
-    />
-
-    <EventMoreSheet
-      v-if="event"
-      :model-value="moreOpen"
-      :event-id="event.id"
-      :event-name="event.name"
-      :public-path="publicPath"
-      :active-route-name="route.name"
-      @update:model-value="onMoreVisibilityChange"
-      @navigate="onMoreNavigate"
-      @open-public="openPublic"
-      @switch-stand="switchToStand"
-      @go-pirivoice="goBackToPirivoice"
-      @logout="handleLogout"
     />
   </div>
 </template>

@@ -17,9 +17,9 @@ test('event workspace: เปิดตรวจโพยรายที่นั
   const moreBtn = page.getByRole('button', { name: 'เพิ่มเติม' })
   await expect(moreBtn).toBeVisible()
   await moreBtn.click()
-  const sheet = page.getByRole('dialog', { name: 'เพิ่มเติม' })
-  await expect(sheet).toBeVisible()
-  await sheet.getByRole('link', { name: /ตรวจโพยรายที่นั่ง/ }).click()
+  await expect(page).toHaveURL(/\/admin\/events\/1\/more$/)
+  await expect(page.getByRole('heading', { name: 'เพิ่มเติม' })).toBeVisible()
+  await page.getByRole('link', { name: 'ตรวจโพย', exact: true }).click()
   await expect(page).toHaveURL(/\/admin\/events\/1\/seat-viewer$/)
 
   // ค่าเริ่มต้น แถว A · ที่นั่ง 1 — ต้องเห็นกริด PlateGrid ทันทีโดยไม่ต้องกด "เปิดโหมดโฟกัส"
@@ -124,7 +124,7 @@ test.describe('mobile bottom nav', () => {
 
     const nav = page.getByRole('navigation', { name: 'เมนูงาน' })
     await expect(nav.getByRole('link', { name: 'ภาพรวม' })).toBeVisible()
-    await expect(nav.getByRole('link', { name: 'ฉาก' })).toBeVisible()
+    await expect(nav.getByRole('link', { name: 'ขอความช่วยเหลือ' })).toBeVisible()
     await expect(nav.getByRole('link', { name: 'คนและที่นั่ง' })).toBeVisible()
     await expect(nav.getByRole('link', { name: 'คิวสด' })).toBeVisible()
     await expect(nav.getByRole('link', { name: /ดูโพย/ })).toHaveCount(0)

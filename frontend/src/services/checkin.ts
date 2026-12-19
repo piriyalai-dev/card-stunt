@@ -8,6 +8,7 @@ export type CoverageStatus = 'waiting' | 'confirmed' | 'cancelled' | 'released'
 
 export interface CheckinSummary {
   can_summarize: boolean
+  complete: boolean
   blockers: string[]
   result_blockers: string[]
   workflow_blockers: string[]
@@ -289,6 +290,10 @@ export async function releaseCheckinRound(eventId: number, roundId: number): Pro
 
 export async function closeCheckinRound(eventId: number, roundId: number): Promise<void> {
   await api.post(`${BASE}/events/${eventId}/checkin/rounds/${roundId}/close`)
+}
+
+export async function deleteCheckinRound(eventId: number, roundId: number): Promise<void> {
+  await api.delete(`${BASE}/events/${eventId}/checkin/rounds/${roundId}`)
 }
 
 export interface CheckinScopeRow {

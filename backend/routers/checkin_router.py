@@ -134,6 +134,21 @@ async def close_round(
         raise map_err(e)
 
 
+@router.delete("/rounds/{round_id}")
+async def delete_round(
+    event_id: int, round_id: int,
+    user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool),
+):
+    uid = ensure_user(user_ctx)
+    try:
+        await _require_staff(pool, uid, event_id, "CONTROL_LIVE")
+        async with pool.acquire() as conn, conn.transaction():
+            await service.delete_round(conn, uid, event_id, round_id)
+        return {"ok": True}
+    except Exception as e:
+        raise map_err(e)
+
+
 @router.post("/rounds/{round_id}/scopes", status_code=201)
 async def grant_scope(
     event_id: int, round_id: int, req: CheckinScopeGrant,

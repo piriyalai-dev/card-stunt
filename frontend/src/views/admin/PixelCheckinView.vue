@@ -10,7 +10,6 @@ import type {
   CheckinReserve,
   CheckinRoom,
   CheckinRoundDetail,
-  CheckinRoundListItem,
   CheckinRow,
   CheckinSeat,
   RoomStatus,
@@ -25,7 +24,6 @@ type Sheet =
   | { type: 'review-row'; row: CheckinRow }
   | { type: 'unlock-room'; room: CheckinRoom }
   | { type: 'unlock-row'; row: CheckinRow }
-  | { type: 'release' }
   | { type: 'seat'; seatKey: string }
   | { type: 'pick'; seatKey: string }
   | { type: 'assign'; seatKey: string; reserve: CheckinReserve }
@@ -37,18 +35,19 @@ type Sheet =
   | { type: 'pool' }
   | { type: 'tools' }
   | { type: 'scopes' }
-  | { type: 'rounds' }
-  | { type: 'new-round' }
   | { type: 'close' }
+  | { type: 'delete' }
 
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const eventId = computed(() => Number(route.params.eventId))
 
-const rounds = ref<CheckinRoundListItem[]>([])
-const roundId = ref<number | null>(null)
 const detail = ref<CheckinRoundDetail | null>(null)
+const roundId = computed<number | null>(() => {
+  const n = Number(route.params.roundId)
+  return Number.isInteger(n) && n > 0 ? n : null
+})
 const loading = ref(true)
 const error = ref('')
 const busy = ref(false)
@@ -60,7 +59,6 @@ const sheet = ref<Sheet | null>(null)
 const toast = ref('')
 const reasonText = ref('')
 const activityText = ref('')
-const newRoundName = ref('')
 const scopeData = ref<checkinApi.CheckinScopeList | null>(null)
 const scopeUserId = ref<number | null>(null)
 const scopeKind = ref<'event' | 'room' | 'row'>('event')
@@ -94,7 +92,6 @@ const reservePool = computed(() => detail.value?.reserve_pool ?? [])
 const history = computed(() => detail.value?.history ?? [])
 const roomDone = computed(() => rooms.value.length > 0 && rooms.value.every((r) => r.submitted))
 const rowsDone = computed(() => rows.value.length > 0 && rows.value.every((r) => r.submitted))
-const released = computed(() => !!round.value?.released_at)
 const closed = computed(() => round.value?.state === 'closed')
 const selectedRoom = computed(() => rooms.value.find((r) => r.key === groupKey.value) ?? null)
 const selectedRow = computed(() => rows.value.find((r) => r.key === groupKey.value) ?? null)
@@ -214,7 +211,6 @@ const sheetTitle = computed(() => {
     case 'review-row': return `ทวนยอด หลัก ${s.row.col_label ?? s.row.row_label}`
     case 'unlock-room': return `แก้ยอด ${s.room.key}`
     case 'unlock-row': return `แก้ยอด หลัก ${s.row.col_label ?? s.row.row_label}`
-    case 'release': return 'ปล่อยขึ้นแสตน'
     case 'seat': return sheetSeat.value ? `${sheetSeat.value.label} · หลัก ${sheetSeat.value.col_label}` : 'ที่นั่ง'
     case 'pick': return `เลือกสำรอง · ${pickSeat.value?.label ?? ''}`
     case 'assign': return 'ยืนยันการขึ้นแทน'
@@ -225,9 +221,8 @@ const sheetTitle = computed(() => {
     case 'conflicts': return 'ผลห้องและหลักต่างกัน'
     case 'pool': return 'สำรองที่มาแล้ว'
     case 'tools': return round.value ? round.value.name : 'ตัวเลือก'
-    case 'rounds': return 'เลือกรอบเช็กชื่อ'
-    case 'new-round': return 'สร้างรอบเช็กชื่อ'
     case 'close': return 'ปิดรอบเช็กชื่อ?'
+    case 'delete': return 'ลบรอบเช็กชื่อ?'
     default: return ''
   }
 })
@@ -247,9 +242,7 @@ const BLOCKER_TH: Record<string, string> = {
   seat_without_owner: 'มีที่นั่งที่ยังไม่มีเจ้าของ',
   seat_unchecked: 'ยังตรวจที่นั่งไม่ครบทุกที่',
   seat_recheck_pending: 'ยังมีที่นั่งที่รอตรวจอีกครั้ง',
-  coverage_on_found_seat: 'มีที่นั่งที่พบตัวจริงแต่ยังมีผู้แทนอยู่',
   round_not_open: 'รอบเช็กชื่อยังไม่เปิด',
-  not_released: 'ยังไม่ได้ปล่อยขึ้นแสตน',
   rooms_not_submitted: 'ยังมีห้องที่ยังไม่ได้ส่งยอด',
   rows_not_submitted: 'ยังมีหลักที่ยังไม่ได้ส่งยอด',
 }
@@ -387,28 +380,16 @@ function setUrl() {
   void router.replace({
     query: {
       ...route.query,
-      ...(roundId.value ? { round: String(roundId.value) } : {}),
       phase: String(phase.value),
     },
   })
 }
 
-async function loadRounds(): Promise<void> {
-  const list = await checkinApi.listCheckinRounds(eventId.value)
-  rounds.value = list
-  if (!roundId.value || !list.some((r) => r.id === roundId.value)) {
-    const fromQuery = Number(route.query.round)
-    const chosen =
-      list.find((r) => r.id === fromQuery) ??
-      list.find((r) => r.state === 'open') ??
-      list[0]
-    roundId.value = chosen?.id ?? null
-  }
-}
-
 async function loadDetail(showLoading = false): Promise<void> {
   if (!roundId.value) {
     detail.value = null
+    error.value = 'ไม่พบรอบเช็กชื่อ'
+    loading.value = false
     return
   }
   if (showLoading) loading.value = true
@@ -427,11 +408,6 @@ async function loadDetail(showLoading = false): Promise<void> {
 
 async function reload(): Promise<void> {
   await loadDetail()
-  try {
-    await loadRounds()
-  } catch {
-    /* the current round read model already refreshed */
-  }
 }
 
 async function quietRefresh(): Promise<void> {
@@ -450,19 +426,13 @@ function onVisibility() {
 
 onMounted(async () => {
   loading.value = true
-  try {
-    await loadRounds()
-    loadOfflineDrafts()
-    const qp = Number(route.query.phase)
-    if (qp === 0 || qp === 1 || qp === 2) phase.value = qp
-    const qRoom = String(route.query.room ?? '')
-    if (qRoom) groupKey.value = qRoom
-    await loadDetail(true)
-    initialised = true
-  } catch (e) {
-    error.value = errorText(e)
-    loading.value = false
-  }
+  loadOfflineDrafts()
+  const qp = Number(route.query.phase)
+  if (qp === 0 || qp === 1 || qp === 2) phase.value = qp
+  const qRoom = String(route.query.room ?? '')
+  if (qRoom) groupKey.value = qRoom
+  await loadDetail(true)
+  initialised = true
   pollTimer = window.setInterval(() => void quietRefresh(), 5000)
   document.addEventListener('visibilitychange', onVisibility)
   window.addEventListener('online', onOnline)
@@ -483,10 +453,6 @@ watch(phase, () => {
 })
 
 function goPhase(p: 0 | 1 | 2) {
-  if (p === 1 && !released.value) {
-    sheet.value = { type: 'release' }
-    return
-  }
   sheet.value = null
   phase.value = p
   groupKey.value = ''
@@ -494,29 +460,6 @@ function goPhase(p: 0 | 1 | 2) {
   window.scrollTo(0, 0)
 }
 
-function resume() {
-  if (closed.value) return
-  if (!roomDone.value) {
-    const first = rooms.value.find((r) => !r.submitted)
-    phase.value = 0
-    groupKey.value = first?.key ?? groupKey.value
-    window.scrollTo(0, 0)
-    return
-  }
-  if (!released.value) {
-    sheet.value = { type: 'release' }
-    return
-  }
-  if (!rowsDone.value) {
-    const first = rows.value.find((r) => !r.submitted)
-    phase.value = 1
-    groupKey.value = first?.key ?? ''
-    window.scrollTo(0, 0)
-    return
-  }
-  phase.value = 2
-  window.scrollTo(0, 0)
-}
 
 const scopeKeyOptions = computed(() => {
   if (scopeKind.value === 'room') return rooms.value.map((r) => ({ key: r.key, label: r.key }))
@@ -947,8 +890,15 @@ async function submitGroup(kind: 'room' | 'row') {
     await loadDetail()
     if (kind === 'room') {
       if (roomDone.value) {
-        if (released.value) resume()
-        else sheet.value = { type: 'release' }
+        if (!rowsDone.value) {
+          phase.value = 1
+          groupKey.value = ''
+          applyDefaults()
+          window.scrollTo(0, 0)
+        } else {
+          phase.value = 2
+          window.scrollTo(0, 0)
+        }
       } else {
         nextGroup()
       }
@@ -995,27 +945,6 @@ async function openRound() {
     showToast('เปิดรอบเช็กชื่อแล้ว')
   } catch (e) {
     showToast(errorText(e))
-  } finally {
-    busy.value = false
-  }
-}
-
-async function doRelease() {
-  if (!roundId.value || busy.value) return
-  busy.value = true
-  try {
-    await checkinApi.releaseCheckinRound(eventId.value, roundId.value)
-    sheet.value = null
-    await loadDetail()
-    showToast('ปล่อยขึ้นแสตนแล้ว · พี่หลักตรวจที่นั่งได้')
-    if (!rowsDone.value) {
-      phase.value = 1
-      groupKey.value = ''
-      applyDefaults()
-    }
-  } catch (e) {
-    showToast(errorText(e))
-    await loadDetail()
   } finally {
     busy.value = false
   }
@@ -1134,24 +1063,14 @@ async function closeRound() {
   }
 }
 
-async function createRound() {
-  const name = newRoundName.value.trim()
-  if (!name) {
-    showToast('กรุณาตั้งชื่อรอบ เช่น ซ้อมเช้า')
-    return
-  }
-  if (busy.value) return
+async function deleteRound() {
+  if (!roundId.value || busy.value) return
   busy.value = true
   try {
-    const created = await checkinApi.createCheckinRound(eventId.value, name)
-    roundId.value = created.id
-    newRoundName.value = ''
+    await checkinApi.deleteCheckinRound(eventId.value, roundId.value)
     sheet.value = null
-    phase.value = 0
-    groupKey.value = ''
-    await loadRounds()
-    await loadDetail()
-    showToast(created.warnings.length ? `สร้างรอบร่างแล้ว · มีข้อควรตรวจ ${created.warnings.length} รายการ` : 'สร้างรอบร่างแล้ว')
+    showToast('ลบรอบแล้ว')
+    await router.replace({ name: 'event-checkin', params: { eventId: eventId.value } })
   } catch (e) {
     showToast(errorText(e))
   } finally {
@@ -1159,22 +1078,11 @@ async function createRound() {
   }
 }
 
-function selectRound(id: number) {
-  roundId.value = id
-  phase.value = 0
-  groupKey.value = ''
-  q.value = ''
-  only.value = false
-  sheet.value = null
-  void loadDetail(true)
-  setUrl()
-}
-
 function primaryDockLabel(): string {
   if (groupSubmitted.value) {
     if (phase.value === 0) {
       if (!roomDone.value) return 'ไปห้องที่เหลือ'
-      return released.value ? 'ไปตรวจตามหลัก' : 'ปล่อยขึ้นแสตน'
+      return 'ไปตรวจตามหลัก'
     }
     return rowsDone.value ? 'สรุปยอด' : 'ไปหลักที่เหลือ'
   }
@@ -1186,10 +1094,14 @@ function primaryDock() {
     if (phase.value === 0) {
       if (!roomDone.value) {
         nextGroup()
-      } else if (!released.value) {
-        sheet.value = { type: 'release' }
+      } else if (!rowsDone.value) {
+        phase.value = 1
+        groupKey.value = ''
+        applyDefaults()
+        window.scrollTo(0, 0)
       } else {
-        resume()
+        phase.value = 2
+        window.scrollTo(0, 0)
       }
     } else if (rowsDone.value) {
       phase.value = 2
@@ -1212,7 +1124,7 @@ const primaryDisabled = computed(() => {
 <template>
   <div class="final-checkin">
     <div class="row between title">
-      <RouterLink :to="{ name: 'event-roster', params: { eventId }, query: { tab: 'checkin' } }" class="smallbtn" aria-label="กลับหน้าคนและที่นั่ง">
+      <RouterLink :to="{ name: 'event-checkin', params: { eventId } }" class="smallbtn" aria-label="กลับรายการรอบเช็กชื่อ">
         <PixelIcon name="left" />
       </RouterLink>
       <h1>เช็กชื่อ</h1>
@@ -1229,37 +1141,14 @@ const primaryDisabled = computed(() => {
       <h2>โหลดข้อมูลไม่สำเร็จ</h2>
       <p class="muted">{{ error }}</p>
       <button type="button" class="primary full" @click="loadDetail(true)">ลองใหม่</button>
+      <RouterLink class="outline full backbtn" :to="{ name: 'event-checkin', params: { eventId } }">กลับรายการรอบ</RouterLink>
     </div>
 
     <template v-else-if="!detail || !round">
       <div class="card pad">
-        <div class="row between">
-          <h2>ยังไม่มีรอบเช็กชื่อ</h2>
-          <span class="tag gray">ยังไม่เริ่ม</span>
-        </div>
-        <p class="muted">
-          รอบเช็กชื่อจริงแยกจากสถิติการเข้าใช้งาน ผลห้องกับผลหลักเก็บบันทึกแยกกัน
-          และต้องยืนยันด้วยบัญชีผู้มีสิทธิ์ในรอบนี้
-        </p>
-        <button
-          v-if="auth.hasPermission('CONTROL_LIVE')"
-          type="button"
-          class="primary full"
-          @click="openSheet({ type: 'new-round' })"
-        >
-          สร้างรอบเช็กชื่อ
-        </button>
-        <p v-else class="muted">ขอให้ผู้ควบคุมระบบสร้างรอบและให้สิทธิ์ขอบเขตให้บัญชีนี้ก่อน</p>
-      </div>
-      <div class="group">
-        <h2>ข้อมูลการใช้เว็บ</h2>
-        <div class="card">
-          <RouterLink class="line" :to="{ name: 'event-attendance', params: { eventId } }">
-            <PixelIcon name="live" />
-            <span class="grow">สถิติการเข้าใช้งาน<small>วัดการเปิดเว็บเท่านั้น ไม่มีผลต่อการเช็กชื่อ</small></span>
-            <span class="chev"><PixelIcon name="right" /></span>
-          </RouterLink>
-        </div>
+        <h2>ไม่พบรอบเช็กชื่อนี้</h2>
+        <p class="muted">รอบอาจถูกลบหรือบัญชีนี้ไม่มีสิทธิ์เข้าถึง</p>
+        <RouterLink class="primary full" :to="{ name: 'event-checkin', params: { eventId } }">กลับรายการรอบ</RouterLink>
       </div>
     </template>
 
@@ -1268,11 +1157,11 @@ const primaryDisabled = computed(() => {
         <button type="button" :class="{ active: phase === 0, finished: phase !== 0 && roomDone }" @click="goPhase(0)">
           <i><PixelIcon v-if="phase !== 0 && roomDone" name="check" /><template v-else>1</template></i>ตามห้อง
         </button>
-        <button type="button" :class="{ active: phase === 1, finished: phase !== 1 && released && rowsDone }" @click="goPhase(1)">
-          <i><PixelIcon v-if="phase !== 1 && released && rowsDone" name="check" /><template v-else>2</template></i>ตามหลัก
+        <button type="button" :class="{ active: phase === 1, finished: phase !== 1 && rowsDone }" @click="goPhase(1)">
+          <i><PixelIcon v-if="phase !== 1 && rowsDone" name="check" /><template v-else>2</template></i>ตามหลัก
         </button>
-        <button type="button" :class="{ active: phase === 2, finished: phase !== 2 && !!summary?.can_summarize }" @click="goPhase(2)">
-          <i><PixelIcon v-if="phase !== 2 && summary?.can_summarize" name="check" /><template v-else>3</template></i>สรุปยอด
+        <button type="button" :class="{ active: phase === 2, finished: phase !== 2 && !!summary?.complete }" @click="goPhase(2)">
+          <i><PixelIcon v-if="phase !== 2 && summary?.complete" name="check" /><template v-else>3</template></i>สรุปยอด
         </button>
       </div>
 
@@ -1506,28 +1395,20 @@ const primaryDisabled = computed(() => {
           <p class="muted">ยอดรวมแสดงเฉพาะผู้มีสิทธิ์ปล่อยขึ้นแสตนหรือจัดการผู้แทนในรอบนี้</p>
           <button type="button" class="primary full" @click="goPhase(0)">กลับไปหน้าเช็กชื่อ</button>
         </div>
-        <div v-else-if="!summary.can_summarize" class="card pad">
-          <div class="row between">
-            <h2>ยังสรุปยอดไม่ได้</h2>
-            <span class="tag gray">ฉบับร่าง</span>
+        <template v-else>
+          <div v-if="!summary.complete" class="card pad summarywarn">
+            <strong>ยังตรวจไม่ครบ</strong>
+            <p class="muted small">ตัวเลขด้านล่างคำนวณจากผลล่าสุดทันที ยังสรุปได้แม้มีคนขาดหรือรอตรวจ</p>
+            <div class="warnlist">
+              <p v-for="b in summary.blockers" :key="b" class="muted small">· {{ BLOCKER_TH[b] ?? b }}</p>
+            </div>
           </div>
-          <p class="muted">
-            ส่งยอดแล้ว {{ summary.rooms_submitted }}/{{ summary.rooms_total }} ห้อง ·
-            {{ summary.rows_submitted }}/{{ summary.rows_total }} หลัก
-          </p>
-          <div class="box">
-            <strong>ต้องทำให้ครบก่อนเปิดยอดจริง</strong>
-            <p v-for="b in summary.blockers" :key="b">{{ BLOCKER_TH[b] ?? b }}</p>
-          </div>
-          <p class="muted small">ยอดชั่วคราวด้านล่างยังไม่ใช่ยอดยืนยัน · อยู่บนแสตน {{ summary.on_stand }}/{{ summary.required_seats }} ที่</p>
-          <button type="button" class="primary full" :disabled="closed" @click="resume">ไปเช็กต่อ</button>
-        </div>
-        <div v-else class="maincols">
+          <div class="maincols">
           <section>
             <div class="card pad firstcard">
               <div class="row between">
                 <h2>อยู่บนแสตน</h2>
-                <span class="tag">ครบ {{ summary.rows_total }} หลัก</span>
+                <span class="tag" :class="summary.complete ? '' : 'gray'">{{ summary.complete ? `ครบ ${summary.rows_total} หลัก` : 'ยังไม่ครบ' }}</span>
               </div>
               <div class="count">{{ summary.on_stand }} <span>/ {{ summary.required_seats }} ที่</span></div>
               <div class="meter">
@@ -1567,27 +1448,31 @@ const primaryDisabled = computed(() => {
                 <h2>ตัวจริงไม่อยู่ที่นั่ง</h2>
                 <small>{{ absentSeats.length }} ที่</small>
               </div>
-              <button
-                v-for="s in absentSeats"
-                :key="s.key"
-                type="button"
-                class="line"
-                @click="openSeat(s.key)"
-              >
-                <span class="seat">{{ s.label }}</span>
-                <span class="grow">
-                  {{ s.coverage ? s.coverage.substitute_name : (s.owner_name ?? 'ไม่มีเจ้าของ') }}
-                  <small v-if="s.coverage">แทน {{ s.owner_name }} · {{ s.coverage.status === 'confirmed' ? 'ยืนยันเห็นแล้ว' : 'รอพี่หลักยืนยัน' }}</small>
-                  <small v-else>ห้อง {{ s.owner_room }} · ผลห้อง {{ roomStatusLabel(s.owner_room_status) }}</small>
-                </span>
-                <span
-                  class="tag"
-                  :class="s.coverage ? (s.coverage.status === 'confirmed' ? '' : 'gray') : 'warn'"
+              <div v-for="s in absentSeats" :key="s.key" class="line missionrow">
+                <button type="button" class="grow missionmain" @click="openSeat(s.key)">
+                  <span class="seat">{{ s.label }}</span>
+                  <span class="grow">
+                    {{ s.coverage ? s.coverage.substitute_name : (s.owner_name ?? 'ไม่มีเจ้าของ') }}
+                    <small v-if="s.coverage">แทน {{ s.owner_name }} · {{ s.coverage.status === 'confirmed' ? 'ยืนยันเห็นแล้ว' : 'รอพี่หลักยืนยัน' }}</small>
+                    <small v-else>ห้อง {{ s.owner_room }} · ผลห้อง {{ roomStatusLabel(s.owner_room_status) }}</small>
+                  </span>
+                  <span
+                    class="tag"
+                    :class="s.coverage ? (s.coverage.status === 'confirmed' ? '' : 'gray') : 'warn'"
+                  >
+                    {{ s.coverage ? (s.coverage.status === 'confirmed' ? 'เข้าที่แล้ว' : 'รอเข้าที่') : 'หาคนแทน' }}
+                  </span>
+                </button>
+                <button
+                  v-if="!s.coverage && !closed && access?.can_manage_coverage"
+                  type="button"
+                  class="outline assignbtn"
+                  :disabled="availableReserves.length === 0 || busy"
+                  @click="openPick(s.key)"
                 >
-                  {{ s.coverage ? (s.coverage.status === 'confirmed' ? 'เข้าที่แล้ว' : 'รอเข้าที่') : 'หาคนแทน' }}
-                </span>
-                <span class="chev"><PixelIcon name="right" /></span>
-              </button>
+                  จัดสำรอง
+                </button>
+              </div>
               <p v-if="absentSeats.length === 0" class="muted pad">ครบทุกที่</p>
             </div>
             <div class="card">
@@ -1604,7 +1489,8 @@ const primaryDisabled = computed(() => {
               </button>
             </div>
           </section>
-        </div>
+          </div>
+        </template>
       </template>
     </template>
 
@@ -1785,30 +1671,6 @@ const primaryDisabled = computed(() => {
           <button type="button" class="primary full" :disabled="busy" @click="unlockGroup('row')">เปิดแก้ไข</button>
         </template>
 
-        <template v-else-if="sheet.type === 'release'">
-          <template v-if="roomDone">
-            <div class="box">
-              <strong>ส่งครบทุกห้องแล้ว</strong>
-              <p class="muted">มา {{ roomTotals.present }} · ขาด {{ roomTotals.absent }} · ลา {{ roomTotals.leave }} · กิจกรรม {{ roomTotals.activity }}</p>
-            </div>
-            <p class="muted small">พี่หลักจะเห็นผลห้องเป็นบรรทัดรองใต้ชื่อ แต่ต้องตรวจทุกตำแหน่งด้วยตัวเองก่อนกด “พบ”</p>
-            <button
-              v-if="access?.can_release_round"
-              type="button"
-              class="primary full"
-              :disabled="busy || released"
-              @click="doRelease"
-            >
-              {{ released ? 'ปล่อยขึ้นแสตนแล้ว' : 'เปิดให้พี่หลักเช็ก' }}
-            </button>
-            <p v-else class="muted">ต้องมีสิทธิ์ผู้ควบคุมรอบจึงจะปล่อยขึ้นแสตนได้</p>
-          </template>
-          <template v-else>
-            <p class="muted pad">ยังมีห้องที่ยังไม่ได้ส่งยอด {{ rooms.filter((r) => !r.submitted).length }} ห้อง</p>
-            <button type="button" class="primary full" @click="closeSheet(); resume()">ไปห้องที่เหลือ</button>
-          </template>
-        </template>
-
         <template v-else-if="sheet.type === 'seat' && sheetSeat">
           <div class="box">
             <small>ตัวจริง · {{ sheetSeat.owner_room }}{{ sheetSeat.owner_room_status ? ' · ' + ROOM_TH[sheetSeat.owner_room_status] : '' }}{{ conflicts.some((c) => c.seat_key === sheetSeat?.key) ? ' · ผลต่างกัน' : '' }}</small>
@@ -1816,11 +1678,16 @@ const primaryDisabled = computed(() => {
             <p class="muted">ห้อง · {{ roomStatusLabel(sheetSeat.owner_room_status) }} &nbsp;/&nbsp; หลัก {{ sheetSeat.col_label }} · {{ seatResultLabel(sheetSeat.seat_result) }}</p>
           </div>
           <template v-if="!sheetSeat.coverage">
-            <p v-if="sheetSeat.owner_room_status === 'present'" class="muted pad small">
-              มาที่ห้องแล้ว แต่ไม่พบที่แสตน ให้ตามตัวและตรวจที่นั่งก่อนจัดคนแทน
+            <p v-if="sheetSeat.seat_result === 'found'" class="muted pad small">
+              ผลหลักคือ “พบ” — หากตัวจริงไม่ไหว สามารถให้สำรองขึ้นแทนได้ทันที
+              โดยยอดบนแสตนยังนับหนึ่งครั้ง
             </p>
-            <p v-if="sheetSeat.owner_room_status && sheetSeat.owner_room_status !== 'present'" class="muted pad small">
-              ห้องรายงานว่า{{ ROOM_TH[sheetSeat.owner_room_status] }} แต่หลักไม่พบ · ใช้ผลหลักเป็นตัวตัดสินยอดที่นั่ง
+            <p v-else-if="sheetSeat.owner_room_status === 'present'" class="muted pad small">
+              มาที่ห้องแล้ว{{ sheetSeat.seat_result === 'missing' ? ' แต่หลักไม่พบ' : '' }} ·
+              จัดสำรองขึ้นแทนได้เลย
+            </p>
+            <p v-else-if="sheetSeat.owner_room_status" class="muted pad small">
+              ห้องรายงานว่า{{ ROOM_TH[sheetSeat.owner_room_status] }} · ใช้ผลหลักเป็นตัวตัดสินยอดที่นั่ง
             </p>
             <button
               type="button"
@@ -2019,39 +1886,27 @@ const primaryDisabled = computed(() => {
             <strong>{{ round?.created_at ? formatDate(round.created_at) : '' }}</strong>
             <p class="muted small">ผลห้อง {{ summary?.rooms_submitted ?? 0 }}/{{ summary?.rooms_total ?? 0 }} · ผลหลัก {{ summary?.rows_submitted ?? 0 }}/{{ summary?.rows_total ?? 0 }}</p>
           </div>
-          <div class="card sheetcard">
-            <RouterLink class="line" :to="{ name: 'event-roster', params: { eventId }, query: { tab: 'checkin' } }" @click="closeSheet">
-              <PixelIcon name="people" /><span class="grow">คนและที่นั่ง</span>
-            </RouterLink>
-            <button type="button" class="line" @click="openSheet({ type: 'history' })">
-              <PixelIcon name="clock" /><span class="grow">ประวัติการเช็กชื่อ</span>
-            </button>
-            <RouterLink class="line" :to="{ name: 'event-attendance', params: { eventId } }" @click="closeSheet">
-              <PixelIcon name="live" /><span class="grow">สถิติการเข้าใช้งาน<small>เก็บแยกจากยอดเช็กชื่อ</small></span>
-            </RouterLink>
-            <button type="button" class="line" @click="openSheet({ type: 'rounds' })">
-              <PixelIcon name="list" /><span class="grow">รอบเช็กชื่อทั้งหมด<small>{{ rounds.length }} รอบ</small></span>
-            </button>
-            <button type="button" class="line" @click="openSheet({ type: 'new-round' })">
-              <PixelIcon name="plus" /><span class="grow">สร้างรอบใหม่</span>
-            </button>
-            <button
-              v-if="access?.can_release_round"
-              type="button"
-              class="line"
-              @click="openScopes"
-            >
+          <div v-if="access?.can_release_round" class="card sheetcard">
+            <button type="button" class="line" @click="openScopes">
               <PixelIcon name="people" /><span class="grow">สิทธิ์การเช็กชื่อ<small>ผู้เช็กห้อง / พี่หลัก / ทั้งงาน</small></span>
             </button>
             <button
-              v-if="round?.state === 'open' && access?.can_release_round"
+              v-if="round?.state === 'open'"
               type="button"
-              class="line danger"
+              class="line"
               @click="openSheet({ type: 'close' })"
             >
-              <PixelIcon name="x" /><span class="grow">ปิดรอบเช็กชื่อ</span>
+              <PixelIcon name="clock" /><span class="grow">ปิดรอบเช็กชื่อ<small>หลังปิดจะแก้ผลหรือจัดผู้แทนไม่ได้</small></span>
+            </button>
+            <button
+              type="button"
+              class="line danger"
+              @click="openSheet({ type: 'delete' })"
+            >
+              <PixelIcon name="x" /><span class="grow">ลบรอบเช็กชื่อ<small>ลบผลและประวัติของรอบนี้ทั้งหมด</small></span>
             </button>
           </div>
+          <p v-else class="muted pad small">บัญชีนี้ไม่มีคำสั่งจัดการรอบ</p>
         </template>
 
         <template v-else-if="sheet.type === 'scopes'">
@@ -2106,32 +1961,19 @@ const primaryDisabled = computed(() => {
           <button type="button" class="primary full" :disabled="scopeBusy || !scopeUserId" @click="submitScope">ให้สิทธิ์</button>
         </template>
 
-        <template v-else-if="sheet.type === 'rounds'">
-          <div class="card sheetcard">
-            <button v-for="r in rounds" :key="r.id" type="button" class="line" @click="selectRound(r.id)">
-              <span class="grow">
-                {{ r.name }}<small>{{ formatDate(r.created_at) }} · {{ r.state === 'open' ? 'กำลังเปิด' : r.state === 'draft' ? 'ฉบับร่าง' : 'ปิดแล้ว' }}</small>
-              </span>
-              <span v-if="r.id === roundId" class="tag">รอบนี้</span>
-              <span class="chev"><PixelIcon name="right" /></span>
-            </button>
-          </div>
-        </template>
-
-        <template v-else-if="sheet.type === 'new-round'">
-          <p class="muted small">สร้างจากรายชื่อที่นั่งและตำแหน่งสำรองของงาน ณ ขณะนี้ รอบใหม่จะไม่คัดลอกผลของรอบเก่า</p>
-          <label class="field">
-            <span>ชื่อรอบ</span>
-            <input v-model="newRoundName" type="text" maxlength="120" placeholder="เช่น ซ้อมเช้า" @keyup.enter="createRound" />
-          </label>
-          <button type="button" class="primary full" :disabled="busy || !newRoundName.trim()" @click="createRound">สร้างรอบร่าง</button>
-        </template>
-
         <template v-else-if="sheet.type === 'close'">
           <p class="muted">
             ปิดรอบ {{ round?.name }}? หลังปิดจะแก้ผลหรือจัดผู้แทนไม่ได้ แต่ประวัติและยอดย้อนหลังยังดูได้
           </p>
           <button type="button" class="primary full" :disabled="busy" @click="closeRound">ยืนยันปิดรอบ</button>
+        </template>
+
+        <template v-else-if="sheet.type === 'delete'">
+          <p class="muted">
+            ลบรอบ {{ round?.name }}? ผลการเช็กชื่อ ประวัติ และรายการผู้แทนของรอบนี้จะถูกลบถาวร
+            <template v-if="round?.state === 'open'"> และผู้แทนที่ค้างอยู่จะหมดสิทธิ์ทันที</template>
+          </p>
+          <button type="button" class="primary full" :disabled="busy" @click="deleteRound">ยืนยันลบรอบ</button>
         </template>
       </section>
     </div>
@@ -2241,6 +2083,12 @@ const primaryDisabled = computed(() => {
 .shortfall{padding-top:10px}
 .seat{display:grid;place-items:center;background:#f0f3f7;border-radius:9px;min-width:46px;height:39px;font:bold 15px Arial;flex:none}
 .closednote{margin-bottom:4px}
+.summarywarn{border-color:#f0d6a8;background:#fffaf0;margin-bottom:0}
+.warnlist{padding-top:6px}
+.missionrow{padding:0;gap:8px}
+.missionmain{display:flex;align-items:center;gap:10px;width:100%;padding:11px 0;min-height:56px;text-align:left;font-weight:600;font-size:15px}
+.assignbtn{flex:none;font-size:13px;padding:0 10px;white-space:nowrap;border-radius:10px}
+.backbtn{margin-top:10px;display:flex;align-items:center;justify-content:center;border-radius:11px;min-height:46px;text-decoration:none;color:inherit;border:1px solid #dce0e6;background:#fff}
 .maincols section+section{margin-top:13px}
 .final-checkin .overlay{position:fixed;inset:0;background:#101c3059;z-index:60;display:flex;align-items:flex-end;justify-content:center}
 .panel{background:white;width:100%;max-width:510px;max-height:90dvh;overflow:auto;border-radius:22px 22px 0 0;padding:0 19px calc(21px + env(safe-area-inset-bottom))}

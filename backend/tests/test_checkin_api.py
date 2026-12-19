@@ -142,18 +142,8 @@ async def test_full_checkin_release_substitute_and_permissions(db_pool, client, 
     )
     assert res.status_code == 200, res.text
 
-    # Row checks must wait for release.
-    res = client.post(
-        f"/api/v1/events/{eid}/checkin/rounds/{rid}/results/seat",
-        json={"seat_key": f"{stand['id']}:E17", "result": "missing",
-              "expected_revision": 0, "request_id": str(uuid4())},
-        headers=h,
-    )
-    assert res.status_code == 409
-
-    released = client.post(f"/api/v1/events/{eid}/checkin/rounds/{rid}/release", headers=h)
-    assert released.status_code == 200, released.text
-
+    # Row leads can check seats immediately after opening a round; they do not
+    # wait for rooms to be submitted or for a release step.
     for key, result in ((f"{stand['id']}:E17", "missing"), (f"{stand['id']}:B17", "found")):
         res = client.post(
             f"/api/v1/events/{eid}/checkin/rounds/{rid}/results/seat",
@@ -162,6 +152,9 @@ async def test_full_checkin_release_substitute_and_permissions(db_pool, client, 
             headers=h,
         )
         assert res.status_code == 200, res.text
+
+    released = client.post(f"/api/v1/events/{eid}/checkin/rounds/{rid}/release", headers=h)
+    assert released.status_code == 200, released.text
 
     # Both seats sit in column index 16 (label 17) — the UI's "หลัก 17".
     res = client.post(
@@ -291,3 +284,100 @@ async def test_student_and_unrelated_role_cannot_use_checkin(db_pool, client, ad
     ):
         res = getattr(client, method)(path, headers=auth_headers(student["token"]))
         assert res.status_code == 403, (path, res.status_code, res.text)
+
+
+async def test_assign_reserve_on_found_seat_and_delete_rounds(db_pool, client, admin, event_with_palettes):
+    eid = event_with_palettes["id"]
+    stand = await _setup_roster(client, admin, eid, db_pool)
+    await _add_reserve(db_pool, eid, "สำรอง หนึ่ง")
+    staff2 = await _new_user(db_pool, client, "staff_no_scope", "staff")
+    h = auth_headers(admin["token"])
+
+    created = client.post(
+        f"/api/v1/events/{eid}/checkin/rounds", json={"name": "รอบทดสอบ"}, headers=h
+    )
+    assert created.status_code == 201, created.text
+    rid = created.json()["id"]
+    opened = client.post(f"/api/v1/events/{eid}/checkin/rounds/{rid}/open", headers=h)
+    assert opened.status_code == 200, opened.text
+
+    detail = client.get(f"/api/v1/events/{eid}/checkin/rounds/{rid}", headers=h).json()
+    reserve = next(p for p in detail["people"] if p["is_reserve"])
+
+    # The reserve must have arrived at the room door.
+    res = client.post(
+        f"/api/v1/events/{eid}/checkin/rounds/{rid}/results/room",
+        json={"person_key": reserve["key"], "status": "present", "activity": None,
+              "expected_revision": 0, "request_id": str(uuid4())},
+        headers=h,
+    )
+    assert res.status_code == 200, res.text
+
+    # Mark the owner as found, then still assign a substitute. No row
+    # submission or release is required, and no summary blocker is raised.
+    res = client.post(
+        f"/api/v1/events/{eid}/checkin/rounds/{rid}/results/seat",
+        json={"seat_key": f"{stand['id']}:E17", "result": "found",
+              "expected_revision": 0, "request_id": str(uuid4())},
+        headers=h,
+    )
+    assert res.status_code == 200, res.text
+
+    before = client.get(f"/api/v1/events/{eid}/checkin/rounds/{rid}", headers=h).json()
+    summary = before["summary"]
+    assert summary["can_summarize"] is True
+    assert summary["complete"] is False  # other seats still unchecked
+    assert summary["on_stand"] == 1
+    assigned = client.post(
+        f"/api/v1/events/{eid}/checkin/rounds/{rid}/coverages",
+        json={"seat_key": f"{stand['id']}:E17", "substitute_key": reserve["key"],
+              "expected_version": before["round"]["version"], "request_id": str(uuid4())},
+        headers=h,
+    )
+    assert assigned.status_code == 201, assigned.text
+    cov_id = assigned.json()["id"]
+
+    after = client.get(f"/api/v1/events/{eid}/checkin/rounds/{rid}", headers=h).json()
+    assert after["summary"]["on_stand"] == 1
+    assert after["summary"]["waiting_arrival"] == 1
+    assert after["summary"]["found_real"] == 1
+
+    granted = client.post(
+        f"/api/v1/events/{eid}/checkin/rounds/{rid}/scopes",
+        json={"user_id": staff2["id"], "kind": "event", "scope_key": "", "can_release": True},
+        headers=h,
+    )
+    assert granted.status_code == 201, granted.text
+    confirmed = client.post(
+        f"/api/v1/events/{eid}/checkin/rounds/{rid}/coverages/{cov_id}/transition",
+        json={"action": "confirm", "expected_version": 1, "request_id": str(uuid4())},
+        headers=auth_headers(staff2["token"]),
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    final = client.get(f"/api/v1/events/{eid}/checkin/rounds/{rid}/summary", headers=h).json()
+    assert final["on_stand"] == 1
+    assert final["found_real"] == 0
+    assert final["already_replaced"] == 1
+    assert final["waiting_arrival"] == 0
+
+    # Only event-release scopes may delete a round.
+    denied = client.delete(
+        f"/api/v1/events/{eid}/checkin/rounds/{rid}",
+        headers=auth_headers(staff2["token"]),
+    )
+    assert denied.status_code == 200  # staff2 was granted event release above
+    listed = client.get(f"/api/v1/events/{eid}/checkin/rounds", headers=h)
+    assert listed.status_code == 200
+    assert all(r["id"] != rid for r in listed.json())
+
+    # A staff member with no scope cannot delete a round.
+    created2 = client.post(
+        f"/api/v1/events/{eid}/checkin/rounds", json={"name": "รอบสอง"}, headers=h
+    )
+    rid2 = created2.json()["id"]
+    staff3 = await _new_user(db_pool, client, "staff_plain", "staff")
+    denied2 = client.delete(
+        f"/api/v1/events/{eid}/checkin/rounds/{rid2}",
+        headers=auth_headers(staff3["token"]),
+    )
+    assert denied2.status_code in (403, 404, 400), denied2.text

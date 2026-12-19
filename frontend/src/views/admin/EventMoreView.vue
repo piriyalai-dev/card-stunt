@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import PixelIcon from '@/components/pixel/PixelIcon.vue'
 import { useEventContext } from '@/composables/eventContext'
@@ -51,6 +51,7 @@ const has = (row: Row) => {
 const reportRows: Row[] = [
   { key: 'exports', label: 'พิมพ์และส่งออก', icon: 'print', route: 'event-exports' },
   { key: 'checkin', label: 'เช็กชื่อสนาม', icon: 'clock', route: 'event-checkin' },
+  { key: 'stunts', label: 'ฉากแปรอักษร', icon: 'image', route: 'event-stunts', permission: 'MANAGE_STUNTS' },
   { key: 'usage', label: 'สถิติการเข้าใช้งาน', icon: 'live', route: 'event-attendance' },
   { key: 'stadium', label: 'พรีวิวแสตน 3D', icon: 'image', route: 'event-stadium' },
 ]
@@ -99,7 +100,16 @@ function onPopState() {
   if (layer.value) layer.value = null
 }
 
-onMounted(() => window.addEventListener('popstate', onPopState))
+function openPanelFromQuery() {
+  if (route.query.panel === 'account' && !layer.value) layer.value = 'account'
+}
+
+watch(() => route.query.panel, openPanelFromQuery)
+
+onMounted(() => {
+  window.addEventListener('popstate', onPopState)
+  openPanelFromQuery()
+})
 onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
 
 async function copyLink() {

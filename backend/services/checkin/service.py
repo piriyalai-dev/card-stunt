@@ -326,8 +326,6 @@ async def submit_scope(
             raise NotFoundError("ไม่พบหลักในรอบเช็กชื่อ")
         if not _allows(scopes, row=(stand_id, row_index)):
             raise ForbiddenError("ไม่มีสิทธิ์ส่งยอดหลักนี้")
-        if round_row["released_at"] is None:
-            raise ConflictError("ยังไม่ได้ปล่อยขึ้นแสตน")
 
     if action == "submit":
         if kind == "room":
@@ -407,6 +405,15 @@ async def release_round(conn, actor_id: int, event_id: int, round_id: int) -> No
     await _log_event(conn, round_id, "round_released", actor_id=actor_id, new={"released": True})
 
 
+async def delete_round(conn, actor_id: int, event_id: int, round_id: int) -> None:
+    """Delete a round and its snapshot history (event release scope only)."""
+    await _round_exists(conn, round_id, event_id)
+    scopes = await _scopes(conn, round_id, actor_id)
+    if not _has_event_scope(scopes, release=True):
+        raise ForbiddenError("ไม่มีสิทธิ์ลบรอบเช็กชื่อ")
+    await conn.execute("DELETE FROM checkin_rounds WHERE id=$1 AND event_id=$2", round_id, event_id)
+
+
 async def close_round(conn, actor_id: int, event_id: int, round_id: int) -> None:
     await _open_round(conn, round_id, event_id)
     scopes = await _scopes(conn, round_id, actor_id)
@@ -483,9 +490,7 @@ async def record_seat_result(
     conn, actor_id: int, event_id: int, round_id: int, seat_key: str,
     result: str, expected_revision: int, request_id: UUID, reason: str | None = None,
 ) -> int:
-    round_row = await _open_round(conn, round_id, event_id)
-    if round_row["released_at"] is None:
-        raise ConflictError("ยังไม่ได้ปล่อยขึ้นแสตนให้พี่หลักตรวจ")
+    await _open_round(conn, round_id, event_id)
     seat = await conn.fetchrow(
         "SELECT id, stand_id, col_index FROM checkin_seats WHERE round_id=$1 AND seat_key=$2",
         round_id, seat_key,
@@ -563,9 +568,6 @@ async def assign_coverage(
     substitute_key: str, expected_version: int, request_id: UUID,
 ) -> UUID:
     round_row = await _open_round(conn, round_id, event_id)
-    if round_row["released_at"] is None:
-        raise ConflictError("ยังไม่ได้ปล่อยขึ้นแสตนและส่งยอดหลักให้ครบ")
-    await _require_rows_submitted(conn, round_id)
     seat = await conn.fetchrow(
         "SELECT * FROM checkin_seats WHERE round_id=$1 AND seat_key=$2",
         round_id, seat_key,
@@ -592,13 +594,8 @@ async def assign_coverage(
         f"checkin-period:{round_row['period_key']}:{substitute_key}",
     )
 
-    latest = await conn.fetchval(
-        "SELECT result FROM checkin_seat_results WHERE round_id=$1 AND seat_id=$2 "
-        "ORDER BY revision DESC LIMIT 1",
-        round_id, seat["id"],
-    )
-    if latest != "missing":
-        raise ConflictError("ต้องยืนยันว่าไม่พบตัวจริงก่อนจัดคนแทน")
+    # A substitute may replace any checked seat, including one whose owner was
+    # found: the owner may be present but unable to continue on the stand.
     active = await conn.fetchval(
         "SELECT 1 FROM seat_coverages WHERE round_id=$1 AND seat_id=$2 "
         "AND status IN ('waiting','confirmed')",
@@ -856,18 +853,23 @@ async def _compute_summary(conn, round_row) -> dict:
         round_id,
     )
     workflow: list[str] = []
-    if round_row["state"] != "open":
+    state = round_row["state"]
+    if state == "draft":
         workflow.append("round_not_open")
     released = round_row["released_at"] is not None
-    if not released:
-        workflow.append("not_released")
-    if rooms_submitted < rooms_total:
-        workflow.append("rooms_not_submitted")
-    if released and rows_submitted < rows_total:
-        workflow.append("rows_not_submitted")
+    if state == "open":
+        if rooms_submitted < rooms_total:
+            workflow.append("rooms_not_submitted")
+        if rows_submitted < rows_total:
+            workflow.append("rows_not_submitted")
+    blockers = list(result.blockers) + workflow
     return {
-        "can_summarize": result.can_summarize and not workflow,
-        "blockers": list(result.blockers) + workflow,
+        # The summary is always readable once the round leaves draft, even
+        # with unchecked seats or an unresolved shortage. Blockers are shown
+        # as warnings only.
+        "can_summarize": state in ("open", "closed"),
+        "complete": result.complete and not workflow and state != "draft",
+        "blockers": blockers,
         "result_blockers": list(result.blockers),
         "workflow_blockers": workflow,
         "room_totals": result.room_totals,

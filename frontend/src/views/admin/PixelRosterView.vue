@@ -1,15 +1,21 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import PixelIcon from '@/components/pixel/PixelIcon.vue'
 import { useAuthStore } from '@/stores/auth'
 import { listRosters } from '@/services/rosters'
 import { listStands } from '@/services/stands'
 import { listEventPositions, listPositionMembers } from '@/services/positions'
+import CheckinRoundList from '@/components/checkin/CheckinRoundList.vue'
 import {
+  assignCheckinCoverage,
   getCheckinRound,
   listCheckinRounds,
+  newRequestId,
+  returnCheckinOwner,
+  transitionCheckinCoverage,
   type CheckinCoverage,
+  type CheckinReserve,
   type CheckinRoundDetail,
   type CheckinRoundListItem,
   type RoomStatus,
@@ -18,7 +24,7 @@ import {
 import type { PositionMemberOut, RosterOut, StandOut } from '@/types/domain'
 
 type Tab = 'seats' | 'rooms' | 'checkin'
-type SheetType = 'map' | 'rows' | 'tools' | 'history' | 'seat' | 'reserves' | 'roomPerson'
+type SheetType = 'map' | 'rows' | 'tools' | 'history' | 'seat' | 'reserves' | 'roomPerson' | 'pick'
 
 interface SeatRow {
   key: string
@@ -85,6 +91,9 @@ const roomKey = ref('')
 const sheet = ref<SheetType | null>(null)
 const selectedSeat = ref<SeatRow | null>(null)
 const selectedRoomPerson = ref<RoomPerson | null>(null)
+const coverageBusy = ref(false)
+const toast = ref('')
+let toastTimer: number | undefined
 
 const ROOM_TH: Record<RoomStatus, string> = {
   present: 'มา',
@@ -142,9 +151,7 @@ const activeRound = computed<CheckinRoundListItem | null>(
 const round = computed(() => roundDetail.value?.round ?? null)
 const summary = computed(() => roundDetail.value?.summary ?? null)
 const canSummarize = computed(() => !!summary.value?.can_summarize)
-const roundReleased = computed(() => !!round.value?.released_at)
 const headerRound = computed(() => activeRound.value)
-const roundClosed = computed(() => round.value?.state === 'closed')
 
 const seats = computed<SeatRow[]>(() => {
   const d = roundDetail.value
@@ -302,6 +309,108 @@ function openSeatDetail(s: SeatRow) {
   selectedSeat.value = s
   sheet.value = 'seat'
 }
+function openSeatFromMap(s: SeatRow) {
+  selectedSeat.value = s
+  sheet.value = 'seat'
+}
+function showToast(text: string) {
+  toast.value = text
+  if (toastTimer) window.clearTimeout(toastTimer)
+  toastTimer = window.setTimeout(() => (toast.value = ''), 3200)
+}
+const canManageCoverage = computed(
+  () => roundDetail.value?.access.can_manage_coverage === true && round.value?.state === 'open',
+)
+const availableReserves = computed<CheckinReserve[]>(
+  () => (roundDetail.value?.reserve_pool ?? []).filter((r) => r.available),
+)
+async function refreshRound() {
+  const rid = round.value?.id
+  if (!rid) return
+  try {
+    roundDetail.value = await getCheckinRound(eventId.value, rid)
+    const key = selectedSeat.value?.key
+    if (key) selectedSeat.value = seats.value.find((x) => x.key === key) ?? null
+  } catch {
+    showToast('โหลดข้อมูลรอบใหม่ไม่สำเร็จ')
+  }
+}
+function openPick() {
+  if (!selectedSeat.value) return
+  sheet.value = 'pick'
+}
+async function pickReserve(reserve: CheckinReserve) {
+  const seat = selectedSeat.value
+  const r = round.value
+  if (!seat || !r || coverageBusy.value) return
+  coverageBusy.value = true
+  try {
+    await assignCheckinCoverage(eventId.value, r.id, {
+      seat_key: seat.key,
+      substitute_key: reserve.key,
+      expected_version: r.version,
+      request_id: newRequestId(),
+    })
+    await refreshRound()
+    sheet.value = 'seat'
+    showToast(`มอบหมาย ${reserve.name} ขึ้นแทน ${seat.label} แล้ว · รอพี่หลักยืนยันเห็นตัวแทน`)
+  } catch (e) {
+    const detail = (e as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
+    showToast(typeof detail === 'string' ? detail : 'มอบหมายสำรองไม่สำเร็จ')
+    await refreshRound()
+  } finally {
+    coverageBusy.value = false
+  }
+}
+async function coverageAction(action: 'confirm' | 'cancel') {
+  const seat = selectedSeat.value
+  const r = round.value
+  const cov = seat?.coverage
+  if (!seat || !r || !cov || coverageBusy.value) return
+  coverageBusy.value = true
+  try {
+    await transitionCheckinCoverage(eventId.value, r.id, cov.id, {
+      action,
+      expected_version: cov.version,
+      request_id: newRequestId(),
+      reason: action === 'cancel' ? 'ยกเลิกผู้แทน' : undefined,
+    })
+    await refreshRound()
+    showToast(action === 'confirm' ? 'ยืนยันเห็นสำรองเข้าที่แล้ว' : 'ยกเลิกผู้แทนแล้ว')
+  } catch (e) {
+    const detail = (e as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
+    showToast(typeof detail === 'string' ? detail : 'ทำรายการไม่สำเร็จ')
+    await refreshRound()
+  } finally {
+    coverageBusy.value = false
+  }
+}
+async function returnSeatOwner() {
+  const seat = selectedSeat.value
+  const r = round.value
+  if (!seat || !r || !seat.coverage || coverageBusy.value) return
+  coverageBusy.value = true
+  try {
+    await returnCheckinOwner(eventId.value, r.id, {
+      seat_key: seat.key,
+      expected_revision: seat.seat_revision,
+      expected_version: r.version,
+      request_id: newRequestId(),
+      reason: 'ตัวจริงกลับมาที่นั่ง',
+    })
+    await refreshRound()
+    showToast(`คืนที่ ${seat.label} ให้ตัวจริงแล้ว`)
+  } catch (e) {
+    const detail = (e as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
+    showToast(typeof detail === 'string' ? detail : 'คืนที่ไม่สำเร็จ')
+    await refreshRound()
+  } finally {
+    coverageBusy.value = false
+  }
+}
+function onBeforeUnmountCleanup() {
+  if (toastTimer) window.clearTimeout(toastTimer)
+}
 
 const mapStand = computed(() => stands.value.find((s) => s.id === mapStandId.value) ?? stands.value[0] ?? null)
 const mapRows = computed(() => {
@@ -413,21 +522,12 @@ function openRoomPerson(p: RoomPerson) {
   sheet.value = 'roomPerson'
 }
 
-const checkinProgress = computed(() => {
-  const s = summary.value
-  return {
-    rooms: s ? `${s.rooms_submitted}/${s.rooms_total}` : '—',
-    rows: s ? `${s.rows_submitted}/${s.rows_total}` : '—',
-    done: canSummarize.value,
-  }
-})
 const resumeTarget = computed(() => {
   const r = activeRound.value
   if (!r) return { name: 'event-checkin', params: { eventId: eventId.value } }
-  const p = canSummarize.value ? 2 : roundReleased.value ? 1 : 0
-  return { name: 'event-checkin', params: { eventId: eventId.value }, query: { round: String(r.id), phase: String(p) } }
+  const p = r.state === 'open' ? 2 : 0
+  return { name: 'event-checkin-round', params: { eventId: eventId.value, roundId: r.id }, query: { phase: String(p) } }
 })
-const closedRounds = computed(() => rounds.value.filter((r) => r.state === 'closed'))
 
 function historyText(h: CheckinRoundDetail['history'][number]): string {
   const who = h.actor_name ? ` · ${h.actor_name}` : ''
@@ -549,7 +649,27 @@ watch(roomOptions, (opts) => {
   }
 })
 
+async function reloadRounds() {
+  try {
+    const rl = await listCheckinRounds(eventId.value)
+    rounds.value = rl
+    const chosen = rl.find((x) => x.id === round.value?.id) ?? rl.find((x) => x.state === 'open') ?? rl[0]
+    if (chosen) {
+      try {
+        roundDetail.value = await getCheckinRound(eventId.value, chosen.id)
+      } catch {
+        roundDetail.value = null
+      }
+    } else {
+      roundDetail.value = null
+    }
+  } catch {
+    /* keep current list */
+  }
+}
+
 onMounted(load)
+onBeforeUnmount(onBeforeUnmountCleanup)
 </script>
 
 <template>
@@ -578,76 +698,12 @@ onMounted(load)
     <!-- ── Check-in tab ─────────────────────────────────────────── -->
     <template v-else-if="tab === 'checkin'">
       <div class="block">
-        <div v-if="activeRound" class="card pad">
-          <div class="row between">
-            <h2>{{ activeRound.name }}<template v-if="round?.created_at || activeRound.created_at"> · {{ formatDate(activeRound.created_at) }}</template></h2>
-            <span class="tag" :class="canSummarize ? '' : 'gray'">
-              {{ roundClosed ? 'ปิดแล้ว' : canSummarize ? 'ส่งครบแล้ว' : activeRound.state === 'draft' ? 'ฉบับร่าง' : 'กำลังเช็ก' }}
-            </span>
-          </div>
-          <p class="muted checkprog">
-            {{ summary ? `ส่งยอด ${checkinProgress.rooms} ห้อง · ${checkinProgress.rows} หลัก` : activeRound.summary ? 'พร้อมดูยอด' : 'ยังไม่มีข้อมูลความคืบหน้าในสิทธิ์นี้' }}
-          </p>
-          <RouterLink class="primary full" :to="resumeTarget">
-            {{ canSummarize ? 'ดูยอดและจัดสำรอง' : activeRound.state === 'draft' ? 'เปิดหน้าเช็กชื่อ' : 'เช็กชื่อต่อ' }}
-          </RouterLink>
-        </div>
-        <div v-else class="card pad">
-          <div class="row between">
-            <h2>ยังไม่มีรอบเช็กชื่อ</h2>
-            <span class="tag gray">ยังไม่เริ่ม</span>
-          </div>
-          <p class="muted">ผลการเช็กชื่อจริงแยกจากสถิติการเข้าเว็บอย่างสิ้นเชิง และรอบใหม่จะไม่คัดลอกผลเก่า</p>
-          <RouterLink class="primary full" :to="{ name: 'event-checkin', params: { eventId } }">เปิดหน้าเช็กชื่อ</RouterLink>
-        </div>
-
-        <template v-if="activeRound">
-          <div class="card">
-            <RouterLink class="line" :to="{ name: 'event-checkin', params: { eventId }, query: { round: String(activeRound.id), phase: '0' } }">
-              <PixelIcon name="people" />
-              <span class="grow">ตามห้อง<small>มา {{ summary?.room_totals?.present ?? '—' }} · ขาด {{ summary?.room_totals?.absent ?? '—' }} · ลา {{ summary?.room_totals?.leave ?? '—' }} · กิจกรรม {{ summary?.room_totals?.activity ?? '—' }}</small></span>
-              <span class="chev"><PixelIcon name="right" /></span>
-            </RouterLink>
-            <RouterLink class="line" :to="{ name: 'event-checkin', params: { eventId }, query: { round: String(activeRound.id), phase: '1' } }">
-              <PixelIcon name="grid" />
-              <span class="grow">ตามหลัก<small>{{ roundReleased ? `ส่งแล้ว ${summary?.rows_submitted ?? '—'}/${summary?.rows_total ?? '—'} หลัก` : 'รอปล่อยขึ้นแสตน' }}</small></span>
-              <span class="chev"><PixelIcon name="right" /></span>
-            </RouterLink>
-            <button type="button" class="line" :disabled="!roundDetail" @click="sheet = 'history'">
-              <PixelIcon name="clock" />
-              <span class="grow">ประวัติการแก้ไข<small>{{ roundDetail ? `${roundDetail.history.length} รายการในรอบนี้` : 'ต้องมีสิทธิ์ในรอบนี้' }}</small></span>
-              <span class="chev"><PixelIcon name="right" /></span>
-            </button>
-          </div>
-        </template>
-
-        <div v-if="closedRounds.length" class="group">
-          <h2>รอบที่ปิดแล้ว</h2>
-          <div class="card">
-            <RouterLink
-              v-for="r in closedRounds"
-              :key="r.id"
-              class="line"
-              :to="{ name: 'event-checkin', params: { eventId }, query: { round: String(r.id), phase: '2' } }"
-            >
-              <PixelIcon name="clock" />
-              <span class="grow">{{ r.name }}<small>{{ formatDate(r.closed_at) }} · {{ r.summary ? `อยู่บนแสตน ${r.summary.on_stand}/${r.summary.required_seats} ที่` : 'ดูประวัติย้อนหลัง' }}</small></span>
-              <span class="tag gray">ปิดแล้ว</span>
-              <span class="chev"><PixelIcon name="right" /></span>
-            </RouterLink>
-          </div>
-        </div>
-
-        <div class="group" style="margin-top: 22px">
-          <h2>ข้อมูลการใช้เว็บ</h2>
-          <div class="card">
-            <RouterLink class="line" :to="{ name: 'event-attendance', params: { eventId } }">
-              <PixelIcon name="live" />
-              <span class="grow">สถิติการเข้าใช้งาน<small>เก็บแยกเป็นรอบ ไม่ใช่ผลเช็กชื่อ</small></span>
-              <span class="chev"><PixelIcon name="right" /></span>
-            </RouterLink>
-          </div>
-        </div>
+        <CheckinRoundList
+          :event-id="eventId"
+          :rounds="rounds"
+          :loading="loading"
+          @changed="reloadRounds"
+        />
       </div>
     </template>
 
@@ -676,7 +732,7 @@ onMounted(load)
             <RouterLink
               v-if="activeRound"
               class="textbtn checkroom"
-              :to="{ name: 'event-checkin', params: { eventId }, query: { round: String(activeRound.id), phase: '0', room: currentRoom } }"
+              :to="{ name: 'event-checkin-round', params: { eventId, roundId: activeRound.id }, query: { phase: '0', room: currentRoom } }"
             >เช็กห้องนี้</RouterLink>
             <button v-else type="button" class="textbtn" @click="query = ''">ล้างคำค้น</button>
           </div>
@@ -724,9 +780,9 @@ onMounted(load)
               </div>
               <p class="muted small hubnote">จัดตัวจริงแล้ว {{ summary.found_real }} จาก {{ summary.required_seats }} ที่ · ยอดบนแสตน {{ summary.on_stand }} ที่</p>
             </template>
-            <RouterLink v-else class="line resume" :to="{ name: 'event-checkin', params: { eventId }, ...(activeRound ? { query: { round: String(activeRound.id), phase: '0' } } : {}) }">
+            <RouterLink v-else class="line resume" :to="resumeTarget">
               <PixelIcon name="clock" />
-              <span class="grow">{{ activeRound ? 'เช็กชื่อยังไม่ครบ' : 'ยังไม่มีรอบเช็กชื่อ' }}<small>{{ activeRound ? 'ตรวจต่อก่อนจัดสำรอง' : 'สร้างรอบหรือเปิดหน้าปฏิบัติงาน' }}</small></span>
+              <span class="grow">{{ activeRound ? (activeRound.state === 'draft' ? 'รอบยังไม่เปิด' : 'เปิดหน้าเช็กชื่อต่อ') : 'ยังไม่มีรอบเช็กชื่อ' }}<small>{{ activeRound ? (activeRound.state === 'draft' ? 'เปิดหน้าเช็กชื่อเพื่อเริ่มรอบ' : 'เช็กผลหลักและจัดสำรอง') : 'สร้างรอบหรือเปิดหน้าปฏิบัติงาน' }}</small></span>
               <span class="chev"><PixelIcon name="right" /></span>
             </RouterLink>
           </div>
@@ -783,6 +839,7 @@ onMounted(load)
             <template v-else-if="sheet === 'reserves'">รายชื่อสำรอง</template>
             <template v-else-if="sheet === 'roomPerson'">{{ selectedRoomPerson?.name }}</template>
             <template v-else-if="sheet === 'seat'">{{ selectedSeat?.label }} · {{ selectedSeat?.stand_name }}</template>
+            <template v-else-if="sheet === 'pick'">เลือกสำรอง · {{ selectedSeat?.label }}</template>
           </h2>
           <button type="button" class="smallbtn headbtn" aria-label="ปิด" @click="sheet = null"><PixelIcon name="x" /></button>
         </div>
@@ -813,12 +870,17 @@ onMounted(load)
               >{{ standColLabel(mapStand, c) }}</button>
               <template v-for="r in mapRows" :key="'m-' + r.index">
                 <span class="maprowlabel">{{ r.label }}</span>
-                <span
-                  v-for="c in r.cells"
-                  :key="`${r.index}-${c}`"
-                  class="cell"
-                  :class="cellClass(mapStand, r.index, c)"
-                />
+                <template v-for="c in r.cells" :key="`${r.index}-${c}`">
+                  <button
+                    v-if="cellSeat(mapStand.id, r.index, c)"
+                    type="button"
+                    class="cell cellbtn"
+                    :class="cellClass(mapStand, r.index, c)"
+                    :aria-label="`เปิดที่นั่ง ${cellSeat(mapStand.id, r.index, c)!.label}`"
+                    @click="openSeatFromMap(cellSeat(mapStand.id, r.index, c)!)"
+                  />
+                  <span v-else class="cell" :class="cellClass(mapStand, r.index, c)" />
+                </template>
               </template>
             </div>
           </div>
@@ -913,11 +975,60 @@ onMounted(load)
             <strong>{{ selectedSeat.coverage.substitute_name }}</strong>
             <p class="muted">มอบหมายโดย {{ selectedSeat.coverage.assigned_by_name || '—' }} · {{ formatDate(selectedSeat.coverage.assigned_at) }}</p>
           </div>
+          <template v-if="!selectedSeat.coverage">
+            <p v-if="selectedSeat.seat_result === 'found'" class="muted pad small">
+              ผลหลักคือ “พบ” — หากตัวจริงไม่ไหว สามารถให้สำรองขึ้นแทนได้ทันที โดยยอดบนแสตนยังนับหนึ่งครั้ง
+            </p>
+            <button
+              v-if="canManageCoverage"
+              type="button"
+              class="primary full"
+              :disabled="coverageBusy || availableReserves.length === 0"
+              @click="openPick"
+            >
+              เลือกสำรองขึ้นแทน
+            </button>
+            <p v-if="canManageCoverage && availableReserves.length === 0" class="muted pad small">
+              ไม่มีสำรองว่างในรอบนี้ (ต้องยืนยันมาที่ห้องแล้ว)
+            </p>
+            <p v-if="!canManageCoverage && round?.state === 'open'" class="muted pad small">
+              บัญชีนี้ดูได้อย่างเดียว ต้องมีสิทธิ์จัดการผู้แทนในหลักนี้
+            </p>
+          </template>
+          <template v-else>
+            <div class="card sheetcard">
+              <button
+                v-if="selectedSeat.coverage.status === 'waiting'"
+                type="button"
+                class="line"
+                :disabled="coverageBusy || !canManageCoverage || selectedSeat.coverage.assigned_by === auth.user?.id"
+                @click="coverageAction('confirm')"
+              >
+                <PixelIcon name="check" /><span class="grow">ยืนยันว่าเห็นสำรองเข้าที่แล้ว<small>ต้องเป็นผู้ยืนยันคนละคนกับผู้มอบหมาย</small></span>
+              </button>
+              <button
+                type="button"
+                class="line"
+                :disabled="coverageBusy || !canManageCoverage"
+                @click="coverageAction('cancel')"
+              >
+                <PixelIcon name="x" /><span class="grow">ยกเลิกคนแทน</span>
+              </button>
+              <button
+                type="button"
+                class="line"
+                :disabled="coverageBusy || !canManageCoverage"
+                @click="returnSeatOwner"
+              >
+                <PixelIcon name="check" /><span class="grow">ตัวจริงกลับมาแล้ว<small>คืนที่ให้ตัวจริง</small></span>
+              </button>
+            </div>
+          </template>
           <div class="card sheetcard">
             <RouterLink
               v-if="round"
               class="line"
-              :to="{ name: 'event-checkin', params: { eventId }, query: { round: String(round.id), phase: '2' } }"
+              :to="{ name: 'event-checkin-round', params: { eventId, roundId: round.id }, query: { phase: '2' } }"
               @click="sheet = null"
             >
               <PixelIcon name="grid" /><span class="grow">ดูยอดและผลหลักของรอบนี้</span>
@@ -932,6 +1043,25 @@ onMounted(load)
               <span class="chev"><PixelIcon name="right" /></span>
             </RouterLink>
           </div>
+        </template>
+
+        <template v-else-if="sheet === 'pick' && selectedSeat">
+          <p class="muted small">เลือกสำรองที่ยืนยันมาที่ห้องแล้วและยังไม่มีงานในช่วงปฏิบัติงานนี้ เพื่อขึ้นแทน {{ selectedSeat.label }} ({{ selectedSeat.owner_name }})</p>
+          <div v-if="availableReserves.length" class="card sheetcard">
+            <button
+              v-for="r in availableReserves"
+              :key="r.key"
+              type="button"
+              class="line"
+              :disabled="coverageBusy"
+              @click="pickReserve(r)"
+            >
+              <span class="grow">{{ r.name }}<small>{{ r.room }}</small></span>
+              <span class="tag">ว่าง</span>
+              <span class="chev"><PixelIcon name="right" /></span>
+            </button>
+          </div>
+          <p v-else class="muted pad">ไม่มีสำรองว่าง</p>
         </template>
 
         <template v-else-if="sheet === 'roomPerson' && selectedRoomPerson">
@@ -956,7 +1086,7 @@ onMounted(load)
             <RouterLink
               v-if="round"
               class="line"
-              :to="{ name: 'event-checkin', params: { eventId }, query: { round: String(round.id), phase: '2' } }"
+              :to="{ name: 'event-checkin-round', params: { eventId, roundId: round.id }, query: { phase: '2' } }"
               @click="sheet = null"
             >
               <PixelIcon name="grid" /><span class="grow">ดูยอดและผลหลักของรอบนี้</span>
@@ -975,6 +1105,7 @@ onMounted(load)
         </template>
       </section>
     </div>
+    <div v-if="toast" class="toast" role="status">{{ toast }}</div>
   </div>
 </template>
 
@@ -1019,7 +1150,7 @@ onMounted(load)
 .stats .on b{color:inherit}
 .stats button+button:before{content:"";position:absolute;left:0;top:5px;height:36px;border-left:1px solid var(--l)}
 .hubnote{padding:8px 0 10px}
-.line{display:flex;align-items:center;gap:10px;width:100%;min-height:56px;padding:11px 0;border:0;border-top:1px solid #edf0f3;background:none;text-align:left;text-decoration:none;color:inherit;font:600 15px inherit;cursor:pointer}
+.line{display:flex;align-items:center;gap:10px;width:100%;min-height:56px;padding:12px 0;border:0;border-top:1px solid #edf0f3;background:none;text-align:left;text-decoration:none;color:inherit;font-size:15px;font-weight:600;line-height:1.6;cursor:pointer}
 .line:first-child{border-top:0}
 .line .grow{overflow-wrap:anywhere}
 .line :deep(svg){width:20px;height:20px;flex:none}
@@ -1038,6 +1169,7 @@ onMounted(load)
 .primary.full{width:100%;margin-top:12px}
 .outline{background:white;border:1px solid #dce0e6;border-radius:11px;padding:0 12px;min-height:44px;outline:0}
 .selected{color:var(--r);background:#fff3f4;border-color:#c67383}
+.toast{position:fixed;bottom:84px;background:#1b293b;color:#fff;padding:12px 17px;border-radius:12px;left:50%;transform:translateX(-50%);width:max-content;max-width:90%;z-index:70;font-size:14px}
 .checkprog{padding:10px 0 0}
 .checkroom{color:var(--r);font-weight:600}
 .group{margin-top:20px}
@@ -1057,6 +1189,7 @@ onMounted(load)
 .mapcolhead.on{color:var(--r);background:#fff3f4}
 .maprowlabel{display:grid;place-items:center;height:24px;font:bold 11px Arial;color:var(--m)}
 .cell{width:18px;height:18px;border-radius:3px;background:#cad3df;justify-self:center}
+.map .cellbtn{min-height:18px;padding:0;border:0;border-radius:3px;cursor:pointer}
 .cell.sel{outline:1px solid #536882}
 .cell.miss{background:#dd9223}
 .cell.sub{background:#129879}

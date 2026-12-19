@@ -176,6 +176,12 @@ const router = createRouter({
         {
           path: 'checkin',
           name: 'event-checkin',
+          component: () => import('@/views/admin/PixelCheckinListView.vue'),
+          meta: eventRouteMeta('event-checkin'),
+        },
+        {
+          path: 'checkin/:roundId(\\d+)',
+          name: 'event-checkin-round',
           component: () => import('@/views/admin/PixelCheckinView.vue'),
           meta: eventRouteMeta('event-checkin'),
         },
