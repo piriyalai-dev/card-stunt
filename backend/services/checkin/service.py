@@ -16,6 +16,7 @@ import asyncpg
 
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.grid import StandGeometry, seat_labels
+from core.rbac import get_role_info
 from services.checkin.rules import (
     CoverageState,
     Reserve,
@@ -29,13 +30,35 @@ from services.checkin.rules import (
 
 # ── scope helpers ────────────────────────────────────────────────────
 
-async def _scopes(conn, round_id: int, actor_id: int) -> list[asyncpg.Record]:
-    return await conn.fetch(
+async def _role_allows_checkin(conn, actor_id: int) -> bool:
+    """Owner decision 2026-12-20: the staff role itself grants check-in access.
+
+    Any active user whose role carries CONTROL_LIVE (staff/designer/admin) is
+    treated as holding event-wide scope with release, so no per-person
+    checkin_scopes row is required. Student and unknown users get nothing.
+    """
+    role = await conn.fetchval(
+        "SELECT role FROM users WHERE id=$1 AND deleted_at IS NULL", actor_id
+    )
+    if not role or role == "student":
+        return False
+    info = get_role_info(role)
+    return bool(info["is_admin"]) or "CONTROL_LIVE" in info["permissions"]
+
+
+async def _scopes(conn, round_id: int, actor_id: int) -> list:
+    rows = list(await conn.fetch(
         "SELECT kind, scope_key, can_release FROM checkin_scopes "
         "WHERE round_id=$1 AND user_id=$2",
         round_id,
         actor_id,
-    )
+    ))
+    if await _role_allows_checkin(conn, actor_id):
+        # Role access is event-wide; replace any stored event scope to avoid
+        # duplicate entries while keeping narrower stored rows for display.
+        rows = [r for r in rows if r["kind"] != "event"]
+        rows.append({"kind": "event", "scope_key": "", "can_release": True})
+    return rows
 
 
 def _allows(scopes, *, room: str | None = None, row: tuple[int, int] | None = None,
@@ -920,18 +943,27 @@ async def get_summary(conn, actor_id: int, event_id: int, round_id: int) -> dict
 
 async def list_rounds(pool: asyncpg.Pool, actor_id: int, event_id: int) -> list[dict]:
     async with pool.acquire() as conn, conn.transaction(readonly=True):
-        rows = await conn.fetch(
-            "SELECT r.*, u.display_name AS created_by_name"
-            " FROM checkin_rounds r LEFT JOIN users u ON u.id=r.created_by"
-            " WHERE r.event_id=$1 AND EXISTS ("
-            "   SELECT 1 FROM checkin_scopes s WHERE s.round_id=r.id AND s.user_id=$2"
-            " ) ORDER BY r.created_at DESC, r.id DESC",
-            event_id, actor_id,
-        )
+        role_access = await _role_allows_checkin(conn, actor_id)
+        if role_access:
+            rows = await conn.fetch(
+                "SELECT r.*, u.display_name AS created_by_name"
+                " FROM checkin_rounds r LEFT JOIN users u ON u.id=r.created_by"
+                " WHERE r.event_id=$1 ORDER BY r.created_at DESC, r.id DESC",
+                event_id,
+            )
+        else:
+            rows = await conn.fetch(
+                "SELECT r.*, u.display_name AS created_by_name"
+                " FROM checkin_rounds r LEFT JOIN users u ON u.id=r.created_by"
+                " WHERE r.event_id=$1 AND EXISTS ("
+                "   SELECT 1 FROM checkin_scopes s WHERE s.round_id=r.id AND s.user_id=$2"
+                " ) ORDER BY r.created_at DESC, r.id DESC",
+                event_id, actor_id,
+            )
         out = []
         for row in rows:
             summary = None
-            if _allows(await _scopes(conn, int(row["id"]), actor_id), release=True):
+            if role_access or _allows(await _scopes(conn, int(row["id"]), actor_id), release=True):
                 summary = await _compute_summary(conn, row)
             out.append({
                 "id": row["id"],
