@@ -46,6 +46,10 @@ class LiveHub:
         self._queue_maxsize = max(1, int(queue_maxsize))
         self._subscribers: dict[int, set[asyncio.Queue]] = {}
         self._queue_loops: dict[asyncio.Queue, asyncio.AbstractEventLoop] = {}
+        # Optional per-queue subject filter (used by the private field own.changed
+        # topic) so a targeted invalidation wakes only the matching viewer, not
+        # every SSE connection on the event.
+        self._queue_subjects: dict[asyncio.Queue, str] = {}
         self._supervisor: asyncio.Task | None = None
         self._stopping = False
         self._publish_conns: dict[asyncio.AbstractEventLoop, aioredis.Redis] = {}
@@ -95,6 +99,7 @@ class LiveHub:
         await self._close_publish_conn()
         self._subscribers.clear()
         self._queue_loops.clear()
+        self._queue_subjects.clear()
         logger.info("📡 live stream: stopped")
 
     # ── subscribe / unsubscribe ────────────────────────────────────
@@ -104,7 +109,7 @@ class LiveHub:
             return False
         return len(self._subscribers) >= self._max_subscribers
 
-    def subscribe(self, event_id: int) -> asyncio.Queue:
+    def subscribe(self, event_id: int, *, subject_key: str | None = None) -> asyncio.Queue:
         event_id = int(event_id)
         queues = self._subscribers.get(event_id)
         if queues is None:
@@ -118,11 +123,14 @@ class LiveHub:
             self._queue_loops[q] = asyncio.get_running_loop()
         except RuntimeError:
             pass
+        if subject_key is not None:
+            self._queue_subjects[q] = str(subject_key)
         queues.add(q)
         return q
 
     def unsubscribe(self, event_id: int, q: asyncio.Queue) -> None:
         self._queue_loops.pop(q, None)
+        self._queue_subjects.pop(q, None)
         queues = self._subscribers.get(int(event_id))
         if not queues:
             return
@@ -145,7 +153,12 @@ class LiveHub:
             running_loop = asyncio.get_running_loop()
         except RuntimeError:
             running_loop = None
+        subject = payload.get("subject_key") if isinstance(payload, dict) else None
         for q in tuple(self._subscribers.get(int(event_id), ())):
+            if subject is not None:
+                wanted = self._queue_subjects.get(q)
+                if wanted is not None and wanted != subject:
+                    continue
             target_loop = self._queue_loops.get(q)
             if target_loop is not None and target_loop is not running_loop:
                 if not target_loop.is_closed():

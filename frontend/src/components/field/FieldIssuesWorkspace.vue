@@ -890,7 +890,7 @@ onUnmounted(() => {
   min-height: 48px;
 }
 .search-card .search input {
-  min-height: 44px;
+  min-height: 48px;
 }
 .search-hits {
   margin-top: 8px;

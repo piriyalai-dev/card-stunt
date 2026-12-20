@@ -41,8 +41,9 @@ def _jsonb(v):
     return json.loads(v) if isinstance(v, str) else (v or [])
 
 
-async def _open_run(conn, event_id: int, *, lock: bool = False) -> dict | None:
-    clause = " FOR UPDATE" if lock else ""
+async def _open_run(conn, event_id: int, *, lock: bool = False,
+                    share: bool = False) -> dict | None:
+    clause = " FOR SHARE" if share else (" FOR UPDATE" if lock else "")
     return await conn.fetchrow(f"""
         SELECT run_id, conductor_id, revision, release_id, queue_revision, published_version,
                collect, help_enabled, ended_at
@@ -50,9 +51,10 @@ async def _open_run(conn, event_id: int, *, lock: bool = False) -> dict | None:
     """, event_id)
 
 
-async def _intake(conn, event_id: int, *, lock: bool = False) -> dict:
+async def _intake(conn, event_id: int, *, lock: bool = False,
+                  share: bool = False) -> dict:
     """Return the open run when help intake is allowed, else raise IssueConflict."""
-    run = await _open_run(conn, event_id, lock=lock)
+    run = await _open_run(conn, event_id, lock=lock, share=share)
     if run is None:
         raise IssueConflict({"state": "no_run"}, "ยังไม่มีรอบสนามที่เปิดอยู่")
     if not settings.FIELD_HELP_MASTER_ENABLED:
@@ -192,15 +194,17 @@ async def _insert_case(conn, *, event_id: int, run_id: UUID, owner_id: int | Non
         seat_row = int(roster["row_index"])
         seat_col = int(roster["col_index"])
         seat_snapshot = json.dumps(_seat_snapshot(roster), ensure_ascii=False)
-    await conn.execute("""
+    return await conn.fetchrow("""
         INSERT INTO help_cases (
             case_id, event_id, run_id, owner_id, recorded_by, assignment_id,
             seat_stand_id, seat_row, seat_col, seat_snapshot, live_dispatch, viewed_stunt,
             category, status, revision
         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,'waiting',1)
+        RETURNING case_id, event_id, run_id, owner_id, recorded_by, assignment_id,
+                  seat_stand_id, seat_row, seat_col, seat_snapshot, opened_at,
+                  live_dispatch, viewed_stunt, category, status, assignee_id, revision, ended_at
     """, case_id, event_id, run_id, owner_id, recorded_by, assignment_id,
         seat_stand, seat_row, seat_col, seat_snapshot, live_dispatch, viewed_stunt, category)
-    return await _case_row(conn, event_id, case_id)
 
 
 async def _create(pool, *, event_id: int, actor_id: int, owner_id: int | None,
@@ -213,15 +217,27 @@ async def _create(pool, *, event_id: int, actor_id: int, owner_id: int | None,
         async with conn.transaction():
             # NB: callers (create_self / create_proxy) already enforce their own auth
             # (viewer window, or help.manage); this path only pins the event + intake gate.
+            # Shared event/run locks let concurrent intakes proceed; only the same
+            # actor (retry/rate-limit) and the same owner+category (dedup) serialize.
             state_row = await conn.fetchrow("""
                 SELECT field_state FROM events
-                WHERE id=$1 AND deleted_at IS NULL AND project_mode='card_stunt' FOR UPDATE
+                WHERE id=$1 AND deleted_at IS NULL AND project_mode='card_stunt' FOR SHARE
             """, event_id)
             if state_row is None:
                 raise NotFoundError("ไม่พบ event")
             if state_row["field_state"] == "legacy":
                 raise NotFoundError("งานนี้ยังไม่เปิดโหมดสนาม")
-            run = await _intake(conn, event_id)
+            lock_keys = [f"help_actor:{event_id}:{actor_id}"]
+            if owner_id is not None:
+                lock_keys.append(f"help_owner:{event_id}:{owner_id}:{category}")
+            await conn.execute(
+                "SELECT " + ", ".join(
+                    f"pg_advisory_xact_lock(hashtext(${i + 1}))"
+                    for i in range(len(lock_keys))
+                ),
+                *lock_keys,
+            )
+            run = await _intake(conn, event_id, share=True)
             body_hash = _hash({
                 "category": category, "viewed_stunt": viewed_stunt,
                 "owner": owner_id, "assignment": None if assignment_id is None else str(assignment_id),

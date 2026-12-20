@@ -1144,3 +1144,62 @@ async def test_substitute_ready_does_not_inherit_owner_readiness(
     assert restored.json()["cases"] == []
     blocked = client.get("/api/v1/viewer/events/sport69/field/self", headers=_headers(sub))
     assert blocked.status_code == 403
+
+
+async def test_concurrent_ready_parallel_and_request_id_idempotent(
+    client, db_pool, pilot, dispatch, admin, staff,
+):
+    """Shared event/run/dispatch locks let distinct members confirm in parallel;
+    per-actor advisory lock keeps same request_id replay idempotent and
+    expected_revision races return one win + one conflict."""
+    eid = pilot["eid"]
+    d = dispatch[0]["dispatch"]
+    users = []
+    for i in range(8):
+        code = str(10300 + i)
+        r = client.post(f"{pilot['base']}/rosters", headers=pilot["h"], json={
+            "stand_id": pilot["sid"], "row_index": 0, "col_index": 2 + i,
+            "student_name": f"นักเรียน {code}", "student_code": code,
+        })
+        assert r.status_code == 200, r.text
+        users.append(await _new_student(client, db_pool, f"conc_{i}", code))
+    rows = await db_pool.fetch("""
+        SELECT r.student_code, dm.assignment_id
+        FROM dispatch_members dm
+        JOIN assignments a ON a.assignment_id=dm.assignment_id
+        JOIN seat_rosters r ON r.id=a.roster_id
+        WHERE dm.dispatch_id=$1 AND dm.ended_at IS NULL AND r.student_code = ANY($2::text[])
+    """, UUID(d), [str(10300 + i) for i in range(8)])
+    mapping = {row["student_code"]: row["assignment_id"] for row in rows}
+    assert len(mapping) == 8
+
+    async def toggle(uid, code, ready_val, request_id, expected):
+        return await field_ready_service.put_self(
+            db_pool, uid, "sport69",
+            dispatch_id=UUID(d), assignment_id=mapping[code],
+            release_id=UUID(str(pilot["release"])), ready=ready_val,
+            expected_revision=expected, request_id=request_id,
+        )
+
+    results = await asyncio.gather(*(
+        toggle(u["id"], str(10300 + i), True, uuid4(), 0)
+        for i, u in enumerate(users)
+    ))
+    assert all(x["ready"] is True and x["revision"] == 1 for x in results)
+    snap = await field_ready_service.get_snapshot(db_pool, admin["id"], eid)
+    assert (snap["required"], snap["ready"], snap["unready"]) == (10, 8, 2)
+
+    rid = uuid4()
+    same = await asyncio.gather(
+        toggle(users[0]["id"], "10300", False, rid, 1),
+        toggle(users[0]["id"], "10300", False, rid, 1),
+    )
+    assert same[0] == same[1] and same[0]["ready"] is False and same[0]["revision"] == 2
+
+    race = await asyncio.gather(
+        toggle(users[1]["id"], "10301", False, uuid4(), 1),
+        toggle(users[1]["id"], "10301", False, uuid4(), 1),
+        return_exceptions=True,
+    )
+    assert sum(isinstance(x, dict) for x in race) == 1
+    assert sum(type(x).__name__ == "ReadyConflict" for x in race) == 1

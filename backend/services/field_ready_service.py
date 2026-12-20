@@ -41,21 +41,59 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-async def _open_run_and_dispatch(conn, event_id: int, *, lock: bool = False):
-    run = await conn.fetchrow("""
+async def _open_run_and_dispatch(conn, event_id: int, *, lock: bool = False,
+                                 share: bool = False):
+    if share:
+        # Hot read/confirm path: one round-trip for the open run + current
+        # dispatch with shared locks (advance/close still take FOR UPDATE).
+        row = await conn.fetchrow("""
+            SELECT r.run_id, r.conductor_id, r.revision, r.release_id,
+                   r.queue_revision, r.published_version, r.collect,
+                   r.help_enabled, r.ended_at,
+                   d.dispatch_id, d.run_id AS d_run_id, d.ordinal, d.stunt_id,
+                   d.release_id AS d_release_id, d.queue_rev, d.seq_at_send,
+                   d.run_revision, r.revision AS run_lifecycle_revision
+            FROM field_runs r
+            LEFT JOIN LATERAL (
+                SELECT d.dispatch_id, d.run_id, d.ordinal, d.stunt_id,
+                       d.release_id, d.queue_rev, d.seq_at_send, d.run_revision
+                FROM dispatches d
+                WHERE d.event_id = r.event_id AND d.run_id = r.run_id
+                  AND d.closed_at IS NULL AND d.deleted_at IS NULL
+                FOR SHARE
+            ) d ON true
+            WHERE r.event_id=$1 AND r.ended_at IS NULL AND r.deleted_at IS NULL
+            FOR SHARE OF r
+        """, event_id)
+        if row is None:
+            return None, None
+        run = {
+            "run_id": row["run_id"], "conductor_id": row["conductor_id"],
+            "revision": row["revision"], "release_id": row["release_id"],
+            "queue_revision": row["queue_revision"],
+            "published_version": row["published_version"],
+            "collect": row["collect"], "help_enabled": row["help_enabled"],
+            "ended_at": row["ended_at"],
+        }
+        dispatch = None if row["dispatch_id"] is None else {
+            "dispatch_id": row["dispatch_id"], "run_id": row["d_run_id"],
+            "ordinal": row["ordinal"], "stunt_id": row["stunt_id"],
+            "release_id": row["d_release_id"], "queue_rev": row["queue_rev"],
+            "seq_at_send": row["seq_at_send"], "run_revision": row["run_revision"],
+            "run_lifecycle_revision": row["run_lifecycle_revision"],
+        }
+        return run, dispatch
+    clause = " FOR UPDATE" if lock else ""
+    run = await conn.fetchrow(f"""
         SELECT run_id, conductor_id, revision, release_id, queue_revision, published_version,
                collect, help_enabled, ended_at
-        FROM field_runs WHERE event_id=$1 AND ended_at IS NULL AND deleted_at IS NULL
+        FROM field_runs WHERE event_id=$1 AND ended_at IS NULL AND deleted_at IS NULL{clause}
     """, event_id)
-    if run is not None and lock:
-        run = await conn.fetchrow("""
-            SELECT run_id, conductor_id, revision, release_id, queue_revision, published_version,
-                   collect, help_enabled, ended_at
-            FROM field_runs WHERE run_id=$1 FOR UPDATE
-        """, run["run_id"])
     if run is None:
         return None, None
-    dispatch = await field_assignments_service.active_dispatch(conn, event_id, lock=lock)
+    dispatch = await field_assignments_service.active_dispatch(
+        conn, event_id, lock=lock, share=False,
+    )
     return run, dispatch
 
 
@@ -97,8 +135,12 @@ async def _member_row(conn, dispatch_id, subject_key: str | None, roster_id: int
     """, *params)
 
 
+_UNSET = object()
+
+
 async def _own_state(conn, ev, roster, identity_subject: str, owner_id: int, *,
-                     as_substitute: bool = False) -> dict:
+                     as_substitute: bool = False, run=_UNSET, dispatch=_UNSET,
+                     member=_UNSET) -> dict:
     event_id = ev["id"]
     state = {
         "enabled": True,
@@ -122,7 +164,8 @@ async def _own_state(conn, ev, roster, identity_subject: str, owner_id: int, *,
         state["enabled"] = False
         return state
     state["cases"] = await field_issues_service.own_cases(conn, event_id, owner_id)
-    run, dispatch = await _open_run_and_dispatch(conn, event_id)
+    if run is _UNSET or dispatch is _UNSET:
+        run, dispatch = await _open_run_and_dispatch(conn, event_id)
     effective = _effective(ev, run)
     state["field_state"] = effective
     if effective != "open":
@@ -138,9 +181,10 @@ async def _own_state(conn, ev, roster, identity_subject: str, owner_id: int, *,
         state["ordinal"] = int(dispatch["ordinal"])
         state["run_revision"] = int(dispatch["run_revision"])
         state["release"] = str(dispatch["release_id"])
-        member = await _member_row(
-            conn, dispatch["dispatch_id"], identity_subject, int(roster["id"]),
-        )
+        if member is _UNSET:
+            member = await _member_row(
+                conn, dispatch["dispatch_id"], identity_subject, int(roster["id"]),
+            )
         if member is not None:
             state["assignment"] = str(member["assignment_id"])
             state["seat"] = {
@@ -163,38 +207,93 @@ async def _public_subject(conn, roster) -> str:
     )
 
 
-async def _viewer_member_context(conn, user_id: int, slug: str):
-    pvid, sc = await viewer_service._user_identity(conn, user_id)
-    ev = await viewer_service._get_public_event(conn, slug)
+async def _viewer_member_context(conn, user_id: int, slug: str, *, share_event: bool = False):
+    # One round-trip for user identity + public event (+ optional shared row
+    # lock) + matched roster + active substitution check. Fallback queries for
+    # the substitute path run only when no permanent roster row matches.
+    lock = " FOR SHARE OF e" if share_event else ""
+    row = await conn.fetchrow(f"""
+        WITH u AS (
+            SELECT id, pirivoice_user_id,
+                   NULLIF(btrim(student_code), '') AS student_code
+            FROM users WHERE id = $2 AND deleted_at IS NULL
+        )
+        SELECT e.*,
+               u.id AS _u_id,
+               u.pirivoice_user_id AS _u_pvid,
+               u.student_code AS _u_sc,
+               r.id AS _roster_id,
+               r.stand_id AS _r_stand_id,
+               r.row_index AS _r_row_index,
+               r.col_index AS _r_col_index,
+               r.student_code AS _r_student_code,
+               r.pirivoice_user_id AS _r_pirivoice_user_id,
+               r.student_name AS _r_student_name,
+               CASE WHEN r.id IS NOT NULL THEN (
+                   SELECT c.id
+                   FROM seat_coverages c
+                   JOIN checkin_rounds cr ON cr.id = c.round_id AND cr.state = 'open'
+                   JOIN checkin_seats s ON s.id = c.seat_id AND s.round_id = c.round_id
+                   WHERE cr.event_id = e.id
+                     AND c.status IN ('waiting', 'confirmed')
+                     AND s.stand_id = r.stand_id
+                     AND s.row_index = r.row_index
+                     AND s.col_index = r.col_index
+                     AND s.owner_key = CASE WHEN r.pirivoice_user_id IS NOT NULL
+                         THEN 'person:' || r.pirivoice_user_id
+                         ELSE 'roster:' || r.id END
+                   ORDER BY c.assigned_at DESC, c.id
+                   LIMIT 1
+               ) END AS _owner_coverage
+        FROM events e
+        LEFT JOIN u ON true
+        LEFT JOIN seat_rosters r
+            ON r.event_id = e.id AND r.deleted_at IS NULL
+           AND ((u.pirivoice_user_id IS NOT NULL AND r.pirivoice_user_id = u.pirivoice_user_id)
+             OR (u.student_code IS NOT NULL AND r.student_code = u.student_code))
+        WHERE e.slug = $1 AND e.deleted_at IS NULL AND e.project_mode = 'card_stunt'
+        ORDER BY r.id NULLS LAST
+        LIMIT 1{lock}
+    """, slug, int(user_id))
+    if row is None:
+        raise NotFoundError("ไม่พบ event")
+    if row["_u_id"] is None:
+        raise ForbiddenError("NOT_IN_ROSTER")
+    if not row["public_access_enabled"] or row["published_version"] <= 0:
+        raise NotFoundError("event ยังไม่เผยแพร่")
     # Never write audit rows inside read-only or rollback-bound transactions here.
-    await viewer_service.assert_viewer_window(conn, ev, user_id, audit=False)
-    roster = await conn.fetchrow(
-        f"SELECT r.id, r.stand_id, r.row_index, r.col_index, r.student_code,"
-        f" r.pirivoice_user_id, r.student_name FROM seat_rosters r"
-        f" WHERE r.event_id = $3 AND r.deleted_at IS NULL AND {viewer_service._match_condition()}"
-        f" ORDER BY r.id LIMIT 1",
-        pvid, sc, ev["id"],
-    )
-    if roster:
+    await viewer_service.assert_viewer_window(conn, row, user_id, audit=False)
+    if row["_roster_id"] is not None:
         # While a temporary substitute covers this seat, the permanent owner's
         # position controls (ready/withdraw) are paused, just like the seat viewer.
-        if await checkin_access.owner_active_coverage(conn, int(ev["id"]), roster):
+        if row["_owner_coverage"] is not None:
             raise ForbiddenError("SEAT_SUBSTITUTED")
-        subject = await _public_subject(conn, roster)
-        return ev, roster, subject, False
+        roster = {
+            "id": row["_roster_id"],
+            "stand_id": row["_r_stand_id"],
+            "row_index": row["_r_row_index"],
+            "col_index": row["_r_col_index"],
+            "student_code": row["_r_student_code"],
+            "pirivoice_user_id": row["_r_pirivoice_user_id"],
+            "student_name": row["_r_student_name"],
+        }
+        subject = field_assignments_service.subject_key(
+            roster["pirivoice_user_id"], roster["student_code"], roster["id"],
+        )
+        return row, roster, subject, False
     # A substitute with an active coverage operates the covered position's
     # dispatch member under their own user id (ready_by = substitute), without
     # inheriting the owner's readiness or help cases.
     cov = await checkin_access.substitute_active_coverage(
-        conn, int(ev["id"]), int(user_id), pvid,
+        conn, int(row["id"]), int(user_id), row["_u_pvid"],
     )
     if cov is None:
         raise ForbiddenError("NOT_IN_ROSTER")
-    owner_roster = await checkin_access.owner_roster_for_coverage(conn, int(ev["id"]), cov)
+    owner_roster = await checkin_access.owner_roster_for_coverage(conn, int(row["id"]), cov)
     if owner_roster is None:
         raise ForbiddenError("NOT_IN_ROSTER")
     subject = await _public_subject(conn, owner_roster)
-    return ev, owner_roster, subject, True
+    return row, owner_roster, subject, True
 
 
 async def get_self(pool: asyncpg.Pool, user_id: int, slug: str) -> dict:
@@ -217,15 +316,23 @@ async def put_self(
     event_id = None
     async with pool.acquire() as conn:
         async with conn.transaction():
-            ev0, roster, subject, as_substitute = await _viewer_member_context(conn, user_id, slug)
-            event_id = ev0["id"]
-            ev = await conn.fetchrow(
-                "SELECT * FROM events WHERE id=$1 AND deleted_at IS NULL FOR UPDATE", event_id,
+            # Shared lock on the event row inside _viewer_member_context: 297
+            # ready writes can commit in parallel; advance / close / configure /
+            # roster mutations still take FOR UPDATE on the same event/run/
+            # dispatch rows and serialize against them.
+            ev, roster, subject, as_substitute = await _viewer_member_context(
+                conn, user_id, slug, share_event=True,
             )
+            event_id = ev["id"]
             if ev["field_state"] == "legacy":
                 raise NotFoundError("งานนี้ยังไม่เปิดโหมดสนาม")
-            await viewer_service.assert_viewer_window(conn, ev, user_id, audit=False)
-            run, dispatch = await _open_run_and_dispatch(conn, event_id, lock=True)
+            # Serialize only this actor's requests (idempotent replay of the same
+            # request_id) instead of the whole event.
+            await conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtext($1))",
+                f"field_ready:{event_id}:{user_id}",
+            )
+            run, dispatch = await _open_run_and_dispatch(conn, event_id, share=True)
             effective = _effective(ev, run)
             body_hash = _hash({
                 "dispatch": str(dispatch_id), "assignment": str(assignment_id),
@@ -241,36 +348,130 @@ async def put_self(
                     raise ConflictError("request_id นี้ถูกใช้กับคำขออื่นแล้ว")
                 stored = prior["result_ref"]
                 return json.loads(stored) if isinstance(stored, str) else stored
-            current_state = await _own_state(
-                conn, ev, roster, subject, user_id, as_substitute=as_substitute,
-            )
+            member = _UNSET
+
+            async def conflict(message: str | None = None, **overrides) -> None:
+                state = await _own_state(
+                    conn, ev, roster, subject, user_id, as_substitute=as_substitute,
+                    run=run, dispatch=dispatch, member=member,
+                )
+                state.update(overrides)
+                if message:
+                    raise ReadyConflict(state, message)
+                raise ReadyConflict(state)
+
             if effective != "open" or run is None or dispatch is None:
-                raise ReadyConflict(current_state, "ยังไม่เปิดรับยืนยันสำหรับคิวนี้")
+                await conflict("ยังไม่เปิดรับยืนยันสำหรับคิวนี้")
             if not bool(run["collect"]):
-                raise ReadyConflict(current_state, "ปิดรับการยืนยันสำหรับรอบนี้แล้ว")
+                await conflict("ปิดรับการยืนยันสำหรับรอบนี้แล้ว")
             if dispatch_id != dispatch["dispatch_id"] or release_id != run["release_id"] \
                     or release_id != ev["field_release_id"]:
-                raise ReadyConflict(current_state)
-            member = await _member_row(
-                conn, dispatch["dispatch_id"], subject, int(roster["id"]),
-                assignment_id=assignment_id, lock=True,
-            )
-            if member is None:
-                raise ReadyConflict(current_state, "ตำแหน่งนี้ไม่ได้อยู่ในคิวที่กำลังส่ง")
-            if not member["required"]:
-                raise ReadyConflict(current_state, "ตำแหน่งนี้ได้รับการยกเว้นแล้ว")
-            if int(expected_revision) != int(member["revision"]):
-                raise ReadyConflict({
-                    **current_state, "ready": bool(member["ready"]),
-                    "revision": int(member["revision"]),
-                }, "มีคำตอบใหม่กว่าที่ส่งมา กรุณาตรวจสถานะล่าสุด")
-            current_ready = bool(member["ready"]) and (
-                not as_substitute or member["ready_by"] == user_id
-            )
+                await conflict()
+
+            # Single round-trip: lock this member row, CAS-update when needed,
+            # and record field_changes + idempotency result only on a real
+            # transition. Validation failures return the current row so the
+            # caller can raise the exact 409 payload.
+            row = await conn.fetchrow("""
+                WITH old AS (
+                    SELECT dm.event_id, dm.dispatch_id, dm.assignment_id, dm.subject_key,
+                           dm.seat_stand_id, dm.seat_row, dm.seat_col, dm.seat_snapshot,
+                           dm.required, dm.channel, dm.exception_reason, dm.ready,
+                           dm.ready_source, dm.ready_by, dm.ready_at, dm.revision,
+                           dm.ended_at
+                    FROM dispatch_members dm
+                    JOIN assignments a ON a.assignment_id = dm.assignment_id
+                        AND a.event_id = dm.event_id
+                        AND a.valid_to IS NULL AND a.deleted_at IS NULL
+                    WHERE dm.dispatch_id = $1 AND dm.assignment_id = $2
+                      AND dm.ended_at IS NULL AND dm.deleted_at IS NULL
+                      AND dm.subject_key = $3 AND a.roster_id = $4
+                    FOR UPDATE OF dm
+                ),
+                eff AS (
+                    SELECT old.*,
+                           (old.ready AND (NOT $5::bool OR old.ready_by = $6)) AS effective_ready
+                    FROM old
+                ),
+                upd AS (
+                    UPDATE dispatch_members dm
+                    SET ready = $7, ready_source = 'self', ready_by = $6,
+                        ready_at = now(), channel = 'self',
+                        revision = dm.revision + 1, updated_at = now()
+                    FROM eff
+                    WHERE dm.dispatch_id = eff.dispatch_id
+                      AND dm.assignment_id = eff.assignment_id
+                      AND eff.required AND eff.revision = $8
+                      AND eff.effective_ready <> $7
+                    RETURNING dm.revision AS new_revision
+                ),
+                ch AS (
+                    INSERT INTO field_changes (
+                        event_id, entity, entity_id, revision, action, actor_id,
+                        visibility, subject_key, run_id, dispatch_id, payload
+                    )
+                    SELECT $9, 'dispatch_member',
+                           $1::text || ':' || eff.assignment_id::text,
+                           upd.new_revision,
+                           CASE WHEN $7 THEN 'ready' ELSE 'unready' END,
+                           $6, 'staff', $3, $10, $1,
+                           jsonb_build_object('ready', $7::bool, 'source', 'self')
+                    FROM eff, upd
+                ),
+                req AS (
+                    INSERT INTO field_requests (
+                        event_id, actor_id, operation, request_id, body_hash, result_ref
+                    )
+                    SELECT $9, $6, 'ready_self', $11, $12,
+                           jsonb_build_object(
+                               'ready', $7::bool, 'revision', upd.new_revision,
+                               'dispatch', $1::text
+                           )
+                    FROM upd
+                )
+                SELECT eff.dispatch_id, eff.assignment_id, eff.subject_key,
+                       eff.seat_stand_id, eff.seat_row, eff.seat_col, eff.seat_snapshot,
+                       eff.required, eff.channel, eff.exception_reason, eff.ready,
+                       eff.ready_source, eff.ready_by, eff.ready_at, eff.revision,
+                       eff.ended_at, eff.effective_ready, upd.new_revision
+                FROM eff LEFT JOIN upd ON true
+            """, dispatch["dispatch_id"], assignment_id, subject, int(roster["id"]),
+                bool(as_substitute), user_id, bool(ready), int(expected_revision),
+                event_id, run["run_id"], request_id, body_hash)
+            if row is not None:
+                member = {
+                    "dispatch_id": row["dispatch_id"],
+                    "assignment_id": row["assignment_id"],
+                    "subject_key": row["subject_key"],
+                    "seat_stand_id": row["seat_stand_id"],
+                    "seat_row": row["seat_row"],
+                    "seat_col": row["seat_col"],
+                    "seat_snapshot": row["seat_snapshot"],
+                    "required": row["required"],
+                    "channel": row["channel"],
+                    "exception_reason": row["exception_reason"],
+                    "ready": row["ready"],
+                    "ready_source": row["ready_source"],
+                    "ready_by": row["ready_by"],
+                    "ready_at": row["ready_at"],
+                    "revision": row["revision"],
+                    "ended_at": row["ended_at"],
+                }
+            if row is None:
+                member = None
+                await conflict("ตำแหน่งนี้ไม่ได้อยู่ในคิวที่กำลังส่ง")
+            if not row["required"]:
+                await conflict("ตำแหน่งนี้ได้รับการยกเว้นแล้ว")
+            if int(expected_revision) != int(row["revision"]):
+                await conflict(
+                    "มีคำตอบใหม่กว่าที่ส่งมา กรุณาตรวจสถานะล่าสุด",
+                    ready=bool(row["ready"]), revision=int(row["revision"]),
+                )
+            current_ready = bool(row["effective_ready"])
             if current_ready == bool(ready):
                 result = {
                     "ready": current_ready,
-                    "revision": int(member["revision"]),
+                    "revision": int(row["revision"]),
                     "dispatch": str(dispatch["dispatch_id"]),
                 }
                 await conn.execute("""
@@ -279,38 +480,18 @@ async def put_self(
                 """, event_id, user_id, request_id, body_hash,
                     json.dumps(result, ensure_ascii=False))
                 return result
-            new_rev = int(member["revision"]) + 1
-            await conn.execute("""
-                UPDATE dispatch_members
-                SET ready=$3, ready_source='self', ready_by=$4, ready_at=now(),
-                    channel='self', revision=$5, updated_at=now()
-                WHERE dispatch_id=$1 AND assignment_id=$2
-            """, dispatch["dispatch_id"], assignment_id, bool(ready), user_id, new_rev)
-            await conn.execute("""
-                INSERT INTO field_changes (
-                    event_id, entity, entity_id, revision, action, actor_id, visibility,
-                    subject_key, run_id, dispatch_id, payload
-                ) VALUES ($1,'dispatch_member',$2,$3,$4,$5,'staff',$6,$7,$8,$9::jsonb)
-            """, event_id, f"{dispatch['dispatch_id']}:{assignment_id}", new_rev,
-                "ready" if ready else "unready", user_id, subject,
-                run["run_id"], dispatch["dispatch_id"],
-                json.dumps({"ready": bool(ready), "source": "self"}))
+            new_rev = int(row["new_revision"])
             await AuditLogger("field_ready").log(
                 conn, "SET_READY_SELF", str(user_id), "web",
                 user_id=user_id, entity_type="dispatch_member",
                 entity_id=str(assignment_id),
-                old_values={"ready": bool(member["ready"]), "revision": int(member["revision"]),
+                old_values={"ready": bool(row["ready"]), "revision": int(row["revision"]),
                             "dispatch": str(dispatch["dispatch_id"])},
                 new_values={"ready": bool(ready), "revision": new_rev, "source": "self",
                             "request_id": str(request_id)},
             )
             result = {"ready": bool(ready), "revision": new_rev,
                       "dispatch": str(dispatch["dispatch_id"])}
-            await conn.execute("""
-                INSERT INTO field_requests (event_id, actor_id, operation, request_id, body_hash, result_ref)
-                VALUES ($1,$2,'ready_self',$3,$4,$5::jsonb)
-            """, event_id, user_id, request_id, body_hash,
-                json.dumps(result, ensure_ascii=False))
             dirty = True
             own = own_changed_payload(
                 subject_key=subject, dispatch_id=str(dispatch["dispatch_id"]),
@@ -673,13 +854,17 @@ async def put_member(
             await require_event_permission(conn, actor_id, event_id, "VIEW_EVENTS")
             state_row = await conn.fetchrow("""
                 SELECT field_state FROM events
-                WHERE id=$1 AND deleted_at IS NULL AND project_mode='card_stunt' FOR UPDATE
+                WHERE id=$1 AND deleted_at IS NULL AND project_mode='card_stunt' FOR SHARE
             """, event_id)
             if state_row is None:
                 raise NotFoundError("ไม่พบ event")
             if state_row["field_state"] == "legacy":
                 raise NotFoundError("งานนี้ยังไม่เปิดโหมดสนาม")
             await require_pilot_grant_any(conn, actor_id, event_id, lock=True)
+            await conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtext($1))",
+                f"field_member:{event_id}:{actor_id}",
+            )
             body_hash = _hash({
                 "assignment": str(assignment_id), "dispatch": str(dispatch_id),
                 "source": source, "ready": None if ready is None else bool(ready),
@@ -694,7 +879,7 @@ async def put_member(
                     raise ConflictError("request_id นี้ถูกใช้กับคำขออื่นแล้ว")
                 stored = prior["result_ref"]
                 return json.loads(stored) if isinstance(stored, str) else stored
-            run, dispatch = await _open_run_and_dispatch(conn, event_id, lock=True)
+            run, dispatch = await _open_run_and_dispatch(conn, event_id, share=True)
             ev_full = await conn.fetchrow("""
                 SELECT field_state, field_revision, field_release_id, field_queue_revision,
                        published_version FROM events WHERE id=$1

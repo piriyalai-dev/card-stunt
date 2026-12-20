@@ -1,4 +1,5 @@
 """B3-2: help cases (issues) — create, dedup, claim, transfer, resolve, cancel, note, outbox."""
+import asyncio
 import json
 from uuid import UUID, uuid4
 
@@ -271,3 +272,41 @@ async def test_viewer_self_reports_help_disabled_when_master_switch_off(pilot, c
     body = r.json()
     assert body["closed"] is False
     assert body["help_enabled"] is False
+
+
+async def test_concurrent_issue_create_dedup_and_distinct_owners(pilot, db_pool):
+    """Concurrent creates by the same actor/request_id dedup once; different
+    owners create in parallel without a global event lock."""
+    from services import field_issues_service
+
+    eid = pilot["eid"]
+    student = pilot["student"]
+
+    async def create(uid, category, request_id):
+        return await field_issues_service.create_self(
+            db_pool, uid, "sport69", category=category,
+            viewed_stunt=None, request_id=request_id,
+        )
+
+    rid = uuid4()
+    same = await asyncio.gather(
+        create(student["id"], "lost", rid),
+        create(student["id"], "lost", rid),
+    )
+    assert same[0]["case"] == same[1]["case"]
+    assert await db_pool.fetchval(
+        "SELECT count(*) FROM help_cases WHERE event_id=$1", eid
+    ) == 1
+
+    uid2 = await db_pool.fetchval("""
+        INSERT INTO users(username, display_name, role, pirivoice_user_id, student_code)
+        VALUES('student2b','Student2','student',20990001,'10002') RETURNING id
+    """)
+    diff = await asyncio.gather(
+        create(student["id"], "torn", uuid4()),
+        create(uid2, "lost", uuid4()),
+    )
+    assert diff[0]["case"] != diff[1]["case"]
+    assert await db_pool.fetchval(
+        "SELECT count(*) FROM help_cases WHERE event_id=$1", eid
+    ) == 3

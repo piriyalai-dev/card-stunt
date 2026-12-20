@@ -399,6 +399,13 @@
   border: 0;
   padding: 0;
 }
+.pixel-ref button.plain,
+.pixel-ref button.text,
+.pixel-ref button.link,
+.pixel-ref button.bare {
+  min-width: 48px;
+  min-height: 48px;
+}
 .pixel-ref .text {
   font-size: 14px;
   color: var(--muted);
@@ -823,6 +830,7 @@
 }
 .pixel-ref .tabs button {
   padding: 5px 0;
+  min-width: 48px;
   flex: none;
   background: none;
   border: 0;
@@ -1269,6 +1277,11 @@ body:has(dialog[open]) {
   .pixel-shell .top .brand {
     padding: 0;
     height: auto;
+    min-width: 48px;
+    min-height: 48px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
   }
   .pixel-shell .top .brand svg {
     width: 27px;
@@ -1365,7 +1378,7 @@ body:has(dialog[open]) {
     min-height: 28px;
   }
   .pixel-ref .counts button {
-    min-height: 42px;
+    min-height: 48px;
   }
   .pixel-ref .caseRow .time {
     font-size: 12px;
@@ -1608,7 +1621,7 @@ body:has(dialog[open]) {
     margin: 0;
   }
   .pixel-ref .desk .stats .pair button {
-    min-height: 40px;
+    min-height: 48px;
   }
   .pixel-ref .desk .stats .read {
     margin-bottom: -2px;
@@ -1728,4 +1741,19 @@ body:has(dialog[open]) {
 }
 .pixel-shell.is-flow main {
   padding-bottom: 24px;
+}
+
+
+/* B5 QA5: keep interactive targets at least 48x48 even when compact
+   typography/media rules shrink the visual height. */
+.pixel-ref button.heroTitle,
+.pixel-ref .desk .cue button.heroTitle {
+  min-height: 48px;
+  min-width: 48px;
+}
+.pixel-ref button.icon,
+.pixel-ref .title .actions button.icon {
+  width: 48px;
+  min-width: 48px;
+  min-height: 48px;
 }

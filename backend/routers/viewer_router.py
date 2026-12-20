@@ -150,10 +150,13 @@ async def live(
     async def event_gen():
         queue = hub.subscribe(event_id)
         field_queue = None
-        try:
-            field_queue = field_own_hub.subscribe(event_id)
-        except Exception:  # noqa: BLE001 — field stream เต็มไม่ควรทำให้ live SSE หลักพัง
-            field_queue = None
+        if subject_key is not None:
+            try:
+                # Subject-filtered at the hub so one ready/issue invalidation
+                # wakes only this connection instead of all viewers on the event.
+                field_queue = field_own_hub.subscribe(event_id, subject_key=subject_key)
+            except Exception:  # noqa: BLE001 — field stream เต็มไม่ควรทำให้ live SSE หลักพัง
+                field_queue = None
         sid: str | None = None
         session = None
         try:

@@ -218,7 +218,7 @@ onMounted(loadStands)
   border-radius: 0;
   border-bottom: 3px solid transparent;
   padding: 5px 0;
-  min-height: 44px;
+  min-height: 48px;
   font-size: 13px;
   font-weight: 500;
   color: var(--muted);
@@ -247,7 +247,7 @@ onMounted(loadStands)
     padding-bottom: 2px;
   }
   .rosterTools button {
-    min-height: 40px;
+    min-height: 48px;
     font-size: 12px;
   }
 }

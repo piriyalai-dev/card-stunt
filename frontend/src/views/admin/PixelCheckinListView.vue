@@ -72,7 +72,7 @@ onMounted(async () => {
 .between{justify-content:space-between}
 .grow{min-width:0;flex:1}
 .title{margin-bottom:6px}
-.title .smallbtn{margin-left:-8px;min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;color:inherit;background:none;border:none;text-decoration:none;cursor:pointer}
+.title .smallbtn{margin-left:-8px;min-width:48px;min-height:48px;display:inline-flex;align-items:center;justify-content:center;color:inherit;background:none;border:none;text-decoration:none;cursor:pointer}
 .title svg{width:20px;height:20px}
 h1{margin:0;font-size:23px;letter-spacing:-.4px}
 .muted{color:var(--m);font-size:14px}

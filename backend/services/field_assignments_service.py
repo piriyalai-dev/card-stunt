@@ -52,9 +52,16 @@ def _seat_snapshot(stand, row: int, col: int) -> dict:
             "row_label": rl, "seat_label": sl}
 
 
-async def active_dispatch(conn: asyncpg.Connection, event_id: int, *, lock: bool = False):
-    """Current open dispatch of the single open run, or None."""
-    clause = " FOR UPDATE OF d" if lock else ""
+async def active_dispatch(conn: asyncpg.Connection, event_id: int, *, lock: bool = False,
+                          share: bool = False):
+    """Current open dispatch of the single open run, or None.
+
+    ``share=True`` takes a shared row lock so many member writes (ready/paper)
+    can run in parallel while advance/close (which update the dispatch row)
+    still serializes against them. Exclusive ``lock=True`` stays for writers
+    that mutate the dispatch itself.
+    """
+    clause = " FOR SHARE OF d" if share else (" FOR UPDATE OF d" if lock else "")
     return await conn.fetchrow(f"""
         SELECT d.dispatch_id, d.run_id, d.ordinal, d.stunt_id, d.release_id,
                d.queue_rev, d.seq_at_send, d.run_revision, r.revision AS run_lifecycle_revision

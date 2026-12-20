@@ -1506,6 +1506,7 @@ onUnmounted(() => {
 }
 .sheet-body .queue-pick {
   gap: 10px;
+  min-height: 48px;
 }
 .sheet-body .queue-pick .thumb {
   width: 78px;

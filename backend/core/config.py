@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     GIT_SHA: str = "unknown"
 
     DATABASE_URL: str
+    DB_POOL_MAX_SIZE: int = 10
     # secrets — ค่าเริ่มต้น "" แล้ว validator อ่าน /run/secrets/<name> ถ้า env ว่าง (ดู _secret_or_required)
     API_KEY: str = ""
     SECRET_KEY: str = ""

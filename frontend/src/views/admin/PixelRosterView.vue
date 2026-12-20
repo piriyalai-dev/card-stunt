@@ -1113,7 +1113,7 @@ onBeforeUnmount(onBeforeUnmountCleanup)
 .final-hub{max-width:1064px;margin:auto;color:#192332;font:15px/1.5 Arial,"Noto Sans Thai",Tahoma,sans-serif;--m:#606d7c;--r:#a81c37;--l:#e4e7eb;--g:#08765e}
 .final-hub *{box-sizing:border-box}
 :where(.final-hub) button,.final-hub select,.final-hub input{font:inherit;color:inherit;min-width:0}
-:where(.final-hub) button{cursor:pointer;background:none;border:none;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:44px;padding:0;font-weight:600}
+:where(.final-hub) button{cursor:pointer;background:none;border:none;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:48px;min-width:48px;padding:0;font-weight:600}
 .final-hub button:focus-visible,.final-hub select:focus-visible,.final-hub input:focus-visible{outline:2px solid #306bb3}
 .final-hub svg{width:20px;height:20px;flex:none;vertical-align:middle}
 .final-hub h1,.final-hub h2,.final-hub p{margin:0}
@@ -1125,14 +1125,14 @@ onBeforeUnmount(onBeforeUnmountCleanup)
 .between{justify-content:space-between}
 .grow{min-width:0;flex:1}
 .title{gap:10px;padding:6px 0 2px}
-.smallbtn{min-width:44px;min-height:44px}
+.smallbtn{min-width:48px;min-height:48px}
 .tag{font-size:12px;font-weight:600;border-radius:7px;background:#e3f6ee;color:var(--g);padding:4px 9px;white-space:nowrap}
 .tag.gray{background:#edf0f4;color:var(--m)}
 .tag.warn{background:#fff2da;color:#925308}
 .tabs{display:flex;gap:24px;border-bottom:1px solid #dde1e6;margin:3px 0 15px}
-.tabs button{min-height:44px;border-bottom:3px solid transparent;background:none;color:var(--m);font:600 14px inherit;cursor:pointer;border-radius:0}
+.tabs button{min-height:48px;min-width:48px;padding:0 8px;border-bottom:3px solid transparent;background:none;color:var(--m);font:600 14px inherit;cursor:pointer;border-radius:0}
 .tabs .on{color:var(--r);border-color:currentColor}
-.find{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #dce0e6;border-radius:11px;padding:0 12px;min-height:46px;color:var(--m)}
+.find{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #dce0e6;border-radius:11px;padding:0 12px;min-height:48px;color:var(--m)}
 .find input{border:0;width:100%;height:43px;background:none;color:#192332;font-size:16px;min-width:0}
 .find input::placeholder{font-size:14px}
 .card{border-radius:16px;background:#fff;border:1px solid var(--l);padding:0 16px;margin-top:13px;min-width:0}
@@ -1141,7 +1141,7 @@ onBeforeUnmount(onBeforeUnmountCleanup)
 .rowhub{padding-top:10px}
 .hubhead .rowhub b{font-size:15px}
 .hubhead .stats{margin-top:7px}
-.textbtn{color:var(--r);font-size:13px;min-height:44px;padding:0 4px}
+.textbtn{color:var(--r);font-size:13px;min-height:48px;padding:0 6px}
 .textbtn.muted{color:var(--m);font-weight:500}
 .stats{display:flex;margin:15px 0 0;gap:0}
 .stats button{flex:1;display:block;color:var(--m);font-size:13px;font-weight:500;position:relative;padding-bottom:10px;border-bottom:2px solid transparent;border-radius:0;min-height:52px}
@@ -1165,9 +1165,9 @@ onBeforeUnmount(onBeforeUnmountCleanup)
 .rosterhead{padding:13px 0;border-bottom:1px solid #edf0f3;gap:8px}
 .roster .line{gap:7px}
 .roster .tag{max-width:36%;font-size:12px;white-space:normal}
-.primary{display:inline-flex;align-items:center;justify-content:center;min-height:46px;border-radius:11px;background:var(--r);color:#fff;font-weight:600;text-decoration:none;border:0;padding:0 16px;cursor:pointer}
+.primary{display:inline-flex;align-items:center;justify-content:center;min-height:48px;border-radius:11px;background:var(--r);color:#fff;font-weight:600;text-decoration:none;border:0;padding:0 16px;cursor:pointer}
 .primary.full{width:100%;margin-top:12px}
-.outline{background:white;border:1px solid #dce0e6;border-radius:11px;padding:0 12px;min-height:44px;outline:0}
+.outline{background:white;border:1px solid #dce0e6;border-radius:11px;padding:0 12px;min-height:48px;outline:0}
 .selected{color:var(--r);background:#fff3f4;border-color:#c67383}
 .toast{position:fixed;bottom:84px;background:#1b293b;color:#fff;padding:12px 17px;border-radius:12px;left:50%;transform:translateX(-50%);width:max-content;max-width:90%;z-index:70;font-size:14px}
 .checkprog{padding:10px 0 0}
@@ -1175,7 +1175,7 @@ onBeforeUnmount(onBeforeUnmountCleanup)
 .group{margin-top:20px}
 .group h2{font-size:14px;color:var(--m);margin-bottom:7px}
 .roomctl{margin-top:0}
-.roomselect{border:1px solid #dce0e6;border-radius:11px;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23606d7c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 11px center;min-height:44px;padding:0 32px 0 12px;font-weight:600;max-width:100%;appearance:none;-webkit-appearance:none}
+.roomselect{border:1px solid #dce0e6;border-radius:11px;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23606d7c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 11px center;min-height:48px;padding:0 32px 0 12px;font-weight:600;max-width:100%;appearance:none;-webkit-appearance:none}
 .roomctl .pad{padding:11px 0}
 .searchbar{margin:13px 0}
 .chips{display:flex;gap:8px;margin:0 0 13px;flex-wrap:wrap}
@@ -1185,7 +1185,7 @@ onBeforeUnmount(onBeforeUnmountCleanup)
 .maptitle{padding:11px 0 3px}
 .mapwrap{margin-top:10px;overflow-x:auto}
 .map{display:grid;gap:2px;align-items:center;margin-top:6px;font:10px Arial;color:var(--m);text-align:center}
-.mapcolhead{width:44px;height:44px;font:bold 11px Arial;color:var(--m);border-radius:8px;background:transparent;min-height:44px}
+.mapcolhead{width:48px;height:48px;min-width:48px;font:bold 11px Arial;color:var(--m);border-radius:8px;background:transparent;min-height:48px}
 .mapcolhead.on{color:var(--r);background:#fff3f4}
 .maprowlabel{display:grid;place-items:center;height:24px;font:bold 11px Arial;color:var(--m)}
 .cell{width:18px;height:18px;border-radius:3px;background:#cad3df;justify-self:center}

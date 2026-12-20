@@ -169,7 +169,7 @@ function roundSummary(r: CheckinRoundListItem): string {
 <style scoped>
 .round-list{color:#192332;font:15px/1.5 Arial,"Noto Sans Thai",Tahoma,sans-serif;--m:#606d7c;--r:#a81c37;--l:#e4e7eb}
 .round-list *{box-sizing:border-box}
-:where(.round-list) button{font:inherit;color:inherit;cursor:pointer;background:none;border:none;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:44px;padding:0;font-weight:600}
+:where(.round-list) button{font:inherit;color:inherit;cursor:pointer;background:none;border:none;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:48px;min-width:48px;padding:0;font-weight:600}
 .round-list svg{width:20px;height:20px;flex:none;vertical-align:middle}
 h2{margin:0;font-size:17px}
 p{margin:0}
@@ -191,8 +191,8 @@ small{display:block;font-size:13px;font-weight:400;color:var(--m)}
 .tag.gray{background:#edf0f4;color:var(--m)}
 .chev{color:#697785}
 .chev svg{width:16px;height:16px}
-.primary{padding:12px;background:var(--r);color:#fff;border-radius:11px;min-height:46px;font-weight:600}
-.primary.small{min-height:44px;padding:0 14px;font-size:14px}
+.primary{padding:12px;background:var(--r);color:#fff;border-radius:11px;min-height:48px;font-weight:600}
+.primary.small{min-height:48px;padding:0 14px;font-size:14px}
 .primary.full{width:100%;margin-top:12px}
 .primary:disabled{background:#e7ebef;color:#66717e;cursor:default}
 .empty .muted{padding:10px 0 4px}
@@ -202,10 +202,10 @@ small{display:block;font-size:13px;font-weight:400;color:var(--m)}
 .panel{background:#fff;width:100%;max-width:510px;max-height:90dvh;overflow:auto;border-radius:22px 22px 0 0;padding:0 19px calc(21px + env(safe-area-inset-bottom))}
 .head{padding:9px 0}
 .head h2{font-size:17px}
-.smallbtn{min-width:44px;min-height:44px}
+.smallbtn{min-width:48px;min-height:48px}
 .field{display:block;margin-top:12px}
 .field span{display:block;font-size:13px;color:var(--m);margin-bottom:5px}
-.field input{display:block;width:100%;border:1px solid #dce0e6;border-radius:11px;padding:10px 12px;min-height:46px;background:#fff;font-size:16px}
+.field input{display:block;width:100%;border:1px solid #dce0e6;border-radius:11px;padding:10px 12px;min-height:48px;background:#fff;font-size:16px}
 .err{color:#a51d36}
 @media(min-width:800px){
   .overlay{align-items:center}
