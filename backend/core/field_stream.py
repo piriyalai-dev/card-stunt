@@ -72,8 +72,7 @@ async def publish_issue_own(event_id: int, subject_key: str, case_id: str, revis
 
 
 async def publish_own(payloads: list[dict], event_id: int) -> None:
-    for payload in payloads:
-        await own_hub.publish(event_id, payload)
+    await own_hub.publish_many(event_id, payloads)
 
 
 async def publish_field_state(event_id: int, *, own: list[dict] | None = None) -> None:

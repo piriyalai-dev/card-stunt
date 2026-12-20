@@ -168,18 +168,29 @@ class LiveHub:
 
     async def publish(self, event_id: int, payload: dict) -> None:
         """PUBLISH payload ไปยังทุก replica (รวมตัวเอง) · in-memory = fan-out ตรง ๆ."""
+        await self.publish_many(event_id, [payload])
+
+    async def publish_many(self, event_id: int, payloads: list[dict]) -> None:
+        """PUBLISH หลาย payload ใน pipeline เดียว (ลด round-trip ตอน burst)"""
+        if not payloads:
+            return
         event_id = int(event_id)
         if self._use_memory:
-            self._fanout(event_id, payload)
+            for payload in payloads:
+                self._fanout(event_id, payload)
             return
         if self._supervisor is None:
             return
         try:
             conn = await self._get_publish_conn()
-            await conn.publish(
-                f"{self._channel_prefix}:{event_id}",
-                json.dumps(payload, ensure_ascii=False, default=str),
-            )
+            channel = f"{self._channel_prefix}:{event_id}"
+            async with conn.pipeline(transaction=False) as pipe:
+                for payload in payloads:
+                    pipe.publish(
+                        channel,
+                        json.dumps(payload, ensure_ascii=False, default=str),
+                    )
+                await pipe.execute()
         except Exception:  # noqa: BLE001 — live sync ไม่ควรทำให้ advance ล้ม
             logger.exception("📡 publish ไป Redis ไม่สำเร็จ (event_id=%s)", event_id)
 

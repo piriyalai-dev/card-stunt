@@ -28,6 +28,11 @@ class Settings(BaseSettings):
 
     DATABASE_URL: str
     DB_POOL_MAX_SIZE: int = 10
+    # Field write bursts (ready / help issue) are micro-batched per process
+    # (gathered for this many ms, up to this many requests) so a 297-seat
+    # wave commits in a handful of set-based transactions instead of 297.
+    FIELD_WRITE_BATCH_WINDOW_MS: float = 25.0
+    FIELD_WRITE_BATCH_MAX: int = 300
     # secrets — ค่าเริ่มต้น "" แล้ว validator อ่าน /run/secrets/<name> ถ้า env ว่าง (ดู _secret_or_required)
     API_KEY: str = ""
     SECRET_KEY: str = ""

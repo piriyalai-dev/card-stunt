@@ -316,45 +316,10 @@ async def create_self(pool, user_id: int, slug: str, *, category: str,
     if category == "no_access":
         # เข้าเว็บไม่ได้ = ผู้แจ้งเข้าหน้าไม่ได้ ⇒ ต้องให้ทีมสนาม proxy เท่านั้น
         raise ValidationError("กรุณาแจ้งสตาฟประจำแถวให้ช่วยบันทึกเรื่องนี้")
-    async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
-        pvid, sc = await viewer_service._user_identity(conn, user_id)
-        ev = await viewer_service._get_public_event(conn, slug)
-        await viewer_service.assert_viewer_window(conn, ev, user_id, audit=False)
-        roster = await conn.fetchrow(
-            f"SELECT r.id, r.stand_id, r.row_index, r.col_index, r.student_code,"
-            f" r.pirivoice_user_id, r.student_name FROM seat_rosters r"
-            f" WHERE r.event_id = $3 AND r.deleted_at IS NULL AND {viewer_service._match_condition()}"
-            f" ORDER BY r.id LIMIT 1",
-            pvid, sc, ev["id"],
-        )
-        if roster:
-            subject = field_assignments_service.subject_key(
-                roster["pirivoice_user_id"], roster["student_code"], roster["id"],
-            )
-        else:
-            # An assigned substitute may open their own help case for the seat
-            # they currently cover. The case belongs to the substitute (not the
-            # permanent owner) and never copies the owner's existing cases.
-            from services.checkin import access as checkin_access
-            cov = await checkin_access.substitute_active_coverage(
-                conn, int(ev["id"]), int(user_id), pvid,
-            )
-            if cov is None:
-                raise ForbiddenError("NOT_IN_ROSTER")
-            roster = await checkin_access.owner_roster_for_coverage(conn, int(ev["id"]), cov)
-            if roster is None:
-                raise ForbiddenError("NOT_IN_ROSTER")
-            subject = (
-                f"pv:{int(pvid)}" if pvid is not None
-                else (f"sc:{sc}" if sc else None)
-            ) or field_assignments_service.subject_key(
-                roster["pirivoice_user_id"], roster["student_code"], roster["id"],
-            )
-        event_id = ev["id"]
-    return await _create(
-        pool, event_id=event_id, actor_id=user_id, owner_id=user_id,
-        roster=roster, subject_key=subject, category=category,
-        viewed_stunt=viewed_stunt, request_id=request_id, operation="issue_self",
+    from services import field_issues_batch
+    return await field_issues_batch.create_self_batched(
+        pool, user_id, slug, category=category,
+        viewed_stunt=viewed_stunt, request_id=request_id,
     )
 
 
