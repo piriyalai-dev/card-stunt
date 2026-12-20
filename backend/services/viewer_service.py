@@ -42,10 +42,11 @@ def _match_condition():
 
 
 # ── helpers (ย้ายจาก public_service เดิม) ───────────────────────────
-async def _get_public_event(conn: asyncpg.Connection, slug: str):
+async def _get_public_event(conn: asyncpg.Connection, slug: str, *, for_share: bool = False):
+    clause = " FOR SHARE" if for_share else ""
     row = await conn.fetchrow(
         "SELECT * FROM events"
-        " WHERE slug = $1 AND deleted_at IS NULL AND project_mode = 'card_stunt'", slug,
+        f" WHERE slug = $1 AND deleted_at IS NULL AND project_mode = 'card_stunt'{clause}", slug,
     )
     if not row:
         raise NotFoundError("ไม่พบ event")

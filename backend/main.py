@@ -33,7 +33,9 @@ logger = logging.getLogger("API_MAIN")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("🚀 Starting Pixel Stand API...")
-    app.state.db_pool = await asyncpg.create_pool(settings.DATABASE_URL, min_size=1, max_size=10)
+    app.state.db_pool = await asyncpg.create_pool(
+        settings.DATABASE_URL, min_size=1, max_size=settings.DB_POOL_MAX_SIZE,
+    )
     await init_db(app.state.db_pool)
 
     # 🔒 Activation fence สำหรับ Stand Studio 031 (ADR-019): ปฏิเสธบูตหากเปิด flag แต่ DB ยังไม่พร้อม

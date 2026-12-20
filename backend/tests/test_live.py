@@ -249,3 +249,24 @@ async def test_viewer_lock_persists_and_follows_live_cue(
     assert not await db_pool.fetchval("SELECT live_viewer_locked FROM events WHERE id = $1", event_id)
     assert unlocked["live_seq"] == advanced["live_seq"] + 1
     assert (await get_live_state_viewer(db_pool, event_id))["viewer_locked"] is False
+
+
+@pytest.mark.asyncio
+async def test_hub_subject_filtered_fanout(monkeypatch):
+    """Private subject invalidation must wake only the matching queue."""
+    from core.config import settings
+    monkeypatch.setattr(settings, "REDIS_URL", "")
+    monkeypatch.setattr(settings, "ENV", "test")
+    h = LiveHub()
+    await h.start()
+    q_a = h.subscribe(5, subject_key="sc:10001")
+    q_b = h.subscribe(5, subject_key="sc:10002")
+    q_all = h.subscribe(5)
+    payload = {"kind": "own.changed", "subject_key": "sc:10001", "ready": True, "revision": 1}
+    await h.publish(5, payload)
+    assert q_a.get_nowait() == payload
+    assert q_b.empty()
+    assert q_all.get_nowait() == payload  # unfiltered / legacy subscribers keep receiving
+    for q in (q_a, q_b, q_all):
+        h.unsubscribe(5, q)
+    await h.stop()

@@ -592,7 +592,9 @@ onUnmounted(() => {
   color: var(--brand);
   font-weight: 600;
   padding: 0;
-  min-height: 0;
+  min-height: 48px;
+  display: inline-flex;
+  align-items: center;
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -609,7 +611,7 @@ onUnmounted(() => {
   background: transparent;
 }
 .overview-page .prep-row :deep(.prep-action button) {
-  min-height: 44px;
+  min-height: 48px;
 }
 .overview-page .prep-details {
   border-top: 0;
@@ -621,7 +623,7 @@ onUnmounted(() => {
   font-size: 14px;
   font-weight: 600;
   color: var(--muted);
-  min-height: 44px;
+  min-height: 48px;
   display: flex;
   align-items: center;
 }
@@ -629,7 +631,7 @@ onUnmounted(() => {
   padding: 4px 0;
 }
 .overview-page .prep-details .step-row .text {
-  min-height: 44px;
+  min-height: 48px;
   justify-content: flex-start;
   text-align: left;
 }

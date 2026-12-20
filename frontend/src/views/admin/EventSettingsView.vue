@@ -623,26 +623,39 @@ async function saveSettings() {
 }
 .settings-page .toggle {
   position: relative;
-  width: 44px;
-  height: 24px;
-  min-height: 0;
+  width: 48px;
+  height: 48px;
+  min-width: 48px;
+  min-height: 48px;
   padding: 0;
   border: 0;
   border-radius: 999px;
-  background: #d8dde4;
+  background: transparent;
   flex: none;
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
-.settings-page .toggle.on {
+.settings-page .toggle::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 12px;
+  width: 44px;
+  height: 24px;
+  border-radius: 999px;
+  background: #d8dde4;
+}
+.settings-page .toggle.on::before {
   background: var(--red);
 }
-.settings-page .toggle.danger.on {
+.settings-page .toggle.danger.on::before {
   background: #a51d36;
 }
 .settings-page .toggle > span {
   position: absolute;
-  top: 2px;
-  left: 2px;
+  top: 14px;
+  left: 4px;
   width: 20px;
   height: 20px;
   border-radius: 50%;

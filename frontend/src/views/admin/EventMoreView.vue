@@ -244,7 +244,7 @@ function openPublicFromSheet() {
 <style scoped>
 .final-more{max-width:740px;margin:auto;color:#192332;font:15px/1.5 Arial,"Noto Sans Thai",Tahoma,sans-serif;--m:#606d7c;--r:#a51c36;--l:#e4e7eb}
 .final-more *{box-sizing:border-box}
-:where(.final-more) button{font:inherit;color:inherit;cursor:pointer;background:none;border:none;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:44px;padding:0;font-weight:600}
+:where(.final-more) button{font:inherit;color:inherit;cursor:pointer;background:none;border:none;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:48px;padding:0;font-weight:600}
 .final-more button:focus-visible,.final-more a:focus-visible{outline:2px solid #306bb3}
 .final-more svg{width:20px;height:20px;flex:none;vertical-align:middle}
 h1{margin:0;font-size:23px;letter-spacing:-.4px}
@@ -272,12 +272,12 @@ small{display:block;font-size:13px;font-weight:400;color:var(--m)}
 .accountline{padding:0 0 8px}
 .row{display:flex;align-items:center;gap:10px}
 .head{padding:9px 0}
-.head button{min-width:44px;min-height:44px;border:0;background:none;display:grid;place-items:center}
+.head button{min-width:48px;min-height:48px;border:0;background:none;display:grid;place-items:center}
 .head .backbtn{margin-right:-10px}
 .overlay{position:fixed;inset:0;background:#101c3059;z-index:60;display:flex;align-items:flex-end;justify-content:center}
 .panel{background:#fff;width:100%;max-width:510px;max-height:90dvh;overflow:auto;border-radius:22px 22px 0 0;padding:0 19px calc(21px + env(safe-area-inset-bottom))}
 .flex{display:flex;gap:9px}.flex>*{flex:1}
-.primary,.outline{min-height:46px;border-radius:11px;display:inline-flex;align-items:center;justify-content:center;font-weight:600;text-decoration:none}
+.primary,.outline{min-height:48px;border-radius:11px;display:inline-flex;align-items:center;justify-content:center;font-weight:600;text-decoration:none}
 .primary{background:var(--r);color:#fff;border:1px solid var(--r);cursor:pointer;padding:0 12px}
 .outline{background:#fff;border:1px solid #dce0e6;color:inherit;outline:0}
 .box{padding:15px;background:#f4f6f9;border-radius:13px;margin:5px 0 14px;overflow-wrap:anywhere}

@@ -1769,7 +1769,8 @@ onUnmounted(() => {
   font-weight: 600;
 }
 .exports-page .fieldEntry .icon {
-  width: 44px;
+  width: 48px;
+  min-width: 48px;
   min-height: 48px;
   padding: 0;
   background: none;

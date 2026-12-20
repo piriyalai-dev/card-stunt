@@ -1984,7 +1984,7 @@ const primaryDisabled = computed(() => {
 .final-checkin{max-width:1012px;margin:auto;padding-bottom:calc(104px + env(safe-area-inset-bottom));color:#192332;font:15px/1.5 Arial,"Noto Sans Thai",Tahoma,sans-serif;--m:#606d7c;--r:#a81c37;--l:#e4e7eb;--g:#08765e}
 .final-checkin *{box-sizing:border-box}
 :where(.final-checkin) button,.final-checkin input,.final-checkin textarea{font:inherit;color:inherit;min-width:0}
-:where(.final-checkin) button{cursor:pointer;background:none;border:none;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:44px;padding:0;font-weight:600}
+:where(.final-checkin) button{cursor:pointer;background:none;border:none;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:48px;min-width:48px;padding:0;font-weight:600}
 .final-checkin button:focus-visible,.final-checkin input:focus-visible,.final-checkin textarea:focus-visible{outline:2px solid #306bb3}
 .final-checkin svg{width:20px;height:20px;flex:none;vertical-align:middle}
 .final-checkin h1,.final-checkin h2,.final-checkin p{margin:0}
@@ -2000,7 +2000,7 @@ const primaryDisabled = computed(() => {
 .title .smallbtn{margin-left:-8px}
 .title h1{white-space:nowrap}
 .roundname{padding-top:3px;overflow-wrap:anywhere}
-.smallbtn{min-width:44px;min-height:44px}
+.smallbtn{min-width:48px;min-height:48px}
 .muted{font-size:14px}
 .small{font-size:13px}
 .tag{font-size:12px;font-weight:600;border-radius:7px;background:#e3f6ee;color:var(--g);padding:4px 9px;white-space:nowrap}
@@ -2032,7 +2032,7 @@ const primaryDisabled = computed(() => {
 .group{margin-top:20px}
 .group h2{font-size:14px;color:var(--m)}
 .group .card{margin-top:7px}
-.groupselect{font-size:19px;gap:8px;font-weight:600;padding:0;min-height:44px;justify-content:flex-start;overflow-wrap:anywhere;text-align:left}
+.groupselect{font-size:19px;gap:8px;font-weight:600;padding:0;min-height:48px;justify-content:flex-start;overflow-wrap:anywhere;text-align:left}
 .groupselect svg{width:17px}
 .toprow{padding-top:10px}
 .meter{height:5px;background:#e9edf1;border-radius:6px;overflow:hidden;margin:3px 0 10px}
@@ -2041,9 +2041,9 @@ const primaryDisabled = computed(() => {
 .numbers b{color:#172537;font-size:15px}
 .final-checkin .searchbar{margin:13px 0}
 .searchbar button{font-size:13px;font-weight:500}
-.outline{background:white;border:1px solid #dce0e6;border-radius:11px;padding:0 12px;min-height:44px;outline:0}
-.final-checkin .find{display:flex;align-items:center;gap:10px;background:white;border:1px solid #dce0e6;border-radius:11px;padding:0 12px;min-height:46px;color:var(--m)}
-.final-checkin input{border:0;width:100%;height:43px;background:none;color:#192332;font-size:16px}
+.outline{background:white;border:1px solid #dce0e6;border-radius:11px;padding:0 12px;min-height:48px;outline:0}
+.final-checkin .find{display:flex;align-items:center;gap:10px;background:white;border:1px solid #dce0e6;border-radius:11px;padding:0 12px;min-height:48px;color:var(--m)}
+.final-checkin input{border:0;width:100%;height:44px;background:none;color:#192332;font-size:16px}
 .final-checkin input::placeholder{font-size:14px}
 .selected{color:var(--r);background:#fff3f4;border-color:#c67383}
 .person{padding:7px 0;border-top:1px solid #edf0f3;gap:4px}
@@ -2054,11 +2054,11 @@ const primaryDisabled = computed(() => {
 .name .grow{overflow-wrap:anywhere}
 .status{font-size:14px;min-width:72px;gap:4px;max-width:44%;border-radius:10px;padding:0 6px}
 .status svg:last-child{width:14px;height:14px}
-.plain{border:1px solid #d7dfe5;min-height:44px;font-weight:600}
+.plain{border:1px solid #d7dfe5;min-height:48px;font-weight:600}
 .good{color:#087760}
 .bad{color:#9a5308}
 .other{color:#465b80}
-.textbtn{color:var(--r);font-size:13px;padding:0 6px;min-height:36px}
+.textbtn{color:var(--r);font-size:13px;padding:0 6px;min-height:48px}
 .textbtn.danger{color:var(--m)}
 .retry{display:flex}
 .syncwarn{margin-top:12px;border-color:#f0d6a8;background:#fffaf0}
@@ -2068,7 +2068,7 @@ const primaryDisabled = computed(() => {
 .dock .row{max-width:560px;margin:auto;gap:17px}
 .dock button:first-child{min-width:94px}
 .dock .primary{margin:0}
-.primary{padding:12px;background:var(--r);color:white;border-radius:11px;min-height:46px;font-weight:600}
+.primary{padding:12px;background:var(--r);color:white;border-radius:11px;min-height:48px;font-weight:600}
 .primary.full,.outline.full{width:100%;margin-top:12px}
 .primary:disabled,.primary:disabled:hover{background:#e7ebef;color:#66717e;cursor:default}
 .primary:hover:not(:disabled){background:#8c142a}
@@ -2088,7 +2088,7 @@ const primaryDisabled = computed(() => {
 .missionrow{padding:0;gap:8px}
 .missionmain{display:flex;align-items:center;gap:10px;width:100%;padding:11px 0;min-height:56px;text-align:left;font-weight:600;font-size:15px}
 .assignbtn{flex:none;font-size:13px;padding:0 10px;white-space:nowrap;border-radius:10px}
-.backbtn{margin-top:10px;display:flex;align-items:center;justify-content:center;border-radius:11px;min-height:46px;text-decoration:none;color:inherit;border:1px solid #dce0e6;background:#fff}
+.backbtn{margin-top:10px;display:flex;align-items:center;justify-content:center;border-radius:11px;min-height:48px;text-decoration:none;color:inherit;border:1px solid #dce0e6;background:#fff}
 .maincols section+section{margin-top:13px}
 .final-checkin .overlay{position:fixed;inset:0;background:#101c3059;z-index:60;display:flex;align-items:flex-end;justify-content:center}
 .panel{background:white;width:100%;max-width:510px;max-height:90dvh;overflow:auto;border-radius:22px 22px 0 0;padding:0 19px calc(21px + env(safe-area-inset-bottom))}
@@ -2098,9 +2098,9 @@ const primaryDisabled = computed(() => {
 .sheetcard{margin-top:7px}
 .field{display:block;margin-top:12px}
 .field span{display:block;font-size:13px;color:var(--m);margin-bottom:5px}
-.field input,.field textarea,.field select{display:block;width:100%;border:1px solid #dce0e6;border-radius:11px;padding:10px 12px;min-height:46px;background:white;font-size:16px}
+.field input,.field textarea,.field select{display:block;width:100%;border:1px solid #dce0e6;border-radius:11px;padding:10px 12px;min-height:48px;background:white;font-size:16px}
 .scopeseg .outline{flex:1;border-radius:11px}
-.scopecheck{align-items:center;gap:8px;margin-top:12px;min-height:44px}
+.scopecheck{align-items:center;gap:8px;margin-top:12px;min-height:48px}
 .scopecheck input{width:20px;height:20px;flex:none}
 .field textarea{height:auto;resize:vertical}
 .final-checkin .box small{display:block;margin-bottom:2px}
