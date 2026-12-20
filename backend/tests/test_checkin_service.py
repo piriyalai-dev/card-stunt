@@ -2,7 +2,7 @@ from uuid import uuid4
 
 import pytest
 
-from core.exceptions import ConflictError, ForbiddenError
+from core.exceptions import ConflictError
 from services.checkin import service
 
 pytestmark = pytest.mark.asyncio
@@ -69,12 +69,6 @@ async def _submit_rows(pool, admin, event_id, rid):
 async def test_assignment_waits_for_physical_confirmation(db_pool, admin, staff, event_with_palettes):
     eid = event_with_palettes["id"]
     rid = await _round(db_pool, admin, eid)
-    async with db_pool.acquire() as conn:
-        async with conn.transaction():
-            await conn.execute(
-                "INSERT INTO checkin_scopes(round_id,user_id,kind,scope_key,can_release,granted_by) "
-                "VALUES($1,$2,'event','',FALSE,$2)", rid, staff["id"]
-            )
     await _prepare_released(db_pool, admin, eid, rid)
     await _seat(db_pool, admin, eid, rid, "E17", "missing")
     await _seat(db_pool, admin, eid, rid, "B17", "found")
@@ -94,15 +88,15 @@ async def test_assignment_waits_for_physical_confirmation(db_pool, admin, staff,
     assert result["waiting_arrival"] == 1
     assert result["must_assign"] == 0
 
+    # Staff role itself grants check-in access — no checkin_scopes grant needed.
     async with db_pool.acquire() as conn:
-        with pytest.raises(ForbiddenError):
-            await service.get_summary(conn, staff["id"], eid, rid)
-    async with db_pool.acquire() as conn:
-        await conn.execute(
-            "INSERT INTO checkin_scopes(round_id,user_id,kind,scope_key,can_release,granted_by) "
-            "VALUES($1,$2,'event','',TRUE,$2) ON CONFLICT (round_id,user_id,kind,scope_key) "
-                "DO UPDATE SET can_release=TRUE", rid, staff["id"]
+        scope_count = await conn.fetchval(
+            "SELECT COUNT(*) FROM checkin_scopes WHERE round_id=$1 AND user_id=$2",
+            rid, staff["id"],
         )
+        assert scope_count == 0
+        staff_summary = await service.get_summary(conn, staff["id"], eid, rid)
+    assert staff_summary["waiting_arrival"] == 1
     async with db_pool.acquire() as conn, conn.transaction():
         await service.transition_coverage(
             conn, staff["id"], eid, rid, cov, "confirm", 1, uuid4()

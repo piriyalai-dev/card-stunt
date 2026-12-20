@@ -199,19 +199,23 @@ async def test_full_checkin_release_substitute_and_permissions(db_pool, client, 
     assert detail["summary"]["on_stand"] == 1
     assert detail["summary"]["waiting_arrival"] == 1
 
-    # Another staff member has no scope until granted.
+    # Staff role itself grants full check-in access without any checkin_scopes row.
+    async with db_pool.acquire() as conn:
+        scope_count = await conn.fetchval(
+            "SELECT COUNT(*) FROM checkin_scopes WHERE round_id=$1 AND user_id=$2",
+            rid, staff2["id"],
+        )
+        assert scope_count == 0
+    listed = client.get(f"/api/v1/events/{eid}/checkin/rounds", headers=auth_headers(staff2["token"]))
+    assert listed.status_code == 200, listed.text
+    assert any(r["id"] == rid for r in listed.json())
     res = client.get(
         f"/api/v1/events/{eid}/checkin/rounds/{rid}",
         headers=auth_headers(staff2["token"]),
     )
-    assert res.status_code == 403
-
-    granted = client.post(
-        f"/api/v1/events/{eid}/checkin/rounds/{rid}/scopes",
-        json={"user_id": staff2["id"], "kind": "event", "scope_key": "", "can_release": True},
-        headers=h,
-    )
-    assert granted.status_code == 201, granted.text
+    assert res.status_code == 200, res.text
+    assert res.json()["access"]["event"] is True
+    assert res.json()["access"]["can_release_round"] is True
     res = client.post(
         f"/api/v1/events/{eid}/checkin/rounds/{rid}/coverages/{cov_id}/transition",
         json={"action": "confirm", "expected_version": 1, "request_id": str(uuid4())},
@@ -244,12 +248,22 @@ async def test_full_checkin_release_substitute_and_permissions(db_pool, client, 
         stats = await conn.fetchval("SELECT COUNT(*) FROM attendance_rounds WHERE event_id=$1", eid)
     assert stats == 0
 
-    # Managers can list scopes and revoke another user's scope; revoking their
-    # own event scope is refused so a round cannot lock itself out.
+    # Scope management stays available (optional narrower grants), but removing
+    # one never revokes the staff role's own check-in access. Revoking the
+    # caller's own event scope is refused so a round cannot lock itself out.
+    granted = client.post(
+        f"/api/v1/events/{eid}/checkin/rounds/{rid}/scopes",
+        json={"user_id": staff2["id"], "kind": "room", "scope_key": "ม.4/1", "can_release": False},
+        headers=h,
+    )
+    assert granted.status_code == 201, granted.text
     listed = client.get(f"/api/v1/events/{eid}/checkin/rounds/{rid}/scopes", headers=h)
     assert listed.status_code == 200, listed.text
     scopes = listed.json()["scopes"]
-    assert any(s["user_id"] == staff2["id"] and s["kind"] == "event" for s in scopes)
+    assert any(
+        s["user_id"] == staff2["id"] and s["kind"] == "room" and s["scope_key"] == "ม.4/1"
+        for s in scopes
+    )
     assert any(u["id"] == admin["id"] for u in listed.json()["staff"])
     self_revoke = client.delete(
         f"/api/v1/events/{eid}/checkin/rounds/{rid}/scopes",
@@ -258,14 +272,14 @@ async def test_full_checkin_release_substitute_and_permissions(db_pool, client, 
     assert self_revoke.status_code == 400
     revoked = client.delete(
         f"/api/v1/events/{eid}/checkin/rounds/{rid}/scopes",
-        params={"user_id": staff2["id"], "kind": "event", "scope_key": ""}, headers=h,
+        params={"user_id": staff2["id"], "kind": "room", "scope_key": "ม.4/1"}, headers=h,
     )
     assert revoked.status_code == 200, revoked.text
     res = client.get(
         f"/api/v1/events/{eid}/checkin/rounds/{rid}",
         headers=auth_headers(staff2["token"]),
     )
-    assert res.status_code == 403
+    assert res.status_code == 200, res.text
 
 
 async def test_student_and_unrelated_role_cannot_use_checkin(db_pool, client, admin, student, event_with_palettes):
@@ -342,12 +356,7 @@ async def test_assign_reserve_on_found_seat_and_delete_rounds(db_pool, client, a
     assert after["summary"]["waiting_arrival"] == 1
     assert after["summary"]["found_real"] == 1
 
-    granted = client.post(
-        f"/api/v1/events/{eid}/checkin/rounds/{rid}/scopes",
-        json={"user_id": staff2["id"], "kind": "event", "scope_key": "", "can_release": True},
-        headers=h,
-    )
-    assert granted.status_code == 201, granted.text
+    # staff2 has no checkin_scopes row; the staff role alone allows confirmation.
     confirmed = client.post(
         f"/api/v1/events/{eid}/checkin/rounds/{rid}/coverages/{cov_id}/transition",
         json={"action": "confirm", "expected_version": 1, "request_id": str(uuid4())},
@@ -360,24 +369,23 @@ async def test_assign_reserve_on_found_seat_and_delete_rounds(db_pool, client, a
     assert final["already_replaced"] == 1
     assert final["waiting_arrival"] == 0
 
-    # Only event-release scopes may delete a round.
-    denied = client.delete(
+    # Any active staff role may delete a round without a sub-scope grant.
+    deleted = client.delete(
         f"/api/v1/events/{eid}/checkin/rounds/{rid}",
         headers=auth_headers(staff2["token"]),
     )
-    assert denied.status_code == 200  # staff2 was granted event release above
+    assert deleted.status_code == 200, deleted.text
     listed = client.get(f"/api/v1/events/{eid}/checkin/rounds", headers=h)
     assert listed.status_code == 200
     assert all(r["id"] != rid for r in listed.json())
 
-    # A staff member with no scope cannot delete a round.
     created2 = client.post(
         f"/api/v1/events/{eid}/checkin/rounds", json={"name": "รอบสอง"}, headers=h
     )
     rid2 = created2.json()["id"]
     staff3 = await _new_user(db_pool, client, "staff_plain", "staff")
-    denied2 = client.delete(
+    deleted2 = client.delete(
         f"/api/v1/events/{eid}/checkin/rounds/{rid2}",
         headers=auth_headers(staff3["token"]),
     )
-    assert denied2.status_code in (403, 404, 400), denied2.text
+    assert deleted2.status_code == 200, deleted2.text
