@@ -1,3 +1,4 @@
+import asyncio
 from typing import Optional
 
 import asyncpg
@@ -13,6 +14,52 @@ bearer_auth = HTTPBearer(auto_error=False)
 async def get_db_pool(request: Request) -> asyncpg.Pool:
     return request.app.state.db_pool
 
+
+
+
+# Coalesce concurrent `token_version` lookups into one query per event loop tick.
+# No caching: every request still revalidates the current DB row (revoked/deleted
+# users fail immediately); only the round-trips are shared.
+_LOOKUP_PENDING: dict[tuple, dict[int, list[asyncio.Future]]] = {}
+_LOOKUP_TASKS: dict[tuple, asyncio.Task] = {}
+_LOOKUP_WINDOW_S = 0.002
+
+
+async def _flush_token_versions(pool: asyncpg.Pool, key: tuple) -> None:
+    await asyncio.sleep(_LOOKUP_WINDOW_S)
+    bucket = _LOOKUP_PENDING.pop(key, {})
+    _LOOKUP_TASKS.pop(key, None)
+    if not bucket:
+        return
+    try:
+        rows = await pool.fetch(
+            "SELECT id, token_version FROM users"
+            " WHERE id = ANY($1::int[]) AND deleted_at IS NULL",
+            list(bucket.keys()),
+        )
+        by_id = {int(r["id"]): r for r in rows}
+        for uid, futs in bucket.items():
+            row = by_id.get(uid)
+            for fut in futs:
+                if not fut.done():
+                    fut.set_result(row)
+    except BaseException as e:  # noqa: BLE001 — propagate to every waiter
+        for futs in bucket.values():
+            for fut in futs:
+                if not fut.done():
+                    fut.set_exception(e)
+
+
+async def _token_versions(pool: asyncpg.Pool, user_id: int):
+    loop = asyncio.get_running_loop()
+    key = (loop, pool)
+    bucket = _LOOKUP_PENDING.setdefault(key, {})
+    fut = loop.create_future()
+    bucket.setdefault(user_id, []).append(fut)
+    task = _LOOKUP_TASKS.get(key)
+    if task is None or task.done():
+        _LOOKUP_TASKS[key] = loop.create_task(_flush_token_versions(pool, key))
+    return await fut
 
 # 🚀 แปลงทุก Request ให้เป็น user_id ผ่าน JWT Bearer token
 async def get_current_user(
@@ -40,10 +87,7 @@ async def get_current_user(
         raise HTTPException(status_code=401, detail="Invalid token: Missing claims")
 
     pool = request.app.state.db_pool
-    row = await pool.fetchrow(
-        "SELECT token_version FROM users WHERE id = $1 AND deleted_at IS NULL",
-        int(user_id),
-    )
+    row = await _token_versions(pool, int(user_id))
     # row None = user ถูกลบ · ver ไม่ตรง = session ถูกเพิกถอน
     if row is None or int(row["token_version"]) != int(ver):
         raise HTTPException(status_code=401, detail="Invalid or expired token")
