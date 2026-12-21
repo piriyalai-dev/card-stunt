@@ -6,10 +6,11 @@
  * - Screen Wake Lock เปิดอัตโนมัติ; ถ้าเบราว์เซอร์ไม่รองรับจะซ่อนสวิตช์
  * - ปัดซ้าย/ขวา หรือลูกศรคีย์บอร์ด = เปลี่ยนฉาก (โดนคิวสดดึงกลับเมื่อผู้คุม advance)
  */
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { watchPostEffect, computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import PixelIcon from '@/components/pixel/PixelIcon.vue'
 import PixelSheet from '@/components/pixel/PixelSheet.vue'
 import PlateGrid from './PlateGrid.vue'
+import { reportDisplayedCodeCard } from '@/services/publicApi'
 import { colorIndex, cueView } from '@/lib/seatView'
 import { useWakeLock } from '@/lib/wakeLock'
 import type { ViewerMeta, PublicSeat } from '@/types/public'
@@ -48,6 +49,9 @@ const current = computed(() => props.seat.stunts[index.value] ?? null)
 const cue = computed(() =>
   current.value ? cueView(current.value, colors.value, index.value) : null,
 )
+watchPostEffect(() => {
+  if (cue.value?.plate?.some((row) => row.some((cell) => cell !== null))) reportDisplayedCodeCard()
+})
 const next = computed(() => {
   const total = props.seat.stunts.length
   if (!total || index.value < 0) return null

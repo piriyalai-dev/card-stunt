@@ -1,4 +1,5 @@
 import os
+from typing import Literal
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -21,6 +22,10 @@ def _read_secret(name: str) -> str | None:
 
 
 class Settings(BaseSettings):
+    OPS_LOGS_DELEGATION_SECRET: str = ""
+    OPS_LOGS_ENVIRONMENT: Literal["production", "staging", "development"] | None = None
+    OPS_LOGS_PIRIVOICE_VIEWERS: set[int] = set()
+
     PROJECT_NAME: str = "Pixel Stand API (ระบบแปรอักษรกีฬาสี)"
     PROJECT_VERSION: str = "0.5.0"
     # commit ที่ build image นี้ — ส่งมาจาก build arg (pull_all.sh / setup.sh)
