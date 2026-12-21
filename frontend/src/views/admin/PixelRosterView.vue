@@ -1001,10 +1001,10 @@ onBeforeUnmount(onBeforeUnmountCleanup)
                 v-if="selectedSeat.coverage.status === 'waiting'"
                 type="button"
                 class="line"
-                :disabled="coverageBusy || !canManageCoverage || selectedSeat.coverage.assigned_by === auth.user?.id"
+                :disabled="coverageBusy || !canManageCoverage"
                 @click="coverageAction('confirm')"
               >
-                <PixelIcon name="check" /><span class="grow">ยืนยันว่าเห็นสำรองเข้าที่แล้ว<small>ต้องเป็นผู้ยืนยันคนละคนกับผู้มอบหมาย</small></span>
+                <PixelIcon name="check" /><span class="grow">ยืนยันว่าเห็นสำรองเข้าที่แล้ว</span>
               </button>
               <button
                 type="button"

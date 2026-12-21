@@ -705,8 +705,6 @@ async def transition_coverage(
     if action == "confirm":
         if cov["status"] != "waiting":
             raise ConflictError("ยืนยันได้เฉพาะรายการที่รอเข้าที่")
-        if cov["assigned_by"] == actor_id:
-            raise ValidationError("ผู้มอบหมายต้องไม่ยืนยันการพบตัวแทนเอง")
         new_status = "confirmed"
         await conn.execute(
             "UPDATE seat_coverages SET status='confirmed', confirmed_by=$2, confirmed_at=now(), "

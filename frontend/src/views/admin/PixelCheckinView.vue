@@ -992,10 +992,6 @@ async function confirmAssign() {
 async function confirmArrival() {
   const seat = arrivalSeat.value
   if (!seat?.coverage || !roundId.value || busy.value) return
-  if (seat.coverage.assigned_by === auth.user?.id) {
-    showToast('ผู้มอบหมายต้องไม่ยืนยันการพบตัวแทนเอง ให้พี่หลักอีกคนยืนยัน')
-    return
-  }
   busy.value = true
   try {
     await checkinApi.transitionCheckinCoverage(eventId.value, roundId.value, seat.coverage.id, {
@@ -1717,14 +1713,11 @@ const primaryDisabled = computed(() => {
               v-if="sheetSeat.coverage.status === 'waiting'"
               type="button"
               class="primary full"
-              :disabled="closed || !access?.can_manage_coverage || busy || sheetSeat.coverage.assigned_by === auth.user?.id"
+              :disabled="closed || !access?.can_manage_coverage || busy"
               @click="openArrival(sheetSeat.key)"
             >
               ยืนยันว่าเห็นสำรองเข้าที่แล้ว
             </button>
-            <p v-if="sheetSeat.coverage.status === 'waiting' && sheetSeat.coverage.assigned_by === auth.user?.id" class="muted pad small">
-              ผู้มอบหมายต้องไม่ยืนยันการพบตัวแทนเอง ให้พี่หลักอีกคนยืนยัน
-            </p>
             <div class="card sheetcard">
               <button
                 type="button"

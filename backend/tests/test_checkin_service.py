@@ -185,3 +185,34 @@ async def test_return_owner_records_found_and_releases_coverage(db_pool, admin, 
         "SELECT COUNT(*) FROM checkin_room_results WHERE round_id=$1", rid
     )
     assert count == 4
+
+
+async def test_assigner_can_confirm_own_assignment(db_pool, admin, event_with_palettes):
+    eid = event_with_palettes["id"]
+    rid = await _round(db_pool, admin, eid)
+    await _prepare_released(db_pool, admin, eid, rid)
+    await _seat(db_pool, admin, eid, rid, "E17", "missing")
+    await _seat(db_pool, admin, eid, rid, "B17", "found")
+    await _submit_rows(db_pool, admin, eid, rid)
+
+    async with db_pool.acquire() as conn:
+        version = await conn.fetchval("SELECT version FROM checkin_rounds WHERE id=$1", rid)
+    async with db_pool.acquire() as conn, conn.transaction():
+        cov = await service.assign_coverage(
+            conn, admin["id"], eid, rid, "E17", "r1", version, uuid4()
+        )
+    async with db_pool.acquire() as conn, conn.transaction():
+        await service.transition_coverage(
+            conn, admin["id"], eid, rid, cov, "confirm", 1, uuid4()
+        )
+    async with db_pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT status, assigned_by, confirmed_by FROM seat_coverages WHERE id=$1", cov
+        )
+        result = await service.get_summary(conn, admin["id"], eid, rid)
+    assert row["status"] == "confirmed"
+    assert row["assigned_by"] == admin["id"]
+    assert row["confirmed_by"] == admin["id"]
+    assert result["on_stand"] == 2
+    assert result["already_replaced"] == 1
+    assert result["waiting_arrival"] == 0

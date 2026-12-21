@@ -187,14 +187,6 @@ async def test_full_checkin_release_substitute_and_permissions(db_pool, client, 
     assert assigned.status_code == 201, assigned.text
     cov_id = assigned.json()["id"]
 
-    # The assigner cannot confirm their own assignment.
-    res = client.post(
-        f"/api/v1/events/{eid}/checkin/rounds/{rid}/coverages/{cov_id}/transition",
-        json={"action": "confirm", "expected_version": 1, "request_id": str(uuid4())},
-        headers=h,
-    )
-    assert res.status_code == 400
-
     detail = client.get(f"/api/v1/events/{eid}/checkin/rounds/{rid}", headers=h).json()
     assert detail["summary"]["on_stand"] == 1
     assert detail["summary"]["waiting_arrival"] == 1
