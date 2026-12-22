@@ -195,11 +195,11 @@ async def create_round(
         seat_key = person.get("seat_key")
         await conn.execute(
             "INSERT INTO checkin_people(round_id,person_key,user_id,display_name,room,seat_id,"
-            "is_reserve,reserve_zone) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
+            "is_reserve,reserve_zone,student_no) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",
             round_id, person["person_key"], person.get("user_id"),
             person["display_name"], person.get("room"),
             seat_ids.get(seat_key) if seat_key else None,
-            bool(person.get("is_reserve", False)), person.get("reserve_zone"),
+            bool(person.get("is_reserve", False)), person.get("reserve_zone"), person.get("student_no"),
         )
     await conn.execute(
         "INSERT INTO checkin_scopes(round_id,user_id,kind,scope_key,can_release,granted_by) "
@@ -231,20 +231,32 @@ async def sync_round_room_roster(pool: asyncpg.Pool, actor_id: int, event_id: in
         if not _has_event_scope(await _scopes(conn, round_id, actor_id), release=True):
             raise ForbiddenError("ไม่มีสิทธิ์เติมรายชื่อทั้งห้อง")
         existing = await conn.fetch("""
-            SELECT p.person_key, p.user_id, COALESCE(u.student_code, r.student_code) AS student_code
+            SELECT p.person_key, p.user_id, p.room, p.student_no, COALESCE(u.student_code, r.student_code) AS student_code
             FROM checkin_people p
             LEFT JOIN users u ON u.id=p.user_id
             LEFT JOIN seat_rosters r ON r.event_id=$2 AND p.person_key='roster:' || r.id
             WHERE p.round_id=$1
         """, round_id, event_id)
         by_pv, by_code = await snapshot.user_map(conn)
-        additions = room_roster.additional_people([dict(row) for row in existing], students, by_pv, by_code)
+        people = [dict(row) for row in existing]
+        previous = {person["person_key"]: person["student_no"] for person in people}
+        room_roster.apply_student_numbers(people, students, by_pv, by_code)
+        numbered = [(round_id, person["person_key"], person["student_no"]) for person in people
+                    if previous[person["person_key"]] != person["student_no"]]
+        if numbered:
+            await conn.executemany(
+                "UPDATE checkin_people SET student_no=$3 WHERE round_id=$1 AND person_key=$2", numbered
+            )
+        additions = room_roster.additional_people(people, students, by_pv, by_code)
         if not additions:
+            if numbered:
+                await _bump_round(conn, round_id)
             return {"added": 0, "reopened_rooms": 0}
         await conn.executemany("""
-            INSERT INTO checkin_people(round_id,person_key,user_id,display_name,room)
-            VALUES($1,$2,$3,$4,$5)
-        """, [(round_id,p["person_key"],p["user_id"],p["display_name"],p["room"]) for p in additions])
+            INSERT INTO checkin_people(round_id,person_key,user_id,display_name,room,student_no)
+            VALUES($1,$2,$3,$4,$5,$6)
+        """, [(round_id, p["person_key"], p["user_id"], p["display_name"], p["room"], p["student_no"])
+              for p in additions])
         affected = sorted({person["room"] for person in additions})
         reopened = await conn.fetch("""
             UPDATE checkin_submissions SET submitted_at=NULL, updated_at=now()
@@ -1192,6 +1204,8 @@ async def get_round_detail(
                 "is_reserve": p["is_reserve"],
                 "reserve_zone": p["reserve_zone"],
                 "user_id": p["user_id"],
+                "student_no": p["student_no"],
+                "room_revision": p["room_revision"] or 0,
                 "room_result": {
                     "status": room_status,
                     "activity": p["room_activity"],

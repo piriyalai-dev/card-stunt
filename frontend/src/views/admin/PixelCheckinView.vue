@@ -99,7 +99,11 @@ const groupSubmitted = computed(() =>
   phase.value === 0 ? !!selectedRoom.value?.submitted : !!selectedRow.value?.submitted,
 )
 const currentPeople = computed(() =>
-  phase.value === 0 ? people.value.filter((p) => p.room === groupKey.value) : [],
+  phase.value === 0
+    ? people.value.filter((p) => p.room === groupKey.value).sort((a, b) =>
+        (a.student_no ?? Number.MAX_SAFE_INTEGER) - (b.student_no ?? Number.MAX_SAFE_INTEGER)
+        || a.name.localeCompare(b.name, 'th') || a.key.localeCompare(b.key))
+    : [],
 )
 const currentSeats = computed(() =>
   phase.value === 1 ? seats.value.filter((s) => s.row_key === groupKey.value) : [],
@@ -140,7 +144,7 @@ const visiblePeople = computed(() => {
     if (only.value && p.room_result) return false
     if (!needle) return true
     const seatLabel = seatByOwner(p.key)?.label ?? ''
-    return [p.name, p.room, seatLabel, p.is_reserve ? 'สำรอง' : p.seat_id ? 'ตัวจริง' : 'เช็กชื่อตามห้อง']
+    return [p.name, p.room, p.student_no?.toString() ?? '', seatLabel, p.is_reserve ? 'สำรอง' : p.seat_id ? 'ตัวจริง' : 'เช็กชื่อตามห้อง']
       .some((v) => v.toLowerCase().includes(needle))
   })
 })
@@ -286,10 +290,6 @@ function seatTone(s: CheckinSeat): string {
   if (s.seat_result === 'missing') return 'bad'
   if (s.seat_result === 'recheck') return 'other'
   return ''
-}
-function personOrdinal(person: CheckinPerson): number {
-  const index = currentPeople.value.findIndex((p) => p.key === person.key)
-  return index >= 0 ? index + 1 : 1
 }
 function syncText(key: string): string {
   const st = saving.value[key]
@@ -685,7 +685,7 @@ function loadOfflineDrafts(): void {
 function isNetworkFailure(e: unknown): boolean {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return true
   if (!e || typeof e !== 'object') return false
-  return !('response' in e && (e as { response?: unknown }).response)
+  return !('status' in e && typeof e.status === 'number') && !('response' in e && e.response)
 }
 
 function draftFn(d: OfflineDraft): () => Promise<void> {
@@ -724,6 +724,20 @@ async function guarded(key: string, fn: () => Promise<void>, draft?: OfflineDraf
     }, 1800)
   } catch (e) {
     const msg = errorText(e)
+    if (e && typeof e === 'object' && 'status' in e && e.status === 409) {
+      const pending = { ...offlineDrafts.value }
+      delete pending[key]
+      offlineDrafts.value = pending
+      persistOfflineDrafts()
+      const saves = { ...saving.value }
+      delete saves[key]
+      saving.value = saves
+      retries.delete(key)
+      sheet.value = null
+      showToast(msg)
+      await loadDetail()
+      return
+    }
     saving.value = { ...saving.value, [key]: 'error' }
     saveError.value = { ...saveError.value, [key]: msg }
     if (draft && isNetworkFailure(e)) {
@@ -776,7 +790,7 @@ async function setRoom(person: CheckinPerson, status: RoomStatus | 'unchecked', 
     return
   }
   const key = `person:${person.key}`
-  const revision = person.room_result?.revision ?? 0
+  const revision = person.room_revision ?? person.room_result?.revision ?? 0
   const activity = status === 'activity' ? activityText.value.trim() : null
   if (status === 'activity' && !activity) {
     showToast('ระบุปลายทางกิจกรรมก่อนบันทึก')
@@ -1228,6 +1242,15 @@ const primaryDisabled = computed(() => {
               <div class="row numbers">
                 <span v-for="n in currentNumbers" :key="n.label">{{ n.label }} <b>{{ n.value }}</b></span>
               </div>
+              <button
+                v-if="phase === 0 && access?.can_release_round"
+                type="button"
+                class="line"
+                :disabled="busy"
+                @click="syncRoomRoster"
+              >
+                <PixelIcon name="people" /> เติมรายชื่อทั้งห้อง
+              </button>
             </div>
 
             <p v-if="phase === 1" class="muted hint">
@@ -1261,7 +1284,7 @@ const primaryDisabled = computed(() => {
               <template v-if="phase === 0">
                 <div v-for="p in visiblePeople" :key="p.key" class="person row">
                   <button type="button" class="grow name" :disabled="closed" @click="openEditPerson(p)">
-                    <span class="num">{{ personOrdinal(p) }}</span>
+                    <span class="num">{{ p.student_no ?? '—' }}</span>
                     <span class="grow">
                       {{ p.name }}
                       <small>{{ personSubtitle(p) }}<template v-if="syncText('person:' + p.key)"> · {{ syncText('person:' + p.key) }}</template></small>
@@ -1900,7 +1923,7 @@ const primaryDisabled = computed(() => {
           </div>
           <div v-if="access?.can_release_round" class="card sheetcard">
             <button
-              v-if="round && round.state !== 'closed'"
+              v-if="round?.state === 'draft'"
               type="button"
               class="line"
               :disabled="busy"

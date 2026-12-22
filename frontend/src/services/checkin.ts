@@ -50,6 +50,8 @@ export interface CheckinPerson {
   is_reserve: boolean
   reserve_zone: string | null
   user_id: number | null
+  student_no?: number | null
+  room_revision?: number
   room_result: CheckinRoomResult | null
   active_seat_key: string | null
   active_coverage_status: CoverageStatus | null

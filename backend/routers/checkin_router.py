@@ -66,6 +66,7 @@ async def create_round(
             by_pv, by_code = await snapshot.user_map(conn) if snap["people"] else ({}, {})
         students = await room_roster.load_room_students(person["room"] for person in snap["people"])
         additions = room_roster.additional_people(snap["people"], students, by_pv, by_code)
+        room_roster.apply_student_numbers(snap["people"], students, by_pv, by_code)
         snap["people"].extend(additions)
         async with pool.acquire() as conn, conn.transaction():
             await _require_event_exists(conn, event_id)
