@@ -9,6 +9,19 @@ def auth_headers(token: str) -> dict:
 pytestmark = pytest.mark.asyncio
 
 
+@pytest.fixture(autouse=True)
+def participating_room_directory(monkeypatch):
+    from services import pirivoice_client
+
+    async def get_grade(level):
+        return {"level": level, "rooms": [
+            {"room_code": f"{level}/{room}", "students": []} for room in range(1, 12)
+        ]}
+
+    monkeypatch.setattr(pirivoice_client.client, "get_grade", get_grade)
+
+
+
 async def _new_user(pool, client, username, role):
     async with pool.acquire() as conn:
         uid = await conn.fetchval(
@@ -381,3 +394,71 @@ async def test_assign_reserve_on_found_seat_and_delete_rounds(db_pool, client, a
         headers=auth_headers(staff3["token"]),
     )
     assert deleted2.status_code == 200, deleted2.text
+
+
+async def test_whole_room_includes_classmates_and_preserves_open_round_results(
+    db_pool, client, admin, student, event_with_palettes, monkeypatch,
+):
+    from services import pirivoice_client
+
+    eid = event_with_palettes["id"]
+    await _setup_roster(client, admin, eid, db_pool)
+    headers = auth_headers(admin["token"])
+    path = f"/api/v1/events/{eid}/checkin/rounds"
+    before = client.post(path, json={"name": "รอบเปิดอยู่"}, headers=headers)
+    assert before.status_code == 201
+    existing = f"{path}/{before.json()['id']}"
+    assert client.post(f"{existing}/open", headers=headers).status_code == 200
+    original = client.get(existing, headers=headers).json()["people"]
+    for person in original:
+        recorded = client.post(f"{existing}/results/room", headers=headers, json={
+            "person_key": person["key"], "status": "present", "expected_revision": 0,
+            "request_id": str(uuid4()),
+        })
+        assert recorded.status_code == 200, recorded.text
+    submitted = client.post(f"{existing}/submissions", headers=headers, json={
+        "kind": "room", "scope_key": "ม.4/1", "action": "submit", "request_id": str(uuid4()),
+    })
+    assert submitted.status_code == 200, submitted.text
+
+    async def get_grade(level):
+        return {"level": level, "rooms": [
+            {"room_code": "ม.4/1", "students": [
+                {"student_id": "40416.0", "full_name": "เจ้าของจากทะเบียน", "pirivoice_user_id": 471001},
+                {"student_id": "49990", "student_no": 33, "full_name": "เพื่อนร่วมชั้นไม่มีบัญชี"},
+                {"student_id": "49991", "student_no": 34, "full_name": "เพื่อนร่วมชั้นมีบัญชี",
+                 "pirivoice_user_id": 471003},
+            ]},
+            {"room_code": "ม.4/2", "students": [
+                {"student_id": "48880", "full_name": "นักเรียนห้องอื่น", "pirivoice_user_id": 471004},
+            ]},
+        ]}
+
+    monkeypatch.setattr(pirivoice_client.client, "get_grade", get_grade)
+    assert client.post(f"{existing}/sync-room-roster", headers=auth_headers(student["token"])).status_code == 403
+    sync = client.post(f"{existing}/sync-room-roster", headers=headers)
+    assert sync.status_code == 200, sync.text
+    assert sync.json() == {"added": 2, "reopened_rooms": 1}
+    assert client.post(f"{existing}/sync-room-roster", headers=headers).json() == {
+        "added": 0, "reopened_rooms": 0,
+    }
+    details = client.get(existing, headers=headers).json()
+    assert len(details["seats"]) == 2
+    assert details["rooms"][0]["total"] == 4 and not details["rooms"][0]["submitted"]
+    raw = await db_pool.fetch("SELECT person_key,status FROM checkin_room_results WHERE round_id=$1",
+                              before.json()["id"])
+    assert {r["person_key"] for r in raw if r["status"] == "present"} == {p["key"] for p in original}
+    members = [person for person in details["people"] if person["name"].startswith("เพื่อนร่วมชั้น")]
+    assert len(members) == 2 and all(p["seat_id"] is None and not p["is_reserve"] for p in members)
+    # A student without a seat or reserve assignment can be marked present using the same command.
+    marked = client.post(f"{existing}/results/room", headers=headers, json={
+        "person_key": members[0]["key"], "status": "present", "expected_revision": 0,
+        "request_id": str(uuid4()),
+    })
+    assert marked.status_code == 200, marked.text
+    new_round = client.post(path, json={"name": "ครบทั้งห้องตั้งแต่เริ่ม"}, headers=headers)
+    assert new_round.status_code == 201, new_round.text
+    new_details = client.get(f"{path}/{new_round.json()['id']}", headers=headers).json()
+    assert {p["name"] for p in new_details["people"]} == {
+        "สมชาย ใจดี", "สมหญิง รักเรียน", "เพื่อนร่วมชั้นไม่มีบัญชี", "เพื่อนร่วมชั้นมีบัญชี",
+    }

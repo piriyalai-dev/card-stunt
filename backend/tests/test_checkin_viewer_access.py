@@ -20,6 +20,19 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
+@pytest.fixture(autouse=True)
+def participating_room_directory(monkeypatch):
+    from services import pirivoice_client
+
+    async def get_grade(level):
+        return {"level": level, "rooms": [
+            {"room_code": f"{level}/{room}", "students": []} for room in range(1, 12)
+        ]}
+
+    monkeypatch.setattr(pirivoice_client.client, "get_grade", get_grade)
+
+
+
 async def _user(pool, client, username, pvid, code=None, role="student"):
     async with pool.acquire() as conn:
         uid = await conn.fetchval(

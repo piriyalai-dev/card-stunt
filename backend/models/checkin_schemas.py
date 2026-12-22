@@ -16,6 +16,11 @@ class CheckinRoundCreate(BaseModel):
     period_key: Optional[str] = Field(None, max_length=160)
 
 
+class RoomRosterSyncOut(BaseModel):
+    added: int
+    reopened_rooms: int
+
+
 class CheckinScopeGrant(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

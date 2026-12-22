@@ -17,11 +17,12 @@ from models.checkin_schemas import (
     CoverageTransitionCommand,
     OwnerReturnCommand,
     RoomResultCommand,
+    RoomRosterSyncOut,
     SeatResultCommand,
     SubmissionCommand,
 )
 from routers._common import ensure_user, map_err
-from services.checkin import service, snapshot
+from services.checkin import room_roster, service, snapshot
 
 router = APIRouter(prefix="/events/{event_id}/checkin", tags=["Check-in"])
 
@@ -29,6 +30,12 @@ router = APIRouter(prefix="/events/{event_id}/checkin", tags=["Check-in"])
 async def _require_staff(pool, uid: int, event_id: int, perm: str = "VIEW_ROSTERS") -> None:
     async with pool.acquire() as conn:
         await require_event_permission(conn, uid, event_id, perm)
+
+
+async def _require_event_exists(conn, event_id: int) -> None:
+    if not await conn.fetchval("SELECT 1 FROM events WHERE id=$1 AND deleted_at IS NULL", event_id):
+        from core.exceptions import NotFoundError
+        raise NotFoundError("ไม่พบงาน")
 
 
 @router.get("/rounds")
@@ -53,14 +60,15 @@ async def create_round(
     uid = ensure_user(user_ctx)
     try:
         await _require_staff(pool, uid, event_id, "CONTROL_LIVE")
-        async with pool.acquire() as conn, conn.transaction():
-            exists = await conn.fetchval(
-                "SELECT 1 FROM events WHERE id=$1 AND deleted_at IS NULL", event_id
-            )
-            if not exists:
-                from core.exceptions import NotFoundError
-                raise NotFoundError("ไม่พบงาน")
+        async with pool.acquire() as conn:
+            await _require_event_exists(conn, event_id)
             snap = await snapshot.build_snapshot(conn, event_id)
+            by_pv, by_code = await snapshot.user_map(conn) if snap["people"] else ({}, {})
+        students = await room_roster.load_room_students(person["room"] for person in snap["people"])
+        additions = room_roster.additional_people(snap["people"], students, by_pv, by_code)
+        snap["people"].extend(additions)
+        async with pool.acquire() as conn, conn.transaction():
+            await _require_event_exists(conn, event_id)
             field_run_id = snap["field_run_id"]
             period_key = req.period_key or (
                 f"run:{field_run_id}" if field_run_id else f"round:{uuid4()}"
@@ -71,6 +79,19 @@ async def create_round(
                 meta=snap["meta"], field_run_id=field_run_id,
             )
         return {"id": round_id, "name": req.name.strip(), "warnings": snap["warnings"]}
+    except Exception as e:
+        raise map_err(e)
+
+
+@router.post("/rounds/{round_id}/sync-room-roster", response_model=RoomRosterSyncOut)
+async def sync_room_roster(
+    event_id: int, round_id: int,
+    user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool),
+):
+    try:
+        uid = ensure_user(user_ctx)
+        await _require_staff(pool, uid, event_id, "CONTROL_LIVE")
+        return await service.sync_round_room_roster(pool, uid, event_id, round_id)
     except Exception as e:
         raise map_err(e)
 

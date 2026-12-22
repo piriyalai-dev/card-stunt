@@ -140,7 +140,7 @@ const visiblePeople = computed(() => {
     if (only.value && p.room_result) return false
     if (!needle) return true
     const seatLabel = seatByOwner(p.key)?.label ?? ''
-    return [p.name, p.room, seatLabel, p.is_reserve ? 'สำรอง' : 'ตัวจริง']
+    return [p.name, p.room, seatLabel, p.is_reserve ? 'สำรอง' : p.seat_id ? 'ตัวจริง' : 'เช็กชื่อตามห้อง']
       .some((v) => v.toLowerCase().includes(needle))
   })
 })
@@ -267,7 +267,7 @@ function personSubtitle(p: CheckinPerson): string {
       : 'สำรอง'
   }
   const seat = seatByOwner(p.key)
-  return seat ? `${seat.label} · ตัวจริง` : 'ตัวจริง'
+  return seat ? `${seat.label} · ตัวจริง` : 'เช็กชื่อตามห้อง'
 }
 function seatSubtitle(s: CheckinSeat): string {
   const room = s.owner_room_status ? ROOM_TH[s.owner_room_status] : 'ยังไม่เช็ก'
@@ -345,6 +345,7 @@ function historyText(h: { type: string; seat_label?: string | null; actor_name?:
   const to = val(h.new_value)
   const change = to ? `${from ? from + ' → ' : ''}${to}` : ''
   switch (h.type) {
+    case 'room_roster_synced': return 'เติมรายชื่อทั้งห้องจากทะเบียน PIRIvoice'
     case 'room_result': return `ผลห้อง ${change}${who}${reason}`
     case 'seat_result': return `${seat}ผลหลัก ${change}${who}${reason}`
     case 'room_submitted': return `ส่งยอดห้อง ${change}${who}`
@@ -928,6 +929,24 @@ async function unlockGroup(kind: 'room' | 'row') {
     sheet.value = null
     showToast('เปิดแก้ไขแล้ว · ผลที่บันทึกไว้ยังอยู่ครบ')
     await loadDetail()
+  } catch (e) {
+    showToast(errorText(e))
+  } finally {
+    busy.value = false
+  }
+}
+
+async function syncRoomRoster() {
+  if (!roundId.value || busy.value) return
+  busy.value = true
+  try {
+    const result = await checkinApi.syncCheckinRoomRoster(eventId.value, roundId.value)
+    await loadDetail()
+    phase.value = 0
+    sheet.value = null
+    showToast(result.added
+      ? `เติม ${result.added} คน${result.reopened_rooms ? ` · ส่งยอดใหม่ ${result.reopened_rooms} ห้อง` : ''}`
+      : 'รายชื่อทั้งห้องครบแล้ว')
   } catch (e) {
     showToast(errorText(e))
   } finally {
@@ -1880,6 +1899,15 @@ const primaryDisabled = computed(() => {
             <p class="muted small">ผลห้อง {{ summary?.rooms_submitted ?? 0 }}/{{ summary?.rooms_total ?? 0 }} · ผลหลัก {{ summary?.rows_submitted ?? 0 }}/{{ summary?.rows_total ?? 0 }}</p>
           </div>
           <div v-if="access?.can_release_round" class="card sheetcard">
+            <button
+              v-if="round && round.state !== 'closed'"
+              type="button"
+              class="line"
+              :disabled="busy"
+              @click="syncRoomRoster"
+            >
+              <PixelIcon name="people" /><span class="grow">เติมรายชื่อทั้งห้อง<small>ดึงจากทะเบียน PIRIvoice และเก็บผลเช็กชื่อเดิม</small></span>
+            </button>
             <button type="button" class="line" @click="openScopes">
               <PixelIcon name="people" /><span class="grow">สิทธิ์การเช็กชื่อ<small>ผู้เช็กห้อง / พี่หลัก / ทั้งงาน</small></span>
             </button>

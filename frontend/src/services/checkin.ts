@@ -280,6 +280,16 @@ export async function getCheckinRound(
   })) as unknown as CheckinRoundDetail
 }
 
+export async function syncCheckinRoomRoster(eventId: number, roundId: number): Promise<{
+  added: number
+  reopened_rooms: number
+}> {
+  return (await api.post(`${BASE}/events/${eventId}/checkin/rounds/${roundId}/sync-room-roster`)) as unknown as {
+    added: number
+    reopened_rooms: number
+  }
+}
+
 export async function openCheckinRound(eventId: number, roundId: number): Promise<void> {
   await api.post(`${BASE}/events/${eventId}/checkin/rounds/${roundId}/open`)
 }

@@ -1,8 +1,7 @@
 """Build the immutable check-in snapshot from persisted event data.
 
-Only active seat rosters (permanent owners) and system "reserve" position
-assignments become people in a round. Nothing here reads website-usage logs,
-presence, queue state or acknowledgement flags.
+Seat rosters and reserve assignments define physical roles. The room roster
+adds active classmates independently of seating and reserve assignments.
 """
 from __future__ import annotations
 
@@ -11,7 +10,8 @@ from collections import Counter
 
 import asyncpg
 
-from core.grid import StandGeometry, is_blocked, normalize_blocked, normalize_zones, seat_labels
+from core.grid import StandGeometry, normalize_blocked, normalize_zones, seat_labels
+from services.sso_service import normalize_student_code
 
 
 def _json(value) -> list:
@@ -43,14 +43,14 @@ def _zone_for(zones: list[dict], row: int, col: int) -> str:
     return "default"
 
 
-async def _user_map(conn, event_id: int) -> tuple[dict[int, int], dict[str, int]]:
+async def user_map(conn) -> tuple[dict[int, int], dict[str, int]]:
     rows = await conn.fetch(
         "SELECT id, pirivoice_user_id, student_code FROM users WHERE deleted_at IS NULL"
     )
     by_pv = {int(r["pirivoice_user_id"]): int(r["id"]) for r in rows if r["pirivoice_user_id"] is not None}
     by_code = {
-        str(r["student_code"]).strip(): int(r["id"])
-        for r in rows if r["student_code"] and str(r["student_code"]).strip()
+        code: int(r["id"])
+        for r in rows if (code := normalize_student_code(r["student_code"]))
     }
     return by_pv, by_code
 
@@ -97,7 +97,7 @@ async def build_snapshot(conn, event_id: int) -> dict:
         " ORDER BY stand_id, row_index, col_index, id",
         event_id,
     )
-    by_pv, by_code = await _user_map(conn, event_id)
+    by_pv, by_code = await user_map(conn)
 
     warnings: list[dict] = []
     seats: list[dict] = []
@@ -135,7 +135,7 @@ async def build_snapshot(conn, event_id: int) -> dict:
         assigned_seats.add((sid, row, col))
         blocked = (row, col) in blocked_by_stand[sid]
         pv = r["pirivoice_user_id"]
-        code = (r["student_code"] or "").strip() or None
+        code = normalize_student_code(r["student_code"])
         if pv is not None:
             seated_pv.add(int(pv))
         if code:
@@ -152,6 +152,7 @@ async def build_snapshot(conn, event_id: int) -> dict:
         people.append({
             "person_key": person_key,
             "user_id": by_pv.get(int(pv)) if pv is not None else by_code.get(code or ""),
+            "student_code": code,
             "display_name": r["student_name"],
             "room": room,
             "seat_key": seat_key,
@@ -175,7 +176,7 @@ async def build_snapshot(conn, event_id: int) -> dict:
     reserve_count = 0
     for r in reserve_rows:
         pv = r["pirivoice_user_id"]
-        code = (r["student_code"] or "").strip() or None
+        code = normalize_student_code(r["student_code"])
         if (pv is not None and int(pv) in seated_pv) or (code and code in seated_codes):
             continue
         key = f"person:{int(pv)}" if pv is not None else f"reserve:{int(r['id'])}"
@@ -186,6 +187,7 @@ async def build_snapshot(conn, event_id: int) -> dict:
         people.append({
             "person_key": key,
             "user_id": by_pv.get(int(pv)) if pv is not None else by_code.get(code or ""),
+            "student_code": code,
             "display_name": r["student_name"],
             "room": room,
             "seat_key": None,
