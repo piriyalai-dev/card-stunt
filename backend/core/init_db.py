@@ -290,7 +290,7 @@ async def init_db(pool: asyncpg.Pool):
                     id SERIAL PRIMARY KEY,
                     event_id INT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
                     stand_id INT REFERENCES stands(id) ON DELETE SET NULL,
-                    format TEXT NOT NULL CHECK (format IN ('pdf','csv','zip','sheet')),
+                    format TEXT NOT NULL CHECK (format IN ('pdf','csv','zip','sheet','scene_pdf')),
                     scope TEXT NOT NULL DEFAULT 'event',
                     pdf_color_mode TEXT NOT NULL DEFAULT 'color'
                         CHECK (pdf_color_mode = 'color' OR (format = 'pdf' AND pdf_color_mode = 'monochrome')),

@@ -45,7 +45,7 @@ import {
   type GridChange,
   type Region,
 } from '@/lib/grid'
-import { exportGridPngDataUrl, lookupFromColors } from '@/lib/renderer'
+import { downloadGridPng, lookupFromColors } from '@/lib/renderer'
 import { absoluteApiUrl } from '@/services/publicApi'
 import * as eventsService from '@/services/events'
 import * as palettesService from '@/services/palettes'
@@ -249,11 +249,13 @@ function currentGrid(): Grid {
 function downloadPng(): void {
   const g = grid.value
   if (!g.length || !gridW.value || !gridH.value) return
-  const url = exportGridPngDataUrl(g, gridW.value, gridH.value, lookup.value, 8)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `${stunt.value?.code ?? 'stunt'}-${stunt.value?.side ?? 'a'}.png`
-  a.click()
+  downloadGridPng(
+    g,
+    gridW.value,
+    gridH.value,
+    lookup.value,
+    `${stunt.value?.code ?? 'stunt'}-${stunt.value?.side ?? 'a'}.png`,
+  )
 }
 
 const canUndo = computed(() => {

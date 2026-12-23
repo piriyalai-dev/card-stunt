@@ -323,7 +323,7 @@ export interface RosterOut {
   updated_at: string
 }
 
-export type ExportFormat = 'pdf' | 'csv' | 'zip' | 'sheet'
+export type ExportFormat = 'pdf' | 'csv' | 'zip' | 'sheet' | 'scene_pdf'
 export type PdfColorMode = 'color' | 'monochrome'
 export type ExportStatus = 'queued' | 'running' | 'done' | 'failed'
 
@@ -338,7 +338,7 @@ export interface ExportJob {
   file_path: string | null
   error: string | null
   requested_by: number | null
-  /** สำหรับโพยรายคนและแผ่นรวมภาพ — id โค้ดตามลำดับที่พิมพ์ (null = ใช้ค่าเริ่มต้น is_main) */
+  /** ID ฉากตามลำดับที่พิมพ์ */
   sheet_stunt_ids?: number[] | null
   created_at: string
   completed_at: string | null

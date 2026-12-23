@@ -48,8 +48,10 @@ _MEDIA_TYPES = {
     "csv": "text/csv; charset=utf-8",
     "zip": "application/zip",
     "sheet": "application/pdf",
+    "scene_pdf": "application/pdf",
 }
-_EXTENSIONS = {"pdf": "pdf", "csv": "csv", "zip": "zip", "sheet": "pdf"}
+_EXTENSIONS = {"pdf": "pdf", "csv": "csv", "zip": "zip", "sheet": "pdf", "scene_pdf": "pdf"}
+_SCENE_SELECTION_FORMATS = ("pdf", "sheet", "scene_pdf")
 
 
 def _viewer_origin(value: str | None) -> str | None:
@@ -79,10 +81,10 @@ async def _require_export_grants(
         return
     await require_event_permission(conn, actor_id, event_id, "VIEW_STUNTS")
     await require_field_grant(conn, actor_id, event_id, "seat.read", lock=lock)
-    if fmt in ("pdf", "csv", "zip"):
+    if fmt in ("pdf", "csv", "zip", "scene_pdf"):
         await require_event_permission(conn, actor_id, event_id, "VIEW_ROSTERS")
         await require_field_grant(conn, actor_id, event_id, "roster.read", lock=lock)
-    if fmt in ("pdf", "sheet") and stunt_ids:
+    if fmt in _SCENE_SELECTION_FORMATS and stunt_ids:
         has_unpublished = await conn.fetchval(
             "SELECT 1 FROM stunts WHERE event_id = $1 AND deleted_at IS NULL"
             " AND id = ANY($2::int[]) AND status <> 'published' LIMIT 1",
@@ -125,14 +127,16 @@ async def create_export(pool: asyncpg.Pool, actor_id: int, event_id: int, data: 
                 if viewer_origin is None:
                     viewer_origin = _viewer_origin(settings.PUBLIC_WEB_ORIGIN)
 
-            # 🖨️ ใบโค้ดรายคน/แผ่นรวมภาพ: เก็บ id ตามลำดับที่ผู้ใช้จัด
+            # เก็บ id ตามลำดับที่ผู้ใช้จัด
             #    NULL = job เก่า/ไม่ได้ระบุ (fallback is_main)
             sheet_stunt_ids: list[int] | None = None
             requested_ids = data.get("stunt_ids")
+            if data["format"] == "scene_pdf" and not requested_ids:
+                raise ValidationError("เลือกอย่างน้อย 1 ฉากสำหรับใบโค้ดรายภาพ")
             if requested_ids is not None:
-                if data["format"] not in ("sheet", "pdf"):
+                if data["format"] not in _SCENE_SELECTION_FORMATS:
                     raise ValidationError(
-                        "stunt_ids ใช้ได้เฉพาะ export ใบโค้ดรายคน/แผ่นรวมภาพ"
+                        "stunt_ids ใช้ได้เฉพาะ export ใบโค้ดรายคน แผ่นรวมภาพ และใบโค้ดรายภาพ"
                     )
                 sheet_stunt_ids = list(dict.fromkeys(int(sid) for sid in requested_ids))
                 if not sheet_stunt_ids:
@@ -476,6 +480,11 @@ async def _render(job: dict, data: dict, output: Path) -> None:
             stunt_ids=job.get("sheet_stunt_ids"), output=output,
         )
         return
+    if job["format"] == "scene_pdf":
+        if [stunt["id"] for stunt in stunts] != job.get("sheet_stunt_ids"):
+            raise ValidationError("ฉากที่เลือกบางรายการไม่พร้อมส่งออก กรุณาเลือกฉากใหม่")
+        await export_sheet.build_scene_pdf(event, stands, palettes, stunts, rosters, output=output)
+        return
 
     records = export_builders.seat_records(event, stands, palettes, stunts, rosters)
     if job["format"] == "csv":
@@ -515,7 +524,7 @@ async def _load_data(pool: asyncpg.Pool, job: dict) -> dict:
         #    (รวม draft ที่เลือก) · NULL = job เก่า/ไม่ได้ระบุ → พฤติกรรมเดิม
         selected_ids = (
             job.get("sheet_stunt_ids")
-            if job["format"] in ("sheet", "pdf")
+            if job["format"] in _SCENE_SELECTION_FORMATS
             else None
         )
         if selected_ids is not None:

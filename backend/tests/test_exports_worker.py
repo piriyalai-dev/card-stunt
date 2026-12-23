@@ -210,6 +210,75 @@ async def test_individual_pdf_export_uses_selected_order_and_paginates_per_perso
 
 
 @pytest.mark.asyncio
+async def test_scene_pdf_groups_assigned_seats_by_scene(
+    client, admin, db_pool, event_with_palettes, palette_row, monkeypatch,
+):
+    headers = AUTH(admin["token"])
+    event = event_with_palettes
+    base = f"/api/v1/events/{event['id']}"
+    stand = client.post(
+        f"{base}/stands",
+        json={"name": "โซนกลาง", "rows": 1, "cols": 15, "sub_rows": 1, "sub_cols": 1,
+              "blocked_seats": [{"r": 0, "c": 1}], "col_direction": "right_to_left"},
+        headers=headers,
+    )
+    assert stand.status_code == 200, stand.text
+    stand_id = stand.json()["id"]
+    for col in [0, *range(2, 14)]:
+        roster = client.post(
+            f"{base}/rosters",
+            json={"stand_id": stand_id, "row_index": 0, "col_index": col,
+                  "student_name": f"ผู้ถือป้าย {col + 1}", "student_code": str(10001 + col)},
+            headers=headers,
+        )
+        assert roster.status_code == 200, roster.text
+
+    red, green = palette_row["colors"]
+    scene_ids = []
+    for index, color in enumerate((red, green), 1):
+        scene = client.post(
+            f"{base}/stunts",
+            json={"code": f"S{index}", "title": f"ฉาก {index}", "stand_id": stand_id},
+            headers=headers,
+        )
+        assert scene.status_code == 200, scene.text
+        scene_id = scene.json()["id"]
+        # Right-to-left places A-01 at the rightmost cell.
+        grid = [None] * 14 + [color["id"]]
+        saved = client.put(f"/api/v1/stunts/{scene_id}/grid", json={"grid_data": grid}, headers=headers)
+        assert saved.status_code == 200, saved.text
+        scene_ids.append(scene_id)
+
+    missing_selection = client.post(f"{base}/exports", json={"format": "scene_pdf"}, headers=headers)
+    assert missing_selection.status_code == 400, missing_selection.text
+
+    documents = []
+
+    async def fake_convert(html):
+        documents.append(html)
+        return b"%PDF-1.4 scene"
+
+    monkeypatch.setattr(export_sheet, "html_to_pdf", fake_convert)
+    selected = list(reversed(scene_ids))
+    job_id, content = await _run(client, admin, db_pool, event, "scene_pdf", stunt_ids=selected)
+    assert content == b"%PDF-1.4 scene"
+    row = await db_pool.fetchrow("SELECT format, sheet_stunt_ids, pdf_color_mode FROM export_jobs WHERE id = $1", job_id)
+    assert tuple(row) == ("scene_pdf", selected, "color")
+
+    document, = documents
+    pages = document.split('<section class="page">')[1:]
+    assert [page.count('class="cue"') for page in pages] == [12, 1, 12, 1]
+    assert ["ใบโค้ดรายภาพ · S2" in page for page in pages] == [True, True, False, False]
+    assert ["ใบโค้ดรายภาพ · S1" in page for page in pages] == [False, False, True, True]
+    assert [page.count("A-01</div>") for page in pages] == [1, 0, 1, 0]
+    assert [page.count("A-14</div>") for page in pages] == [0, 1, 0, 1]
+    assert "A-02</div>" not in document and "A-15</div>" not in document
+    assert "background:#15803D" in pages[0] and "background:#B91C1C" in pages[2]
+    assert "grid-template-columns: repeat(3," in document
+    assert "grid-template-rows: repeat(4," in document
+
+
+@pytest.mark.asyncio
 async def test_sheet_export_persists_viewer_origin_for_qr(
     client, admin, db_pool, event_row,
 ):

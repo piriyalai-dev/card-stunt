@@ -231,6 +231,7 @@ async def record_room_result(
             revision = await service.record_room_result(
                 conn, uid, event_id, round_id, req.person_key, req.status,
                 req.activity, req.expected_revision, req.request_id, req.reason,
+                offline_replay=req.offline_replay,
             )
         return {"revision": revision}
     except Exception as e:
@@ -249,6 +250,7 @@ async def record_seat_result(
             revision = await service.record_seat_result(
                 conn, uid, event_id, round_id, req.seat_key, req.result,
                 req.expected_revision, req.request_id, req.reason,
+                offline_replay=req.offline_replay,
             )
         return {"revision": revision}
     except Exception as e:

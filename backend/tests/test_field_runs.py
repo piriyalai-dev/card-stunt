@@ -56,15 +56,20 @@ async def test_authority_and_lifecycle(pilot, client, db_pool, admin, staff, stu
     end = {**cmd, "action": "end", "request_id": str(uuid4()), "expected_revision": 1}
     url = f"{runs}/{opened['run_id']}"
     assert client.patch(f"{runs}/{uuid4()}", headers=h, json=end).status_code == 409
-    await db_pool.execute("INSERT INTO field_grants(event_id,user_id,scope) VALUES($1,$2,'conductor')", eid, staff["id"])
-    assert client.patch(url, headers=_headers(staff), json=end).status_code == 403
+    assert client.patch(url, headers=_headers(student), json=end).status_code == 403
     assert client.patch(url, headers=h, json={**end, "expected_revision": 0}).status_code == 409
-    closed = client.patch(url, headers=h, json=end).json()
+    staff_headers = _headers(staff)
+    response = client.patch(url, headers=staff_headers, json=end)
+    assert response.status_code == 200, response.text
+    closed = response.json()
     assert closed["revision"] == 2 and closed["state"] == "closed"
-    assert client.patch(url, headers=h, json=end).json() == closed
+    assert client.patch(url, headers=staff_headers, json=end).json() == closed
     assert client.post(runs, headers=h, json=cmd).status_code == 409
     assert await db_pool.fetchrow(sql, eid) == before
     assert await db_pool.fetchval("SELECT count(*) FROM audit_logs WHERE action IN ('START_FIELD_RUN','END_FIELD_RUN')") == 2
+    assert await db_pool.fetchval(
+        "SELECT actor_identifier FROM audit_logs WHERE action='END_FIELD_RUN'",
+    ) == str(staff["id"])
     assert await db_pool.fetchval("SELECT count(*) FROM field_runs WHERE ended_at IS NOT NULL") == 1
     await db_pool.execute("UPDATE field_grants SET revoked_at=now() WHERE event_id=$1", eid)
     # role-based access does not depend on explicit grants

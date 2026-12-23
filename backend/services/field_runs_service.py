@@ -140,8 +140,6 @@ async def transition(
     async with pool.acquire() as conn, conn.transaction():
         state = await _current(conn, actor_id, event_id, write=True)
         ending = run_id is not None
-        if ending and state["conductor_id"] not in (None, actor_id):
-            raise ForbiddenError("ผู้คุมรอบนี้เท่านั้นที่จบรอบได้")
         if not ending and release_id is not None and state["release_id"] not in (None, release_id):
             raise FieldRunConflict(state)
         # Events published before guarded release have no manifest yet: create it at run start.
@@ -164,10 +162,10 @@ async def transition(
             same_action = (
                 prior["end_request_id"] == request_id and prior["run_id"] == run_id and state["state"] == "closed"
                 if ending else
-                prior["start_request_id"] == request_id and prior["run_id"] == state["run_id"] and state["state"] == "open"
+                prior["start_request_id"] == request_id and prior["run_id"] == state["run_id"]
+                and state["state"] == "open" and prior["conductor_id"] == actor_id
             )
-            if (same_action and prior["conductor_id"] == actor_id
-                    and expected_revision + 1 == state["revision"] == prior["revision"]):
+            if same_action and expected_revision + 1 == state["revision"] == prior["revision"]:
                 return state
             raise FieldRunConflict(state)
         if state["revision"] != expected_revision or not state["published_version"]:

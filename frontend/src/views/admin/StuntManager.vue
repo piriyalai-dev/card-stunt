@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AppDropdown from '@/components/ui/AppDropdown.vue'
 import AppModal from '@/components/ui/AppModal.vue'
+import IconButton from '@/components/ui/IconButton.vue'
 import type { DropdownItem } from '@/components/ui/types'
 import PixelArt from '@/components/pixel/PixelArt.vue'
 import PixelIcon from '@/components/pixel/PixelIcon.vue'
@@ -12,8 +13,11 @@ import { useEventContext } from '@/composables/eventContext'
 import { useFieldGuard } from '@/composables/useFieldGuard'
 import { STUNT_STATUS } from '@/constants/status'
 import { errorMessage, formatDateTime } from '@/lib/format'
+import { fromApiGrid } from '@/lib/grid'
+import { downloadGridPng, lookupFromColors } from '@/lib/renderer'
 import { nextStuntCode } from '@/lib/stuntCode'
 import PublishReview from '@/components/PublishReview.vue'
+import * as palettesService from '@/services/palettes'
 import * as queueService from '@/services/queue'
 import * as standsService from '@/services/stands'
 import * as stuntsService from '@/services/stunts'
@@ -54,6 +58,8 @@ const loading = ref(true)
 const saving = ref(false)
 const error = ref('')
 const message = ref('')
+const downloading = ref(false)
+const downloadError = ref('')
 
 /** โหมดเรียงลำดับ: เปิด drag handle + ปุ่มขึ้น/ลง */
 const flatMode = ref(false)
@@ -162,6 +168,33 @@ const detailOpen = computed({
 
 function openDetail(stunt: StuntOut) {
   detailTarget.value = stunt
+}
+
+async function downloadScenePng(stunt: StuntOut): Promise<void> {
+  const currentEvent = event?.value
+  if (!currentEvent || downloading.value) return
+  downloading.value = true
+  downloadError.value = ''
+  try {
+    const paletteId = stunt.side === 'B' ? currentEvent.palette_b_id : currentEvent.palette_a_id
+    const [grid, palettes] = await Promise.all([
+      stuntsService.getGrid(stunt.id),
+      palettesService.listPalettes(currentEvent.id, true),
+    ])
+    const { grid_data: cells, grid_width: width, grid_height: height } = grid
+    const palette = palettes.find((p) => p.id === paletteId)
+    downloadGridPng(
+      fromApiGrid(cells, width, height),
+      width,
+      height,
+      lookupFromColors(palette?.colors ?? []),
+      `${stunt.code}-${stunt.side}.png`,
+    )
+  } catch (e) {
+    downloadError.value = `ดาวน์โหลด PNG ไม่สำเร็จ · ${errorMessage(e)}`
+  } finally {
+    downloading.value = false
+  }
 }
 
 function afterDetail(fn: () => void) {
@@ -490,6 +523,7 @@ const editorTitle = computed(() => (draft.id === null ? 'สร้างฉา�
     </PixelTitle>
 
     <p v-if="error" class="notice" role="alert">{{ error }}</p>
+    <p v-if="downloadError && !detailOpen" class="notice" role="alert">{{ downloadError }}</p>
     <p v-if="message" class="notice good" role="status">{{ message }}</p>
     <p v-if="fieldLockedMessage" class="notice" role="status">{{ fieldLockedMessage }}</p>
     <p v-if="stands.length === 0" class="notice">
@@ -586,7 +620,7 @@ const editorTitle = computed(() => (draft.id === null ? 'สร้างฉา�
                   :code="stunt.code"
                   :alt="`พรีวิวฉาก ${stunt.code}`"
                 />
-                <span class="grow">
+                <span class="grow min-w-0">
                   <b class="cut">{{ stunt.title }}</b>
                   <small class="cut">{{ stunt.code }} · ด้าน {{ stunt.side }} · {{ STUNT_STATUS[stunt.status].label }}</small>
                   <small v-if="flatMode" class="cut reorderMeta">
@@ -617,6 +651,15 @@ const editorTitle = computed(() => (draft.id === null ? 'สร้างฉา�
                   </button>
                 </div>
               </template>
+              <IconButton
+                v-else
+                class="icon"
+                icon="bi-download"
+                :label="`ดาวน์โหลด PNG ฉาก ${stunt.code}`"
+                :title="`ดาวน์โหลด PNG ฉาก ${stunt.code}`"
+                :disabled="downloading"
+                @click="downloadScenePng(stunt)"
+              />
 
               <AppDropdown :items="rowMenu(stunt)" :label="`การกระทำสำหรับฉาก ${stunt.code}`">
                 <template #trigger>
@@ -712,6 +755,11 @@ const editorTitle = computed(() => (draft.id === null ? 'สร้างฉา�
         <div class="divider"></div>
 
         <div class="detailActions">
+          <p v-if="downloadError" class="notice" role="alert">{{ downloadError }}</p>
+          <button type="button" class="item" :disabled="downloading" @click="downloadScenePng(detailTarget!)">
+            <i class="bi bi-download" aria-hidden="true" />
+            <span class="grow"><b>{{ downloading ? 'กำลังเตรียม PNG…' : 'ดาวน์โหลด PNG' }}</b></span>
+          </button>
           <button type="button" class="item" @click="detailStudio(detailTarget!)">
             <PixelIcon name="edit" />
             <span class="grow"><b>เปิด Studio</b><small>วาดและแก้ไขภาพพิกเซล</small></span>
@@ -853,6 +901,21 @@ const editorTitle = computed(() => (draft.id === null ? 'สร้างฉา�
   min-width: 0;
   gap: 10px;
   padding: 0;
+}
+.stuntsPage .library .entry:not(.reorderEntry) .thumb {
+  width: clamp(110px, 45%, 176px);
+}
+@media (max-width: 480px) {
+  .entry:not(.reorderEntry) .sceneOpen {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .entry:not(.reorderEntry) .sceneOpen .grow {
+    width: 100%;
+  }
+  .stuntsPage .library .entry:not(.reorderEntry) .thumb {
+    width: min(100%, 136px);
+  }
 }
 .listTools {
   gap: 4px;
