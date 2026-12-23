@@ -115,6 +115,19 @@ export function exportGridPngDataUrl(
   return out.toDataURL('image/png')
 }
 
+export function downloadGridPng(
+  grid: Grid,
+  width: number,
+  height: number,
+  lookup: ColorLookup,
+  filename: string,
+): void {
+  const link = document.createElement('a')
+  link.href = exportGridPngDataUrl(grid, width, height, lookup)
+  link.download = filename
+  link.click()
+}
+
 // Camera/พิกัดอยู่ที่ `lib/camera.ts` — re-export เพื่อให้ import เดิมยังใช้ได้
 export { pointToCell }
 export type { ViewTransform }

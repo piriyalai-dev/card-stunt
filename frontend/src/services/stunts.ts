@@ -41,7 +41,7 @@ export async function reorderStunts(eventId: number, order: number[]): Promise<v
   await api.patch(`/api/v1/events/${eventId}/stunts/reorder`, { order })
 }
 
-/** grid เต็ม (payload ใหญ่) — ใช้เฉพาะใน Pixel Studio ไม่ใช่ใน list */
+/** grid เต็ม (payload ใหญ่) — ดึงเฉพาะฉากที่เปิดใน Studio หรือฉากที่ส่งออก PNG */
 export async function getGrid(stuntId: number): Promise<StuntGrid> {
   return (await api.get(`/api/v1/stunts/${stuntId}/grid`, {
     noCache: true,

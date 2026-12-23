@@ -37,6 +37,7 @@ class RoomResultCommand(BaseModel):
     status: Literal["present", "absent", "leave", "activity", "unchecked"]
     activity: Optional[str] = Field(None, max_length=160)
     expected_revision: int = Field(..., ge=0, strict=True)
+    offline_replay: bool = False
     request_id: UUID
     reason: Optional[str] = Field(None, max_length=500)
 
@@ -47,6 +48,7 @@ class SeatResultCommand(BaseModel):
     seat_key: str = Field(..., min_length=1, max_length=160)
     result: Literal["found", "recheck", "missing", "unchecked"]
     expected_revision: int = Field(..., ge=0, strict=True)
+    offline_replay: bool = False
     request_id: UUID
     reason: Optional[str] = Field(None, max_length=500)
 

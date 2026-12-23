@@ -516,7 +516,7 @@ async def close_round(conn, actor_id: int, event_id: int, round_id: int) -> None
 async def record_room_result(
     conn, actor_id: int, event_id: int, round_id: int, person_key: str,
     status: str, activity: str | None, expected_revision: int, request_id: UUID,
-    reason: str | None = None,
+    reason: str | None = None, *, offline_replay: bool = False,
 ) -> int:
     await _open_round(conn, round_id, event_id)
     person = await conn.fetchrow(
@@ -545,21 +545,19 @@ async def record_room_result(
         round_id, person_key,
     )
     current = prior["revision"] if prior else 0
-    if current != expected_revision:
-        raise ConflictError("ผลห้องถูกแก้จากอีกเครื่อง กรุณาโหลดใหม่")
+    # The round row lock serializes writes. Only an offline draft must match its original revision.
+    if offline_replay and current != expected_revision:
+        raise ConflictError("มีผลเช็กชื่อใหม่กว่าแล้ว ระบบจึงข้ามรายการออฟไลน์นี้")
     submitted = await _is_submitted(conn, round_id, "room", person["room"])
     if submitted and not (reason and reason.strip()):
         raise ValidationError("การแก้ผลหลังส่งยอดต้องระบุเหตุผล")
-    try:
-        await conn.execute(
-            "INSERT INTO checkin_room_results(round_id,person_key,revision,status,activity,reason,"
-            "actor_id,request_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
-            round_id, person_key, current + 1, status,
-            activity.strip() if status == "activity" else None,
-            (reason or "").strip() or None, actor_id, request_id,
-        )
-    except asyncpg.UniqueViolationError as exc:
-        raise ConflictError("ผลห้องถูกแก้จากอีกเครื่อง กรุณาโหลดใหม่") from exc
+    await conn.execute(
+        "INSERT INTO checkin_room_results(round_id,person_key,revision,status,activity,reason,"
+        "actor_id,request_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
+        round_id, person_key, current + 1, status,
+        activity.strip() if status == "activity" else None,
+        (reason or "").strip() or None, actor_id, request_id,
+    )
     await _bump_round(conn, round_id)
     await _log_event(
         conn, round_id, "room_result", person_key=person_key, actor_id=actor_id,
@@ -573,6 +571,7 @@ async def record_room_result(
 async def record_seat_result(
     conn, actor_id: int, event_id: int, round_id: int, seat_key: str,
     result: str, expected_revision: int, request_id: UUID, reason: str | None = None,
+    *, offline_replay: bool = False,
 ) -> int:
     await _open_round(conn, round_id, event_id)
     seat = await conn.fetchrow(
@@ -606,22 +605,19 @@ async def record_seat_result(
         round_id, seat["id"],
     )
     current = prior["revision"] if prior else 0
-    if current != expected_revision:
-        raise ConflictError("ผลหลักถูกแก้จากอีกเครื่อง กรุณาโหลดใหม่")
+    if offline_replay and current != expected_revision:
+        raise ConflictError("มีผลเช็กชื่อใหม่กว่าแล้ว ระบบจึงข้ามรายการออฟไลน์นี้")
     submitted = await _is_submitted(
         conn, round_id, "row", _row_key(seat["stand_id"], seat["col_index"])
     )
     if submitted and not (reason and reason.strip()):
         raise ValidationError("การแก้ผลหลังส่งยอดต้องระบุเหตุผล")
-    try:
-        await conn.execute(
-            "INSERT INTO checkin_seat_results(round_id,seat_id,revision,result,reason,actor_id,"
-            "request_id) VALUES($1,$2,$3,$4,$5,$6,$7)",
-            round_id, seat["id"], current + 1, result,
-            (reason or "").strip() or None, actor_id, request_id,
-        )
-    except asyncpg.UniqueViolationError as exc:
-        raise ConflictError("ผลหลักถูกแก้จากอีกเครื่อง กรุณาโหลดใหม่") from exc
+    await conn.execute(
+        "INSERT INTO checkin_seat_results(round_id,seat_id,revision,result,reason,actor_id,"
+        "request_id) VALUES($1,$2,$3,$4,$5,$6,$7)",
+        round_id, seat["id"], current + 1, result,
+        (reason or "").strip() or None, actor_id, request_id,
+    )
     await _bump_round(conn, round_id)
     await _log_event(
         conn, round_id, "seat_result", seat_id=seat["id"], actor_id=actor_id,

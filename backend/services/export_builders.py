@@ -73,7 +73,7 @@ def _plate(grid: list, g: StandGeometry, r: int, c: int):
 # ── seat records ────────────────────────────────────────────────────
 
 def seat_records(event: dict, stands: list[dict], palettes: list[dict],
-                 stunts: list[dict], rosters: list[dict]) -> list[dict]:
+                 stunts: list[dict], rosters: list[dict], *, assigned_only: bool = False) -> list[dict]:
     """แตกทุกที่นั่งของทุก stand เป็นแถวเดียวต่อที่นั่ง พร้อมเพลทของทุกฉาก.
 
     `stand.blocked_seats` (ช่องบันได/ทางเดิน) ถูกข้าม — ไม่มีนักเรียนนั่งตรงนั้น
@@ -96,12 +96,14 @@ def seat_records(event: dict, stands: list[dict], palettes: list[dict],
             for c in range(g.cols):
                 if (r, c) in blocked:
                     continue
+                student = roster_index.get((int(stand["id"]), r, c))
+                if assigned_only and (not student or not (student.get("student_name") or "").strip()):
+                    continue
                 row_label, seat_label = seat_labels(
                     r, c, g,
                     stand.get("row_label_style", "alpha"), stand.get("col_label_style", "numeric"),
                     stand.get("row_label_prefix", ""), stand.get("col_label_prefix", ""),
                 )
-                student = roster_index.get((int(stand["id"]), r, c))
                 cues = []
                 for stunt, grid in stunts_by_stand.get(int(stand["id"]), []):
                     cues.append({

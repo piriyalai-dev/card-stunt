@@ -72,6 +72,52 @@ async def _setup_roster(client, admin, event_id, pool):
     return stand.json()
 
 
+async def test_latest_online_checkin_wins_over_a_stale_screen(db_pool, client, admin, staff, event_with_palettes):
+    event_id = event_with_palettes["id"]
+    await _setup_roster(client, admin, event_id, db_pool)
+    admin_headers = auth_headers(admin["token"])
+    staff_headers = auth_headers(staff["token"])
+    rounds = f"/api/v1/events/{event_id}/checkin/rounds"
+    created = client.post(rounds, headers=admin_headers, json={"name": "ซ้อมเช้า"})
+    assert created.status_code == 201, created.text
+    round_id = created.json()["id"]
+    base = f"{rounds}/{round_id}"
+    opened = client.post(f"{base}/open", headers=admin_headers)
+    assert opened.status_code == 200, opened.text
+    initial = client.get(base, headers=admin_headers).json()
+    person = initial["people"][0]
+    seat = initial["seats"][0]
+    for kind, first, latest in (
+        ("room", {"person_key": person["key"], "status": "present"}, {"status": "absent"}),
+        ("seat", {"seat_key": seat["key"], "result": "missing"}, {"result": "found"}),
+    ):
+        url = f"{base}/results/{kind}"
+        old_command = {**first, "expected_revision": 0, "request_id": str(uuid4())}
+        new_command = {**old_command, **latest, "request_id": str(uuid4())}
+        assert client.post(url, headers=admin_headers, json=old_command).json() == {"revision": 1}
+        assert client.post(url, headers=staff_headers, json=new_command).json() == {"revision": 2}
+
+        # A retry keeps its original revision. An unsent older offline draft cannot override revision 2.
+        assert client.post(url, headers=admin_headers, json={**old_command, "offline_replay": True}).json() == {
+            "revision": 1,
+        }
+        stale_draft = {**old_command, "request_id": str(uuid4()), "offline_replay": True}
+        rejected = client.post(url, headers=admin_headers, json=stale_draft)
+        assert rejected.status_code == 409, rejected.text
+
+    saved = client.get(base, headers=staff_headers).json()
+    assert next(p for p in saved["people"] if p["key"] == person["key"])["room_result"]["status"] == "absent"
+    assert next(s for s in saved["seats"] if s["key"] == seat["key"])["seat_result"] == "found"
+    room_history = await db_pool.fetch(
+        "SELECT revision,status,actor_id FROM checkin_room_results WHERE round_id=$1 ORDER BY revision", round_id,
+    )
+    assert [tuple(row) for row in room_history] == [(1, "present", admin["id"]), (2, "absent", staff["id"])]
+    seat_history = await db_pool.fetch(
+        "SELECT revision,result,actor_id FROM checkin_seat_results WHERE round_id=$1 ORDER BY revision", round_id,
+    )
+    assert [tuple(row) for row in seat_history] == [(1, "missing", admin["id"]), (2, "found", staff["id"])]
+
+
 async def test_full_checkin_release_substitute_and_permissions(db_pool, client, admin, event_with_palettes):
     eid = event_with_palettes["id"]
     stand = await _setup_roster(client, admin, eid, db_pool)

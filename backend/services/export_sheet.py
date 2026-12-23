@@ -1,10 +1,11 @@
 """
-🖨️ Print exports — "ใบโค้ดรายคน" และ "แผ่นรวมภาพโค้ด" (A4, HTML → PDF ผ่าน Gotenberg)
+🖨️ Print exports (A4, HTML → PDF ผ่าน Gotenberg)
 
 - **ใบโค้ดรายคน** (`format="pdf"`): 1 คน/หน้า · 3 คอลัมน์ × 4 แถว = 12 โค้ด/หน้า
   การ์ดละ 1 โค้ด + ตารางสีย่อยของที่นั่งนั้น · ต่อคนเกิน 12 ขึ้นแผ่นใหม่
 - **แผ่นรวมภาพโค้ด** (`format="sheet"`): 2 คอลัมน์ × 6 แถว = 12 โค้ด/หน้า
   การ์ดละ 1 โค้ด + ภาพอ้างอิง (reference image) หรือภาพกริดสีเป็น fallback
+- **ใบโค้ดรายภาพ** (`format="scene_pdf"`): 3 คอลัมน์ × 4 แถว = 12 ที่นั่ง/หน้าต่อฉาก
 
 ทำไมใช้ Gotenberg: ฟอนต์ไทยซ้อนสระ/วรรณยุกต์ต้องอาศัย OpenType shaping ที่ Chromium
 มีในตัว · ใช้ HTML/CSS จัด layout ตรงตามต้นแบบได้ง่ายกว่า Pillow
@@ -18,8 +19,10 @@ import html
 import io
 import logging
 import re
+from collections.abc import Iterable, Iterator
 from contextlib import suppress
 from functools import lru_cache
+from itertools import chain, islice
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -30,7 +33,7 @@ from PIL import Image
 from core import media
 from core.config import settings
 from core.export_layout import EXPORT_CELLS_PER_PAGE, EXPORT_COLS, EXPORT_ROWS
-from services.export_builders import _as_list, _color_map, _geometry, _render_grid_png
+from services.export_builders import _as_list, _color_map, _geometry, _render_grid_png, seat_records
 
 logger = logging.getLogger("EXPORT_SHEET")
 
@@ -332,6 +335,7 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.scene-seat-label { font-size: 8pt; }
 .side {
   font-size: 8pt;
   font-weight: 700;
@@ -746,6 +750,44 @@ def build_individual_html(
     return _html_doc(title, pages, monochrome)
 
 
+# ── per-scene code sheet ────────────────────────────────────────────
+
+def _scene_card(rec: dict, colors: dict[int, dict]) -> str:
+    return (
+        '<article class="cue">'
+        f'<div class="cuehead"><div class="cuetitle scene-seat-label">{_esc(_big_seat_label(rec))}</div></div>'
+        f'{_matrix_html(rec["cues"][0]["plate"], colors, rec["sub_rows"], rec["sub_cols"], False)}'
+        '</article>'
+    )
+
+
+def _scene_pages(
+    event: dict, stands: list[dict], palettes: list[dict], stunts: list[dict], rosters: list[dict],
+) -> Iterator[str]:
+    colors = _color_map(palettes)
+    stands_by_id = {stand["id"]: stand for stand in stands}
+    for stunt in stunts:
+        stand = stands_by_id[stunt["stand_id"]]
+        records = seat_records(event, [stand], palettes, [stunt], rosters, assigned_only=True)
+        total = max(1, (len(records) + EXPORT_CELLS_PER_PAGE - 1) // EXPORT_CELLS_PER_PAGE)
+        header = (
+            '<header class="head"><div class="head-main">'
+            '<div class="brand">PIRIVOICE / PIXEL</div>'
+            f'<div class="doc-title">ใบโค้ดรายภาพ · {_esc(stunt["code"])}</div>'
+            f'<div class="sub">{_esc(stunt["title"])} · {_esc(stand["name"])}</div>'
+            '</div><div class="head-right">'
+            f'{_side_badge(stunt.get("side") or "A")}</div></header>'
+        )
+        for index in range(total):
+            start = index * EXPORT_CELLS_PER_PAGE
+            if records:
+                cards = "".join(_scene_card(rec, colors) for rec in records[start:start + EXPORT_CELLS_PER_PAGE])
+                body = f'<div class="codegrid">{cards}</div>'
+            else:
+                body = '<div class="empty">ยังไม่มีที่นั่งที่ลงชื่อสำหรับฉากนี้</div>'
+            yield f'<section class="page">{header}{body}{_footer(event, index + 1, total)}</section>'
+
+
 # ── overview sheet ──────────────────────────────────────────────────
 
 def _selected_stunts(stunts: list[dict], stunt_ids: list[int] | None) -> list[dict]:
@@ -919,19 +961,25 @@ async def _merge_pdf_files(parts: list[Path], output: Path) -> None:
 
 
 async def _render_pages(
-    title: str, pages: list[str], chunk_size: int, output: Path, *, monochrome: bool = False,
+    title: str, pages: Iterable[str], chunk_size: int, output: Path, *, monochrome: bool = False,
 ) -> None:
-    if len(pages) <= chunk_size:
-        output.write_bytes(await html_to_pdf(_html_doc(title, pages, monochrome)))
+    pages = iter(pages)
+    first = list(islice(pages, chunk_size))
+    next_page = next(pages, None)
+    if next_page is None:
+        output.write_bytes(await html_to_pdf(_html_doc(title, first, monochrome)))
         return
 
+    remaining = chain((next_page,), pages)
     with TemporaryDirectory(prefix="pixelstand-pdf-") as tmp:
         parts: list[Path] = []
-        for start in range(0, len(pages), chunk_size):
+        chunk = first
+        while chunk:
             part = Path(tmp) / f"part-{len(parts) + 1:04d}.pdf"
-            document = _html_doc(title, pages[start:start + chunk_size], monochrome)
+            document = _html_doc(title, chunk, monochrome)
             part.write_bytes(await html_to_pdf(document))
             parts.append(part)
+            chunk = list(islice(remaining, chunk_size))
 
         await _merge_pdf_files(parts, output)
 
@@ -954,3 +1002,12 @@ async def build_overview_pdf(
     """entrypoint `format="sheet"` — แผ่นรวมภาพโค้ด (12 โค้ด/หน้า)."""
     title, pages = _overview_pages(event, stands, palettes, stunts, viewer_url, stunt_ids)
     await _render_pages(title, pages, OVERVIEW_PAGES_PER_CHUNK, output)
+
+
+async def build_scene_pdf(
+    event: dict, stands: list[dict], palettes: list[dict], stunts: list[dict], rosters: list[dict],
+    *, output: Path,
+) -> None:
+    title = f"ใบโค้ดรายภาพ — {event['name']}"
+    await _render_pages(title, _scene_pages(event, stands, palettes, stunts, rosters),
+                        INDIVIDUAL_PAGES_PER_CHUNK, output)

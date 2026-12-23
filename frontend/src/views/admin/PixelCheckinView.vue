@@ -68,12 +68,13 @@ const scopeBusy = ref(false)
 const scopeError = ref('')
 const saving = ref<Record<string, 'saving' | 'saved' | 'error'>>({})
 const saveError = ref<Record<string, string>>({})
-interface OfflineDraft {
+type OfflineDraft = {
   key: string
-  kind: 'room' | 'seat'
   label: string
-  body: Record<string, unknown>
-}
+} & (
+  | { kind: 'room'; body: Parameters<typeof checkinApi.recordRoomResult>[2] }
+  | { kind: 'seat'; body: Parameters<typeof checkinApi.recordSeatResult>[2] }
+)
 const offlineDrafts = ref<Record<string, OfflineDraft>>({})
 const retries = new Map<string, () => Promise<void>>()
 let toastTimer: number | undefined
@@ -386,6 +387,14 @@ function setUrl() {
   })
 }
 
+function applyRoundDetail(next: CheckinRoundDetail): void {
+  if (next.round.id !== roundId.value) return
+  const previous = detail.value?.round
+  if (previous?.id === next.round.id && previous.version > next.round.version) return
+  detail.value = next
+  applyDefaults()
+}
+
 async function loadDetail(showLoading = false): Promise<void> {
   if (!roundId.value) {
     detail.value = null
@@ -395,9 +404,8 @@ async function loadDetail(showLoading = false): Promise<void> {
   }
   if (showLoading) loading.value = true
   try {
-    detail.value = await checkinApi.getCheckinRound(eventId.value, roundId.value)
+    applyRoundDetail(await checkinApi.getCheckinRound(eventId.value, roundId.value))
     error.value = ''
-    applyDefaults()
   } catch (e) {
     const msg = errorText(e)
     if (showLoading || !detail.value) error.value = msg
@@ -414,8 +422,7 @@ async function reload(): Promise<void> {
 async function quietRefresh(): Promise<void> {
   if (!roundId.value || busy.value || document.visibilityState !== 'visible') return
   try {
-    detail.value = await checkinApi.getCheckinRound(eventId.value, roundId.value)
-    applyDefaults()
+    applyRoundDetail(await checkinApi.getCheckinRound(eventId.value, roundId.value))
   } catch {
     /* keep the last confirmed read model; every command re-checks on the server */
   }
@@ -692,9 +699,9 @@ function draftFn(d: OfflineDraft): () => Promise<void> {
   return async () => {
     if (!roundId.value) throw new Error('ไม่มีรอบเช็กชื่อ')
     if (d.kind === 'room') {
-      await checkinApi.recordRoomResult(eventId.value, roundId.value, d.body as never)
+      await checkinApi.recordRoomResult(eventId.value, roundId.value, { ...d.body, offline_replay: true })
     } else {
-      await checkinApi.recordSeatResult(eventId.value, roundId.value, d.body as never)
+      await checkinApi.recordSeatResult(eventId.value, roundId.value, { ...d.body, offline_replay: true })
     }
     sheet.value = null
     reasonText.value = ''
@@ -806,7 +813,7 @@ async function setRoom(person: CheckinPerson, status: RoomStatus | 'unchecked', 
   }
   const draft: OfflineDraft = { key, kind: 'room', label: person.name, body }
   await guarded(key, async () => {
-    await checkinApi.recordRoomResult(eventId.value, roundId.value!, body as never)
+    await checkinApi.recordRoomResult(eventId.value, roundId.value!, body)
     sheet.value = null
     reasonText.value = ''
   }, draft)
@@ -829,7 +836,7 @@ async function setSeat(seat: CheckinSeat, result: SeatResultValue | 'unchecked',
   }
   const draft: OfflineDraft = { key, kind: 'seat', label: seat.label, body }
   await guarded(key, async () => {
-    await checkinApi.recordSeatResult(eventId.value, roundId.value!, body as never)
+    await checkinApi.recordSeatResult(eventId.value, roundId.value!, body)
     sheet.value = null
     reasonText.value = ''
   }, draft)

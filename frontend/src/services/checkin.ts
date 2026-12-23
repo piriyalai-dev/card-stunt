@@ -360,6 +360,7 @@ export async function recordRoomResult(
     status: RoomStatus | 'unchecked'
     activity?: string | null
     expected_revision: number
+    offline_replay?: boolean
     request_id: string
     reason?: string | null
   },
@@ -377,6 +378,7 @@ export async function recordSeatResult(
     seat_key: string
     result: SeatResultValue | 'unchecked'
     expected_revision: number
+    offline_replay?: boolean
     request_id: string
     reason?: string | null
   },

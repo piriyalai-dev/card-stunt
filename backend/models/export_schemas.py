@@ -8,13 +8,12 @@ PdfColorMode = Literal["color", "monochrome"]
 
 
 class ExportCreate(BaseModel):
-    format: str = Field(..., pattern="^(pdf|csv|zip|sheet)$")
+    format: str = Field(..., pattern="^(pdf|csv|zip|sheet|scene_pdf)$")
     scope: Literal["event", "stand"] = "event"
     pdf_color_mode: PdfColorMode = "color"
     stand_id: Optional[int] = None
     viewer_origin: Optional[str] = Field(None, max_length=300)
-    # format="sheet" หรือ "pdf": stunt id ตามลำดับที่จะพิมพ์
-    # (None = ใช้ is_main เดิม)
+    # stunt id ตามลำดับที่จะพิมพ์ (scene_pdf ต้องเลือกฉาก)
     stunt_ids: Optional[list[int]] = Field(None, max_length=500)
 
 

@@ -123,40 +123,33 @@ test('ส่ง PDF เข้า Download Manager หลังได้รับ
   expect(attempts).toBe(2)
 })
 
-test('staff: ใบโค้ด/แผ่นรวมภาพ A4 เลือกและจัดลำดับโค้ดก่อน export', async ({ page }) => {
-  await mockAdminApi(page)
-  await page.goto('/admin/events/1/exports')
+for (const { format, dialog, action } of [
+  { format: 'sheet', dialog: 'แผ่นรวมภาพ · PDF', action: 'สร้างแผ่นรวมภาพโค้ด PDF' },
+  { format: 'scene_pdf', dialog: 'ใบโค้ดรายภาพ · PDF', action: 'สร้างใบโค้ดรายภาพ PDF' },
+]) {
+  test(`staff: ${dialog} เลือกและจัดลำดับโค้ดก่อน export`, async ({ page }) => {
+    await mockAdminApi(page)
+    await page.goto('/admin/events/1/exports')
 
-  const docSelect = page.getByRole('combobox', { name: 'เอกสาร' })
-  await docSelect.selectOption('sheet')
-  // ค่าเริ่มต้น = โค้ดหลักทั้งสอง (01, 02) เรียงตาม order_index
-  await page.getByRole('tab', { name: /เรียงที่เลือก \(2\)/ }).click()
+    await page.getByRole('combobox', { name: 'เอกสาร' }).selectOption(format)
+    await page.getByRole('tab', { name: /เรียงที่เลือก \(2\)/ }).click()
+    await page.getByRole('button', { name: 'จัดลำดับ 02' }).click()
+    const moveDialog = page.getByRole('dialog', { name: 'จัดลำดับ 02' })
+    await expect(moveDialog).toBeVisible()
+    await moveDialog.getByRole('button', { name: 'ขึ้น', exact: true }).click()
+    await expect(moveDialog).toBeHidden()
 
-  const requestPromise = page.waitForRequest(
-    (request) =>
-      request.method() === 'POST' &&
-      new URL(request.url()).pathname === '/api/v1/events/1/exports',
-  )
-
-  // เปิดแผงจัดลำดับของ 02 แล้วเลื่อนขึ้นก่อน 01
-  await page.getByRole('button', { name: 'จัดลำดับ 02' }).click()
-  const moveDialog = page.getByRole('dialog', { name: 'จัดลำดับ 02' })
-  await expect(moveDialog).toBeVisible()
-  await moveDialog.getByRole('button', { name: 'ขึ้น', exact: true }).click()
-  await expect(moveDialog).toBeHidden()
-
-  await page.getByRole('button', { name: 'ตรวจสรุป' }).first().click()
-  const summary = page.getByRole('dialog', { name: 'แผ่นรวมภาพ · PDF' })
-  await expect(summary).toBeVisible()
-  await summary.getByRole('button', { name: 'สร้างแผ่นรวมภาพโค้ด PDF' }).click()
-
-  const payload = (await requestPromise).postDataJSON() as {
-    format: string
-    stunt_ids: number[]
-  }
-  expect(payload.format).toBe('sheet')
-  expect(payload.stunt_ids).toEqual([102, 101])
-})
+    await page.getByRole('button', { name: 'ตรวจสรุป' }).first().click()
+    const summary = page.getByRole('dialog', { name: dialog })
+    const request = page.waitForRequest(
+      (request) =>
+        request.method() === 'POST' &&
+        new URL(request.url()).pathname === '/api/v1/events/1/exports',
+    )
+    await summary.getByRole('button', { name: action }).click()
+    expect((await request).postDataJSON()).toMatchObject({ format, stunt_ids: [102, 101] })
+  })
+}
 
 test('staff: คุมคิวสดแยกโหมดกับจัดลำดับคิว และปุ่มถัดไปเปลี่ยนฉาก', async ({ page }) => {
   await mockAdminApi(page)

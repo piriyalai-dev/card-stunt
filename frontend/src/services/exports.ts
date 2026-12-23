@@ -13,7 +13,7 @@ export async function createExport(
     format: ExportFormat
     stand_id?: number | null
     scope?: 'event' | 'stand'
-    /** format="sheet" หรือ "pdf": โค้ดตามลำดับที่ต้องพิมพ์ */
+    /** ฉากตามลำดับที่ต้องพิมพ์ */
     stunt_ids?: number[]
     pdf_color_mode?: PdfColorMode
   },

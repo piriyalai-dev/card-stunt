@@ -45,7 +45,7 @@ const route = useRoute()
 const ctx = useEventContext()
 const event = ctx?.event
 
-type DocKind = 'pdf' | 'sheet' | 'csv' | 'zip' | 'checklist' | 'positions' | 'shirts' | 'badges'
+type DocKind = ExportFormat | 'checklist' | 'positions' | 'shirts' | 'badges'
 type PrintTab = 'pick' | 'order'
 
 const DOC_OPTIONS: Array<{
@@ -59,6 +59,12 @@ const DOC_OPTIONS: Array<{
     label: 'ใบโค้ดรายคน · PDF',
     icon: 'book',
     description: 'ใบโค้ดรายคน 3×4 · ใช้รายการโค้ดและลำดับเดียวกับแผ่นรวมภาพ · 12 โค้ด/แผ่นต่อคน',
+  },
+  {
+    value: 'scene_pdf',
+    label: 'ใบโค้ดรายภาพ · PDF',
+    icon: 'grid',
+    description: 'รวมโค้ดของคนที่ลงชื่อในแต่ละฉาก · 12 ที่นั่ง/แผ่น · พิมพ์สี',
   },
   {
     value: 'sheet',
@@ -183,6 +189,7 @@ const STATUS_META: Record<ExportStatus, { label: string; className: string }> = 
 const FORMAT_LABEL: Record<ExportFormat, string> = {
   pdf: 'ใบโค้ดรายคน (A4 PDF)',
   sheet: 'แผ่นรวมภาพโค้ด (A4 PDF)',
+  scene_pdf: 'ใบโค้ดรายภาพ (A4 PDF)',
   csv: 'CSV ตารางรวม',
   zip: 'ZIP ภาพกริดทุกฉาก',
 }
@@ -235,7 +242,9 @@ const sheetPageCount = computed(() =>
   Math.ceil(sheetSelectedIds.value.length / SHEET_CODES_PER_PAGE),
 )
 
-const isSceneDoc = computed(() => docKind.value === 'pdf' || docKind.value === 'sheet')
+const isSceneDoc = computed(() =>
+  docKind.value === 'pdf' || docKind.value === 'sheet' || docKind.value === 'scene_pdf',
+)
 const currentDoc = computed(
   () => DOC_OPTIONS.find((doc) => doc.value === docKind.value) ?? DOC_OPTIONS[0]!,
 )
@@ -247,11 +256,7 @@ const sheetDisabledReason = computed(() => {
   if (sheetLoading.value) return 'กำลังโหลดรายการฉาก…'
   if (sheetError.value) return 'โหลดรายการฉากไม่สำเร็จ'
   if (sheetPool.value.length === 0) return 'ยังไม่มีโค้ดให้เลือก'
-  if (sheetSelectedIds.value.length === 0) {
-    return docKind.value === 'pdf'
-      ? 'เลือกอย่างน้อย 1 โค้ดก่อนสร้างใบโค้ดรายคน'
-      : 'เลือกอย่างน้อย 1 โค้ดก่อนสร้างแผ่นรวมภาพ'
-  }
+  if (sheetSelectedIds.value.length === 0) return 'เลือกอย่างน้อย 1 ฉากก่อนสร้างไฟล์'
   if (creating.value) return 'กำลังสร้างไฟล์…'
   return ''
 })
@@ -303,7 +308,7 @@ const summaryBusy = computed(
 
 const activeDocError = computed(() => {
   if (error.value) return error.value
-  if (docKind.value === 'pdf' || docKind.value === 'sheet') {
+  if (isSceneDoc.value) {
     return actionError.value || sheetError.value
   }
   if (docKind.value === 'shirts') return shirtError.value
@@ -315,6 +320,7 @@ const summaryActionLabel = computed(() => {
   switch (docKind.value) {
     case 'pdf': return 'สร้างใบโค้ดรายคน PDF'
     case 'sheet': return 'สร้างแผ่นรวมภาพโค้ด PDF'
+    case 'scene_pdf': return 'สร้างใบโค้ดรายภาพ PDF'
     case 'csv': return FORMAT_LABEL.csv
     case 'zip': return FORMAT_LABEL.zip
     case 'checklist': return 'ดาวน์โหลด Excel'
@@ -328,6 +334,7 @@ const summaryActionIcon = computed(() => {
   switch (docKind.value) {
     case 'pdf': return 'book'
     case 'sheet': return 'image'
+    case 'scene_pdf': return 'grid'
     case 'csv': return 'list'
     case 'zip': return 'grid'
     case 'checklist': return 'print'
@@ -338,7 +345,7 @@ const summaryActionIcon = computed(() => {
 })
 
 const summaryHeading = computed(() => {
-  if (isSceneDoc.value) return `ประมาณ ${sheetPageCount.value} หน้า`
+  if (docKind.value === 'pdf' || docKind.value === 'sheet') return `ประมาณ ${sheetPageCount.value} หน้า`
   return currentDoc.value.label
 })
 
@@ -348,6 +355,8 @@ const summaryDetail = computed(() => {
       return `${sheetSelectedIds.value.length} ฉาก · ${sheetPageCount.value} หน้า/คน · 12 โค้ด/แผ่น (3×4) · โหมดสี ${seatPdfColorMode.value === 'monochrome' ? 'ขาวดำ' : 'สี'}`
     case 'sheet':
       return `${sheetSelectedIds.value.length} ฉาก · 12 ภาพ/หน้า (2×6)`
+    case 'scene_pdf':
+      return `${sheetSelectedIds.value.length} ฉาก · 12 ที่นั่ง/แผ่น (3×4) · พิมพ์สี`
     case 'csv':
     case 'zip':
       return `ขอบเขต ${standName.value(exportStandId.value)}`
@@ -452,7 +461,7 @@ async function loadSheetStunts(): Promise<void> {
   }
 }
 
-/** ค่าเริ่มต้น = ลำดับจาก job ล่าสุดที่มี sheet_stunt_ids (sheet หรือ pdf)
+/** ค่าเริ่มต้น = ลำดับจาก job ล่าสุดที่มี sheet_stunt_ids
  *  ถ้ายังไม่มี ใช้โค้ดหลักทั้งหมด */
 function applySheetDefault(): void {
   const poolIds = new Set(sheetPool.value.map((s) => s.id))
@@ -678,22 +687,14 @@ async function createExport(
   }
 }
 
-async function createSheetExport(): Promise<boolean> {
+async function createSceneDoc(format: 'pdf' | 'sheet' | 'scene_pdf'): Promise<boolean> {
   if (sheetSelectedIds.value.length === 0) {
-    actionError.value = 'เลือกอย่างน้อย 1 โค้ดก่อนสร้างแผ่นรวมภาพ'
+    actionError.value = 'เลือกอย่างน้อย 1 ฉากก่อนสร้างไฟล์'
     return false
   }
-  return createExport('sheet', { stunt_ids: [...sheetSelectedIds.value] })
-}
-
-async function createSeatPdfExport(): Promise<boolean> {
-  if (sheetSelectedIds.value.length === 0) {
-    actionError.value = 'เลือกอย่างน้อย 1 โค้ดก่อนสร้างใบโค้ดรายคน'
-    return false
-  }
-  return createExport('pdf', {
+  return createExport(format, {
     stunt_ids: [...sheetSelectedIds.value],
-    pdf_color_mode: seatPdfColorMode.value,
+    ...(format === 'pdf' ? { pdf_color_mode: seatPdfColorMode.value } : {}),
   })
 }
 
@@ -927,10 +928,9 @@ async function runSummaryAction(): Promise<void> {
   let ok = false
   switch (docKind.value) {
     case 'pdf':
-      ok = await createSeatPdfExport()
-      break
     case 'sheet':
-      ok = await createSheetExport()
+    case 'scene_pdf':
+      ok = await createSceneDoc(docKind.value)
       break
     case 'csv':
     case 'zip':
@@ -1068,7 +1068,7 @@ onUnmounted(() => {
       <!-- Scene-set document: select / order rows -->
       <section v-if="isSceneDoc" class="card printCard">
         <div class="cardhead">
-          <h2>{{ docKind === 'pdf' ? 'ชุดใบโค้ดรายคน' : 'ชุดแผ่นรวมภาพ' }}</h2>
+          <h2>{{ currentDoc.label }}</h2>
         </div>
 
         <div v-if="sheetError" class="notice errorNotice" role="alert">{{ sheetError }}</div>
@@ -1179,7 +1179,9 @@ onUnmounted(() => {
                   {{
                     sheetPageCount === 0
                       ? 'ยังไม่ได้เลือกฉาก'
-                      : `ประมาณ ${sheetPageCount} หน้า${docKind === 'pdf' ? ' ต่อคน' : ''}`
+                      : docKind === 'scene_pdf'
+                        ? '12 ที่นั่ง/แผ่น · แต่ละฉากเริ่มหน้าใหม่'
+                        : `ประมาณ ${sheetPageCount} หน้า${docKind === 'pdf' ? ' ต่อคน' : ''}`
                   }}
                 </small>
               </div>
