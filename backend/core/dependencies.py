@@ -92,4 +92,5 @@ async def get_current_user(
     if row is None or int(row["token_version"]) != int(ver):
         raise HTTPException(status_code=401, detail="Invalid or expired token")
 
+    request.state.ops_actor_id = int(user_id)
     return {"user_id": int(user_id), "token_version": int(ver), "must_change_password": False}

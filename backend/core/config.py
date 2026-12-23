@@ -22,9 +22,11 @@ def _read_secret(name: str) -> str | None:
 
 
 class Settings(BaseSettings):
+    OPS_ACTIVITY_CAPTURE_ENABLED: bool = False
     OPS_LOGS_DELEGATION_SECRET: str = ""
     OPS_LOGS_ENVIRONMENT: Literal["production", "staging", "development"] | None = None
     OPS_LOGS_PIRIVOICE_VIEWERS: set[int] = set()
+    OPS_LOGS_PIRIVOICE_LINKED_AUDIT_VIEWERS: bool = False
 
     PROJECT_NAME: str = "Pixel Stand API (ระบบแปรอักษรกีฬาสี)"
     PROJECT_VERSION: str = "0.5.0"

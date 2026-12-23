@@ -41,6 +41,7 @@ async def refresh(request: Request, pool: asyncpg.Pool = Depends(get_db_pool)):
     except ForbiddenError as e:
         raise HTTPException(status_code=401, detail=str(e))
     access = auth_service.create_access_token(user["id"], user["token_version"])
+    request.state.ops_actor_id = int(user["id"])
     return LoginResponse(access_token=access, user=UserOut(**auth_service.make_user_out(user)))
 
 
@@ -52,7 +53,7 @@ async def logout(response: Response):
 
 
 @router.post("/sso/exchange", response_model=LoginResponse)
-async def sso_exchange(req: SsoExchangeRequest, response: Response, pool: asyncpg.Pool = Depends(get_db_pool)):
+async def sso_exchange(req: SsoExchangeRequest, request: Request, response: Response, pool: asyncpg.Pool = Depends(get_db_pool)):
     """Zero-Click SSO — แลก ticket จาก PIRIvoice → identity → upsert user → access+refresh."""
     if not pirivoice_client.client.enabled:
         raise HTTPException(status_code=404, detail="SSO ไม่ได้เปิดใช้งาน")
@@ -63,6 +64,7 @@ async def sso_exchange(req: SsoExchangeRequest, response: Response, pool: asyncp
     access = auth_service.create_access_token(user["id"], user["token_version"])
     refresh = auth_service.create_refresh_token(user["id"], user["token_version"])
     _set_refresh_cookie(response, refresh)
+    request.state.ops_actor_id = int(user["id"])
     return LoginResponse(access_token=access, user=UserOut(**auth_service.make_user_out(user)))
 
 
