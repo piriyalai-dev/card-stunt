@@ -304,6 +304,10 @@ async def init_db(pool: asyncpg.Pool):
                 );
             """)
 
+            from core.ops_log_schema import OPS_VIEWER_SAMPLE_DDL
+
+            await conn.execute(OPS_VIEWER_SAMPLE_DDL)
+
             # ── 10. audit_logs (ทุกคอลัมน์ NOT NULL, no FK) ─────────
             await conn.execute("""
                 CREATE TABLE IF NOT EXISTS audit_logs (

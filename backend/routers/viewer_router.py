@@ -8,6 +8,7 @@ from typing import Literal, Optional
 import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
+from starlette.background import BackgroundTask
 from fastapi.responses import StreamingResponse, Response, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from uuid import UUID
@@ -21,7 +22,7 @@ from core.live_stream import hub
 from core.field_stream import own_hub as field_own_hub
 from models.presence_schemas import CueAckRequest, PresencePongRequest
 from routers._common import map_err
-from services import attendance_service, field_issues_service, field_ready_service, viewer_service
+from services import ops_log_service, attendance_service, field_issues_service, field_ready_service, viewer_service
 
 router = APIRouter(prefix="/viewer", tags=["Viewer"])
 logger = logging.getLogger("VIEWER_PRESENCE")
@@ -46,9 +47,27 @@ async def my_seat(slug: str, request: Request, user_ctx: dict = Depends(get_curr
         f'-s{seat["stand_id"]}-{seat["row_index"]}-{seat["col_index"]}"'
     )
     headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+    sampling = ops_log_service.viewer_sampling_enabled()
+    if sampling:
+        headers["X-Pixel-Ops-Render"] = "1"
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers=headers)
-    return JSONResponse(content=seat, headers=headers)
+    task = BackgroundTask(ops_log_service.record_viewer_sample, pool, "pixel.card.served",
+                          ops_log_service.current_trace()) if sampling else None
+    return JSONResponse(content=seat, headers=headers, background=task)
+
+
+@router.post("/ops-card-rendered", status_code=204, response_class=Response)
+async def card_rendered(request: Request, user_ctx: dict = Depends(get_current_user),
+                        pool: asyncpg.Pool = Depends(get_db_pool)):
+    # A viewer session supplies an observation with no body; no attendance state is touched.
+    if user_ctx.get("user_id") is None:
+        raise HTTPException(status_code=403, detail="Viewer session required")
+    if not ops_log_service.viewer_sampling_enabled():
+        raise HTTPException(status_code=404, detail="Viewer observation disabled")
+    if request.headers.get("content-length", "0") == "0" and "transfer-encoding" not in request.headers:
+        await ops_log_service.record_viewer_sample(pool, "pixel.card.rendered", ops_log_service.current_trace())
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/events/{slug}/version")

@@ -88,7 +88,9 @@ async function doGet(path: string, signal?: AbortSignal): Promise<Response> {
   })
 }
 
-async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+async function getJson<T>(
+  path: string, signal?: AbortSignal, onResponse?: (response: Response) => void,
+): Promise<T> {
   let response: Response
   try {
     response = await doGet(path, signal)
@@ -117,14 +119,30 @@ async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   }
 
   if (!response.ok) throw await parseError(response)
+  onResponse?.(response)
   return (await response.json()) as T
 }
 
 // ── fetch ───────────────────────────────────────────────────────────
 
+let renderReportingEnabled = false
+let lastReportAt = 0
+
+export function reportDisplayedCodeCard() {
+  if (!renderReportingEnabled || !accessToken.value || Date.now() - lastReportAt < 10000) return
+  lastReportAt = Date.now()
+  const controller = new AbortController()
+  const timer = window.setTimeout(() => controller.abort(), 2000)
+  void fetch(`${apiBase()}/api/v1/viewer/ops-card-rendered`, {
+    method: 'POST', headers: authHeaders(), signal: controller.signal, cache: 'no-store',
+  }).catch(() => undefined).finally(() => window.clearTimeout(timer))
+}
+
 /** โพยที่นั่งของตัวเอง (login บังคับ) — 403 NOT_IN_ROSTER ถ้าไม่มีชื่อในงาน */
 export function fetchMySeat(slug: string, signal?: AbortSignal): Promise<PublicSeat> {
-  return getJson(`/api/v1/viewer/events/${encodeURIComponent(slug)}/my-seat`, signal)
+  return getJson(`/api/v1/viewer/events/${encodeURIComponent(slug)}/my-seat`, signal, (response) => {
+    renderReportingEnabled = response.headers.get('X-Pixel-Ops-Render') === '1'
+  })
 }
 
 /** event ที่มีชื่อของตัวเอง (Smart Landing /e) */

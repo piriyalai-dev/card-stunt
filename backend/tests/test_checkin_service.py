@@ -216,3 +216,54 @@ async def test_assigner_can_confirm_own_assignment(db_pool, admin, event_with_pa
     assert result["on_stand"] == 2
     assert result["already_replaced"] == 1
     assert result["waiting_arrival"] == 0
+
+
+async def test_ops_projection_reads_committed_results_and_rechecks_pixel_scope(
+    db_pool, client, admin, staff, event_with_palettes, monkeypatch,
+):
+    from datetime import datetime, timedelta, timezone
+
+    from jose import jwt
+
+    from core.config import settings
+
+    settings_key = "synthetic-ops-token-for-tests"
+    monkeypatch.setattr(settings, "OPS_LOGS_DELEGATION_SECRET", settings_key)
+    monkeypatch.setattr(settings, "OPS_LOGS_ENVIRONMENT", "development")
+    principal = await db_pool.fetchval("SELECT pirivoice_user_id FROM users WHERE id=$1", admin["id"])
+    staff_principal = await db_pool.fetchval("SELECT pirivoice_user_id FROM users WHERE id=$1", staff["id"])
+    monkeypatch.setattr(settings, "OPS_LOGS_PIRIVOICE_VIEWERS", {principal, staff_principal})
+    eid = event_with_palettes["id"]
+    rid = await _round(db_pool, admin, eid)
+    now = datetime.now(timezone.utc)
+    async with db_pool.acquire() as conn, conn.transaction():
+        await service.open_round(conn, admin["id"], eid, rid)
+    request_id = uuid4()
+    async with db_pool.acquire() as conn, conn.transaction():
+        for _ in range(2):
+            revision = await service.record_room_result(
+                conn, admin["id"], eid, rid, "o1", "present", None, 0, request_id
+            )
+            assert revision == 1
+    assert await db_pool.fetchval(
+        "SELECT count(*) FROM checkin_events WHERE request_id=$1", request_id
+    ) == 1
+
+    def projected(subject, environment="development"):
+        claims = {"iss": "pirivoice:ops-logs", "aud": "pixelstand:ops-logs", "sub": str(subject),
+                  "exp": now + timedelta(minutes=1), "environment": environment}
+        token = jwt.encode(claims, settings_key, algorithm="HS256")
+        return client.get("/api/v1/internal/ops/logs", params={"after": (now - timedelta(minutes=1)).isoformat()},
+                          headers={"Authorization": f"Bearer {token}"})
+
+    assert projected(staff_principal).status_code == 403
+    assert projected(principal + 200000, "development").status_code == 403
+    assert projected(principal, "production").status_code == 403
+    result = projected(principal)
+    assert result.status_code == 200, result.text
+    assert result.headers["cache-control"] == "private, no-store"
+    assert "เจ้าของหนึ่ง" not in result.text and "o1" not in result.text
+    assert any(item["request_id"] == str(request_id) and item["code"] == "pixel.attendance.saved"
+               for item in result.json()["items"])
+    await db_pool.execute("UPDATE users SET role='staff' WHERE id=$1", admin["id"])
+    assert projected(principal).status_code == 403

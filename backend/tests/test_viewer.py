@@ -59,3 +59,35 @@ async def test_my_seat_matches_pirivoice_user_id(client, event_row, stand_row, d
     r = client.get("/api/v1/viewer/events/sport69/my-seat", headers=_auth(token))
     assert r.status_code == 200, r.text
     assert r.json()["student"]["student_code"] == "OTHER"
+
+
+@pytest.mark.asyncio
+async def test_code_card_served_rendered_and_cache_are_distinct(
+    client, student, admin, event_row, stand_row, db_pool, monkeypatch,
+):
+    from core.config import settings
+
+    monkeypatch.setattr(settings, "OPS_LOGS_DELEGATION_SECRET", "synthetic-test-viewer-samples")
+    monkeypatch.setattr(settings, "OPS_LOGS_ENVIRONMENT", "development")
+    seeded = client.post(
+        f"/api/v1/events/{event_row['id']}/rosters",
+        json={"stand_id": stand_row["id"], "row_index": 0, "col_index": 0,
+              "student_name": "Synthetic private pupil", "student_code": "10001"},
+        headers=_auth(admin["token"]),
+    )
+    assert seeded.status_code == 200
+    await _publish(client, admin, event_row, db_pool)
+    headers = _auth(student["token"])
+    seat = client.get("/api/v1/viewer/events/sport69/my-seat", headers=headers)
+    assert seat.status_code == 200 and seat.headers["X-Pixel-Ops-Render"] == "1"
+    cached = client.get("/api/v1/viewer/events/sport69/my-seat",
+                        headers={**headers, "If-None-Match": seat.headers["ETag"]})
+    assert cached.status_code == 304
+    render = client.post("/api/v1/viewer/ops-card-rendered", headers=headers)
+    assert render.status_code == 204
+    samples = await db_pool.fetch("SELECT code, request_id::text AS trace FROM ops_viewer_samples ORDER BY code")
+    assert [(row["code"], row["trace"]) for row in samples] == [
+        ("pixel.card.rendered", render.headers["X-Trace-Id"]),
+        ("pixel.card.served", seat.headers["X-Trace-Id"]),
+    ]
+    assert await db_pool.fetchval("SELECT count(*) FROM checkin_events") == 0
