@@ -50,6 +50,8 @@ export interface CheckinPerson {
   is_reserve: boolean
   reserve_zone: string | null
   user_id: number | null
+  student_no?: number | null
+  room_revision?: number
   room_result: CheckinRoomResult | null
   active_seat_key: string | null
   active_coverage_status: CoverageStatus | null
@@ -278,6 +280,16 @@ export async function getCheckinRound(
   return (await api.get(`${BASE}/events/${eventId}/checkin/rounds/${roundId}`, {
     noCache: true,
   })) as unknown as CheckinRoundDetail
+}
+
+export async function syncCheckinRoomRoster(eventId: number, roundId: number): Promise<{
+  added: number
+  reopened_rooms: number
+}> {
+  return (await api.post(`${BASE}/events/${eventId}/checkin/rounds/${roundId}/sync-room-roster`)) as unknown as {
+    added: number
+    reopened_rooms: number
+  }
 }
 
 export async function openCheckinRound(eventId: number, roundId: number): Promise<void> {

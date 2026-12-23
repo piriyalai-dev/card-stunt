@@ -1025,6 +1025,14 @@ async def test_substitute_ready_does_not_inherit_owner_readiness(
     assert res.json()["ready"] is True and res.json()["revision"] == 1
 
     # Build and run the check-in round up to assigning the reserve.
+    from services import pirivoice_client
+
+    async def fake_get_grade(level):
+        return {"level": level, "rooms": [
+            {"room_code": f"{level}/{room}", "students": []} for room in range(1, 12)
+        ]}
+
+    monkeypatch.setattr(pirivoice_client.client, "get_grade", fake_get_grade)
     h = pilot["h"]
     created = client.post(f"{base}/checkin/rounds", json={"name": "รอบทดสอบผู้แทน"}, headers=h)
     assert created.status_code == 201, created.text
