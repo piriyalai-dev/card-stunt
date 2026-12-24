@@ -30,6 +30,7 @@ settings.MEDIA_STORAGE_DIR = tempfile.mkdtemp(prefix="pixel_media_test_")
 settings.EXPORT_STORAGE_DIR = tempfile.mkdtemp(prefix="pixel_export_test_")
 
 _PUBLIC_TABLES = (
+    "ops_activity_events",
     "ops_viewer_samples",
     "users", "events", "stands", "palettes", "palette_colors", "stunts",
     "stunt_revisions", "seat_rosters", "export_jobs", "audit_logs", "live_queue",

@@ -1,3 +1,5 @@
+import { accessToken } from '@/services/token'
+import { reportPageVisit } from '@/services/opsActivity'
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { PIRIVOICE_WEB_ORIGIN } from '@/constants/pirivoice'
@@ -455,6 +457,12 @@ router.afterEach((to) => {
   if (!readySent) {
     readySent = true
     notifyReady()
+  }
+})
+
+router.afterEach((to, from, failure) => {
+  if (!failure && typeof to.name === 'string' && (!from.name || to.path !== from.path)) {
+    reportPageVisit(to.name, accessToken.value)
   }
 })
 

@@ -10,6 +10,8 @@ from fastapi.responses import JSONResponse
 
 from core.config import settings
 from core.init_db import init_db
+from routers import ops_activity_router
+from services.ops_activity import ActivityWriter, capture_request
 from core.request_context import set_audit_context, clear_audit_context
 from core.live_stream import hub
 from core.field_stream import hub as field_hub, own_hub as field_own_hub
@@ -51,7 +53,13 @@ async def lifespan(app: FastAPI):
     await field_hub.start()
     await field_own_hub.start()
 
-    yield
+    activity = ActivityWriter(settings.DATABASE_URL, settings.OPS_ACTIVITY_CAPTURE_ENABLED)
+    await activity.start()
+    app.state.ops_activity = activity
+    try:
+        yield
+    finally:
+        await activity.stop()
 
     logger.info("🛑 Shutting down...")
     await hub.stop()
@@ -206,15 +214,19 @@ async def audit_context_middleware(request: Request, call_next):
         trace_id=trace_id,
         endpoint=f"{request.method} {request.url.path}",
     )
+    response_status = 500
     try:
         response = await call_next(request)
+        response_status = response.status_code
     finally:
+        capture_request(request, response_status)
         clear_audit_context()
     response.headers["X-Trace-Id"] = trace_id
     return response
 
 
 app.include_router(auth_router.router, prefix="/api/v1")
+app.include_router(ops_activity_router.router, prefix="/api/v1")
 app.include_router(users_router.router, prefix="/api/v1")
 app.include_router(events_router.router, prefix="/api/v1")
 # 🎯 ตรวจความพร้อมนักเรียน (Phase 4) — แยกจาก LiveControl
