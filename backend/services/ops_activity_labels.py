@@ -352,6 +352,8 @@ AUDIT_ACTIONS: dict[str, str] = {
     "UPDATE_USER": "แก้ไขข้อมูลผู้ใช้ {target}",
     "DELETE_USER": "ลบผู้ใช้ {target}",
     "PROVISION_USER": "สร้างผู้ใช้จาก PIRIvoice {target}",
+    "START_FIELD_RUN": "เริ่มรอบงานสนาม {target}",
+    "END_FIELD_RUN": "จบรอบงานสนาม {target}",
     "start": "เริ่มงาน {target}",
     "end": "จบงาน {target}",
 }
@@ -446,6 +448,11 @@ def audit_label(audit: dict[str, Any]) -> str | None:
     action = str(audit.get("action") or "")
     template = AUDIT_ACTIONS.get(action)
     if template is None:
-        return None
+        if action.startswith("TRANSITION_"):
+            template = "เปลี่ยนสถานะเรื่องช่วยเหลือจากสนาม {target} เป็น {status}"
+        elif action.startswith("RECORD_MEMBER_"):
+            template = "บันทึกสถานะสมาชิกงานสนาม {target}"
+        else:
+            return None
     label = render_template(template, audit_context(audit))
     return label or None
