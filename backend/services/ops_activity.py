@@ -3,12 +3,16 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 import logging
+import re
 from unicodedata import category
 from uuid import uuid4
 
 import asyncpg
 
-from services.ops_activity_labels import FAMILIES, LOGIN, PAGES, ROUTES
+from core.activity import activity_snapshot, sanitize_activity
+from services.ops_activity_labels import (
+    FAMILIES, LOGIN, PAGES, ROUTES, audit_label, route_label,
+)
 
 
 RETENTION = timedelta(days=30)
@@ -16,13 +20,50 @@ BATCH_SIZE = 250
 QUEUE_SIZE = 8192
 LOGGER = logging.getLogger(__name__)
 METHODS = {
-    "GET": "เปิดดูข้อมูล", "HEAD": "ตรวจข้อมูล", "OPTIONS": "ตรวจการเชื่อมต่อ",
-    "POST": "ส่งข้อมูล", "PUT": "บันทึกข้อมูล", "PATCH": "แก้ไขข้อมูล",
-    "DELETE": "ขอลบข้อมูล",
+    "GET": "ดู", "HEAD": "ตรวจ", "POST": "ส่งข้อมูล", "PUT": "บันทึก",
+    "PATCH": "แก้ไข", "DELETE": "ขอลบ",
 }
+FALLBACK_LABELS = {
+    "GET": "ดูข้อมูลระบบ", "HEAD": "ตรวจข้อมูลระบบ", "POST": "ส่งข้อมูลเข้าระบบ",
+    "PUT": "บันทึกข้อมูลระบบ", "PATCH": "แก้ไขข้อมูลระบบ", "DELETE": "ขอลบข้อมูลระบบ",
+}
+SKIPPED_METHODS = frozenset({"OPTIONS"})
+QUIET_PREFIXES = ("/api/v1/media/", "/api/v1/internal/", "/api/v1/ops/")
+QUIET_PATHS = frozenset({"/api/v1/version"})
+QUIET_GET = (
+    re.compile(r"^/api/v1/events/\d+/field(?:/|$)"),
+    re.compile(r"^/api/v1/events/\d+/readiness$"),
+    re.compile(r"^/api/v1/events/\d+/live$"),
+    re.compile(r"^/api/v1/events/\d+/exports$"),
+    re.compile(r"^/api/v1/events/\d+/queue/effective$"),
+    re.compile(r"^/api/v1/events/\d+/attendance/"),
+    re.compile(r"^/api/v1/events/\d+/checkin/rounds/\d+(?:/.*)?$"),
+    re.compile(r"^/api/v1/exports/\d+$"),
+    re.compile(r"^/api/v1/stand/layouts/\d+/(?:live|rehearsal)$"),
+    re.compile(r"^/api/v1/stand/review/.+/live$"),
+    re.compile(r"^/api/v1/viewer/events/.+/(?:live|version)$"),
+)
+QUIET_POST = (
+    re.compile(r"^/api/v1/events/\d+/presence/pulse$"),
+    re.compile(r"^/api/v1/events/\d+/field/"),
+    re.compile(r"^/api/v1/viewer/events/.+/presence/pong$"),
+    re.compile(r"^/api/v1/stand/layouts/\d+/live/heartbeat$"),
+)
+
+
+def is_quiet_request(method: str, path: str) -> bool:
+    if method in SKIPPED_METHODS:
+        return True
+    if path.startswith(QUIET_PREFIXES) or path in QUIET_PATHS:
+        return True
+    if method == "GET" and any(pattern.search(path) for pattern in QUIET_GET):
+        return True
+    if method == "POST" and any(pattern.search(path) for pattern in QUIET_POST):
+        return True
+    return False
 INSERT = """
-    INSERT INTO ops_activity_events(event_id,occurred_at,actor_id,kind,action_key,result)
-    VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT (event_id) DO NOTHING
+    INSERT INTO ops_activity_events(event_id,occurred_at,actor_id,kind,action_key,summary,result)
+    VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (event_id) DO NOTHING
 """
 PRUNE = """
     WITH expired AS (
@@ -47,11 +88,17 @@ class ActivityWriter:
         await self.pool
         self._task = asyncio.create_task(self._run(), name="ops-activity-writer")
 
-    def record(self, actor_id: int | None, kind: str, key: str, result: int | None) -> None:
+    def record(
+        self, actor_id: int | None, kind: str, key: str, result: int | None,
+        summary: str | None = None,
+    ) -> None:
         if not self.write:
             return
         try:
-            self.queue.put_nowait((uuid4(), datetime.now(timezone.utc), actor_id, kind, key, result))
+            self.queue.put_nowait((
+                uuid4(), datetime.now(timezone.utc), actor_id, kind, key,
+                sanitize_activity(summary, 400) or None, result,
+            ))
         except asyncio.QueueFull:
             self.dropped += 1
 
@@ -99,15 +146,25 @@ class ActivityWriter:
 
 def capture_request(request, status: int) -> None:
     writer = getattr(request.app.state, "ops_activity", None)
-    if writer is None or not writer.write or not request.url.path.startswith("/api/"):
+    path = request.url.path
+    if writer is None or not writer.write or not path.startswith("/api/"):
         return
-    if request.url.path.startswith(("/api/ops/logs", "/api/v1/internal/ops/logs", "/api/v1/ops/activity")):
+    if is_quiet_request(request.method, path):
         return
     # Only the framework's route template is retained. Rejected paths can contain arbitrary data.
     route = getattr(request.scope.get("route"), "path", None)
     method = request.method if request.method in METHODS else "OTHER"
     key = f"{method} {route}" if route else f"{method} #"
-    writer.record(getattr(request.state, "ops_actor_id", None), "api", key[:200], status)
+    snapshot = activity_snapshot() or {}
+    summary = snapshot.get("explicit")
+    if not summary and snapshot.get("audit"):
+        summary = audit_label(snapshot["audit"])
+    if not summary:
+        params = request.scope.get("path_params") or {}
+        summary = route_label(key, params)
+    writer.record(
+        getattr(request.state, "ops_actor_id", None), "api", key[:200], status, summary,
+    )
 
 
 def capture_page(request, actor_id: int | None, route: str) -> None:
@@ -116,16 +173,23 @@ def capture_page(request, actor_id: int | None, route: str) -> None:
         writer.record(actor_id, "page", route if route in PAGES else "#", None)
 
 
-def action_label(kind: str, key: str, result: int | None) -> str:
+def action_label(
+    kind: str, key: str, result: int | None, summary: str | None = None,
+) -> str:
     if kind == "page":
         return f"เปิด{PAGES.get(key, 'หน้าอื่นของระบบ')}"
     if key == LOGIN:
         return "เข้าสู่ระบบสำเร็จ" if result is not None and result < 400 else "เข้าสู่ระบบไม่สำเร็จ"
-    method, _, route = key.partition(" ")
-    parts = route.strip("/").split("/")
-    family = next((FAMILIES[part] for part in reversed(parts) if part in FAMILIES), None)
-    verb = METHODS.get(method, "ใช้ฟังก์ชัน")
-    label = ROUTES.get(key) or f"{verb} · {family or 'ระบบ'}"
+    if summary:
+        label = summary
+    else:
+        label = route_label(key) or ROUTES.get(key) or ""
+        if not label:
+            method, _, route = key.partition(" ")
+            parts = route.strip("/").split("/")
+            family = next((FAMILIES[part] for part in reversed(parts) if part in FAMILIES), None)
+            verb = METHODS.get(method, "เรียกใช้")
+            label = f"{verb}{family}" if family else FALLBACK_LABELS.get(method, "เรียกใช้ฟังก์ชันของระบบ")
     if result is not None and result >= 500:
         return f"{label} · ระบบขัดข้อง"
     if result is not None and result >= 400:
@@ -162,7 +226,9 @@ async def history(conn, days: int, cursor: str | None) -> dict:
     items = [{
         "id": str(row["id"]), "time": row["occurred_at"].isoformat(),
         "actor": display_name(row["actor_name"]), "kind": row["kind"],
-        "action": action_label(row["kind"], row["action_key"], row["result"]),
+        "action": action_label(
+            row["kind"], row["action_key"], row["result"], row["summary"]
+        ),
         "status": row["result"],
     } for row in rows[:100]]
     next_cursor = f"{items[-1]['time']}|{items[-1]['id']}" if len(rows) > 100 else None
@@ -170,7 +236,7 @@ async def history(conn, days: int, cursor: str | None) -> dict:
 
 
 HISTORY_QUERY = """
-    SELECT e.id,e.occurred_at,e.kind,e.action_key,e.result,
+    SELECT e.id,e.occurred_at,e.kind,e.action_key,e.summary,e.result,
         NULLIF(u.display_name,'') AS actor_name
     FROM ops_activity_events e LEFT JOIN users u ON u.id=e.actor_id AND u.deleted_at IS NULL
     WHERE e.occurred_at >= $1
@@ -181,7 +247,8 @@ HISTORY_QUERY = """
 
 async def read_live_activity(conn, start: datetime, now: datetime, environment: str, limit: int) -> list[dict]:
     rows = await conn.fetch("""
-        SELECT e.event_id, e.occurred_at, e.kind, e.action_key, e.result, u.display_name AS actor_name
+        SELECT e.event_id, e.occurred_at, e.kind, e.action_key, e.summary, e.result,
+               u.display_name AS actor_name
         FROM ops_activity_events e
         LEFT JOIN users u ON u.id = e.actor_id AND u.deleted_at IS NULL
         WHERE e.occurred_at > $1 AND e.occurred_at <= $2
@@ -193,7 +260,7 @@ async def read_live_activity(conn, start: datetime, now: datetime, environment: 
         status = row["result"]
         failed = status is not None and status >= 400
         actor = display_name(row["actor_name"])
-        action = action_label(kind, row["action_key"], status)
+        action = action_label(kind, row["action_key"], status, row["summary"])
         events.append({
             "event_id": row["event_id"],
             "occurred_at": row["occurred_at"],

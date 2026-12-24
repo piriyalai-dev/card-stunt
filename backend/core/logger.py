@@ -102,3 +102,13 @@ class AuditLogger:
             json.dumps(new_values, default=str) if new_values else json.dumps(EMPTY_JSON),
             current_endpoint, current_ip, current_ua, current_exec_ms,
         )
+        from core.activity import record_audit_activity
+        record_audit_activity(
+            service_name=self.service_name,
+            action=action,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            old_values=old_values,
+            new_values=new_values,
+            status=status,
+        )

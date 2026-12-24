@@ -25,7 +25,7 @@ class OpsEvent(BaseModel):
     environment: Literal["production", "staging", "development"]
     level: Literal["info", "error"]
     outcome: Literal["success", "error", "reported"]
-    activity_text: str | None = Field(default=None, max_length=361)
+    activity_text: str | None = Field(default=None, max_length=512)
     request_id: UUID | None = None
     job_id: str | None = None
 

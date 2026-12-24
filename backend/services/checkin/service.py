@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 
 import asyncpg
 
+from core.activity import note_activity
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.grid import StandGeometry, seat_labels
 from core.rbac import get_role_info
@@ -565,6 +566,11 @@ async def record_room_result(
         old={"status": prior["status"], "activity": prior["activity"]} if prior else None,
         new={"status": status, "activity": activity if status == "activity" else None},
     )
+    status_th = {
+        "present": "มา", "absent": "ขาด", "leave": "ลา",
+        "activity": "ติดกิจกรรม", "unchecked": "ยังไม่ตรวจ",
+    }.get(status, status)
+    note_activity(f'บันทึกผลเช็กชื่อห้อง {person["room"]} ในรอบ #{round_id}: {status_th}')
     return current + 1
 
 
@@ -625,6 +631,8 @@ async def record_seat_result(
         old={"result": prior["result"]} if prior else None,
         new={"result": result},
     )
+    result_th = {"found": "พบตัวจริง", "recheck": "ต้องตรวจซ้ำ", "missing": "ไม่พบ", "unchecked": "ยังไม่ตรวจ"}.get(result, result)
+    note_activity(f'บันทึกผลตรวจที่นั่งสแตน {seat["stand_id"]} คอลัมน์ {seat["col_index"]} ในรอบ #{round_id}: {result_th}')
     return current + 1
 
 

@@ -6,6 +6,7 @@ import asyncpg
 from core import media
 from core.exceptions import ConflictError, NotFoundError, ValidationError, ForbiddenError
 from core.live_state_cache import live_state_cache
+from core.activity import note_activity
 from core.logger import AuditLogger
 from services.field_runs_service import effective_field_state, lock_content
 from services import release_service
@@ -153,6 +154,10 @@ async def update_event(pool: asyncpg.Pool, actor_id: int, event_id: int, data: d
                 user_id=actor_id, entity_type="event", entity_id=str(event_id),
                 old_values={"id": event_id}, new_values=data,
             )
+            event_name = data.get("name")
+            if not event_name:
+                event_name = await conn.fetchval("SELECT name FROM events WHERE id = $1", event_id)
+            note_activity(f'แก้ไขงาน "{event_name or event_id}"')
             return dict(await conn.fetchrow(
                 f"SELECT {EVENT_COLUMNS} FROM events WHERE id = $1", event_id,
             ))
@@ -164,7 +169,7 @@ async def delete_event(pool: asyncpg.Pool, actor_id: int, event_id: int):
         async with conn.transaction():
             await require_event_permission(conn, actor_id, event_id, "MANAGE_EVENTS")
             row = await conn.fetchrow(
-                "SELECT id FROM events"
+                "SELECT id, name FROM events"
                 " WHERE id = $1 AND deleted_at IS NULL AND project_mode = 'card_stunt'",
                 event_id,
             )
@@ -181,6 +186,7 @@ async def delete_event(pool: asyncpg.Pool, actor_id: int, event_id: int):
                 conn, "DELETE_EVENT", str(actor_id), "web",
                 user_id=actor_id, entity_type="event", entity_id=str(event_id),
             )
+            note_activity(f'ลบงาน "{row["name"] or event_id}"')
 
 
 async def duplicate_event(pool: asyncpg.Pool, actor_id: int, event_id: int, data: dict):
@@ -615,6 +621,7 @@ async def publish_event(pool: asyncpg.Pool, actor_id: int, event_id: int):
                 user_id=actor_id, entity_type="event", entity_id=str(event_id),
             )
             result = dict(await conn.fetchrow(f"SELECT {EVENT_COLUMNS} FROM events WHERE id = $1", event_id))
+            note_activity(f'เผยแพร่งาน "{result.get("name") or event_id}"')
     # commit แล้ว — ล้าง cache ให้ snapshot/probe ถัดไปอ่าน authoritative live state ใหม่
     # (publish เปลี่ยน live_stunt_id/live_is_active โดยไม่ publish SSE)
     live_state_cache.invalidate(event_id)

@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS ops_activity_events (
     actor_id INT,
     kind TEXT NOT NULL CHECK (kind IN ('page', 'api')),
     action_key VARCHAR(200) NOT NULL,
+    summary VARCHAR(400),
     result SMALLINT,
     CHECK ((kind = 'page' AND result IS NULL)
         OR (kind = 'api' AND result IS NOT NULL AND result BETWEEN 100 AND 599))
