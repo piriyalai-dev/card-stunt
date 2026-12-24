@@ -217,6 +217,25 @@ test.describe('pixel check-in UX', () => {
     await expect(page.getByText('สถิติการเข้าใช้งาน')).toHaveCount(0)
   })
 
+  test('checkin round requires choosing a room and a row before checking', async ({ page }) => {
+    await mockAdminApi(page)
+    await mockCheckin(page)
+
+    // ตามห้อง: ต้องเลือกห้องก่อน ระบบไม่เลือกห้องบนสุดให้เอง
+    await page.goto('/admin/events/1/checkin/5')
+    await expect(page.getByRole('heading', { name: 'เลือกห้องที่จะเช็ก' })).toBeVisible()
+    await expect(page.getByRole('button', { name: /แก้สถานะ สมชาย ใจดี/ })).toHaveCount(0)
+    await page.getByRole('button', { name: /ม\.4\/1/ }).click()
+    await expect(page.getByRole('button', { name: 'แก้สถานะ สมชาย ใจดี' })).toBeVisible()
+
+    // ตามหลัก: ต้องเลือกหลักก่อนเช่นกัน
+    await page.getByRole('button', { name: /ตามหลัก/ }).click()
+    await expect(page.getByRole('heading', { name: 'เลือกหลักที่จะตรวจ' })).toBeVisible()
+    await expect(page.getByRole('button', { name: /ยืนยันพบ/ })).toHaveCount(0)
+    await page.getByRole('button', { name: /หลัก 1/ }).click()
+    await expect(page.getByRole('button', { name: 'แก้ผล A1' })).toBeVisible()
+  })
+
   test('round workspace: tools has round actions only; summary renders immediately; assign from missing list', async ({ page }) => {
     await mockAdminApi(page)
     await mockCheckin(page)

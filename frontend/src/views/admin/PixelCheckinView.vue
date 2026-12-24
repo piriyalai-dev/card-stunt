@@ -96,6 +96,9 @@ const rowsDone = computed(() => rows.value.length > 0 && rows.value.every((r) =>
 const closed = computed(() => round.value?.state === 'closed')
 const selectedRoom = computed(() => rooms.value.find((r) => r.key === groupKey.value) ?? null)
 const selectedRow = computed(() => rows.value.find((r) => r.key === groupKey.value) ?? null)
+const groupSelected = computed(() =>
+  phase.value === 0 ? !!selectedRoom.value : phase.value === 1 ? !!selectedRow.value : true,
+)
 const groupSubmitted = computed(() =>
   phase.value === 0 ? !!selectedRoom.value?.submitted : !!selectedRow.value?.submitted,
 )
@@ -365,16 +368,14 @@ function historyText(h: { type: string; seat_label?: string | null; actor_name?:
 }
 
 function applyDefaults() {
+  // ห้ามเลือกห้อง/หลักบนสุดให้อัตโนมัติ — ผู้เช็กต้องเลือกเองก่อนเริ่มเช็กชื่อ
+  // ถ้า groupKey ไม่มีอยู่แล้วให้เคลียร์เป็น '' เพื่อแสดงหน้าเลือกห้อง/เลือกหลัก
   const d = detail.value
   if (!d) return
   if (phase.value === 0) {
-    if (!d.rooms.some((r) => r.key === groupKey.value)) {
-      groupKey.value = (d.rooms.find((r) => !r.submitted) ?? d.rooms[0])?.key ?? ''
-    }
+    if (groupKey.value && !d.rooms.some((r) => r.key === groupKey.value)) groupKey.value = ''
   } else if (phase.value === 1) {
-    if (!d.rows.some((r) => r.key === groupKey.value)) {
-      groupKey.value = (d.rows.find((r) => !r.submitted) ?? d.rows[0])?.key ?? ''
-    }
+    if (groupKey.value && !d.rows.some((r) => r.key === groupKey.value)) groupKey.value = ''
   }
 }
 
@@ -1235,7 +1236,47 @@ const primaryDisabled = computed(() => {
 
       <!-- Room / row focus entry -->
       <template v-else-if="phase !== 2 && round.state === 'open'">
-        <div class="maincols">
+        <template v-if="!groupSelected">
+          <div class="card pad chooserhead">
+            <h2>{{ phase === 1 ? 'เลือกหลักที่จะตรวจ' : 'เลือกห้องที่จะเช็ก' }}</h2>
+            <p class="muted">
+              {{ phase === 1
+                ? 'กดเลือกหลักก่อน ระบบจะยังไม่เริ่มตรวจจนกว่าจะเลือก'
+                : 'กดเลือกห้องก่อน ระบบจะยังไม่เริ่มเช็กจนกว่าจะเลือก' }}
+            </p>
+          </div>
+          <div class="card chooserlist">
+            <template v-if="phase === 0">
+              <button
+                v-for="r in rooms"
+                :key="r.key"
+                type="button"
+                class="line"
+                @click="selectGroup('room', r.key)"
+              >
+                <span class="grow">{{ r.key }}<small>{{ r.total }} คน · เช็กแล้ว {{ r.total - r.counts.unchecked }}/{{ r.total }}</small></span>
+                <span class="tag" :class="r.submitted ? '' : 'gray'">{{ r.submitted ? 'ส่งแล้ว' : 'กำลังเช็ก' }}</span>
+                <span class="chev"><PixelIcon name="right" /></span>
+              </button>
+              <p v-if="rooms.length === 0" class="muted pad">ไม่มีห้องให้เช็กในรอบนี้</p>
+            </template>
+            <template v-else>
+              <button
+                v-for="r in rows"
+                :key="r.key"
+                type="button"
+                class="line"
+                @click="selectGroup('row', r.key)"
+              >
+                <span class="grow">{{ r.label }}<small>{{ standCount > 1 ? r.stand_name + ' · ' : '' }}ตรวจแล้ว {{ r.required - r.counts.none }}/{{ r.required }} ที่</small></span>
+                <span class="tag" :class="r.submitted ? '' : 'gray'">{{ r.submitted ? 'ส่งแล้ว' : 'กำลังตรวจ' }}</span>
+                <span class="chev"><PixelIcon name="right" /></span>
+              </button>
+              <p v-if="rows.length === 0" class="muted pad">ไม่มีหลักให้ตรวจในรอบนี้</p>
+            </template>
+          </div>
+        </template>
+        <div v-else class="maincols">
           <section>
             <div class="card firstcard">
               <div class="row between toprow">
@@ -2134,6 +2175,8 @@ const primaryDisabled = computed(() => {
 .shortfall{padding-top:10px}
 .seat{display:grid;place-items:center;background:#f0f3f7;border-radius:9px;min-width:46px;height:39px;font:bold 15px Arial;flex:none}
 .closednote{margin-bottom:4px}
+.chooserhead .muted{padding-top:6px}
+.chooserlist{padding:0 16px}
 .summarywarn{border-color:#f0d6a8;background:#fffaf0;margin-bottom:0}
 .warnlist{padding-top:6px}
 .missionrow{padding:0;gap:8px}
