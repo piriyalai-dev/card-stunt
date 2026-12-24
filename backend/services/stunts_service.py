@@ -7,6 +7,7 @@ from PIL import Image
 from core import cache, media
 from core.config import settings
 from core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
+from core.activity import note_activity
 from core.logger import AuditLogger
 from core.ratelimit import check_rate_limit
 from services.field_runs_service import lock_content
@@ -186,6 +187,7 @@ async def create_stunt(pool: asyncpg.Pool, actor_id: int, event_id: int, data: d
                 user_id=actor_id, entity_type="stunt", entity_id=str(sid),
                 new_values={"event_id": event_id, "code": code},
             )
+            note_activity(f'สร้างภาพแปรอักษร {data.get("title") or code} ในงาน #{event_id}')
             return _out(dict(await _fetch_stunt(conn, sid)))
 
 
@@ -329,6 +331,9 @@ async def update_stunt(pool: asyncpg.Pool, actor_id: int, stunt_id: int, data: d
                 user_id=actor_id, entity_type="stunt", entity_id=str(stunt_id),
                 old_values={"id": stunt_id}, new_values=data,
             )
+            row = await conn.fetchrow("SELECT title, code FROM stunts WHERE id = $1", stunt_id)
+            label = (row["title"] or row["code"]) if row else stunt_id
+            note_activity(f'แก้ไขภาพแปรอักษร {label}')
             return _out(dict(await _fetch_stunt(conn, stunt_id)))
 
 

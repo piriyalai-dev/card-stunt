@@ -15,7 +15,7 @@ class ActivityItem(BaseModel):
     time: AwareDatetime
     actor: str | None = Field(max_length=180)
     kind: Literal["api", "page"]
-    action: str = Field(max_length=180)
+    action: str = Field(max_length=400)
     status: int | None = None
 
 
