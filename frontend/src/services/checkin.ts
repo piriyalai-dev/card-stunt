@@ -5,6 +5,7 @@ const BASE = '/api/v1'
 export type RoomStatus = 'present' | 'absent' | 'leave' | 'activity'
 export type SeatResultValue = 'found' | 'recheck' | 'missing'
 export type CoverageStatus = 'waiting' | 'confirmed' | 'cancelled' | 'released'
+export type CheckinRoundMode = 'standard' | 'reserve_only'
 
 export interface CheckinSummary {
   can_summarize: boolean
@@ -186,6 +187,7 @@ export interface CheckinRoundInfo {
   field_run_id: string | null
   name: string
   state: 'draft' | 'open' | 'closed'
+  mode: CheckinRoundMode
   period_key: string
   version: number
   created_by: number
@@ -234,6 +236,7 @@ export interface CheckinRoundListItem {
   field_run_id: string | null
   name: string
   state: 'draft' | 'open' | 'closed'
+  mode: CheckinRoundMode
   period_key: string
   version: number
   created_by: number
@@ -265,8 +268,9 @@ export async function listCheckinRounds(eventId: number): Promise<CheckinRoundLi
 export async function createCheckinRound(
   eventId: number,
   name: string,
+  mode: CheckinRoundMode = 'standard',
 ): Promise<{ id: number; name: string; warnings: Array<{ code: string; message: string }> }> {
-  return (await api.post(`${BASE}/events/${eventId}/checkin/rounds`, { name })) as unknown as {
+  return (await api.post(`${BASE}/events/${eventId}/checkin/rounds`, { name, mode })) as unknown as {
     id: number
     name: string
     warnings: Array<{ code: string; message: string }>
@@ -298,6 +302,16 @@ export async function openCheckinRound(eventId: number, roundId: number): Promis
 
 export async function releaseCheckinRound(eventId: number, roundId: number): Promise<void> {
   await api.post(`${BASE}/events/${eventId}/checkin/rounds/${roundId}/release`)
+}
+
+export async function skipCheckinRound(
+  eventId: number,
+  roundId: number,
+  requestId: string,
+): Promise<void> {
+  await api.post(`${BASE}/events/${eventId}/checkin/rounds/${roundId}/skip-checkin`, {
+    request_id: requestId,
+  })
 }
 
 export async function closeCheckinRound(eventId: number, roundId: number): Promise<void> {

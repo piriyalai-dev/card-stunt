@@ -14,6 +14,7 @@ class CheckinRoundCreate(BaseModel):
 
     name: str = Field(..., min_length=1, max_length=120)
     period_key: Optional[str] = Field(None, max_length=160)
+    mode: Literal["standard", "reserve_only"] = "standard"
 
 
 class RoomRosterSyncOut(BaseModel):
@@ -51,6 +52,12 @@ class SeatResultCommand(BaseModel):
     offline_replay: bool = False
     request_id: UUID
     reason: Optional[str] = Field(None, max_length=500)
+
+
+class SkipCheckinCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: UUID
 
 
 class SubmissionCommand(BaseModel):

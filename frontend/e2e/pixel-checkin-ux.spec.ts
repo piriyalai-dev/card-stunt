@@ -36,6 +36,7 @@ const roundItem = {
   field_run_id: null,
   name: 'ซ้อมเช้า',
   state: 'open',
+  mode: 'standard',
   period_key: 'run:1',
   version: 3,
   created_by: 1,
@@ -80,6 +81,7 @@ function roundDetail(overrides: Record<string, unknown> = {}) {
       field_run_id: null,
       name: 'ซ้อมเช้า',
       state: 'open',
+      mode: 'standard',
       period_key: 'run:1',
       version: 3,
       created_by: 1,
@@ -154,6 +156,30 @@ function roundDetail(overrides: Record<string, unknown> = {}) {
     summary,
     ...overrides,
   }
+}
+
+function reserveOnlyDetail() {
+  const base = roundDetail()
+  return roundDetail({
+    round: { ...base.round, mode: 'reserve_only' },
+    people: base.people,
+    seats: [{ ...seatE17, seat_result: 'found' }],
+    rooms: [{ ...base.rooms[0], submitted: true, submitted_at: now }],
+    rows: [{ ...base.rows[0], submitted: true, submitted_at: now, counts: { found: 2, missing: 0, recheck: 0, none: 0 } }],
+    summary: {
+      ...summary,
+      complete: true,
+      blockers: [],
+      result_blockers: [],
+      workflow_blockers: [],
+      must_assign: 0,
+      found_real: 2,
+      missing_real: 0,
+      on_stand: 2,
+      rooms_submitted: 1,
+      rows_submitted: 1,
+    },
+  })
 }
 
 async function mockCheckin(page: import('@playwright/test').Page, detail = roundDetail(), rounds: unknown[] = [roundItem]) {
@@ -289,6 +315,69 @@ test.describe('pixel check-in UX', () => {
     await page.getByRole('button', { name: 'ยืนยันลบรอบ' }).click()
     await expect(page).toHaveURL(/\/admin\/events\/1\/checkin$/)
     expect(deleted).toBe(true)
+  })
+
+  test('reserve-only round skips check-in tabs and assigns reserve from any seat', async ({ page }) => {
+    await mockAdminApi(page)
+    await mockCheckin(page, reserveOnlyDetail())
+    let assignedBody: Record<string, unknown> | null = null
+    await page.route('**/api/v1/events/1/checkin/rounds/5/coverages', (route) => {
+      assignedBody = route.request().postDataJSON() as Record<string, unknown>
+      return route.fulfill({ status: 201, json: { id: '8f61e6c4-45c5-4de0-9f6d-4aa1095c2ec1' } })
+    })
+    await page.goto('/admin/events/1/checkin/5')
+    await expect(page.getByRole('heading', { name: 'อยู่บนแสตน' })).toBeVisible()
+    await expect(page.getByText('โหมดจัดสำรองอย่างเดียว').first()).toBeVisible()
+    await expect(page.getByRole('tablist', { name: 'ขั้นตอนเช็กชื่อ' })).toHaveCount(0)
+
+    await page.getByRole('button', { name: /เลือกที่นั่งที่จะให้สำรองขึ้นแทน/ }).first().click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('searchbox', { name: 'ค้นหาที่นั่ง' }).fill('สมชาย')
+    await dialog.getByRole('button', { name: /A1/ }).click()
+    await page.getByRole('button', { name: 'เลือกสำรองขึ้นแทน' }).click()
+    await page.getByRole('button', { name: /สำรอง หนึ่ง/ }).click()
+    await page.getByRole('button', { name: 'ยืนยันให้ขึ้นแทน' }).click()
+    await expect.poll(() => assignedBody).not.toBeNull()
+    expect(assignedBody).toMatchObject({ seat_key: '11:0:0', substitute_key: 'reserve:1' })
+  })
+
+  test('standard round without results can skip check-in from tools', async ({ page }) => {
+    await mockAdminApi(page)
+    const base = roundDetail()
+    const noResults = roundDetail({
+      people: [{ ...base.people[0], room_result: null }],
+      seats: [{ ...seatE17, seat_result: null, seat_revision: 0 }],
+      rooms: [{ ...base.rooms[0], submitted: false, submitted_at: null, counts: { present: 0, absent: 0, leave: 0, activity: 0, unchecked: 1 } }],
+      rows: [{ ...base.rows[0], submitted: false, submitted_at: null, counts: { found: 0, missing: 0, recheck: 0, none: 2 } }],
+      summary: {
+        ...summary,
+        complete: false,
+        blockers: ['seat_unchecked'],
+        result_blockers: ['seat_unchecked'],
+        workflow_blockers: [],
+        people_checked: 0,
+      },
+    })
+    await mockCheckin(page, noResults)
+    let skipBody: Record<string, unknown> | null = null
+    let skipped = false
+    await page.route('**/api/v1/events/1/checkin/rounds/5/skip-checkin', (route) => {
+      skipBody = route.request().postDataJSON() as Record<string, unknown>
+      skipped = true
+      return route.fulfill({ json: { ok: true } })
+    })
+    await page.route('**/api/v1/events/1/checkin/rounds/5', (route) =>
+      route.fulfill({ json: skipped ? reserveOnlyDetail() : noResults }),
+    )
+    await page.goto('/admin/events/1/checkin/5?phase=2')
+    await page.getByRole('button', { name: 'ตัวเลือก' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('button', { name: /ข้ามการเช็กชื่อ/ }).click()
+    await page.getByRole('button', { name: 'ยืนยันข้ามการเช็กชื่อ' }).click()
+    await expect.poll(() => skipBody).not.toBeNull()
+    expect(typeof skipBody?.request_id).toBe('string')
+    await expect(page.getByText('โหมดจัดสำรองอย่างเดียว').first()).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'อยู่บนแสตน' })).toBeVisible()
   })
 
   test('seats: found seat can still assign reserve directly', async ({ page }) => {

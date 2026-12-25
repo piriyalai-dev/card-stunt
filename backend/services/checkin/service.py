@@ -159,6 +159,7 @@ async def create_round(
     *,
     meta: dict | None = None,
     field_run_id: UUID | None = None,
+    mode: str = "standard",
 ) -> int:
     """Persist an immutable snapshot produced by the server-side builder.
 
@@ -167,6 +168,8 @@ async def create_round(
     """
     if not name.strip() or not period_key.strip():
         raise ValidationError("ต้องระบุชื่อรอบและรอบปฏิบัติงาน")
+    if mode not in ("standard", "reserve_only"):
+        raise ValidationError("โหมดรอบเช็กชื่อไม่ถูกต้อง")
     if not seats:
         raise ValidationError("รอบเช็กชื่อต้องมีที่นั่ง")
     keys = [seat["seat_key"] for seat in seats]
@@ -177,10 +180,10 @@ async def create_round(
         raise ValidationError("person_key ซ้ำใน snapshot")
 
     round_id = await conn.fetchval(
-        "INSERT INTO checkin_rounds(event_id,name,period_key,created_by,field_run_id,snapshot_meta) "
-        "VALUES($1,$2,$3,$4,$5,$6::jsonb) RETURNING id",
+        "INSERT INTO checkin_rounds(event_id,name,period_key,created_by,field_run_id,"
+        "snapshot_meta,mode) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7) RETURNING id",
         event_id, name.strip(), period_key, actor_id, field_run_id,
-        json.dumps(meta or {}, ensure_ascii=False),
+        json.dumps(meta or {}, ensure_ascii=False), mode,
     )
     seat_ids: dict[str, int] = {}
     for seat in seats:
@@ -365,6 +368,60 @@ async def revoke_scope(
         raise NotFoundError("ไม่พบสิทธิ์นี้")
 
 
+async def _apply_all_present(
+    conn, round_id: int, actor_id: int, request_id: UUID | None = None,
+) -> None:
+    """Reserve-only starting state: everyone present, owned seats found and submitted.
+
+    Materializing the same tables the standard flow writes keeps summary,
+    reserve availability and release rules unchanged.
+    """
+    people = await conn.fetch(
+        "SELECT person_key FROM checkin_people WHERE round_id=$1", round_id
+    )
+    if people:
+        await conn.executemany(
+            "INSERT INTO checkin_room_results(round_id,person_key,revision,status,activity,"
+            "reason,actor_id,request_id) VALUES($1,$2,1,'present',NULL,NULL,$3,$4) "
+            "ON CONFLICT (round_id,person_key,revision) DO NOTHING",
+            [(round_id, p["person_key"], actor_id, uuid4()) for p in people],
+        )
+    seats = await conn.fetch(
+        "SELECT id FROM checkin_seats WHERE round_id=$1 AND required AND owner_key IS NOT NULL",
+        round_id,
+    )
+    if seats:
+        await conn.executemany(
+            "INSERT INTO checkin_seat_results(round_id,seat_id,revision,result,reason,"
+            "actor_id,request_id) VALUES($1,$2,1,'found',NULL,$3,$4) "
+            "ON CONFLICT (round_id,seat_id,revision) DO NOTHING",
+            [(round_id, s["id"], actor_id, uuid4()) for s in seats],
+        )
+    rooms = await conn.fetch(
+        "SELECT DISTINCT room FROM checkin_people WHERE round_id=$1 AND room IS NOT NULL",
+        round_id,
+    )
+    rows = await conn.fetch(
+        "SELECT DISTINCT stand_id, col_index FROM checkin_seats WHERE round_id=$1 AND required",
+        round_id,
+    )
+    submissions = [("room", r["room"]) for r in rooms] + [
+        ("row", _row_key(r["stand_id"], r["col_index"])) for r in rows
+    ]
+    if submissions:
+        await conn.executemany(
+            "INSERT INTO checkin_submissions(round_id,kind,scope_key,submitted_by,"
+            "submitted_at,updated_at) VALUES($1,$2,$3,$4,now(),now()) "
+            "ON CONFLICT (round_id,kind,scope_key) DO UPDATE SET "
+            "submitted_by=EXCLUDED.submitted_by, submitted_at=now(), updated_at=now()",
+            [(round_id, kind, key, actor_id) for kind, key in submissions],
+        )
+    await _log_event(
+        conn, round_id, "checkin_skipped", actor_id=actor_id, request_id=request_id,
+        new={"mode": "reserve_only"},
+    )
+
+
 async def open_round(conn, actor_id: int, event_id: int, round_id: int) -> None:
     round_row = await _round_exists(conn, round_id, event_id)
     if round_row["state"] == "open":
@@ -373,11 +430,39 @@ async def open_round(conn, actor_id: int, event_id: int, round_id: int) -> None:
         raise ConflictError("รอบเช็กชื่อปิดแล้ว")
     if not _has_event_scope(await _scopes(conn, round_id, actor_id), release=True):
         raise ForbiddenError("ไม่มีสิทธิ์เปิดรอบ")
-    await conn.execute(
+    updated = await conn.fetchval(
         "UPDATE checkin_rounds SET state='open', opened_at=now(), version=version+1 "
-        "WHERE id=$1 AND state='draft'",
+        "WHERE id=$1 AND state='draft' RETURNING id",
         round_id,
     )
+    if updated is None:
+        return
+    if round_row["mode"] == "reserve_only":
+        await _apply_all_present(conn, round_id, actor_id)
+
+
+async def skip_checkin(
+    conn, actor_id: int, event_id: int, round_id: int, request_id: UUID | None = None,
+) -> None:
+    """Switch an open standard round with no observations to reserve-only mode."""
+    round_row = await _open_round(conn, round_id, event_id)
+    scopes = await _scopes(conn, round_id, actor_id)
+    if not _has_event_scope(scopes, release=True):
+        raise ForbiddenError("ไม่มีสิทธิ์ข้ามการเช็กชื่อของรอบนี้")
+    if round_row["mode"] == "reserve_only":
+        return
+    has_results = await conn.fetchval(
+        "SELECT EXISTS(SELECT 1 FROM checkin_room_results WHERE round_id=$1)"
+        " OR EXISTS(SELECT 1 FROM checkin_seat_results WHERE round_id=$1)",
+        round_id,
+    )
+    if has_results:
+        raise ConflictError("รอบนี้มีผลเช็กชื่อแล้ว ข้ามการเช็กชื่อไม่ได้")
+    await conn.execute(
+        "UPDATE checkin_rounds SET mode='reserve_only' WHERE id=$1", round_id
+    )
+    await _apply_all_present(conn, round_id, actor_id, request_id)
+    await _bump_round(conn, round_id)
 
 
 # ── submissions and release ─────────────────────────────────────────
@@ -720,21 +805,34 @@ async def assign_coverage(
         raise ConflictError("ข้อมูลรอบเปลี่ยนแล้ว กรุณาโหลดใหม่")
 
     coverage_id = uuid4()
+    auto_confirm = round_row["mode"] == "reserve_only"
     try:
-        await conn.execute(
-            "INSERT INTO seat_coverages(id,round_id,period_key,seat_id,owner_key,"
-            "substitute_key,status,assigned_by,request_id) "
-            "VALUES($1,$2,$3,$4,$5,$6,'waiting',$7,$8)",
-            coverage_id, round_id, round_row["period_key"], seat["id"],
-            seat["owner_key"], substitute_key, actor_id, request_id,
-        )
+        if auto_confirm:
+            await conn.execute(
+                "INSERT INTO seat_coverages(id,round_id,period_key,seat_id,owner_key,"
+                "substitute_key,status,assigned_by,confirmed_by,confirmed_at,request_id) "
+                "VALUES($1,$2,$3,$4,$5,$6,'confirmed',$7,$7,now(),$8)",
+                coverage_id, round_id, round_row["period_key"], seat["id"],
+                seat["owner_key"], substitute_key, actor_id, request_id,
+            )
+        else:
+            await conn.execute(
+                "INSERT INTO seat_coverages(id,round_id,period_key,seat_id,owner_key,"
+                "substitute_key,status,assigned_by,request_id) "
+                "VALUES($1,$2,$3,$4,$5,$6,'waiting',$7,$8)",
+                coverage_id, round_id, round_row["period_key"], seat["id"],
+                seat["owner_key"], substitute_key, actor_id, request_id,
+            )
     except asyncpg.UniqueViolationError as exc:
         raise ConflictError("สำรองหรือที่นั่งถูกใช้งานแล้ว กรุณาโหลดใหม่") from exc
     await _bump_round(conn, round_id)
     await _log_event(
         conn, round_id, "coverage_assigned", seat_id=seat["id"], person_key=reserve["person_key"],
         coverage_id=coverage_id, actor_id=actor_id, request_id=request_id,
-        new={"owner": seat["owner_key"], "substitute": substitute_key, "status": "waiting"},
+        new={
+            "owner": seat["owner_key"], "substitute": substitute_key,
+            "status": "confirmed" if auto_confirm else "waiting",
+        },
     )
     return coverage_id
 
@@ -1034,6 +1132,7 @@ async def list_rounds(pool: asyncpg.Pool, actor_id: int, event_id: int) -> list[
                 "field_run_id": str(row["field_run_id"]) if row["field_run_id"] else None,
                 "name": row["name"],
                 "state": row["state"],
+                "mode": row["mode"],
                 "period_key": row["period_key"],
                 "version": row["version"],
                 "created_by": row["created_by"],
@@ -1378,6 +1477,7 @@ async def get_round_detail(
                 "id": round_row["id"], "event_id": round_row["event_id"],
                 "field_run_id": str(round_row["field_run_id"]) if round_row["field_run_id"] else None,
                 "name": round_row["name"], "state": round_row["state"],
+                "mode": round_row["mode"],
                 "period_key": round_row["period_key"], "version": round_row["version"],
                 "created_by": round_row["created_by"],
                 "created_at": round_row["created_at"], "opened_at": round_row["opened_at"],

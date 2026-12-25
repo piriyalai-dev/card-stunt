@@ -33,6 +33,8 @@ type Sheet =
   | { type: 'rooms' }
   | { type: 'conflicts' }
   | { type: 'pool' }
+  | { type: 'all-seats' }
+  | { type: 'skip' }
   | { type: 'tools' }
   | { type: 'scopes' }
   | { type: 'close' }
@@ -59,6 +61,7 @@ const sheet = ref<Sheet | null>(null)
 const toast = ref('')
 const reasonText = ref('')
 const activityText = ref('')
+const seatPickQ = ref('')
 const scopeData = ref<checkinApi.CheckinScopeList | null>(null)
 const scopeUserId = ref<number | null>(null)
 const scopeKind = ref<'event' | 'room' | 'row'>('event')
@@ -82,6 +85,7 @@ let pollTimer: number | undefined
 let initialised = false
 
 const round = computed(() => detail.value?.round ?? null)
+const reserveOnly = computed(() => round.value?.mode === 'reserve_only')
 const access = computed(() => detail.value?.access ?? null)
 const people = computed(() => detail.value?.people ?? [])
 const seats = computed(() => detail.value?.seats ?? [])
@@ -182,6 +186,18 @@ const absentSeats = computed(() =>
   seats.value.filter((s) => s.seat_result === 'missing' || !!s.coverage),
 )
 const availableReserves = computed(() => reservePool.value.filter((r) => r.available))
+const hasAnyCheckResult = computed(
+  () => people.value.some((p) => !!p.room_result) || seats.value.some((s) => !!s.seat_result),
+)
+const coveredSeats = computed(() => seats.value.filter((s) => !!s.coverage))
+const pickerSeats = computed(() => {
+  const needle = seatPickQ.value.trim().toLowerCase()
+  return seats.value.filter((s) => {
+    if (!s.required || !s.owner_key) return false
+    if (!needle) return true
+    return [s.label, s.owner_name ?? '', s.owner_room].some((v) => v.toLowerCase().includes(needle))
+  })
+})
 
 // Derived sheet values keep templates simple and always read fresh detail data.
 const editPerson = computed(() => (sheet.value?.type === 'edit-person' ? sheet.value.person : null))
@@ -228,6 +244,8 @@ const sheetTitle = computed(() => {
     case 'rooms': return 'ผลจากห้อง'
     case 'conflicts': return 'ผลห้องและหลักต่างกัน'
     case 'pool': return 'สำรองที่มาแล้ว'
+    case 'all-seats': return 'เลือกที่นั่งที่จะให้สำรองขึ้นแทน'
+    case 'skip': return 'ข้ามการเช็กชื่อ?'
     case 'tools': return round.value ? round.value.name : 'ตัวเลือก'
     case 'close': return 'ปิดรอบเช็กชื่อ?'
     case 'delete': return 'ลบรอบเช็กชื่อ?'
@@ -363,6 +381,7 @@ function historyText(h: { type: string; seat_label?: string | null; actor_name?:
     case 'owner_returned': return `${seat}ตัวจริงกลับมา${who}${reason}`
     case 'round_released': return `ปล่อยขึ้นแสตน${who}`
     case 'round_closed': return `ปิดรอบ${who}`
+    case 'checkin_skipped': return `ข้ามการเช็กชื่อ · ถือว่าทุกคนมา${who}`
     default: return `${h.type}${who}`
   }
 }
@@ -393,6 +412,7 @@ function applyRoundDetail(next: CheckinRoundDetail): void {
   const previous = detail.value?.round
   if (previous?.id === next.round.id && previous.version > next.round.version) return
   detail.value = next
+  if (next.round.mode === 'reserve_only') phase.value = 2
   applyDefaults()
 }
 
@@ -462,6 +482,7 @@ watch(phase, () => {
 })
 
 function goPhase(p: 0 | 1 | 2) {
+  if (reserveOnly.value && p !== 2) return
   sheet.value = null
   phase.value = p
   groupKey.value = ''
@@ -982,8 +1003,9 @@ async function openRound() {
   try {
     await checkinApi.openCheckinRound(eventId.value, roundId.value)
     await loadDetail()
-    phase.value = 0
-    showToast('เปิดรอบเช็กชื่อแล้ว')
+    const reserve = detail.value?.round.mode === 'reserve_only'
+    phase.value = reserve ? 2 : 0
+    showToast(reserve ? 'เปิดรอบจัดสำรองแล้ว' : 'เปิดรอบเช็กชื่อแล้ว')
   } catch (e) {
     showToast(errorText(e))
   } finally {
@@ -1020,7 +1042,11 @@ async function confirmAssign() {
     })
     await reload()
     sheet.value = { type: 'seat', seatKey: seat.key }
-    showToast('มอบหมายแล้ว · รอพี่หลักยืนยันเห็นคนแทน')
+    showToast(
+      reserveOnly.value
+        ? 'ให้สำรองขึ้นแทนแล้ว · เข้าที่ทันที'
+        : 'มอบหมายแล้ว · รอพี่หลักยืนยันเห็นคนแทน',
+    )
   } catch (e) {
     showToast(errorText(e))
     await loadDetail()
@@ -1043,6 +1069,29 @@ async function confirmArrival() {
     await reload()
     sheet.value = { type: 'seat', seatKey: seat.key }
     showToast(`${seat.label} · ยืนยันเข้าที่แล้ว`)
+  } catch (e) {
+    showToast(errorText(e))
+    await loadDetail()
+  } finally {
+    busy.value = false
+  }
+}
+
+function openSeatPicker() {
+  seatPickQ.value = ''
+  sheet.value = { type: 'all-seats' }
+}
+
+async function confirmSkip() {
+  if (!roundId.value || busy.value) return
+  busy.value = true
+  try {
+    await checkinApi.skipCheckinRound(eventId.value, roundId.value, checkinApi.newRequestId())
+    sheet.value = null
+    await loadDetail()
+    phase.value = 2
+    showToast('ข้ามการเช็กชื่อแล้ว · ถือว่าทุกคนมาและอยู่ครบ')
+    window.scrollTo(0, 0)
   } catch (e) {
     showToast(errorText(e))
     await loadDetail()
@@ -1190,7 +1239,7 @@ const primaryDisabled = computed(() => {
     </template>
 
     <template v-else>
-      <div class="steps" role="tablist" aria-label="ขั้นตอนเช็กชื่อ">
+      <div v-if="!reserveOnly" class="steps" role="tablist" aria-label="ขั้นตอนเช็กชื่อ">
         <button type="button" :class="{ active: phase === 0, finished: phase !== 0 && roomDone }" @click="goPhase(0)">
           <i><PixelIcon v-if="phase !== 0 && roomDone" name="check" /><template v-else>1</template></i>ตามห้อง
         </button>
@@ -1200,6 +1249,10 @@ const primaryDisabled = computed(() => {
         <button type="button" :class="{ active: phase === 2, finished: phase !== 2 && !!summary?.complete }" @click="goPhase(2)">
           <i><PixelIcon v-if="phase !== 2 && summary?.complete" name="check" /><template v-else>3</template></i>สรุปยอด
         </button>
+      </div>
+      <div v-else class="card pad modenote" role="status">
+        <strong>โหมดจัดสำรองอย่างเดียว</strong>
+        <p class="muted small">ทุกคนถือว่ามาและอยู่ครบทุกที่นั่ง · เลือกที่นั่งที่ต้องการให้สำรองขึ้นแทนได้เลย</p>
       </div>
 
       <div v-if="closed" class="card pad closednote">
@@ -1229,7 +1282,7 @@ const primaryDisabled = computed(() => {
           :disabled="busy"
           @click="openRound"
         >
-          เปิดรอบเช็กชื่อ
+          {{ reserveOnly ? 'เปิดรอบจัดสำรอง' : 'เปิดรอบเช็กชื่อ' }}
         </button>
         <p v-else class="muted">ต้องมีสิทธิ์ผู้ควบคุมรอบจึงจะเปิดรอบได้</p>
       </div>
@@ -1479,9 +1532,16 @@ const primaryDisabled = computed(() => {
         <div v-if="!summary" class="card pad">
           <h2>ยังดูยอดรวมไม่ได้</h2>
           <p class="muted">ยอดรวมแสดงเฉพาะผู้มีสิทธิ์ปล่อยขึ้นแสตนหรือจัดการผู้แทนในรอบนี้</p>
-          <button type="button" class="primary full" @click="goPhase(0)">กลับไปหน้าเช็กชื่อ</button>
+          <button v-if="!reserveOnly" type="button" class="primary full" @click="goPhase(0)">กลับไปหน้าเช็กชื่อ</button>
         </div>
         <template v-else>
+          <div v-if="reserveOnly" class="card pad reservebanner">
+            <strong>โหมดจัดสำรองอย่างเดียว</strong>
+            <p class="muted small">
+              ทุกคนถือว่ามาและอยู่ครบทุกที่นั่ง · เลือกที่นั่งที่ต้องการให้สำรองขึ้นแทนได้เลย
+              ระบบจะยืนยันเข้าที่ให้ทันที
+            </p>
+          </div>
           <div v-if="!summary.complete" class="card pad summarywarn">
             <strong>ยังตรวจไม่ครบ</strong>
             <p class="muted small">ตัวเลขด้านล่างคำนวณจากผลล่าสุดทันที ยังสรุปได้แม้มีคนขาดหรือรอตรวจ</p>
@@ -1502,9 +1562,15 @@ const primaryDisabled = computed(() => {
               </div>
               <p class="muted small">ตัวจริง {{ summary.found_real }} คน · สำรองนั่งแล้ว {{ summary.already_replaced }} คน</p>
               <div class="totals">
-                <div><b>{{ summary.must_assign }}</b>ต้องจัดสำรอง</div>
-                <div><b>{{ summary.waiting_arrival }}</b>รอเข้าที่</div>
-                <div><b>{{ summary.reserves_free }}</b>สำรองว่าง</div>
+                <template v-if="!reserveOnly">
+                  <div><b>{{ summary.must_assign }}</b>ต้องจัดสำรอง</div>
+                  <div><b>{{ summary.waiting_arrival }}</b>รอเข้าที่</div>
+                  <div><b>{{ summary.reserves_free }}</b>สำรองว่าง</div>
+                </template>
+                <template v-else>
+                  <div><b>{{ summary.already_replaced }}</b>ใช้สำรองแล้ว</div>
+                  <div><b>{{ summary.reserves_free }}</b>สำรองว่าง</div>
+                </template>
               </div>
               <p v-if="summary.net_shortage > 0" class="muted small shortfall">ยังขาดสำรองอีก {{ summary.net_shortage }} คน</p>
             </div>
@@ -1529,6 +1595,40 @@ const primaryDisabled = computed(() => {
           </section>
 
           <section>
+            <template v-if="reserveOnly">
+              <div class="card">
+                <div class="row between padhead">
+                  <h2>ที่นั่งที่ให้สำรองขึ้นแทนแล้ว</h2>
+                  <small>{{ coveredSeats.length }} ที่</small>
+                </div>
+                <div v-for="s in coveredSeats" :key="s.key" class="line missionrow">
+                  <button type="button" class="grow missionmain" @click="openSeat(s.key)">
+                    <span class="seat">{{ s.label }}</span>
+                    <span class="grow">
+                      {{ s.coverage?.substitute_name }}
+                      <small>แทน {{ s.owner_name }} · {{ s.coverage?.status === 'confirmed' ? 'เข้าที่แล้ว' : 'รอเข้าที่' }}</small>
+                    </span>
+                    <span class="tag" :class="s.coverage?.status === 'confirmed' ? '' : 'gray'">
+                      {{ s.coverage?.status === 'confirmed' ? 'เข้าที่แล้ว' : 'รอเข้าที่' }}
+                    </span>
+                  </button>
+                </div>
+                <p v-if="coveredSeats.length === 0" class="muted pad">ยังไม่ได้เลือกสำรองขึ้นแทน</p>
+              </div>
+              <div class="card">
+                <button
+                  type="button"
+                  class="line"
+                  :disabled="closed || !access?.can_manage_coverage"
+                  @click="openSeatPicker"
+                >
+                  <PixelIcon name="people" />
+                  <span class="grow">เลือกที่นั่งที่จะให้สำรองขึ้นแทน<small>กดเลือกที่นั่ง แล้วเลือกสำรองที่จะขึ้นแทน</small></span>
+                  <span class="chev"><PixelIcon name="right" /></span>
+                </button>
+              </div>
+            </template>
+            <template v-else>
             <div class="card">
               <div class="row between padhead">
                 <h2>ตัวจริงไม่อยู่ที่นั่ง</h2>
@@ -1561,6 +1661,7 @@ const primaryDisabled = computed(() => {
               </div>
               <p v-if="absentSeats.length === 0" class="muted pad">ครบทุกที่</p>
             </div>
+            </template>
             <div class="card">
               <button type="button" class="line" @click="openSheet({ type: 'pool' })">
                 <PixelIcon name="people" />
@@ -1764,7 +1865,10 @@ const primaryDisabled = computed(() => {
             <p class="muted">ห้อง · {{ roomStatusLabel(sheetSeat.owner_room_status) }} &nbsp;/&nbsp; หลัก {{ sheetSeat.col_label }} · {{ seatResultLabel(sheetSeat.seat_result) }}</p>
           </div>
           <template v-if="!sheetSeat.coverage">
-            <p v-if="sheetSeat.seat_result === 'found'" class="muted pad small">
+            <p v-if="reserveOnly" class="muted pad small">
+              โหมดจัดสำรอง · เลือกสำรองขึ้นแทนได้ทุกที่นั่ง ระบบจะถือว่าเข้าที่ทันที
+            </p>
+            <p v-else-if="sheetSeat.seat_result === 'found'" class="muted pad small">
               ผลหลักคือ “พบ” — หากตัวจริงไม่ไหว สามารถให้สำรองขึ้นแทนได้ทันที
               โดยยอดบนแสตนยังนับหนึ่งครั้ง
             </p>
@@ -1783,7 +1887,9 @@ const primaryDisabled = computed(() => {
             >
               เลือกสำรองขึ้นแทน
             </button>
-            <p v-if="availableReserves.length === 0" class="muted pad small">ไม่มีสำรองว่างในรอบนี้ (ต้องยืนยันมาที่ห้องแล้ว)</p>
+            <p v-if="availableReserves.length === 0" class="muted pad small">
+              {{ reserveOnly ? 'ไม่มีสำรองว่างในรอบนี้' : 'ไม่มีสำรองว่างในรอบนี้ (ต้องยืนยันมาที่ห้องแล้ว)' }}
+            </p>
             <p v-if="!access?.can_manage_coverage" class="muted pad small">บัญชีนี้ดูได้อย่างเดียว ต้องมีสิทธิ์จัดการผู้แทนในหลักนี้</p>
           </template>
           <template v-else>
@@ -1963,6 +2069,48 @@ const primaryDisabled = computed(() => {
           <p v-if="reservePool.length === 0" class="muted pad">รอบนี้ไม่มีรายชื่อสำรอง</p>
         </template>
 
+        <template v-else-if="sheet.type === 'all-seats'">
+          <label class="find picks">
+            <PixelIcon name="search" />
+            <input v-model="seatPickQ" type="search" placeholder="ค้นหาชื่อ ที่นั่ง หรือห้อง" aria-label="ค้นหาที่นั่ง" />
+          </label>
+          <div class="card sheetcard">
+            <button
+              v-for="s in pickerSeats"
+              :key="s.key"
+              type="button"
+              class="line"
+              @click="openSeat(s.key)"
+            >
+              <span class="seat">{{ s.label }}</span>
+              <span class="grow">
+                {{ s.owner_name }}
+                <small>ห้อง {{ s.owner_room }}<template v-if="s.coverage"> · แทนด้วย {{ s.coverage.substitute_name }}</template></small>
+              </span>
+              <span v-if="s.coverage" class="tag" :class="s.coverage.status === 'confirmed' ? '' : 'gray'">
+                {{ s.coverage.status === 'confirmed' ? 'เข้าที่แล้ว' : 'รอเข้าที่' }}
+              </span>
+              <span v-else class="tag gray">ว่าง</span>
+              <span class="chev"><PixelIcon name="right" /></span>
+            </button>
+          </div>
+          <p v-if="pickerSeats.length === 0" class="muted pad">ไม่พบที่นั่งที่ตรงกับคำค้น</p>
+        </template>
+
+        <template v-else-if="sheet.type === 'skip'">
+          <div class="box">
+            <small>ข้ามการเช็กชื่อ · {{ round?.name }}</small>
+            <strong>ถือว่าทุกคนมาและอยู่ครบทุกที่นั่ง</strong>
+            <p class="muted small">
+              ระบบจะเปลี่ยนรอบนี้เป็นโหมดจัดสำรองอย่างเดียวและเติมผลมา/พบให้ทั้งหมด
+              ใช้ได้เฉพาะรอบที่ยังไม่มีผลเช็กชื่อเท่านั้น
+            </p>
+          </div>
+          <button type="button" class="primary full" :disabled="busy" @click="confirmSkip">
+            ยืนยันข้ามการเช็กชื่อ
+          </button>
+        </template>
+
         <template v-else-if="sheet.type === 'tools'">
           <div class="box">
             <small>{{ round?.name }} · {{ round?.state === 'open' ? 'กำลังเปิด' : round?.state === 'draft' ? 'ฉบับร่าง' : 'ปิดแล้ว' }}</small>
@@ -1981,6 +2129,15 @@ const primaryDisabled = computed(() => {
             </button>
             <button type="button" class="line" @click="openScopes">
               <PixelIcon name="people" /><span class="grow">สิทธิ์การเช็กชื่อ<small>ผู้เช็กห้อง / พี่หลัก / ทั้งงาน</small></span>
+            </button>
+            <button
+              v-if="round?.state === 'open' && !reserveOnly && !hasAnyCheckResult"
+              type="button"
+              class="line"
+              :disabled="busy"
+              @click="openSheet({ type: 'skip' })"
+            >
+              <PixelIcon name="check" /><span class="grow">ข้ามการเช็กชื่อ<small>ถือว่าทุกคนมาและอยู่ครบทุกที่นั่ง · ใช้เฉพาะรอบที่ยังไม่มีผลเช็ก</small></span>
             </button>
             <button
               v-if="round?.state === 'open'"
@@ -2177,6 +2334,9 @@ const primaryDisabled = computed(() => {
 .closednote{margin-bottom:4px}
 .chooserhead .muted{padding-top:6px}
 .chooserlist{padding:0 16px}
+.modenote{margin-bottom:13px}
+.reservebanner{margin-bottom:13px;border-color:#c9d6ff;background:#f5f8ff}
+.picks{margin:12px 0 0}
 .summarywarn{border-color:#f0d6a8;background:#fffaf0;margin-bottom:0}
 .warnlist{padding-top:6px}
 .missionrow{padding:0;gap:8px}
