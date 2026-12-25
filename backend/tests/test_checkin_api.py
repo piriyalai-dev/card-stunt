@@ -508,3 +508,110 @@ async def test_whole_room_includes_classmates_and_preserves_open_round_results(
     assert {p["name"] for p in new_details["people"]} == {
         "สมชาย ใจดี", "สมหญิง รักเรียน", "เพื่อนร่วมชั้นไม่มีบัญชี", "เพื่อนร่วมชั้นมีบัญชี",
     }
+
+
+async def test_reserve_only_round_skips_checkin_and_auto_confirms_substitute(
+    db_pool, client, admin, event_with_palettes,
+):
+    eid = event_with_palettes["id"]
+    await _setup_roster(client, admin, eid, db_pool)
+    await _add_reserve(db_pool, eid, "สำรอง หนึ่ง")
+    headers = auth_headers(admin["token"])
+    rounds = f"/api/v1/events/{eid}/checkin/rounds"
+
+    created = client.post(
+        rounds, json={"name": "รอบจัดสำรอง", "mode": "reserve_only"}, headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    rid = created.json()["id"]
+    detail = client.get(f"{rounds}/{rid}", headers=headers).json()
+    assert detail["round"]["mode"] == "reserve_only"
+
+    opened = client.post(f"{rounds}/{rid}/open", headers=headers)
+    assert opened.status_code == 200, opened.text
+    detail = client.get(f"{rounds}/{rid}", headers=headers).json()
+    assert all(p["room_result"]["status"] == "present" for p in detail["people"])
+    assert all(
+        s["seat_result"] == "found"
+        for s in detail["seats"] if s["required"] and s["owner_key"]
+    )
+    summary = detail["summary"]
+    assert summary["complete"] is True
+    assert summary["blockers"] == []
+    assert summary["rooms_submitted"] == summary["rooms_total"]
+    assert summary["rows_submitted"] == summary["rows_total"]
+    assert summary["must_assign"] == 0
+
+    reserve = next(p for p in detail["people"] if p["is_reserve"])
+    pool_row = next(r for r in detail["reserve_pool"] if r["key"] == reserve["key"])
+    assert pool_row["available"] is True
+
+    seat = next(s for s in detail["seats"] if s["required"] and s["owner_key"])
+    assigned = client.post(
+        f"{rounds}/{rid}/coverages", headers=headers,
+        json={
+            "seat_key": seat["key"], "substitute_key": reserve["key"],
+            "expected_version": detail["round"]["version"], "request_id": str(uuid4()),
+        },
+    )
+    assert assigned.status_code == 201, assigned.text
+    after = client.get(f"{rounds}/{rid}", headers=headers).json()
+    coverage = next(s["coverage"] for s in after["seats"] if s["key"] == seat["key"])
+    assert coverage["status"] == "confirmed"
+    assert after["summary"]["waiting_arrival"] == 0
+    assert after["summary"]["already_replaced"] == 1
+    assert after["summary"]["on_stand"] == after["summary"]["required_seats"]
+
+    released = client.post(f"{rounds}/{rid}/release", headers=headers)
+    assert released.status_code == 200, released.text
+
+
+async def test_skip_checkin_converts_round_only_before_any_result(
+    db_pool, client, admin, event_with_palettes,
+):
+    eid = event_with_palettes["id"]
+    await _setup_roster(client, admin, eid, db_pool)
+    headers = auth_headers(admin["token"])
+    rounds = f"/api/v1/events/{eid}/checkin/rounds"
+
+    invalid = client.post(rounds, json={"name": "โหมดผิด", "mode": "auto"}, headers=headers)
+    assert invalid.status_code == 422, invalid.text
+
+    created = client.post(rounds, json={"name": "รอบปกติ"}, headers=headers)
+    assert created.status_code == 201, created.text
+    rid = created.json()["id"]
+    assert client.post(f"{rounds}/{rid}/open", headers=headers).status_code == 200
+    detail = client.get(f"{rounds}/{rid}", headers=headers).json()
+    assert detail["round"]["mode"] == "standard"
+    assert detail["people"][0]["room_result"] is None
+
+    skipped = client.post(
+        f"{rounds}/{rid}/skip-checkin", headers=headers,
+        json={"request_id": str(uuid4())},
+    )
+    assert skipped.status_code == 200, skipped.text
+    detail = client.get(f"{rounds}/{rid}", headers=headers).json()
+    assert detail["round"]["mode"] == "reserve_only"
+    assert all(p["room_result"]["status"] == "present" for p in detail["people"])
+    assert detail["summary"]["complete"] is True
+    assert detail["summary"]["blockers"] == []
+
+    # A round that already has an observation cannot be converted.
+    second = client.post(rounds, json={"name": "รอบมีผลแล้ว"}, headers=headers)
+    rid2 = second.json()["id"]
+    assert client.post(f"{rounds}/{rid2}/open", headers=headers).status_code == 200
+    detail2 = client.get(f"{rounds}/{rid2}", headers=headers).json()
+    person = detail2["people"][0]
+    recorded = client.post(
+        f"{rounds}/{rid2}/results/room", headers=headers,
+        json={
+            "person_key": person["key"], "status": "absent", "activity": None,
+            "expected_revision": 0, "request_id": str(uuid4()),
+        },
+    )
+    assert recorded.status_code == 200, recorded.text
+    rejected = client.post(
+        f"{rounds}/{rid2}/skip-checkin", headers=headers,
+        json={"request_id": str(uuid4())},
+    )
+    assert rejected.status_code == 409, rejected.text

@@ -19,6 +19,7 @@ from models.checkin_schemas import (
     RoomResultCommand,
     RoomRosterSyncOut,
     SeatResultCommand,
+    SkipCheckinCommand,
     SubmissionCommand,
 )
 from routers._common import ensure_user, map_err
@@ -77,7 +78,7 @@ async def create_round(
             round_id = await service.create_round(
                 conn, uid, event_id, req.name, period_key,
                 snap["seats"], snap["people"],
-                meta=snap["meta"], field_run_id=field_run_id,
+                meta=snap["meta"], field_run_id=field_run_id, mode=req.mode,
             )
         return {"id": round_id, "name": req.name.strip(), "warnings": snap["warnings"]}
     except Exception as e:
@@ -121,6 +122,21 @@ async def open_round(
         await _require_staff(pool, uid, event_id, "CONTROL_LIVE")
         async with pool.acquire() as conn, conn.transaction():
             await service.open_round(conn, uid, event_id, round_id)
+        return {"ok": True}
+    except Exception as e:
+        raise map_err(e)
+
+
+@router.post("/rounds/{round_id}/skip-checkin")
+async def skip_checkin(
+    event_id: int, round_id: int, req: SkipCheckinCommand,
+    user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool),
+):
+    uid = ensure_user(user_ctx)
+    try:
+        await _require_staff(pool, uid, event_id, "CONTROL_LIVE")
+        async with pool.acquire() as conn, conn.transaction():
+            await service.skip_checkin(conn, uid, event_id, round_id, req.request_id)
         return {"ok": True}
     except Exception as e:
         raise map_err(e)

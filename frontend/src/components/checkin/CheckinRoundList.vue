@@ -6,6 +6,7 @@ import { useAuthStore } from '@/stores/auth'
 import {
   createCheckinRound,
   type CheckinRoundListItem,
+  type CheckinRoundMode,
 } from '@/services/checkin'
 
 const props = withDefaults(
@@ -25,6 +26,7 @@ const canCreate = computed(() => auth.hasPermission('CONTROL_LIVE'))
 
 const createOpen = ref(false)
 const newName = ref('')
+const newMode = ref<CheckinRoundMode>('standard')
 const creating = ref(false)
 const createError = ref('')
 
@@ -48,6 +50,7 @@ function formatDate(value: string | null | undefined): string {
 
 function openCreate() {
   newName.value = ''
+  newMode.value = 'standard'
   createError.value = ''
   createOpen.value = true
 }
@@ -63,7 +66,7 @@ async function submitCreate() {
   creating.value = true
   createError.value = ''
   try {
-    const created = await createCheckinRound(props.eventId, name)
+    const created = await createCheckinRound(props.eventId, name, newMode.value)
     createOpen.value = false
     emit('changed')
     await router.push({
@@ -111,6 +114,7 @@ function roundSummary(r: CheckinRoundListItem): string {
         <span class="grow">
           <b>{{ r.name }}</b>
           <small>{{ formatDate(r.created_at) }} · {{ roundSummary(r) }}</small>
+          <span v-if="r.mode === 'reserve_only'" class="modetag">จัดสำรองอย่างเดียว</span>
         </span>
         <span class="tag" :class="r.state === 'open' ? '' : 'gray'">{{ STATE_LABEL[r.state] }}</span>
         <span class="chev"><PixelIcon name="right" /></span>
@@ -152,6 +156,31 @@ function roundSummary(r: CheckinRoundListItem): string {
             @keyup.enter="submitCreate"
           />
         </label>
+        <div class="field">
+          <span>โหมดการทำงาน</span>
+          <div class="modepick" role="radiogroup" aria-label="โหมดรอบเช็กชื่อ">
+            <button
+              type="button"
+              role="radio"
+              :aria-checked="newMode === 'standard'"
+              :class="{ selected: newMode === 'standard' }"
+              @click="newMode = 'standard'"
+            >
+              <b>เช็กชื่อตามปกติ</b>
+              <small>ตามห้อง → ตามหลัก → สรุปยอด</small>
+            </button>
+            <button
+              type="button"
+              role="radio"
+              :aria-checked="newMode === 'reserve_only'"
+              :class="{ selected: newMode === 'reserve_only' }"
+              @click="newMode = 'reserve_only'"
+            >
+              <b>จัดสำรองอย่างเดียว</b>
+              <small>ไม่ต้องเช็กชื่อ ถือว่าทุกคนมาแล้ว เลือกได้ว่าสำรองขึ้นแทนใคร</small>
+            </button>
+          </div>
+        </div>
         <p v-if="createError" class="err small" role="alert">{{ createError }}</p>
         <button
           type="button"
@@ -198,6 +227,12 @@ small{display:block;font-size:13px;font-weight:400;color:var(--m)}
 .empty .muted{padding:10px 0 4px}
 .empty h2{font-size:17px}
 .notice.err{padding:10px 14px;border-radius:11px;background:#fdecee;color:#a51d36;margin-top:10px;font-size:14px}
+.modetag{display:inline-block;margin-top:4px;font-size:11px;font-weight:600;border-radius:6px;background:#eef2ff;color:#3647a8;padding:2px 7px}
+.modepick{display:grid;gap:8px;margin-top:6px}
+.modepick button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:48px;padding:10px 12px;border:1px solid var(--l);border-radius:12px;text-align:left;background:#fff}
+.modepick button.selected{border-color:var(--r);background:#fff6f7}
+.modepick b{font-weight:600;font-size:14px}
+.modepick small{display:block}
 .overlay{position:fixed;inset:0;background:#101c3059;z-index:60;display:flex;align-items:flex-end;justify-content:center}
 .panel{background:#fff;width:100%;max-width:510px;max-height:90dvh;overflow:auto;border-radius:22px 22px 0 0;padding:0 19px calc(21px + env(safe-area-inset-bottom))}
 .head{padding:9px 0}
