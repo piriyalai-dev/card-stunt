@@ -1,6 +1,6 @@
 # Developer Playbook — Pixel Stand
 
-> ดู [กฎของ repo และ Skills ตามงาน](../../CLAUDE.md) สำหรับขั้นตอนการทำงาน
+> ดู [กฎของ repo และ Skills ตามงาน](../../CLAUDE.md) สำหรับขั้นตอนการทำงาน · ดูคู่มือติดตั้ง รัน dev และเทสต์ที่ [Setup & Development](setup-and-development.md)
 
 ## Architecture
 
