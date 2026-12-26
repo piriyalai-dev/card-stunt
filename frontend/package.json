@@ -1,6 +1,6 @@
 {
   "name": "pixelstand-web",
-  "version": "0.5.0",
+  "version": "1.27.2",
   "private": true,
   "type": "module",
   "scripts": {

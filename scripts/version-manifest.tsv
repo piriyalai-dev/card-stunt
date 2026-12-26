@@ -2,10 +2,122 @@
 # cut = commit ที่ tag ชี้ไป (ตัวที่ build image และ deploy จริง)
 # bump = major | minor | patch
 # refs = PR #a-#b หรือ main — ใช้ตรวจว่า PR ที่ merge แล้วถูกนับครบพอดีครั้งเดียว
-0.1.0	2026-11-27	7569bc6	minor	Phase 2 scaffold — auth + test harness	main
-0.2.0	2026-11-27	780b2bed26b9	minor	Phase 3 Backend Core	main
-0.3.0	2026-11-28	d25fb4185051	minor	Phase 4 Frontend Admin + Engine	main
-0.3.1	2026-11-28	4fb0fc826e3e	patch	Deploy wiring: CORS + Redis + media volume	main
-0.3.2	2026-11-28	3879a840e587	patch	Docker build context hygiene	main
-0.4.0	2026-11-28	e7b9315137fa	minor	Phase 5 Viewer PWA + Export + Media (+ deploy hotfixes)	main
-0.5.0	2026-11-28	RELEASE	minor	Security & deploy hardening + JWT access/refresh + P3 features	main
+0.1.0	2026-11-27	7569bc6	minor	chore: default domain → pixel.singto1597.xyz (this machine)	main
+0.2.0	2026-11-27	5d0cf04	minor	feat(backend): Phase 3 core + mirror pirivoice workflows	main
+0.2.1	2026-11-27	780b2be	patch	Phase 3 Backend Core & release BUMP fix	main
+0.3.0	2026-11-27	e0f830f	minor	feat(frontend): Phase 4 admin tools + pixel studio engine	main
+0.3.1	2026-11-27	d25fb41	patch	Phase 4 Frontend Admin + Engine & release cut backfill	main
+0.3.2	2026-11-27	4fb0fc8	patch	Deploy wiring: CORS + Redis + media volume	main
+0.3.3	2026-11-27	3879a84	patch	Docker build context hygiene (.dockerignore)	main
+0.3.4	2026-11-27	e35ed93	patch	fix(config): treat blank SUPER_ADMIN_ID as 0	main
+0.3.5	2026-11-27	a18e400	patch	chore(deploy): API host -> pixel-api.singto1597.xyz	main
+0.4.0	2026-11-27	e0b2857	minor	feat(backend): Phase 5 media serving, seat lookup, ARQ export worker	main
+0.5.0	2026-11-27	c44d3db	minor	feat(frontend): Phase 5 student viewer PWA	main
+0.6.0	2026-11-27	07dd476	minor	feat(frontend): staff export center, live control, saved reference overlay	main
+0.6.1	2026-11-27	e7b9315	patch	Phase 5 Playwright E2E flows + docs	main
+0.6.2	2026-11-28	0dd8ce9	patch	fix(backend): wave 1 — bugs + security hardening	main
+0.6.3	2026-11-28	99ca173	patch	fix(backend): wave 2 — security round 2	main
+0.6.4	2026-11-28	841c172	patch	chore(deploy): wave 3 — deploy hardening	main
+0.7.0	2026-11-28	c73c46d	minor	feat(auth): wave 4 — access+refresh token lifecycle	main
+0.7.1	2026-11-28	02b6005	patch	chore(cleanup): wave 5 — remove dead code + fix media orphan	main
+0.8.0	2026-11-28	9242ec4	minor	feat(docs+p3): wave 6 — port Pirivoice lessons/rules + P3 admin features	main
+0.8.1	2026-11-28	263b759	patch	feat(deploy): wave 7 — P5 hardening (docker secrets + resource limits + coverage)	main
+0.9.0	2026-11-28	5f6337d	minor	feat(perf): wave 8 — P6 quantize off main thread (Web Worker)	main
+0.9.1	2026-11-28	70e96a8	patch	docs(hardening): HTTPS → Cloudflare edge TLS (ไม่แตะ shared traefik)	main
+0.9.2	2026-11-28	1422c8f	patch	Security & deploy hardening + JWT access/refresh + P3 features	main
+0.9.3	2026-11-28	723e42c	patch	fix(deploy): frontend healthcheck ใช้ 127.0.0.1 แทน localhost (alpine ::1 IPv6)	main
+0.10.0	2026-11-28	b57fb9b	minor	feat: ระบบด้าน A/B + คิวแสดง + รหัสล็อกอินนักเรียน	PR #1
+0.11.0	2026-11-28	e32c42d	minor	feat(viewer): focus mode แสดงรหัสสีบนทุกช่อง + ป้าย "ด้าน A/B" ใหญ่แทนสีเด่น	main
+0.12.0	2026-11-28	3bb3c07	minor	feat(viewer): ตามคิวสดแบบบังคับ — ผู้คุม advance แล้วทุกตำแหน่งตามทันที	main
+0.13.0	2026-11-29	0b64723	minor	feat(sso): Seamless SSO + Anti-Dump + multi-env	PR #2
+0.13.1	2026-11-29	3b61a01	patch	feat(build): PIRIVOICE_ORIGIN เป็น build arg (VITE_PIRIVOICE_ORIGIN)	PR #3
+0.14.0	2026-11-29	ca2c7b3	minor	Pure PIRIvoice Module — Zero Local Login + No Standalone PWA + Staff Seat Manager	PR #4
+0.14.1	2026-11-29	fe686a8	patch	fix(deploy): build arg WEB_ORIGIN + SSO secret ผ่าน env (multi-env)	PR #5
+0.14.2	2026-11-29	4459910	patch	fix(viewer): กันจอขาวเมื่อโหลดที่นั่งไม่สำเร็จ (403/404)	PR #7
+0.14.3	2026-11-29	53d91c4	patch	fix(mobile): ลบแถบล่าง fixed + ล็อก overscroll (layout/browser bar ไม่ขยับ)	PR #8
+0.15.0	2026-11-29	941c124	minor	feat(ui): redesign UI/UX ทั้งระบบ — shell 3 ชั้น, มือถือก่อน, viewer	PR #9
+0.15.1	2026-11-29	77b2318	patch	fix(ui): bottom nav จองพื้นที่ด้านล่าง + ทางลัดหน้าจัดนักเรียน	PR #10
+0.16.0	2026-11-29	415a58b	minor	feat(viewer): หน้า /e แสดงทุกงาน + แถบล่าง fixed แบบ PIRIvoice MainLayout	PR #11
+0.17.0	2026-11-29	c427372	minor	feat(viewer): ปุ่ม "ออกจาก Pixel" + ล็อกการเลื่อนแบบ PIRIvoice MainLayout	PR #12
+0.18.0	2026-11-29	d11f408	minor	feat(studio): ปรับขนาดพู่กันเป็น slider	PR #13
+0.19.0	2026-11-29	5c3aed9	minor	feat(export): แผ่นโค้ดหลัก A4 4×4 + QR สแกนเข้าระบบ	PR #14
+0.19.1	2026-11-29	dbf1ccd	patch	fix(stand): สลับแกนป้ายที่นั่ง — แถว=ตัวเลข, หลัก/ที่นั่ง=ตัวอักษร	PR #15
+0.19.2	2026-11-29	0501e06	patch	revert(stand): คืนป้ายที่นั่ง — แถว=ตัวอักษร, หลัก/ที่นั่ง=ตัวเลข	PR #16
+0.19.3	2026-11-29	5a0e627	patch	fix(stand): แถว=ตัวเลข, หลัก/ที่นั่ง=ตัวอักษร	PR #17
+0.19.4	2026-11-29	8303b4a	patch	revert(stand): คืนป้ายที่นั่ง — แถว=ตัวอักษร, หลัก/ที่นั่ง=ตัวเลข	PR #18
+0.20.0	2026-11-29	0d0ff15	minor	feat(staff-seats): จัดที่นั่งรายหลัก — เลือกหลักแล้วไล่บน→ล่าง (E1, D1, …, A1)	main
+0.20.1	2026-11-29	164412e	patch	fix(staff-seats): ป้ายที่นั่งในลิสต์รายหลักแสดงเต็ม A1/B1/… ไม่ใช่แต่เลขหลัก	main
+0.20.2	2026-11-30	7c92964	patch	fix(ui): single-shell layouts + หน้าเพิ่มผู้ใช้ + แก้ modal/Studio	PR #19
+0.21.0	2026-11-30	bf217c1	minor	feat(ui): เพิ่มเครดิตท้ายหน้าแดชบอร์ด + หน้าแรกนักเรียน	PR #20
+0.21.1	2026-11-30	2f344f9	patch	fix(ui): เครดิตท้ายหน้าแบบมินิมอล + แก้ header /e บนมือถือ	PR #21
+0.21.2	2026-11-30	af7d3d4	patch	fix(ui): ช่องทางติดต่อเป็นอีเมลส่วนตัว + ฝังลิงก์ชื่อผู้พัฒนา	PR #22
+0.21.3	2026-11-30	1a04fca	patch	fix(events): qualify created_at ใน list_events เมื่อ JOIN event_members	PR #23
+0.22.0	2026-11-30	d0d7044	minor	feat(rbac): สิทธิ์ตาม role ทุกงาน — ตัด event_members	PR #24
+0.22.1	2026-12-01	e71b272	patch	fix(ui): ปุ่มถอดที่นั่งเป็นเมนู 3 จุด แตะง่ายขึ้น	PR #25
+0.22.2	2026-12-01	c04bfa4	patch	fix(stunt-wizard): พรีวิวด้าน B ว่างเปล่า — แยกคำตอบ quantize ด้วย request id	main
+0.22.3	2026-12-02	951dc19	patch	feat(rbac): designer ⊃ staff — จัดการรายชื่อ/ที่นั่ง + คุมคิว + export	main
+0.23.0	2026-12-02	ed75b08	minor	feat(cheering): ระบบแสตนเชียร์สมบูรณ์ — ตัดระบบคณะสี + RBAC role-based	PR #26-#27
+0.24.0	2026-12-03	5a55ece	minor	feat: Stand Phase 1 + จัดการตำแหน่ง/ฝ่ายรายห้อง + Export Excel	PR #28
+0.24.1	2026-12-03	2e8624d	patch	fix(sso): revive user ที่ soft-delete — กัน 500/Network Error	PR #29
+0.25.0	2026-12-03	fa3bfe1	minor	feat(viewer): เพิ่มหน้าดูโพยรายที่นั่งในแต่ละงาน (admin/designer/staff)	PR #30
+0.25.1	2026-12-03	98235d3	patch	refactor(ux): ปรับโครงสร้าง UX/UI แอดมิน + พรีวิว thumbnail กริดพิกเซล	PR #31
+0.26.0	2026-12-03	530c0e3	minor	feat(stadium): JSON-driven 3D stadium preview	PR #32
+0.26.1	2026-12-03	d1300ad	patch	fix(stadium): upright design for top_to_bottom / right_to_left	PR #33
+0.27.0	2026-12-04	73aa431	minor	feat(studio): Procreate-grade touch engine and UI consolidation	PR #34
+0.28.0	2026-12-04	38b2ef8	minor	Add stunt ownership and improve stadium preview	PR #35
+0.28.1	2026-12-05	f66d9ad	patch	feat(staff-seats): หน้าลงชื่อที่นั่งแยกแทน popup + แก้บั๊ก (PR #6)	PR #6
+0.29.0	2026-12-05	3060016	minor	Merge branch 'feat/seat-print-export' into HEAD	main
+0.29.1	2026-12-05	77ad47f	patch	Merge branch 'refactor/agent-skills' into HEAD	main
+0.29.2	2026-12-05	5da54a7	patch	Type Pixel Studio test mocks for lint	main
+0.30.0	2026-12-05	54d8c23	minor	feat(stand): rehearsal-first workflow + Stand Studio Redesign Phase 1 (Migration 031, compiler, live sync, cache security)	PR #36
+0.31.0	2026-12-05	91986c5	minor	feat(stand): Phase 2 — Frontend Compiler Parity, Normalized Boundary Lint & Clean Management UI	PR #37
+0.32.0	2026-12-06	d79d93c	minor	feat(stand): Phase 3 Stand Studio MVP & Legacy Continuity	PR #38
+0.33.0	2026-12-06	a361c9f	minor	Complete Stand Studio phases 4–6	PR #39
+0.34.0	2026-12-08	746783c	minor	Clean Workspace UX redesign and staging QA	PR #40
+0.35.0	2026-12-08	5a2d89c	minor	feat(export): รวมตำแหน่งเป็นข้อความและสรุปตำแหน่งว่างรายห้อง	PR #41
+0.35.1	2026-12-09	1fa8cd9	patch	fix(export): เรียงเลขห้องแบบ natural ทั้ง API และไฟล์ Excel	PR #42
+0.36.0	2026-12-09	e8e0a0e	minor	feat(viewer): presence, sync/ACK, readiness, and Phase 5–6 hardening	PR #43
+1.0.0	2026-12-09	d0fc8f3	major	docs: record production presence rollout	PR #44
+1.1.0	2026-12-09	ab8075a	minor	feat: shirt sizes + A4 landscape badge PDF	PR #45
+1.2.0	2026-12-10	d7d6c6c	minor	feat: render Pixel Crew badges via Gotenberg	main
+1.3.0	2026-12-10	68dab29	minor	feat(export): แผ่นโค้ด A4 4×3 + เลือก/จัดลำดับโค้ดตอน export	PR #46
+1.4.0	2026-12-11	d63002e	minor	feat(badge): ป้ายชื่อ Pixel Crew ดีไซน์สีเต็ม (A4 แนวนอน)	PR #48
+1.4.1	2026-12-11	93264c1	patch	fix(ops): backup multi-env ให้เหมือน pirivoice	PR #47
+1.5.0	2026-12-11	174245a	minor	feat(export): แผ่นโค้ด/โพยรายที่นั่ง 3×4 + แบ่งหน้าต่อคน	PR #49
+1.5.1	2026-12-11	adde3c3	patch	fix(badge): remove diamond separator in badge meta bar	main
+1.6.0	2026-12-11	0d19ea6	minor	feat(export): add shirt-size Excel export by seat row	main
+1.6.1	2026-12-11	8fcb3d7	patch	fix(export): flatten shirt-size name column and add running number	main
+1.6.2	2026-12-11	17cee22	patch	fix(export): format shirt size as "size M อก 38"	main
+1.7.0	2026-12-11	e382ae1	minor	feat(export): A4 print layouts ใหม่ + เอา watermark ออกจาก export	PR #50
+1.7.1	2026-12-11	58b2ca6	patch	fix(export): รหัสสีในทุกช่องชัดขึ้น + ขยาย QR	PR #51
+1.8.0	2026-12-14	79a7f48	minor	feat(stunts): auto-fill and auto-generate CODE_XX stunt codes	PR #52
+1.9.0	2026-12-15	d84c264	minor	Add Pixel attendance rounds and Excel export	PR #53
+1.10.0	2026-12-15	8b30c76	minor	Show attendance and connection status on fullscreen stand maps	PR #54
+1.11.0	2026-12-15	5473e85	minor	Fit fullscreen attendance maps in landscape	PR #55
+1.12.0	2026-12-15	2689e2a	minor	Copy stunt images between projects	PR #56
+1.13.0	2026-12-16	f699fa4	minor	feat: export printable seat checklists by stand column	main
+1.13.1	2026-12-16	1f93634	patch	fix: merge large PDF exports locally on the worker	main
+1.14.0	2026-12-16	fe41253	minor	feat: show progress for export downloads	main
+1.14.1	2026-12-16	ee907c6	patch	fix: publish overview PDF through the export output path	main
+1.15.0	2026-12-16	a4d1774	minor	feat: support native export downloads and monochrome cue sheets	main
+1.15.1	2026-12-16	9e0d590	patch	fix: use white cells and black ink in monochrome cue sheets	main
+1.16.0	2026-12-17	66b742c	minor	B0: lock student viewers to the active live cue	PR #57
+1.17.0	2026-12-17	d575863	minor	B1a: shell navigation, stand map/readiness/attendance, seat viewer & roster UX	PR #58
+1.18.0	2026-12-17	40217ea	minor	Pixel B1b: publish review, field runs, and guarded release publish	PR #59
+1.19.0	2026-12-17	ca2dde3	minor	Pixel B1b: guard status, effective dispatch queue, and editor guard UI	PR #60
+1.20.0	2026-12-18	0f2cf6c	minor	feat: pixel pilot field control (B2–B4) + B4 UI recovery from approved reference	PR #61
+1.20.1	2026-12-18	334dee9	patch	fix(ui): navigate directly to help workspace from LiveControl help card	main
+1.21.0	2026-12-19	f3953b5	minor	feat(pixel): final staff check-in, temporary substitution and reference UI	PR #62
+1.21.1	2026-12-20	ece9452	patch	fix(pixel): parallelize field writes, filter hub fanout and meet 48px targets	PR #63
+1.21.2	2026-12-20	548e1e6	patch	perf(pixel): micro-batch field ready and help writes	PR #64
+1.21.3	2026-12-20	852f066	patch	fix(checkin): staff role alone grants check-in access	PR #65
+1.22.0	2026-12-21	ca2846d	minor	feat(checkin): allow assigner to confirm reserve arrival	main
+1.23.0	2026-12-23	d2f1e18	minor	Expose scoped Pixel Stand events for PIRIvoice Live Logs	PR #66
+1.23.1	2026-12-23	7e92d8b	patch	Include the whole classroom in Pixel room check-in	PR #67
+1.23.2	2026-12-23	ec5213a	patch	Sync Dec 22 production hotfixes into main	PR #68
+1.24.0	2026-12-24	36589cc	minor	Forward readable Pixel activity to PIRIvoice Live Logs	PR #69
+1.25.0	2026-12-24	faf6444	minor	feat(activity): detailed Thai activity descriptions for Pixel Stand	PR #71
+1.26.0	2026-12-24	0429494	minor	feat(checkin): ต้องเลือกห้อง/หลักก่อนเช็กชื่อ	PR #70
+1.27.0	2026-12-25	27ded69	minor	feat(checkin): add reserve-only round mode	PR #72
+1.27.1	2026-12-26	d2134b6	patch	test(e2e): verify stunt PNG download from list and detail dialog	main
+1.27.2	2026-12-26	RELEASE	patch	ปิดงาน Pixel Stand + นับเวอร์ชันย้อนหลังละเอียดจาก Git commits & ปล่อย Release รอบ ธ.ค. 2026	main
