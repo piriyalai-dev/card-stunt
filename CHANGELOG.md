@@ -2,7 +2,9 @@
 
 > **บันทึกการนับเวอร์ชันย้อนหลัง (26 ธ.ค. 2026):** ปรับนับเวอร์ชันย้อนหลังจาก Git commits & PRs ให้ครบทุก patch/fix/feature ตั้งแต่ `0.1.0` จนถึงปิดงาน Pixel Stand (`1.27.2`) พร้อมอัปเดตเลขของ Release เดิมและปล่อย Release รอบใหม่ให้ครบถ้วน
 
-## [Unreleased] — เปลี่ยนชื่อ repo เป็น piripixel และอัปเดตลิงก์อ้างอิง
+## [Unreleased] — ยังไม่ตัดเวอร์ชัน
+
+## [1.27.3] — 2026-12-27 — เปลี่ยนชื่อ repo เป็น piripixel และอัปเดตลิงก์อ้างอิง
 
 - เปลี่ยนชื่อ repository จาก `piriyalai-dev/card-stunt` เป็น `piriyalai-dev/piripixel`
 - อัปเดต `REPO_SLUG` ใน `release.sh`, ลิงก์เปรียบเทียบใน `CHANGELOG.md` และเอกสารอ้างอิงในโปรเจค
@@ -930,7 +932,8 @@
 
 **Migration:** `001_init_auth` — DB schema เริ่มจาก `core/init_db.py` (users)
 
-[Unreleased]: https://github.com/piriyalai-dev/piripixel/compare/v1.27.2...HEAD
+[Unreleased]: https://github.com/piriyalai-dev/piripixel/compare/v1.27.3...HEAD
+[1.27.3]: https://github.com/piriyalai-dev/piripixel/compare/v1.27.2...v1.27.3
 [1.27.2]: https://github.com/piriyalai-dev/piripixel/compare/v1.27.1...v1.27.2
 [1.27.1]: https://github.com/piriyalai-dev/piripixel/compare/v1.27.0...v1.27.1
 [1.27.0]: https://github.com/piriyalai-dev/piripixel/compare/v1.26.0...v1.27.0

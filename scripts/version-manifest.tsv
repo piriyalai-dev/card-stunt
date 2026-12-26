@@ -120,4 +120,5 @@
 1.26.0	2026-12-24	0429494	minor	feat(checkin): ต้องเลือกห้อง/หลักก่อนเช็กชื่อ	PR #70
 1.27.0	2026-12-25	27ded69	minor	feat(checkin): add reserve-only round mode	PR #72
 1.27.1	2026-12-26	d2134b6	patch	test(e2e): verify stunt PNG download from list and detail dialog	main
-1.27.2	2026-12-26	RELEASE	patch	ปิดงาน Pixel Stand + นับเวอร์ชันย้อนหลังละเอียดจาก Git commits & ปล่อย Release รอบ ธ.ค. 2026	main
+1.27.2	2026-12-26	9f9ce2692ae1	patch	ปิดงาน Pixel Stand + นับเวอร์ชันย้อนหลังละเอียดจาก Git commits & ปล่อย Release รอบ ธ.ค. 2026	main
+1.27.3	2026-12-27	RELEASE	patch	เปลี่ยนชื่อ repo เป็น piripixel และอัปเดตลิงก์อ้างอิง	main

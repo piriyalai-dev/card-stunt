@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     OPS_LOGS_PIRIVOICE_LINKED_AUDIT_VIEWERS: bool = False
 
     PROJECT_NAME: str = "Pixel Stand API (ระบบแปรอักษรกีฬาสี)"
-    PROJECT_VERSION: str = "1.27.2"
+    PROJECT_VERSION: str = "1.27.3"
     # commit ที่ build image นี้ — ส่งมาจาก build arg (pull_all.sh / setup.sh)
     GIT_SHA: str = "unknown"
 
