@@ -1,4 +1,4 @@
-# UX/UI Audit & Refactoring Plan — Pixel Stand (card-stunt)
+# UX/UI Audit & Refactoring Plan — Pixel Stand (piripixel)
 
 > **Status:** Approved Plan (Phased Execution Reference)  
 > **Scope:** `frontend/src/**` (Navigation, Layouts, Admin/Staff Views, Studio/Converter, Viewer PWA, UI Primitives, and E2E tests). **Backend API contracts remain untouched.**

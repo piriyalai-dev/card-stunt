@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 🛡️ setup_traefik.sh — ติดตั้ง Traefik Proxy ตัวกลาง (1 เครื่อง 1 อัน)
 #
-# ⚠️ card-stunt **แชร์** global_proxy ที่มีอยู่บนเครื่องนี้แล้ว — สคริปต์นี้ปลอดภัย
+# ⚠️ piripixel **แชร์** global_proxy ที่มีอยู่บนเครื่องนี้แล้ว — สคริปต์นี้ปลอดภัย
 #    ถ้าพบ Traefik รันอยู่แล้ว จะไม่ deploy/แตะอะไร (exit 0)
 #
 #   ./setup_traefik.sh            # ติดตั้ง / ตรวจสอบ (idempotent)

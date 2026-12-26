@@ -1,4 +1,4 @@
-# Backend Rules (card-stunt)
+# Backend Rules (piripixel)
 
 ## Layer ที่ห้ามข้าม
 

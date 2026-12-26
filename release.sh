@@ -14,7 +14,7 @@ VERSION=""
 REFS="main"
 REFS_GIVEN=0
 DRY_RUN=0
-REPO_SLUG="piriyalai-dev/card-stunt"
+REPO_SLUG="piriyalai-dev/piripixel"
 DATE="$(TZ=Asia/Bangkok date +%Y-%m-%d)"
 
 die() { echo "❌ $*" >&2; exit 1; }

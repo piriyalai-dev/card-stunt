@@ -1,4 +1,4 @@
-# Testing Rules (card-stunt)
+# Testing Rules (piripixel)
 
 ## Backend
 

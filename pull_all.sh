@@ -25,7 +25,7 @@ echo "⬇️ กำลังดึงโค้ดล่าสุด..."
 git fetch origin
 git reset --hard "origin/$CURRENT_BRANCH"
 
-# 3. Git LFS (เฉพาะเมื่อ repo ใช้ LFS — ปัจจุบัน card-stunt ไม่มีไฟล์ LFS)
+# 3. Git LFS (เฉพาะเมื่อ repo ใช้ LFS — ปัจจุบัน piripixel ไม่มีไฟล์ LFS)
 if grep -q 'filter=lfs' .gitattributes 2>/dev/null || [ -n "$(git lfs ls-files 2>/dev/null)" ]; then
     echo "📦 กำลังดึง Git LFS..."
     git lfs pull || { echo "❌ git lfs pull ล้มเหลว"; exit 1; }

@@ -15,7 +15,7 @@ origin (traefik port 80) ยัง HTTP ตามเดิม ⇒ **ไม่ต
 แบบ proxied (orange cloud) หรือ Cloudflare Tunnel (`cloudflared.service` ที่รันอยู่แล้ว)
 · TLS mode **Full** · เปิด **Always Use HTTPS** (redirect http→https ที่ edge)
 
-**ฝั่ง card-stunt (แค่ `.env` + rebuild — ไม่แตะ infra ที่แชร์):**
+**ฝั่ง piripixel (แค่ `.env` + rebuild — ไม่แตะ infra ที่แชร์):**
 
 ```env
 REFRESH_COOKIE_SECURE=true                          # cookie ต้อง Secure บน https
@@ -63,7 +63,7 @@ VITE_API_BASE_URL=https://pixel-api.singto1597.xyz  # rebuild frontend — URL b
    · เพิ่ม volume `letsencrypt:/letsencrypt` เพื่อให้ cert รอดการ redeploy
 
 3. **Redeploy:** `docker stack deploy -c docker-compose.yml global` (จากโฟลเดอร์ traefik-proxy)
-4. **เปิด tls label ของ card-stunt:** ใน `docker-compose.app.yml` uncomment 3 บรรทัด
+4. **เปิด tls label ของ piripixel:** ใน `docker-compose.app.yml` uncomment 3 บรรทัด
    (`entrypoints=websecure` + `tls=true` + `tls.certresolver=letsencrypt`) ของทั้ง backend/frontend
    · `./pull_all.sh` redeploy · แล้วเช็ค `https://pixel.singto1597.xyz`
 5. **อัปเดต `CORS_ORIGINS` + `VITE_API_BASE_URL`** ให้เป็น `https://…` แล้ว rebuild frontend

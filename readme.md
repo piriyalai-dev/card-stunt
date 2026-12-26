@@ -10,7 +10,7 @@ ARQ worker export PDF/CSV/ZIP, signed media URL, docs + Playwright E2E · ยั
 ## โครงสร้าง
 
 ```
-card-stunt/
+piripixel/
 ├── backend/   FastAPI + raw asyncpg (routers → services → models) · ไม่มี ORM
 ├── frontend/  Vue 3 + Vite + Tailwind (admin SPA + student PWA ใน SPA เดียว)
 ├── docker-compose.{infra,app,proxy,test}.yml

@@ -1,4 +1,4 @@
-# Frontend Rules (card-stunt)
+# Frontend Rules (piripixel)
 
 ## Stack
 

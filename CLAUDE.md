@@ -1,4 +1,4 @@
-# CLAUDE.md — Pixel Stand (card-stunt)
+# CLAUDE.md — Pixel Stand (piripixel)
 
 ระบบแปรอักษรกีฬาสีของโรงเรียน ใช้ FastAPI, PostgreSQL และ Vue 3
 
