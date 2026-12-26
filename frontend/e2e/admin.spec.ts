@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
 import { authUser, eventAdmin, liveState, mockAdminApi } from './fixtures'
 
@@ -214,6 +215,51 @@ test('stunts: หน้าฉากแสดงพรีวิวภาพพิ
   await page.getByRole('button', { name: 'เรียงลำดับ' }).click()
   await expect(page.getByRole('img', { name: 'พรีวิวฉาก 01' })).toBeVisible()
   await expect(page.getByText('เจ้าของ: ทีมออกแบบ · เพิ่มโดย ผู้สร้างฉาก')).toBeVisible()
+})
+
+test('stunts: ดาวน์โหลดฉากที่บันทึกไว้เป็น PNG จากรายการและหน้ารายละเอียด', async ({ page }) => {
+  await mockAdminApi(page)
+  await page.goto('/admin/events/1/stunts')
+
+  const preview = page.getByRole('img', { name: 'พรีวิวฉาก 01' })
+  await expect(preview).toBeVisible()
+  const width = await preview.evaluate((image) => image.getBoundingClientRect().width)
+  expect(width).toBeGreaterThan(70)
+  expect(width).toBeLessThanOrEqual(136)
+
+  const downloadButton = page.getByRole('button', { name: 'ดาวน์โหลด PNG ฉาก 01' })
+  await expect(downloadButton).toHaveCSS('border-top-width', '0px')
+  await expect(downloadButton).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  const rowDownload = page.waitForEvent('download')
+  await downloadButton.click()
+  const file = await rowDownload
+  expect(file.suggestedFilename()).toBe('01-A.png')
+  const base64 = (await readFile(await file.path())).toString('base64')
+  const image = await page.evaluate(async (encoded) => {
+    const blob = await (await fetch(`data:image/png;base64,${encoded}`)).blob()
+    const bitmap = await createImageBitmap(blob)
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
+    const ctx = canvas.getContext('2d')!
+    ctx.drawImage(bitmap, 0, 0)
+    bitmap.close()
+    return {
+      width: canvas.width,
+      height: canvas.height,
+      top: [...ctx.getImageData(0, 0, 1, 1).data],
+      bottom: [...ctx.getImageData(0, canvas.height - 1, 1, 1).data],
+    }
+  }, base64)
+  expect(image).toEqual({
+    width: 120,
+    height: 80,
+    top: [185, 28, 28, 255],
+    bottom: [255, 255, 255, 255],
+  })
+
+  await page.getByRole('button', { name: 'ดูรายละเอียดฉาก 01' }).click()
+  const detailDownload = page.waitForEvent('download')
+  await page.getByRole('dialog', { name: 'เปิดตัว' }).getByRole('button', { name: 'ดาวน์โหลด PNG' }).click()
+  expect((await detailDownload).suggestedFilename()).toBe('01-A.png')
 })
 
 test('งานทั้งหมด: การ์ดแสดงวันที่และสถานะเผยแพร่', async ({ page }) => {
