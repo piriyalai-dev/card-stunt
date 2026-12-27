@@ -303,6 +303,7 @@ async function selectImage(file: File) {
   computing.value = false
   base.value = null
   originalFile.value = null
+  uploadedRefFile.value = null
   imageName.value = ''
   try {
     const canvas = await conversion.decode(file)
@@ -419,17 +420,28 @@ const resultDisplay = computed(() => {
 
 // ── apply ────────────────────────────────────────────────────────
 const matchesSceneSide = computed(() => side.value === stunt.value?.side)
+const applying = ref(false)
+const uploadedRefFile = ref<File | null>(null)
 
 async function applyToStudio() {
   const scene = stunt.value
   const grid = resultGrid.value
-  if (!grid || !scene || !palette.value || !matchesSceneSide.value || computing.value) return
+  if (!grid || !scene || !palette.value || !matchesSceneSide.value || computing.value || applying.value) return
   if (!fieldEditable.value) {
     error.value = fieldLockedMessage.value || 'ยังแก้ไขเนื้อหาไม่ได้ในขณะนี้'
     return
   }
+  applying.value = true
   const key = pendingImportKey(scene.id)
   try {
+    if (originalFile.value && uploadedRefFile.value !== originalFile.value) {
+      try {
+        await stuntsService.uploadReference(scene.id, originalFile.value)
+        uploadedRefFile.value = originalFile.value
+      } catch {
+        // ไม่บล็อกการส่งผลแปลงไป Studio หากภาพต้นฉบับเกินขนาด/ไม่รองรับ
+      }
+    }
     sessionStorage.setItem(key, JSON.stringify({
       width: gridWidth.value,
       height: gridHeight.value,
@@ -449,6 +461,8 @@ async function applyToStudio() {
   } catch (e) {
     sessionStorage.removeItem(key)
     error.value = errorMessage(e)
+  } finally {
+    applying.value = false
   }
 }
 
@@ -465,6 +479,7 @@ async function uploadReference() {
   error.value = ''
   try {
     await stuntsService.uploadReference(stunt.value.id, file)
+    uploadedRefFile.value = file
     if (active && file === originalFile.value) message.value = 'อัปโหลดภาพอ้างอิงแล้ว'
   } catch (e) {
     error.value = errorMessage(e)
@@ -773,10 +788,12 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="primary"
-          :disabled="!fieldEditable || !resultGrid || filled === 0 || computing || !matchesSceneSide"
+          :disabled="!fieldEditable || !resultGrid || filled === 0 || computing || applying || !matchesSceneSide"
+          :aria-busy="applying || undefined"
           @click="applyToStudio"
         >
-          <i class="bi bi-brush" aria-hidden="true" />ส่งไปที่ Studio
+          <i v-if="applying" class="bi bi-arrow-repeat animate-spin" aria-hidden="true" />
+          <i v-else class="bi bi-brush" aria-hidden="true" />ส่งไปที่ Studio
         </button>
         <p class="small">ผลลัพธ์จะกลายเป็น 1 ขั้น undo ใน Studio — กด Undo ได้ถ้าไม่ชอบ</p>
       </div>

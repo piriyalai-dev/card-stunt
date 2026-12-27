@@ -1,5 +1,6 @@
 import api from './api'
 import type {
+  RealPhotoOut,
   RevisionOut,
   StuntCreate,
   StuntGrid,
@@ -91,4 +92,27 @@ export interface StuntMediaUrls {
 /** Signed URL ของภาพอ้างอิง (หมดอายุ ~15 นาที) — ใช้กับ `<img>`/overlay ได้โดยไม่ต้องแนบ token */
 export async function getMediaUrls(stuntId: number): Promise<StuntMediaUrls> {
   return (await api.get(`/api/v1/stunts/${stuntId}/media-urls`)) as unknown as StuntMediaUrls
+}
+
+export async function listRealPhotos(stuntId: number): Promise<RealPhotoOut[]> {
+  return (await api.get(`/api/v1/stunts/${stuntId}/real-photos`, {
+    noCache: true,
+  })) as unknown as RealPhotoOut[]
+}
+
+export async function uploadRealPhoto(
+  stuntId: number,
+  file: File,
+  caption?: string,
+): Promise<RealPhotoOut> {
+  const form = new FormData()
+  form.append('file', file)
+  if (caption?.trim()) form.append('caption', caption.trim())
+  return (await api.post(`/api/v1/stunts/${stuntId}/real-photos`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  })) as unknown as RealPhotoOut
+}
+
+export async function deleteRealPhoto(stuntId: number, photoId: number): Promise<void> {
+  await api.delete(`/api/v1/stunts/${stuntId}/real-photos/${photoId}`)
 }

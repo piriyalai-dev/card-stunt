@@ -47,6 +47,13 @@ async def _purge(media_dir: str, apply: bool, orphan_age_hours: int) -> dict:
                 for col in ("reference_image_path", "thumbnail_path"):
                     if r[col]:
                         refs.add(os.path.normpath(r[col]))
+            active_real = await conn.fetch(
+                "SELECT image_path, thumbnail_path FROM stunt_real_photos WHERE deleted_at IS NULL"
+            )
+            for r in active_real:
+                for col in ("image_path", "thumbnail_path"):
+                    if r[col]:
+                        refs.add(os.path.normpath(r[col]))
 
             orphans = []
             for dirpath, _dirs, files in os.walk(media_dir):
