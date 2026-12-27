@@ -38,11 +38,8 @@ def _ext(filename: str) -> str:
     return os.path.splitext(filename or "")[1].lower().lstrip(".")
 
 
-async def save_reference(stunt_id: int, content: bytes, filename: str) -> dict:
-    """บันทึก reference image + สร้าง thumbnail — คืน dict ของ path ทั้งคู่.
-
-    ค่า `content` ถูกตรวจขนาดก่อน Pillow จะเปิด — กัน memory blowup จากไฟล์ยักษ์.
-    """
+def _validate_and_open_image(content: bytes, filename: str):
+    """ตรวจนามสกุล ขนาดไฟล์ และเปิดภาพด้วย Pillow (กัน memory blowup)."""
     ext = _ext(filename)
     if ext not in ALLOWED_EXT:
         raise ValidationError("ไฟล์ต้องเป็น PNG/JPEG/WebP")
@@ -63,22 +60,53 @@ async def save_reference(stunt_id: int, content: bytes, filename: str) -> dict:
     img = Image.open(io.BytesIO(content))
     if max(img.size) > settings.MEDIA_MAX_DIMENSION:
         raise ValidationError(f"รูปใหญ่เกิน {settings.MEDIA_MAX_DIMENSION}px")
+    return ext, img
+
+
+def _render_thumb_webp(img) -> bytes:
+    import io
+    rgb = img.convert("RGB")
+    rgb.thumbnail((settings.MEDIA_THUMB_DIMENSION, settings.MEDIA_THUMB_DIMENSION))
+    buf = io.BytesIO()
+    rgb.save(buf, format="WEBP", quality=80)
+    return buf.getvalue()
+
+
+async def save_reference(stunt_id: int, content: bytes, filename: str) -> dict:
+    """บันทึก reference image + สร้าง thumbnail — คืน dict ของ path ทั้งคู่.
+
+    ค่า `content` ถูกตรวจขนาดก่อน Pillow จะเปิด — กัน memory blowup จากไฟล์ยักษ์.
+    """
+    ext, img = _validate_and_open_image(content, filename)
 
     ref_path = _safe_path(stunt_id, f"reference.{ext}")
     os.makedirs(os.path.dirname(ref_path), exist_ok=True)
     _atomic_write(ref_path, content)
 
-    # thumbnail (WebP, max 480, RGB — กัน EXIF orientation/alpha ผิด)
     thumb_path = _safe_path(stunt_id, "thumb.webp")
-    img = img.convert("RGB")
-    img.thumbnail((settings.MEDIA_THUMB_DIMENSION, settings.MEDIA_THUMB_DIMENSION))
-    buf = io.BytesIO()
-    img.save(buf, format="WEBP", quality=80)
-    _atomic_write(thumb_path, buf.getvalue())
+    _atomic_write(thumb_path, _render_thumb_webp(img))
 
     # คืน relative path (ไม่ absolute) — เก็บใน DB ให้ย้าย media root ได้
     return {
         "reference_image_path": _relative(ref_path),
+        "thumbnail_path": _relative(thumb_path),
+    }
+
+
+async def save_real_photo(stunt_id: int, content: bytes, filename: str) -> dict:
+    """บันทึกรูปจริงหลังแปรอักษร + thumbnail ใต้ `stunts/<id>/real/<uuid>.*`."""
+    ext, img = _validate_and_open_image(content, filename)
+    photo_id = uuid.uuid4().hex
+
+    img_path = _safe_path(stunt_id, f"real/{photo_id}.{ext}")
+    os.makedirs(os.path.dirname(img_path), exist_ok=True)
+    _atomic_write(img_path, content)
+
+    thumb_path = _safe_path(stunt_id, f"real/{photo_id}_thumb.webp")
+    _atomic_write(thumb_path, _render_thumb_webp(img))
+
+    return {
+        "image_path": _relative(img_path),
         "thumbnail_path": _relative(thumb_path),
     }
 

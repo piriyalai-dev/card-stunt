@@ -142,3 +142,87 @@ async def test_stunt_pixel_preview_renders_grid_and_rejects_bad_sig(
     assert client.get(f"/api/v1/stunts/{sid}/preview?exp=9999999999&sig=bad").status_code == 403
     expired_url = media.signed_stunt_preview_url(sid, "old", ttl=-5)
     assert client.get(expired_url).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_real_photos_list_upload_and_delete(client, admin, event_row, stand_row):
+    sid = _stunt(client, admin, event_row, stand_row)
+    headers = {"Authorization": f"Bearer {admin['token']}"}
+
+    # เริ่มต้นยังไม่มีรูปจริง
+    assert client.get(f"/api/v1/stunts/{sid}/real-photos", headers=headers).json() == []
+
+    # อัปโหลดหลายรูปเป็น list + caption
+    up1 = client.post(
+        f"/api/v1/stunts/{sid}/real-photos",
+        files={"file": ("day1.png", _png(color=(29, 78, 216)), "image/png")},
+        data={"caption": "รอบซ้อมใหญ่"},
+        headers=headers,
+    )
+    assert up1.status_code == 200, up1.text
+    p1 = up1.json()
+    assert p1["caption"] == "รอบซ้อมใหญ่"
+    assert p1["image_url"] and p1["thumbnail_url"]
+
+    up2 = client.post(
+        f"/api/v1/stunts/{sid}/real-photos",
+        files={"file": ("day2.png", _png(color=(22, 163, 74)), "image/png")},
+        headers=headers,
+    )
+    assert up2.status_code == 200, up2.text
+    p2 = up2.json()
+
+    listed = client.get(f"/api/v1/stunts/{sid}/real-photos", headers=headers).json()
+    assert [item["id"] for item in listed] == [p2["id"], p1["id"]]
+
+    # โหลดไฟล์จริงผ่าน signed URL ได้
+    assert client.get(p1["image_url"]).content == _png(color=(29, 78, 216))
+
+    # StuntOut นับ real_photo_count ถูกต้อง
+    stunt_out = client.get(f"/api/v1/stunts/{sid}", headers=headers).json()
+    assert stunt_out["real_photo_count"] == 2
+
+    # ลบรูปจริง 1 รูป
+    del_resp = client.delete(f"/api/v1/stunts/{sid}/real-photos/{p1['id']}", headers=headers)
+    assert del_resp.status_code == 200, del_resp.text
+    listed_after = client.get(f"/api/v1/stunts/{sid}/real-photos", headers=headers).json()
+    assert [item["id"] for item in listed_after] == [p2["id"]]
+    assert client.get(f"/api/v1/stunts/{sid}", headers=headers).json()["real_photo_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_real_photos_max_20_limit(client, admin, event_row, stand_row, monkeypatch):
+    from services import stunts_service
+
+    monkeypatch.setattr(stunts_service, "MAX_REAL_PHOTOS_PER_STUNT", 20)
+    monkeypatch.setattr(stunts_service.settings, "BULK_OP_RATE_LIMIT_MAX", 100)
+    sid = _stunt(client, admin, event_row, stand_row)
+    headers = {"Authorization": f"Bearer {admin['token']}"}
+
+    last_id = None
+    for i in range(20):
+        resp = client.post(
+            f"/api/v1/stunts/{sid}/real-photos",
+            files={"file": (f"p{i}.png", _png(), "image/png")},
+            headers=headers,
+        )
+        assert resp.status_code == 200, resp.text
+        last_id = resp.json()["id"]
+
+    # รูปที่ 21 ต้องไม่ผ่าน
+    over = client.post(
+        f"/api/v1/stunts/{sid}/real-photos",
+        files={"file": ("p20.png", _png(), "image/png")},
+        headers=headers,
+    )
+    assert over.status_code == 400
+    assert "20" in over.json()["detail"]
+
+    # ลบออก 1 รูป แล้วอัปโหลดใหม่ได้
+    assert client.delete(f"/api/v1/stunts/{sid}/real-photos/{last_id}", headers=headers).status_code == 200
+    retry = client.post(
+        f"/api/v1/stunts/{sid}/real-photos",
+        files={"file": ("p20.png", _png(), "image/png")},
+        headers=headers,
+    )
+    assert retry.status_code == 200, retry.text

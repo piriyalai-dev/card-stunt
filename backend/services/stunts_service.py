@@ -28,6 +28,7 @@ _STUNT_SELECT = (
     " s.reference_image_path, s.reference_transform, s.thumbnail_path,"
     " s.created_at, s.updated_at,"
     " COALESCE(jsonb_array_length(CASE WHEN jsonb_typeof(s.grid_data) = 'array' THEN s.grid_data ELSE '[]'::jsonb END), 0) > 0 AS has_grid,"
+    " (SELECT COUNT(*) FROM stunt_real_photos rp WHERE rp.stunt_id = s.id AND rp.deleted_at IS NULL)::int AS real_photo_count,"
     " e.version AS event_version"
 )
 _STUNT_FROM = (
@@ -572,6 +573,113 @@ async def upload_reference(pool: asyncpg.Pool, actor_id: int, stunt_id: int, con
                 user_id=actor_id, entity_type="stunt", entity_id=str(stunt_id),
             )
             return _out(dict(await _fetch_stunt(conn, stunt_id)))
+
+
+def _real_photo_out(row) -> dict:
+    d = dict(row)
+    image_path = d.pop("image_path", None)
+    thumb_path = d.pop("thumbnail_path", None)
+    d["image_url"] = media.signed_url(image_path) or ""
+    d["thumbnail_url"] = media.signed_url(thumb_path)
+    return d
+
+
+_REAL_PHOTO_SELECT = (
+    "p.id, p.stunt_id, p.event_id, p.image_path, p.thumbnail_path, p.caption,"
+    " p.uploaded_by, COALESCE(NULLIF(BTRIM(u.display_name), ''), u.username) AS uploaded_by_name,"
+    " p.created_at"
+)
+
+
+async def list_real_photos(pool: asyncpg.Pool, stunt_id: int, *, actor_id: int | None = None) -> list[dict]:
+    async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
+        stunt = await conn.fetchrow(
+            "SELECT event_id, status FROM stunts WHERE id = $1 AND deleted_at IS NULL",
+            stunt_id,
+        )
+        if not stunt:
+            raise NotFoundError("ไม่พบ stunt")
+        if actor_id is not None:
+            mode = await _pilot_stunt_read_mode(conn, actor_id, stunt["event_id"])
+            if mode == "published" and stunt["status"] != "published":
+                raise ForbiddenError("ไม่มีสิทธิ์สนามสำหรับอ่านฉากร่างของงานนี้")
+        rows = await conn.fetch(
+            f"SELECT {_REAL_PHOTO_SELECT} FROM stunt_real_photos p"
+            " LEFT JOIN users u ON u.id = p.uploaded_by"
+            " WHERE p.stunt_id = $1 AND p.deleted_at IS NULL"
+            " ORDER BY p.created_at DESC, p.id DESC",
+            stunt_id,
+        )
+        return [_real_photo_out(r) for r in rows]
+
+
+MAX_REAL_PHOTOS_PER_STUNT = 20
+
+
+async def upload_real_photo(
+    pool: asyncpg.Pool,
+    actor_id: int,
+    stunt_id: int,
+    content: bytes,
+    filename: str,
+    caption: str | None = None,
+) -> dict:
+    await check_rate_limit(
+        [f"pixelstand:ratelimit:upload:user:{actor_id}"],
+        settings.BULK_OP_RATE_LIMIT_MAX, settings.BULK_OP_RATE_LIMIT_WINDOW_SECONDS,
+    )
+    clean_caption = (caption or "").strip()[:200] or None
+    stunt = await get_stunt(pool, stunt_id)
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            await require_event_permission(conn, actor_id, stunt["event_id"], "MANAGE_STUNTS")
+            await conn.execute(
+                "SELECT id FROM stunts WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+                stunt_id,
+            )
+            current_count = await conn.fetchval(
+                "SELECT COUNT(*) FROM stunt_real_photos WHERE stunt_id = $1 AND deleted_at IS NULL",
+                stunt_id,
+            )
+            if current_count >= MAX_REAL_PHOTOS_PER_STUNT:
+                raise ValidationError(f"อัปโหลดรูปจริงได้ไม่เกิน {MAX_REAL_PHOTOS_PER_STUNT} รูปต่อฉาก")
+            paths = await media.save_real_photo(stunt_id, content, filename)
+            photo_id = await conn.fetchval(
+                "INSERT INTO stunt_real_photos (event_id, stunt_id, image_path, thumbnail_path, caption, uploaded_by)"
+                " VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+                stunt["event_id"], stunt_id, paths["image_path"], paths["thumbnail_path"], clean_caption, actor_id,
+            )
+            await AuditLogger("stunts").log(
+                conn, "UPLOAD_REAL_PHOTO", str(actor_id), "web",
+                user_id=actor_id, entity_type="stunt", entity_id=str(stunt_id),
+                new_values={"photo_id": photo_id},
+            )
+            row = await conn.fetchrow(
+                f"SELECT {_REAL_PHOTO_SELECT} FROM stunt_real_photos p"
+                " LEFT JOIN users u ON u.id = p.uploaded_by"
+                " WHERE p.id = $1",
+                photo_id,
+            )
+            return _real_photo_out(row)
+
+
+async def delete_real_photo(pool: asyncpg.Pool, actor_id: int, stunt_id: int, photo_id: int) -> None:
+    stunt = await get_stunt(pool, stunt_id)
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            await require_event_permission(conn, actor_id, stunt["event_id"], "MANAGE_STUNTS")
+            deleted_id = await conn.fetchval(
+                "UPDATE stunt_real_photos SET deleted_at = NOW()"
+                " WHERE id = $1 AND stunt_id = $2 AND deleted_at IS NULL RETURNING id",
+                photo_id, stunt_id,
+            )
+            if not deleted_id:
+                raise NotFoundError("ไม่พบรูปจริง")
+            await AuditLogger("stunts").log(
+                conn, "DELETE_REAL_PHOTO", str(actor_id), "web",
+                user_id=actor_id, entity_type="stunt", entity_id=str(stunt_id),
+                old_values={"photo_id": photo_id},
+            )
 
 
 def _parse_hex_rgb(hex_str: str | None) -> tuple[int, int, int]:

@@ -253,8 +253,21 @@ export interface StuntOut {
   thumbnail_path: string | null
   has_grid?: boolean
   preview_url?: string | null
+  real_photo_count?: number
   created_at: string
   updated_at: string
+}
+
+export interface RealPhotoOut {
+  id: number
+  stunt_id: number
+  event_id: number
+  caption: string | null
+  image_url: string
+  thumbnail_url: string | null
+  uploaded_by: number | null
+  uploaded_by_name: string | null
+  created_at: string
 }
 
 export interface StuntCreate {

@@ -1,10 +1,12 @@
+from typing import Optional
+
 import asyncpg
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 
 from core import media
 from core.dependencies import get_current_user, get_db_pool
 from core.exceptions import ForbiddenError, NotFoundError, ValidationError
-from models.stunt_schemas import StuntUpdate, StuntOut, GridUpdate, GridOut, RevisionOut, StuntStats
+from models.stunt_schemas import StuntUpdate, StuntOut, GridUpdate, GridOut, RevisionOut, StuntStats, RealPhotoOut
 from services import stunts_service
 from routers._common import map_err, ensure_user
 
@@ -116,6 +118,48 @@ async def upload_reference(stunt_id: int, file: UploadFile = File(...), user_ctx
     content = await file.read()
     try:
         return await stunts_service.upload_reference(pool, uid, stunt_id, content, file.filename or "image.png")
+    except Exception as e:
+        raise map_err(e)
+
+
+@router.get("/{stunt_id}/real-photos", response_model=list[RealPhotoOut])
+async def list_real_photos(stunt_id: int, user_ctx: dict = Depends(get_current_user), pool: asyncpg.Pool = Depends(get_db_pool)):
+    uid = ensure_user(user_ctx)
+    try:
+        return await stunts_service.list_real_photos(pool, stunt_id, actor_id=uid)
+    except Exception as e:
+        raise map_err(e)
+
+
+@router.post("/{stunt_id}/real-photos", response_model=RealPhotoOut)
+async def upload_real_photo(
+    stunt_id: int,
+    file: UploadFile = File(...),
+    caption: Optional[str] = Form(None),
+    user_ctx: dict = Depends(get_current_user),
+    pool: asyncpg.Pool = Depends(get_db_pool),
+):
+    uid = ensure_user(user_ctx)
+    content = await file.read()
+    try:
+        return await stunts_service.upload_real_photo(
+            pool, uid, stunt_id, content, file.filename or "image.png", caption=caption,
+        )
+    except Exception as e:
+        raise map_err(e)
+
+
+@router.delete("/{stunt_id}/real-photos/{photo_id}", response_model=dict)
+async def delete_real_photo(
+    stunt_id: int,
+    photo_id: int,
+    user_ctx: dict = Depends(get_current_user),
+    pool: asyncpg.Pool = Depends(get_db_pool),
+):
+    uid = ensure_user(user_ctx)
+    try:
+        await stunts_service.delete_real_photo(pool, uid, stunt_id, photo_id)
+        return {"status": "ok"}
     except Exception as e:
         raise map_err(e)
 

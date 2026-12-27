@@ -69,8 +69,21 @@ class StuntOut(BaseModel):
     thumbnail_path: Optional[str] = None
     has_grid: bool = False
     preview_url: Optional[str] = None
+    real_photo_count: int = 0
     created_at: datetime
     updated_at: datetime
+
+
+class RealPhotoOut(BaseModel):
+    id: int
+    stunt_id: int
+    event_id: int
+    caption: Optional[str] = None
+    image_url: str
+    thumbnail_url: Optional[str] = None
+    uploaded_by: Optional[int] = None
+    uploaded_by_name: Optional[str] = None
+    created_at: datetime
 
 
 class GridOut(BaseModel):

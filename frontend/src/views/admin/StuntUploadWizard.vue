@@ -94,6 +94,7 @@ const frameW = computed(() => frame.value.width)
 const frameH = computed(() => frame.value.height)
 
 const base = ref<HTMLCanvasElement | null>(null)
+const originalFile = ref<File | null>(null)
 const imageName = ref('')
 const cropCanvas = ref<HTMLCanvasElement | null>(null)
 const zoom = ref(1)
@@ -258,6 +259,7 @@ function onDrop(event: DragEvent) {
 
 async function selectImage(file: File, source?: StuntOut) {
   importedSource.value = null
+  createdSceneWarning.value = null
   error.value = ''
   message.value = ''
   conversion.invalidate()
@@ -265,10 +267,12 @@ async function selectImage(file: File, source?: StuntOut) {
   resultB.value = null
   computing.value = false
   base.value = null
+  originalFile.value = null
   imageName.value = ''
   try {
     const canvas = await conversion.decode(file)
     if (!canvas) return
+    originalFile.value = file
     imageName.value = file.name
     if (source) importedSource.value = source
     setBase(canvas)
@@ -294,7 +298,13 @@ async function convertSource(scene: StuntOut, destinationStandId: number, destin
     title.value = scene.title
     ownerName.value = scene.owner_name ?? ''
     section.value = scene.section ?? ''
-    await selectImage(new File([blob], scene.code, { type: blob.type }), scene)
+    const extMap: Record<string, string> = {
+      'image/png': 'png',
+      'image/jpeg': 'jpg',
+      'image/webp': 'webp',
+    }
+    const ext = extMap[blob.type] ?? 'png'
+    await selectImage(new File([blob], `${scene.code}.${ext}`, { type: blob.type || 'image/png' }), scene)
   } catch (err) {
     if (active) error.value = errorMessage(err)
   } finally {
@@ -424,6 +434,7 @@ interface SceneAttempt {
 
 const pendingCreate = shallowRef<SceneAttempt | null>(null)
 const pendingWrite = shallowRef<{ attempt: SceneAttempt; scene: StuntOut } | null>(null)
+const createdSceneWarning = shallowRef<{ scene: StuntOut; message: string } | null>(null)
 let allowNavigate = false
 onBeforeRouteLeave(() => allowNavigate || !creating.value)
 onBeforeRouteUpdate(() => !creating.value)
@@ -455,6 +466,17 @@ async function writeGrid(retry: boolean) {
   }
   await stuntsService.saveGrid(scene.id, { grid_data: attempt.grid })
   pendingWrite.value = null
+  if (originalFile.value) {
+    try {
+      await stuntsService.uploadReference(scene.id, originalFile.value)
+    } catch (e) {
+      createdSceneWarning.value = {
+        scene,
+        message: `สร้างฉาก ${scene.code} แล้ว แต่บันทึกรูปต้นฉบับไม่สำเร็จ: ${errorMessage(e)}`,
+      }
+      return
+    }
+  }
   message.value = 'บันทึกรูปลงฉากแล้ว'
   openScene(scene)
 }
@@ -656,7 +678,14 @@ onBeforeUnmount(() => {
       <RouterLink :to="{ name: 'event-stands', params: { eventId } }" class="primary linkButton">กลับไปตั้งค่าแสตน</RouterLink>
     </AppEmptyState>
 
-    <section v-if="pendingWrite" class="card pendingCard">
+    <section v-if="createdSceneWarning" class="card pendingCard">
+      <p class="pendingText" role="alert">{{ createdSceneWarning.message }}</p>
+      <div class="row">
+        <button type="button" class="primary" @click="openScene(createdSceneWarning.scene)">เปิดฉากใน Pixel Studio</button>
+        <button type="button" @click="backToStunts">กลับไปคลังฉาก</button>
+      </div>
+    </section>
+    <section v-else-if="pendingWrite" class="card pendingCard">
       <p class="pendingText" role="status">สร้างฉาก {{ pendingWrite.scene.code }} แล้ว · รอการบันทึกรูป</p>
       <div class="row">
         <button

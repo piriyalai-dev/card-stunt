@@ -18,11 +18,12 @@ import { downloadGridPng, lookupFromColors } from '@/lib/renderer'
 import { nextStuntCode } from '@/lib/stuntCode'
 import PublishReview from '@/components/PublishReview.vue'
 import * as palettesService from '@/services/palettes'
+import { absoluteApiUrl } from '@/services/publicApi'
 import * as queueService from '@/services/queue'
 import * as standsService from '@/services/stands'
 import * as stuntsService from '@/services/stunts'
 import { useAuthStore } from '@/stores/auth'
-import type { Side, StandOut, StuntCreate, StuntOut, StuntStatus } from '@/types/domain'
+import type { RealPhotoOut, Side, StandOut, StuntCreate, StuntOut, StuntStatus } from '@/types/domain'
 
 const authStore = useAuthStore()
 const router = useRouter()
@@ -43,6 +44,7 @@ function handleMutationError(e: unknown): void {
 }
 
 const canPublish = computed(() => authStore.hasPermission('PUBLISH_STUNTS'))
+const canManageStunts = computed(() => authStore.hasPermission('MANAGE_STUNTS'))
 const canControlLive = computed(() => authStore.hasPermission('CONTROL_LIVE'))
 const canPalettes = computed(() => authStore.hasPermission('MANAGE_PALETTES'))
 const canStands = computed(() => authStore.hasPermission('MANAGE_STANDS'))
@@ -158,16 +160,167 @@ function openDesignTool() {
 }
 
 // ── detail sheet ──────────────────────────────────────────────────
+const MAX_REAL_PHOTOS = 20
 const detailTarget = ref<StuntOut | null>(null)
+const detailRefUrl = ref<string | null>(null)
+const detailRefLoading = ref(false)
+const detailRefUploading = ref(false)
+const detailRefError = ref('')
+const detailRefMessage = ref('')
+const detailRealPhotos = ref<RealPhotoOut[]>([])
+const detailRealLoading = ref(false)
+const detailRealUploading = ref(false)
+const detailRealCaption = ref('')
+const detailRealError = ref('')
+const detailRealMessage = ref('')
 const detailOpen = computed({
   get: () => Boolean(detailTarget.value),
   set: (open: boolean) => {
-    if (!open) detailTarget.value = null
+    if (!open) {
+      detailTarget.value = null
+      detailRefUrl.value = null
+      detailRefError.value = ''
+      detailRefMessage.value = ''
+      detailRealPhotos.value = []
+      detailRealCaption.value = ''
+      detailRealError.value = ''
+      detailRealMessage.value = ''
+    }
   },
 })
 
+async function loadDetailReference(stunt: StuntOut) {
+  detailRefUrl.value = null
+  if (!stunt.reference_image_path) return
+  detailRefLoading.value = true
+  try {
+    const urls = await stuntsService.getMediaUrls(stunt.id)
+    if (detailTarget.value?.id !== stunt.id) return
+    detailRefUrl.value = absoluteApiUrl(urls.reference_url)
+  } catch {
+    if (detailTarget.value?.id === stunt.id) detailRefUrl.value = null
+  } finally {
+    if (detailTarget.value?.id === stunt.id) detailRefLoading.value = false
+  }
+}
+
+async function loadDetailRealPhotos(stunt: StuntOut) {
+  detailRealPhotos.value = []
+  detailRealLoading.value = true
+  detailRealError.value = ''
+  try {
+    const photos = await stuntsService.listRealPhotos(stunt.id)
+    if (detailTarget.value?.id !== stunt.id) return
+    detailRealPhotos.value = photos
+  } catch (e) {
+    if (detailTarget.value?.id === stunt.id) detailRealError.value = errorMessage(e)
+  } finally {
+    if (detailTarget.value?.id === stunt.id) detailRealLoading.value = false
+  }
+}
+
+function syncRealPhotoCount(stuntId: number, count: number) {
+  const idx = stunts.value.findIndex((s) => s.id === stuntId)
+  if (idx !== -1) stunts.value[idx] = { ...stunts.value[idx]!, real_photo_count: count }
+  if (detailTarget.value?.id === stuntId) {
+    detailTarget.value = { ...detailTarget.value, real_photo_count: count }
+  }
+}
+
 function openDetail(stunt: StuntOut) {
   detailTarget.value = stunt
+  detailRefError.value = ''
+  detailRefMessage.value = ''
+  detailRealCaption.value = ''
+  detailRealError.value = ''
+  detailRealMessage.value = ''
+  void loadDetailReference(stunt)
+  void loadDetailRealPhotos(stunt)
+}
+
+async function onDetailRealFiles(event: Event) {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files ?? [])
+  input.value = ''
+  const target = detailTarget.value
+  if (!files.length || !target || detailRealUploading.value || !canManageStunts.value) return
+  const remaining = MAX_REAL_PHOTOS - detailRealPhotos.value.length
+  if (remaining <= 0) {
+    detailRealError.value = `อัปโหลดรูปจริงได้ไม่เกิน ${MAX_REAL_PHOTOS} รูปต่อฉาก`
+    return
+  }
+  const batch = files.slice(0, remaining)
+  const skipped = files.length - batch.length
+  detailRealUploading.value = true
+  detailRealError.value = ''
+  detailRealMessage.value = ''
+  let uploadedCount = 0
+  try {
+    const caption = detailRealCaption.value.trim() || undefined
+    for (const file of batch) {
+      const added = await stuntsService.uploadRealPhoto(target.id, file, caption)
+      if (detailTarget.value?.id === target.id) {
+        detailRealPhotos.value = [added, ...detailRealPhotos.value]
+        syncRealPhotoCount(target.id, detailRealPhotos.value.length)
+      }
+      uploadedCount += 1
+    }
+    if (detailTarget.value?.id === target.id) {
+      detailRealCaption.value = ''
+      detailRealMessage.value = uploadedCount > 1 ? `อัปโหลดรูปจริง ${uploadedCount} รูปแล้ว` : 'อัปโหลดรูปจริงแล้ว'
+      if (skipped > 0) {
+        detailRealError.value = `อัปโหลดได้สูงสุด ${MAX_REAL_PHOTOS} รูปต่อฉาก (ข้าม ${skipped} รูปที่เกิน)`
+      }
+    }
+  } catch (e) {
+    detailRealError.value = errorMessage(e)
+  } finally {
+    detailRealUploading.value = false
+  }
+}
+
+async function deleteDetailRealPhoto(photo: RealPhotoOut) {
+  const target = detailTarget.value
+  if (!target || !canManageStunts.value) return
+  detailRealError.value = ''
+  detailRealMessage.value = ''
+  try {
+    await stuntsService.deleteRealPhoto(target.id, photo.id)
+    if (detailTarget.value?.id === target.id) {
+      detailRealPhotos.value = detailRealPhotos.value.filter((p) => p.id !== photo.id)
+      syncRealPhotoCount(target.id, detailRealPhotos.value.length)
+      detailRealMessage.value = 'ลบรูปจริงแล้ว'
+    }
+  } catch (e) {
+    detailRealError.value = errorMessage(e)
+  }
+}
+
+async function onDetailRefFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  const target = detailTarget.value
+  if (!file || !target || detailRefUploading.value) return
+  if (!ensureEditable()) return
+  detailRefUploading.value = true
+  detailRefError.value = ''
+  detailRefMessage.value = ''
+  try {
+    const updated = await stuntsService.uploadReference(target.id, file)
+    const idx = stunts.value.findIndex((s) => s.id === updated.id)
+    if (idx !== -1) stunts.value[idx] = updated
+    if (detailTarget.value?.id === updated.id) {
+      detailTarget.value = updated
+      detailRefMessage.value = 'อัปโหลดรูปต้นฉบับแล้ว'
+      await loadDetailReference(updated)
+    }
+  } catch (e) {
+    detailRefError.value = errorMessage(e)
+    if ((e as { status?: number }).status === 409) void fieldGuard.reload()
+  } finally {
+    detailRefUploading.value = false
+  }
 }
 
 async function downloadScenePng(stunt: StuntOut): Promise<void> {
@@ -622,7 +775,10 @@ const editorTitle = computed(() => (draft.id === null ? 'สร้างฉา�
                 />
                 <span class="grow min-w-0">
                   <b class="cut">{{ stunt.title }}</b>
-                  <small class="cut">{{ stunt.code }} · ด้าน {{ stunt.side }} · {{ STUNT_STATUS[stunt.status].label }}</small>
+                  <small class="cut">
+                    {{ stunt.code }} · ด้าน {{ stunt.side }} · {{ STUNT_STATUS[stunt.status].label }}
+                    <template v-if="(stunt.real_photo_count ?? 0) > 0"> · รูปจริง {{ stunt.real_photo_count }}</template>
+                  </small>
                   <small v-if="flatMode" class="cut reorderMeta">
                     เจ้าของ: {{ stunt.owner_name || '—' }} · เพิ่มโดย {{ stunt.created_by_name || '—' }}
                   </small>
@@ -750,6 +906,197 @@ const editorTitle = computed(() => (draft.id === null ? 'สร้างฉา�
           <p>
             แก้ล่าสุด {{ formatDateTime(detailTarget.updated_at) }}<span v-if="detailTarget.updated_by_name"> โดย {{ detailTarget.updated_by_name }}</span>
           </p>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="detailRefBlock">
+          <div class="between">
+            <b>รูปจริงหลังแปรอักษร</b>
+            <small class="note">
+              {{ detailRealPhotos.length > 0 ? `${detailRealPhotos.length} / ${MAX_REAL_PHOTOS} รูป` : `ยังไม่มีรูปจริง (สูงสุด ${MAX_REAL_PHOTOS} รูป)` }}
+            </small>
+          </div>
+          <p v-if="detailRealError" class="notice" role="alert">{{ detailRealError }}</p>
+          <p v-if="detailRealMessage" class="notice good" role="status">{{ detailRealMessage }}</p>
+
+          <div v-if="canManageStunts" class="detailRealUpload">
+            <input
+              v-model="detailRealCaption"
+              type="text"
+              maxlength="200"
+              placeholder="คำอธิบายรูป (ไม่บังคับ) เช่น รอบจริง, มุมสูง"
+              :disabled="detailRealUploading || detailRealPhotos.length >= MAX_REAL_PHOTOS"
+            />
+            <label
+              class="slim fileBtn"
+              :class="{ disabled: detailRealUploading || detailRealPhotos.length >= MAX_REAL_PHOTOS }"
+              :aria-busy="detailRealUploading || undefined"
+            >
+              <i v-if="detailRealUploading" class="bi bi-arrow-repeat animate-spin" aria-hidden="true" />
+              <i v-else class="bi bi-camera" aria-hidden="true" />
+              {{ detailRealUploading ? 'กำลังอัปโหลด…' : 'เพิ่มรูปจริง' }}
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                multiple
+                class="hidden"
+                :disabled="detailRealUploading || detailRealPhotos.length >= MAX_REAL_PHOTOS"
+                @change="onDetailRealFiles"
+              />
+            </label>
+          </div>
+
+          <div v-if="detailRealLoading" class="note">กำลังโหลดรูปจริง…</div>
+          <div v-else-if="detailRealPhotos.length > 0" class="detailRealList">
+            <div v-for="photo in detailRealPhotos" :key="photo.id" class="detailRealItem">
+              <a
+                :href="absoluteApiUrl(photo.image_url) || '#'"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="detailRealThumb"
+                title="เปิดดูรูปเต็ม"
+              >
+                <img
+                  :src="absoluteApiUrl(photo.thumbnail_url ?? photo.image_url) || ''"
+                  :alt="photo.caption || `รูปจริงฉาก ${detailTarget.code}`"
+                  loading="lazy"
+                />
+              </a>
+              <div class="detailRealInfo">
+                <b v-if="photo.caption" class="cut">{{ photo.caption }}</b>
+                <small class="note">
+                  {{ formatDateTime(photo.created_at) }}<template v-if="photo.uploaded_by_name"> · {{ photo.uploaded_by_name }}</template>
+                </small>
+              </div>
+              <IconButton
+                v-if="canManageStunts"
+                class="icon"
+                icon="bi-trash"
+                label="ลบรูปจริง"
+                title="ลบรูปจริง"
+                @click="deleteDetailRealPhoto(photo)"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="detailRefBlock">
+          <div class="between">
+            <b>รูปต้นฉบับ</b>
+            <small class="note">
+              {{ detailTarget.reference_image_path ? 'บันทึกไว้แล้ว' : 'ยังไม่มีรูปต้นฉบับ' }}
+            </small>
+          </div>
+          <p v-if="detailRefError" class="notice" role="alert">{{ detailRefError }}</p>
+          <p v-if="detailRefMessage" class="notice good" role="status">{{ detailRefMessage }}</p>
+          <div v-if="detailRefLoading" class="note">กำลังโหลดรูปต้นฉบับ…</div>
+          <div v-else-if="detailRefUrl" class="detailRefPreview">
+            <img :src="detailRefUrl" :alt="`รูปต้นฉบับฉาก ${detailTarget.code}`" />
+          </div>
+          <div class="row detailRefActions">
+            <a
+              v-if="detailRefUrl"
+              :href="detailRefUrl"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="slim buttonLink"
+            >
+              <i class="bi bi-box-arrow-up-right" aria-hidden="true" />เปิดดูรูปต้นฉบับ
+            </a>
+            <label
+              v-if="fieldEditable"
+              class="slim fileBtn"
+              :class="{ disabled: detailRefUploading }"
+              :aria-busy="detailRefUploading || undefined"
+            >
+              <i v-if="detailRefUploading" class="bi bi-arrow-repeat animate-spin" aria-hidden="true" />
+              <i v-else class="bi bi-upload" aria-hidden="true" />
+              {{ detailRefUploading ? 'กำลังอัปโหลด…' : (detailTarget.reference_image_path ? 'เปลี่ยนรูปต้นฉบับ' : 'อัปโหลดรูปต้นฉบับ') }}
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                class="hidden"
+                :disabled="detailRefUploading"
+                @change="onDetailRefFile"
+              />
+            </label>
+          </div>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="detailRefBlock">
+          <div class="between">
+            <b>รูปจริงหลังแปรอักษร</b>
+            <small class="note">
+              {{ detailRealPhotos.length > 0 ? `${detailRealPhotos.length} / ${MAX_REAL_PHOTOS} รูป` : `ยังไม่มีรูปจริง (สูงสุด ${MAX_REAL_PHOTOS} รูป)` }}
+            </small>
+          </div>
+          <p v-if="detailRealError" class="notice" role="alert">{{ detailRealError }}</p>
+          <p v-if="detailRealMessage" class="notice good" role="status">{{ detailRealMessage }}</p>
+
+          <div v-if="canManageStunts" class="detailRealUpload">
+            <input
+              v-model="detailRealCaption"
+              type="text"
+              maxlength="200"
+              placeholder="คำอธิบายรูป (ไม่บังคับ) เช่น รอบจริง, มุมสูง"
+              :disabled="detailRealUploading || detailRealPhotos.length >= MAX_REAL_PHOTOS"
+            />
+            <label
+              class="slim fileBtn"
+              :class="{ disabled: detailRealUploading || detailRealPhotos.length >= MAX_REAL_PHOTOS }"
+              :aria-busy="detailRealUploading || undefined"
+            >
+              <i v-if="detailRealUploading" class="bi bi-arrow-repeat animate-spin" aria-hidden="true" />
+              <i v-else class="bi bi-camera" aria-hidden="true" />
+              {{ detailRealUploading ? 'กำลังอัปโหลด…' : 'เพิ่มรูปจริง' }}
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                multiple
+                class="hidden"
+                :disabled="detailRealUploading || detailRealPhotos.length >= MAX_REAL_PHOTOS"
+                @change="onDetailRealFiles"
+              />
+            </label>
+          </div>
+
+          <div v-if="detailRealLoading" class="note">กำลังโหลดรูปจริง…</div>
+          <div v-else-if="detailRealPhotos.length > 0" class="detailRealList">
+            <div v-for="photo in detailRealPhotos" :key="photo.id" class="detailRealItem">
+              <a
+                :href="absoluteApiUrl(photo.image_url) || '#'"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="detailRealThumb"
+                title="เปิดดูรูปเต็ม"
+              >
+                <img
+                  :src="absoluteApiUrl(photo.thumbnail_url ?? photo.image_url) || ''"
+                  :alt="photo.caption || `รูปจริงฉาก ${detailTarget.code}`"
+                  loading="lazy"
+                />
+              </a>
+              <div class="detailRealInfo">
+                <b v-if="photo.caption" class="cut">{{ photo.caption }}</b>
+                <small class="note">
+                  {{ formatDateTime(photo.created_at) }}<template v-if="photo.uploaded_by_name"> · {{ photo.uploaded_by_name }}</template>
+                </small>
+              </div>
+              <IconButton
+                v-if="canManageStunts"
+                class="icon"
+                icon="bi-trash"
+                label="ลบรูปจริง"
+                title="ลบรูปจริง"
+                @click="deleteDetailRealPhoto(photo)"
+              />
+            </div>
+          </div>
         </div>
 
         <div class="divider"></div>
@@ -957,6 +1304,96 @@ const editorTitle = computed(() => (draft.id === null ? 'สร้างฉา�
 }
 .detailActions {
   margin-top: 4px;
+}
+.detailRefBlock {
+  display: grid;
+  gap: 8px;
+}
+.detailRefPreview {
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface, #f8fafc);
+  overflow: hidden;
+  max-height: 180px;
+  display: grid;
+  place-items: center;
+}
+.detailRefPreview img {
+  max-width: 100%;
+  max-height: 180px;
+  object-fit: contain;
+}
+.detailRefActions {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.detailRefActions .fileBtn,
+.detailRefActions .buttonLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  text-decoration: none;
+}
+.detailRefActions .fileBtn.disabled {
+  opacity: 0.6;
+  pointer-events: none;
+}
+.detailRealUpload {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.detailRealUpload input[type='text'] {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.detailRealUpload .fileBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  flex: none;
+}
+.detailRealUpload .fileBtn.disabled {
+  opacity: 0.6;
+  pointer-events: none;
+}
+.detailRealList {
+  display: grid;
+  gap: 8px;
+}
+.detailRealItem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface, #f8fafc);
+}
+.detailRealThumb {
+  width: 64px;
+  height: 48px;
+  flex: none;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  display: grid;
+  place-items: center;
+  background: white;
+}
+.detailRealThumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.detailRealInfo {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
 }
 .publishBlock {
   padding: 11px 0;
